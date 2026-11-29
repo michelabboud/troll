@@ -12,7 +12,7 @@ mod linux;
 #[cfg(not(target_os = "linux"))]
 mod unsupported;
 
-pub use classify::{Classification, ClassifierConfig, Kind};
+pub use classify::{Classification, ClassifierConfig, Kind, is_git_top_level};
 #[cfg(target_os = "linux")]
 pub use linux::{LinuxProbe, ephemeral_range};
 #[cfg(not(target_os = "linux"))]

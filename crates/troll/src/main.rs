@@ -20,7 +20,7 @@ mod platform;
 #[path = "../tests/support/mod.rs"]
 mod test_support;
 
-use cli::Cli;
+use cli::{Cli, Command};
 use error::CliError;
 
 fn main() -> ExitCode {
@@ -47,10 +47,16 @@ fn main() -> ExitCode {
                 .skip(1)
                 .take_while(|arg| *arg != OsStr::new("--"))
                 .any(|arg| arg == "--json");
-            return CliError::Usage(error).report(json);
+            let error = CliError::Usage(error);
+            return if requests_with(&args) {
+                error.report_for_with(json)
+            } else {
+                error.report(json)
+            };
         }
     };
 
+    let with = matches!(cli.command, Some(Command::With { .. }));
     if cli.command.is_some() && (cli.version || cli.llm_guide) {
         let flag = if cli.version {
             "--version"
@@ -61,7 +67,21 @@ fn main() -> ExitCode {
             ErrorKind::ArgumentConflict,
             format!("{flag} cannot be combined with a subcommand"),
         );
-        return CliError::Usage(error).report(cli.json);
+        let error = CliError::Usage(error);
+        return if with {
+            error.report_for_with(cli.json)
+        } else {
+            error.report(cli.json)
+        };
+    }
+
+    if let Some(command) = cli.command {
+        return match commands::run(command, cli.json) {
+            Ok(0) => ExitCode::SUCCESS,
+            Ok(code) => std::process::exit(code),
+            Err(error) if with => error.report_for_with(cli.json),
+            Err(error) => error.report(cli.json),
+        };
     }
 
     let result = if cli.version {
@@ -69,8 +89,6 @@ fn main() -> ExitCode {
             .map_err(CliError::Output)
     } else if cli.llm_guide {
         help::guide(cli.full).map_err(CliError::Output)
-    } else if let Some(command) = cli.command {
-        commands::run(command, cli.json)
     } else {
         help::print(
             false,
@@ -82,4 +100,19 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => error.report(cli.json),
     }
+}
+
+// A parse error may occur before clap produces a subcommand value.
+fn requests_with(args: &[std::ffi::OsString]) -> bool {
+    let mut args = args.iter().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--color" {
+            args.next();
+        } else if arg == "--" {
+            return false;
+        } else if !arg.as_encoded_bytes().starts_with(b"-") {
+            return arg == "with";
+        }
+    }
+    false
 }

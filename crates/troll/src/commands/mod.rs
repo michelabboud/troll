@@ -7,6 +7,7 @@ use crate::{cli::Command, error::CliError, platform};
 
 mod inspect;
 mod registry;
+mod with;
 
 struct Context {
     config: Config,
@@ -42,38 +43,44 @@ impl Context {
     }
 }
 
-pub fn run(command: Command, json: bool) -> Result<(), CliError> {
-    let (command, task) = match command {
-        Command::Init => ("init", "3.4"),
-        Command::Setup { .. } => ("setup", "3.4"),
-        Command::Doctor => ("doctor", "2.4"),
-        Command::With { .. } => ("with", "2.3"),
-        Command::ImportLegacy { .. } => ("import-legacy", "4.1"),
-        Command::Serve { .. } => ("serve", "3.1"),
-        Command::Mcp => ("mcp", "3.3"),
-        Command::List { drift: true, .. } => ("list --drift", "2.4"),
-        Command::Claim(args) => return registry::claim(&Context::load()?, args, json),
-        Command::Lease(args) => return registry::lease(&Context::load()?, args, json),
+pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
+    match command {
+        Command::Init => not_built("init", "3.4"),
+        Command::Setup { .. } => not_built("setup", "3.4"),
+        Command::Doctor => not_built("doctor", "2.4"),
+        Command::With {
+            project,
+            purpose,
+            command,
+        } => return with::run(&Context::load()?, project, purpose, &command, json),
+        Command::ImportLegacy { .. } => not_built("import-legacy", "4.1"),
+        Command::Serve { .. } => not_built("serve", "3.1"),
+        Command::Mcp => not_built("mcp", "3.3"),
+        Command::List { drift: true, .. } => not_built("list --drift", "2.4"),
+        Command::Claim(args) => registry::claim(&Context::load()?, args, json),
+        Command::Lease(args) => registry::lease(&Context::load()?, args, json),
         Command::Renew { port, duration } => {
-            return registry::renew(&Context::load()?, port, duration, json);
+            registry::renew(&Context::load()?, port, duration, json)
         }
         Command::Release { port, force_shared } => {
-            return registry::release(&Context::load()?, port, force_shared, json);
+            registry::release(&Context::load()?, port, force_shared, json)
         }
-        Command::Check { port } => return inspect::check(&Context::load()?, port, json),
+        Command::Check { port } => inspect::check(&Context::load()?, port, json),
         Command::List {
             kind,
             role,
             drift: false,
-        } => {
-            return inspect::list(
-                &Context::load()?,
-                kind.map(Into::into),
-                role.map(Into::into),
-                json,
-            );
-        }
-        Command::Sweep { dry_run } => return registry::sweep(&Context::load()?, dry_run, json),
-    };
+        } => inspect::list(
+            &Context::load()?,
+            kind.map(Into::into),
+            role.map(Into::into),
+            json,
+        ),
+        Command::Sweep { dry_run } => registry::sweep(&Context::load()?, dry_run, json),
+    }?;
+    Ok(0)
+}
+
+fn not_built(command: &'static str, task: &'static str) -> Result<(), CliError> {
     Err(CliError::NotBuilt { command, task })
 }

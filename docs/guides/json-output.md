@@ -1,7 +1,9 @@
 # JSON output
 
 Pass `--json` before or after a command to get one JSON object followed by a
-newline on standard output. Each successful command reply has `"schema": 1`.
+newline on standard output for registry and inspection commands. Each
+successful command reply has `"schema": 1`. See [`with`](#with) for its
+standard-error stream.
 Ports and process IDs are integers. A `bind` is an IPv4 or IPv6 address as a
 string. Lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
 set is an array with no elements. Help and version flags print plain text.
@@ -66,6 +68,39 @@ and identifies the entry fields. A service with dependents requires
 
 ```json
 {"schema":1,"tier":"permanent","port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"]}
+```
+
+### `with`
+
+`troll with --json -- <command...>` writes each troll diagnostic as a JSON
+object with `"schema": 1`, one per line on standard error. The child inherits
+standard input, standard output and standard error. Its output on standard
+error can appear alongside troll's diagnostics.
+
+- `started` follows a successful spawn. `lease` contains the lease fields
+  above, including troll's own process ID in `holder_pid`. The child receives
+  this lease's port in both `PORT` and `TROLL_PORT`.
+- `finished` follows the release attempt. `port` identifies the lease.
+  `status` is an object with the child's `exit_code` or the number of the
+  terminating `signal`. The other field is `null`. The top-level
+  `exit_code` is troll's exit code, which is the child's code or 128 plus
+  its signal. `release.result` is `released`, `already_absent` if the
+  original lease is gone, or `failed` with a `message` and a `hint` such as
+  `troll release 20000`. Release failure changes exit 0 to exit 1.
+- Spawn failure emits `finished` with `status: null`, an `error` message,
+  the release result and exit 127. A wait failure also uses `status: null`
+  and an `error` message, with exit 1.
+- A refusal or other error before allocation emits a single object with
+  `schema` and the [`error` fields](#errors-and-exit-codes). Refusal exits 3.
+  `WithSetup` identifies setup failures such as installing signal handlers.
+- `signal_forward_failed` reports a `signal` name and `message` if the
+  operating system rejects a forward. troll keeps waiting for the child.
+
+The default project uses the nearest ancestor with a `.git` directory containing `HEAD` or a `.git` file starting with `gitdir:`, stopping before any absolute directory in `GIT_CEILING_DIRECTORIES`, and falls back to the current folder.
+
+```json
+{"schema":1,"event":"started","lease":{"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"dev-server","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}}
+{"schema":1,"event":"finished","port":20000,"status":{"exit_code":null,"signal":15},"exit_code":143,"release":{"result":"released"}}
 ```
 
 ## Listener objects
@@ -135,8 +170,8 @@ Each array contains full lease entries sorted by port and bind.
 
 ## Errors and exit codes
 
-Errors print a human diagnostic to standard error. With `--json`, standard
-output also contains the `error` object. `kind` is a machine-readable name,
+Registry and inspection errors print a human diagnostic to standard error.
+With `--json`, standard output also contains the `error` object. `kind` is a machine-readable name,
 `message` is the diagnostic text, and `exit_code` is the process exit status.
 
 ```json
@@ -152,7 +187,7 @@ output also contains the `error` object. `kind` is a machine-readable name,
 | 4 | Registry lock deadline expired | `Locked`. |
 
 `claim`, `renew` and `release` can operate without a listener probe.
-`check`, `list`, `lease` and `sweep` require Linux in this version.
+`check`, `list`, `lease`, `sweep` and `with` require Linux in this version.
 
 ### Commands scheduled for later tasks
 
@@ -168,7 +203,6 @@ These invocations reply with `NotBuilt` and exit 1. For example,
 | `troll init --json` | 3.4 |
 | `troll setup claude --json` | 3.4 |
 | `troll doctor --json` | 2.4 |
-| `troll with --json -- command arg` | 2.3 |
 | `troll import-legacy ./old-claims --dry-run --json` | 4.1 |
 | `troll serve --port 8123 --json` | 3.1 |
 | `troll mcp --json` | 3.3 |

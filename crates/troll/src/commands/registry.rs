@@ -15,7 +15,7 @@ use crate::{
 
 use super::Context;
 
-fn holder() -> String {
+pub(super) fn holder() -> String {
     env::var("TROLL_HOLDER")
         .ok()
         .filter(|value| !value.is_empty())

@@ -19,6 +19,7 @@ pub enum CliError {
     Store(StoreError),
     Operation(OperationError),
     Probe(ProbeError),
+    WithSetup(&'static str, io::Error),
     Json(serde_json::Error),
     Output(io::Error),
     Timestamp(time::error::Format),
@@ -57,6 +58,7 @@ impl fmt::Display for CliError {
             }
             Self::Operation(error) => error.fmt(f),
             Self::Probe(error) => error.fmt(f),
+            Self::WithSetup(operation, error) => write!(f, "could not {operation}: {error}"),
             Self::Json(error) => write!(f, "could not encode JSON output: {error}"),
             Self::Output(error) => write!(f, "could not write output: {error}"),
             Self::Timestamp(error) => write!(f, "could not format timestamp: {error}"),
@@ -113,6 +115,13 @@ struct ErrorBody<'a> {
     exit_code: u8,
 }
 
+#[derive(Serialize)]
+struct WithErrorOutput<'a> {
+    schema: u32,
+    #[serde(flatten)]
+    error: ErrorOutput<'a>,
+}
+
 impl CliError {
     fn kind_and_code(&self) -> (&'static str, u8) {
         match self {
@@ -155,6 +164,7 @@ impl CliError {
                 OperationError::TimestampOutOfRange => ("TimestampOutOfRange", 1),
             },
             Self::Probe(_) => ("Probe", 1),
+            Self::WithSetup(..) => ("WithSetup", 1),
             Self::Json(_) => ("Json", 1),
             Self::Output(_) => ("Output", 1),
             Self::Timestamp(_) => ("Timestamp", 1),
@@ -181,6 +191,26 @@ impl CliError {
                 let _ = writeln!(stdout);
             }
         }
+        ExitCode::from(exit_code)
+    }
+
+    pub fn report_for_with(self, json: bool) -> ExitCode {
+        if !json {
+            return self.report(false);
+        }
+        let (kind, exit_code) = self.kind_and_code();
+        let message = self.to_string();
+        let output = WithErrorOutput {
+            schema: crate::output::SCHEMA,
+            error: ErrorOutput {
+                error: ErrorBody {
+                    kind,
+                    message: message.trim_end(),
+                    exit_code,
+                },
+            },
+        };
+        crate::output::stderr_json(&output);
         ExitCode::from(exit_code)
     }
 }

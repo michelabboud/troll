@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use troll_probe::{Classification, ClassifierConfig, Kind, Listener, Owner};
+use troll_probe::{Classification, ClassifierConfig, Kind, Listener, Owner, is_git_top_level};
 
 mod support;
 use support::Fixture;
@@ -57,6 +57,8 @@ fn uses_git_directory_nearest_to_working_directory() {
     let root = project_root(&fixture);
     fs::create_dir_all(root.join("group/.git")).unwrap();
     fs::create_dir_all(root.join("group/app/.git")).unwrap();
+    fs::write(root.join("group/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(root.join("group/app/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
     let cwd = root.join("group/app/src/server");
     fs::create_dir_all(&cwd).unwrap();
     let socket = listener(vec![Owner {
@@ -102,6 +104,7 @@ fn falls_back_to_first_component_below_project_root() {
     fs::create_dir(root.join(".git")).unwrap();
     let cwd = root.join("scratch/nested/app");
     fs::create_dir_all(&cwd).unwrap();
+    fs::create_dir(root.join("scratch/nested/.git")).unwrap();
     let socket = listener(vec![Owner {
         cwd: Some(cwd),
         ..owner()
@@ -111,6 +114,27 @@ fn falls_back_to_first_component_below_project_root() {
         config(vec![root]).classify(&socket),
         expected(Kind::Ours, Some("scratch"))
     );
+}
+
+#[test]
+fn git_top_level_requires_head_or_gitdir_prefix() {
+    let fixture = Fixture::new();
+    let empty = fixture.path().join("empty");
+    let directory = fixture.path().join("directory");
+    let worktree = fixture.path().join("worktree");
+    let invalid = fixture.path().join("invalid");
+    for path in [&empty, &directory, &worktree, &invalid] {
+        fs::create_dir(path).unwrap();
+    }
+    fs::create_dir(empty.join(".git")).unwrap();
+    fs::create_dir(directory.join(".git")).unwrap();
+    fs::write(directory.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+    fs::write(invalid.join(".git"), "not a gitdir\n").unwrap();
+    assert!(!is_git_top_level(&empty));
+    assert!(is_git_top_level(&directory));
+    assert!(is_git_top_level(&worktree));
+    assert!(!is_git_top_level(&invalid));
 }
 
 #[test]

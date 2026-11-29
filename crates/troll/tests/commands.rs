@@ -485,14 +485,10 @@ fn usage_errors_follow_clap_and_can_emit_json() {
         &["--json", "--full"],
         &["--llm-guide", "doctor", "--json"],
         &["setup", "docker", "--json"],
-        &["with", "--json"],
         &["help", "--json"],
     ] {
         failure(fixture.run(args), 2, "Usage");
     }
-    let child_args = fixture.run(&["with", "--", "child", "--json"]);
-    assert_status(&child_args, 1);
-    assert!(child_args.stdout.is_empty());
 }
 
 #[test]
@@ -669,20 +665,6 @@ fn pending_commands_name_their_plan_tasks() {
         (&["setup", "codex"], "setup", "3.4"),
         (&["setup", "service"], "setup", "3.4"),
         (&["doctor"], "doctor", "2.4"),
-        (
-            &[
-                "with",
-                "--project",
-                "test",
-                "--purpose",
-                "preview",
-                "--",
-                "false",
-                "-x",
-            ],
-            "with",
-            "2.3",
-        ),
         (
             &["import-legacy", "legacy", "--dry-run"],
             "import-legacy",

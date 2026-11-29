@@ -32,7 +32,9 @@
   the probe to registry entries and renders human or versioned JSON output.
   House help uses a platform colour policy; the short and full agent guides are
   embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes
-  the fields and exit codes. Later tasks add the axum service, embedded web page, and rmcp server.
+  the fields and exit codes. `troll with` leases a port, starts a child with
+  inherited standard streams, and releases that lease after waiting for it.
+  Later tasks add the axum service, embedded web page, and rmcp server.
 
 ## Invariants
 
@@ -43,10 +45,13 @@
    previous file as a backup.
 3. **troll never stops, kills or signals a process.** An expired lease whose
    port still listens is shown as overdue, never reclaimed. **One strict
-   exception (ADR 0004):** `troll with` passes a stop signal that troll itself
-   received (SIGINT, SIGTERM, SIGHUP) on to the child it spawned, through its
-   child handle, unchanged and never escalated. No other code path sends a
-   signal.
+   exception ([ADR 0004](docs/adr/0004-one-signal-exception-for-troll-with.md)):**
+   `platform::forward_stop_signal_to_own_child` can pass a received SIGINT,
+   SIGTERM or SIGHUP unchanged to the unreaped child held by `troll with`.
+   With foreground terminal delivery, only SIGTERM is forwarded
+   ([ADR 0006](docs/adr/0006-signal-forwarding-and-the-terminal.md)).
+   This function is the sole signal sender. troll waits for the child
+   without escalating.
 4. **Nothing platform-specific in the core.** It goes behind a trait in
    `troll-probe` or a `platform` module in the binary.
 5. **The service binds 127.0.0.1.** Every request is checked against a `Host`
