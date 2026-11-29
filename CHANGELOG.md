@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.10 — 2026-11-29
+
+- Task 1.4: permanent claims, leases with lowest-free-port allocation in the
+  lease range, renew, release (shared services need `force_shared`), computed
+  lease states (active, overdue, reclaimable, unknown) and a sweep that removes
+  only reclaimable leases. Duration parsing (`90s`, `30m`, `24h`, `7d`).
+  Refusals are one typed enum, kept apart from storage failures so the command
+  line can map them to exit code 3. Probe and clock seams keep `troll-core`
+  platform-free; troll never signals a process here.
+- Recovery instructions now say to hold `registry.lock` or keep every troll
+  writer stopped, and that first access creates the lock.
+- 77 tests, including 32 threads and 4 processes leasing at once with no
+  duplicate port.
+
 ## 0.0.9 — 2026-11-29
 
 - README links the illustrated tour, an interactive explainer page, from the

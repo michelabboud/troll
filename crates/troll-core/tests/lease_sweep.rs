@@ -1,0 +1,313 @@
+mod common;
+
+use std::{cell::Cell, convert::Infallible, fs};
+
+use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc3339};
+use troll_core::{
+    Clock, DEFAULT_BIND, Lease, LeaseState, ListenerCheck, ProbeError, ProcessCheck, SweepReport,
+    lease_state, list_leases, sweep,
+};
+
+use common::TestHome;
+
+const PORT: u16 = 26100;
+const DEAD_PID: u32 = 10;
+const UNKNOWN_PID: u32 = 11;
+
+struct FixedClock(OffsetDateTime);
+
+impl Clock for FixedClock {
+    fn now(&self) -> OffsetDateTime {
+        self.0
+    }
+}
+
+fn clock() -> FixedClock {
+    FixedClock(OffsetDateTime::parse("2026-11-29T10:00:00Z", &Rfc3339).unwrap())
+}
+
+fn lease_at(port: u16, expires_at: OffsetDateTime, holder_pid: Option<u32>) -> Lease {
+    Lease {
+        port,
+        bind: DEFAULT_BIND,
+        project: "frontend".into(),
+        purpose: "preview".into(),
+        holder: "agent@frontend".into(),
+        holder_pid,
+        leased_at: clock().now() - SignedDuration::days(1),
+        expires_at,
+    }
+}
+
+#[derive(Default)]
+struct Probes<'a> {
+    listening: &'a [u16],
+    listener_errors: &'a [u16],
+    dead: &'a [u32],
+    process_errors: &'a [u32],
+}
+
+impl ListenerCheck for Probes<'_> {
+    fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
+        if self.listener_errors.contains(&port) {
+            return Err(ProbeError::new("listener check failed"));
+        }
+        Ok(self.listening.contains(&port))
+    }
+}
+
+impl ProcessCheck for Probes<'_> {
+    fn is_alive(&self, pid: u32) -> Result<bool, ProbeError> {
+        if self.process_errors.contains(&pid) {
+            return Err(ProbeError::new("process check failed"));
+        }
+        Ok(!self.dead.contains(&pid))
+    }
+}
+
+fn seed(home: &TestHome, leases: Vec<Lease>) {
+    let store = home.store();
+    store
+        .update(|registry| {
+            registry.lease = leases;
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    let registry = home.path().join("registry.toml");
+    // A no-op must preserve valid bytes that differ from the store's serialization.
+    let text = fs::read_to_string(&registry).unwrap();
+    fs::write(registry, format!("# a fixture comment\n{text}")).unwrap();
+    fs::write(
+        home.path().join("registry.toml.bak"),
+        "# previous fixture\nschema = 1\n",
+    )
+    .unwrap();
+}
+
+fn registry_bytes(home: &TestHome) -> (Vec<u8>, Vec<u8>) {
+    (
+        fs::read(home.path().join("registry.toml")).unwrap(),
+        fs::read(home.path().join("registry.toml.bak")).unwrap(),
+    )
+}
+
+#[test]
+fn state_distinguishes_active_overdue_and_expired_silent() {
+    let now = clock().now();
+    let probes = Probes {
+        listening: &[PORT],
+        process_errors: &[UNKNOWN_PID],
+        ..Probes::default()
+    };
+    let cases = [
+        (
+            lease_at(PORT, now + SignedDuration::HOUR, None),
+            LeaseState::Active,
+        ),
+        (lease_at(PORT, now, Some(UNKNOWN_PID)), LeaseState::Overdue),
+        (
+            lease_at(PORT + 1, now, Some(UNKNOWN_PID)),
+            LeaseState::Reclaimable,
+        ),
+    ];
+    for (lease, expected) in cases {
+        assert_eq!(lease_state(&lease, &probes, &probes, now), expected);
+    }
+}
+
+#[test]
+fn state_reclaims_dead_holders_early_only_when_silent() {
+    let now = clock().now();
+    let future = now + SignedDuration::HOUR;
+    let probes = Probes {
+        listening: &[PORT + 1],
+        dead: &[DEAD_PID],
+        ..Probes::default()
+    };
+    let cases = [
+        (
+            lease_at(PORT, future, Some(DEAD_PID)),
+            LeaseState::Reclaimable,
+        ),
+        (
+            lease_at(PORT + 1, future, Some(DEAD_PID)),
+            LeaseState::Active,
+        ),
+        (
+            lease_at(PORT, future, Some(DEAD_PID + 2)),
+            LeaseState::Active,
+        ),
+    ];
+    for (lease, expected) in cases {
+        assert_eq!(lease_state(&lease, &probes, &probes, now), expected);
+    }
+}
+
+#[test]
+fn state_is_unknown_when_a_required_probe_fails() {
+    let now = clock().now();
+    let future = now + SignedDuration::HOUR;
+    let probes = Probes {
+        listener_errors: &[PORT],
+        dead: &[DEAD_PID],
+        process_errors: &[UNKNOWN_PID],
+        ..Probes::default()
+    };
+    for lease in [
+        lease_at(PORT, now, None),
+        lease_at(PORT, future, Some(DEAD_PID)),
+        lease_at(PORT + 1, future, Some(UNKNOWN_PID)),
+    ] {
+        assert_eq!(
+            lease_state(&lease, &probes, &probes, now),
+            LeaseState::Unknown
+        );
+    }
+    for lease in [
+        lease_at(PORT, future, None),
+        lease_at(PORT, future, Some(12)),
+    ] {
+        assert_eq!(
+            lease_state(&lease, &probes, &probes, now),
+            LeaseState::Active
+        );
+    }
+}
+
+#[test]
+fn listing_and_sweep_report_each_state_and_remove_only_reclaimable_leases() {
+    let home = TestHome::new();
+    let store = home.store();
+    let clock = clock();
+    let now = clock.now();
+    let future = now + SignedDuration::HOUR;
+    let active = lease_at(PORT, future, None);
+    let expired_silent = lease_at(PORT + 1, now, None);
+    let overdue = lease_at(PORT + 2, now, None);
+    let dead_silent = lease_at(PORT + 3, future, Some(DEAD_PID));
+    let dead_listening = lease_at(PORT + 4, future, Some(DEAD_PID));
+    let unknown_listener = lease_at(PORT + 5, now, None);
+    let unknown_holder = lease_at(PORT + 6, future, Some(UNKNOWN_PID));
+    let states = [
+        (active.clone(), LeaseState::Active),
+        (expired_silent.clone(), LeaseState::Reclaimable),
+        (overdue.clone(), LeaseState::Overdue),
+        (dead_silent.clone(), LeaseState::Reclaimable),
+        (dead_listening.clone(), LeaseState::Active),
+        (unknown_listener.clone(), LeaseState::Unknown),
+        (unknown_holder.clone(), LeaseState::Unknown),
+    ];
+    seed(
+        &home,
+        states.iter().map(|(lease, _)| lease.clone()).collect(),
+    );
+
+    let probes = Probes {
+        listening: &[overdue.port, dead_listening.port],
+        listener_errors: &[unknown_listener.port],
+        dead: &[DEAD_PID],
+        process_errors: &[UNKNOWN_PID],
+    };
+    let before = registry_bytes(&home);
+    assert_eq!(
+        list_leases(&store, &probes, &probes, &clock).unwrap(),
+        states
+    );
+    assert_eq!(registry_bytes(&home), before);
+
+    let report = SweepReport {
+        removed: vec![expired_silent, dead_silent],
+        kept_overdue: vec![overdue.clone()],
+        kept_unknown: vec![unknown_listener.clone(), unknown_holder.clone()],
+    };
+    assert_eq!(
+        sweep(&store, &probes, &probes, &clock, true).unwrap(),
+        report
+    );
+    assert_eq!(registry_bytes(&home), before);
+
+    assert_eq!(
+        sweep(&store, &probes, &probes, &clock, false).unwrap(),
+        report
+    );
+    assert_eq!(registry_bytes(&home).1, before.0);
+    assert_eq!(
+        store.load().unwrap().lease,
+        [
+            active,
+            overdue,
+            dead_listening,
+            unknown_listener,
+            unknown_holder
+        ]
+    );
+}
+
+#[test]
+fn no_op_sweep_leaves_registry_and_backup_bytes_unchanged() {
+    let home = TestHome::new();
+    let clock = clock();
+    let overdue = lease_at(PORT, clock.now(), None);
+    seed(&home, vec![overdue.clone()]);
+    let probes = Probes {
+        listening: &[PORT],
+        ..Probes::default()
+    };
+    let before = registry_bytes(&home);
+    assert_eq!(
+        sweep(&home.store(), &probes, &probes, &clock, false).unwrap(),
+        SweepReport {
+            kept_overdue: vec![overdue],
+            ..SweepReport::default()
+        }
+    );
+    assert_eq!(registry_bytes(&home), before);
+}
+
+#[test]
+fn fresh_home_sweep_creates_only_the_store_lock() {
+    let home = TestHome::new();
+    let probes = Probes::default();
+    let store = home.store();
+    for dry_run in [true, false] {
+        assert_eq!(
+            sweep(&store, &probes, &probes, &clock(), dry_run).unwrap(),
+            SweepReport::default()
+        );
+        assert!(home.path().join("registry.lock").is_file());
+        assert!(!home.path().join("registry.toml").exists());
+        assert!(!home.path().join("registry.toml.bak").exists());
+    }
+}
+
+#[test]
+fn sweep_rechecks_a_candidate_and_skips_writes_if_it_becomes_overdue() {
+    struct StartingListener(Cell<usize>);
+
+    impl ListenerCheck for StartingListener {
+        fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
+            assert_eq!(port, PORT);
+            let calls = self.0.get();
+            self.0.set(calls + 1);
+            Ok(calls > 0)
+        }
+    }
+
+    let home = TestHome::new();
+    let clock = clock();
+    let expired = lease_at(PORT, clock.now(), None);
+    seed(&home, vec![expired.clone()]);
+    let before = registry_bytes(&home);
+    let listener = StartingListener(Cell::new(0));
+
+    let report = sweep(&home.store(), &listener, &Probes::default(), &clock, false).unwrap();
+    assert_eq!(listener.0.get(), 2);
+    assert_eq!(
+        report,
+        SweepReport {
+            kept_overdue: vec![expired],
+            ..SweepReport::default()
+        }
+    );
+    assert_eq!(registry_bytes(&home), before);
+}

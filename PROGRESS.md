@@ -5,8 +5,8 @@
 | 1 core | 1.1 repository skeleton | done 2026-11-29 | `checkpoint/0.0.1` |
 | 1 core | 1.2 dependency vetting report | done 2026-11-29 | `checkpoint/0.0.2` |
 | 1 core | 1.3 registry model and locked store | done 2026-11-29, deep review ruled | `checkpoint/0.0.6`, fixes `checkpoint/0.0.8` |
-| 1 core | 1.4 claims, leases, sweep | next | |
-| 1 core | 1.5 Linux listener probe | | |
+| 1 core | 1.4 claims, leases, sweep | done 2026-11-29, batch A review pending | `checkpoint/0.0.10` |
+| 1 core | 1.5 Linux listener probe | next | |
 | 2 command line | 2.1 to 2.4 | | |
 | 3 service, page, MCP | 3.1 to 3.4 | | |
 | 4 skills, migration, rules | 4.1 to 4.5 | | |

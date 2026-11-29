@@ -325,7 +325,7 @@ fn validate_used_by(entry: Entry, projects: &[String]) -> Result<(), ValidationE
 }
 
 #[derive(Default)]
-struct Bindings {
+pub(crate) struct Bindings {
     exact: HashMap<(i64, IpAddr), (Entry, IpAddr)>,
     // A wildcard only needs one witness from its family, regardless of how many
     // specific addresses use this port.
@@ -333,17 +333,37 @@ struct Bindings {
 }
 
 impl Bindings {
-    fn insert(&mut self, entry: Entry, bind: IpAddr) -> Result<(), ValidationError> {
+    /// Index the occupants of a registry already validated by the store.
+    pub(crate) fn from_registry(registry: &Registry) -> Self {
+        let mut bindings = Self::default();
+        let permanent = registry
+            .permanent
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (Tier::Permanent, index, value.port, value.bind));
+        let leases = registry
+            .lease
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (Tier::Lease, index, value.port, value.bind));
+        for (tier, index, port, bind) in permanent.chain(leases) {
+            let entry = Entry {
+                tier,
+                index,
+                port: port.into(),
+            };
+            bindings.remember(entry, bind);
+        }
+        bindings
+    }
+
+    pub(crate) fn conflict(&self, port: i64, bind: IpAddr) -> Option<(Entry, IpAddr)> {
         let canonical = bind.to_canonical();
-        let ipv4_any = (entry.port, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-        let ipv6_any = (entry.port, IpAddr::V6(Ipv6Addr::UNSPECIFIED));
-        let family = match canonical {
-            IpAddr::V4(_) => ipv4_any,
-            IpAddr::V6(_) => ipv6_any,
-        };
-        let socket = (entry.port, canonical);
+        let ipv4_any = (port, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        let ipv6_any = (port, IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+        let socket = (port, canonical);
         // The IPv6 wildcard covers both families, including mapped addresses.
-        let conflict = if socket == ipv6_any {
+        if socket == ipv6_any {
             self.first_in_family
                 .get(&ipv6_any)
                 .or_else(|| self.first_in_family.get(&ipv4_any))
@@ -354,10 +374,14 @@ impl Bindings {
         } else {
             self.exact
                 .get(&socket)
-                .or_else(|| self.exact.get(&family))
+                .or_else(|| self.exact.get(&(port, family_wildcard(canonical))))
                 .or_else(|| self.exact.get(&ipv6_any))
-        };
-        if let Some(&(other, other_bind)) = conflict {
+        }
+        .copied()
+    }
+
+    fn insert(&mut self, entry: Entry, bind: IpAddr) -> Result<(), ValidationError> {
+        if let Some((other, other_bind)) = self.conflict(entry.port, bind) {
             return Err(ValidationError::OverlappingBind {
                 entry,
                 bind,
@@ -365,8 +389,21 @@ impl Bindings {
                 other_bind,
             });
         }
-        self.exact.insert(socket, (entry, bind));
-        self.first_in_family.entry(family).or_insert((entry, bind));
+        self.remember(entry, bind);
         Ok(())
+    }
+
+    fn remember(&mut self, entry: Entry, bind: IpAddr) {
+        let canonical = bind.to_canonical();
+        let family = (entry.port, family_wildcard(canonical));
+        self.exact.insert((entry.port, canonical), (entry, bind));
+        self.first_in_family.entry(family).or_insert((entry, bind));
+    }
+}
+
+fn family_wildcard(bind: IpAddr) -> IpAddr {
+    match bind {
+        IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
     }
 }
