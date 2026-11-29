@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.9 — 2026-11-29
+
+- README links the illustrated tour, an interactive explainer page, from the
+  status note and the document list.
+
 ## 0.0.8 — 2026-11-29
 
 - Task 1.3 review fixes, after a deep review and two focused re-reviews:

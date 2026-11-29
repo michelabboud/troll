@@ -5,6 +5,8 @@
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
 > **Status: early development.** Nothing works yet beyond `troll --version`. Follow the [plan](docs/plans/2026-11-29-troll-plan.md) for what comes next.
+>
+> Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
 
 ## Chapter 1 · The messy ledger
 
@@ -142,6 +144,7 @@ just ci
 
 ## Documents
 
+- [Illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y): an interactive explainer of claims, leases and the bridge.
 - [Plan](docs/plans/2026-11-29-troll-plan.md): the design and task list.
 - [Architecture](ARCHITECTURE.md): the shape of the code.
 - [Decision records](docs/adr/): decisions and alternatives considered.
