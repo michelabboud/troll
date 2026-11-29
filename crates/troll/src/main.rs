@@ -12,6 +12,7 @@ use clap::{CommandFactory, Parser, error::ErrorKind};
 mod cli;
 mod commands;
 mod error;
+mod help;
 mod output;
 mod platform;
 
@@ -26,6 +27,12 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().collect();
     let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
+        Err(error) if help::is_root_help(&error) => {
+            return match help::print(true, platform::use_color(help::help_color(&args))) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => CliError::Output(error).report(false),
+            };
+        }
         Err(error) if !error.use_stderr() => {
             return match error.print() {
                 Ok(()) => ExitCode::SUCCESS,
@@ -61,14 +68,15 @@ fn main() -> ExitCode {
         writeln!(io::stdout().lock(), "troll {}", env!("CARGO_PKG_VERSION"))
             .map_err(CliError::Output)
     } else if cli.llm_guide {
-        Err(CliError::NotBuilt {
-            command: "--llm-guide",
-            task: "2.2",
-        })
+        help::guide(cli.full).map_err(CliError::Output)
     } else if let Some(command) = cli.command {
         commands::run(command, cli.json)
     } else {
-        Cli::command().print_help().map_err(CliError::Output)
+        help::print(
+            false,
+            platform::use_color(cli.color.unwrap_or(cli::Color::Auto)),
+        )
+        .map_err(CliError::Output)
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

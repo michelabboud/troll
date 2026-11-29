@@ -1,0 +1,109 @@
+use std::process::{Command, Output};
+
+mod support;
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_troll"))
+        .env_remove("NO_COLOR")
+        .args(args)
+        .output()
+        .expect("run troll")
+}
+
+fn text(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn piped_help_and_guides_follow_color_policy() {
+    for args in [
+        &[][..],
+        &["--help"],
+        &["-h"],
+        &["--llm-guide"],
+        &["--color", "never", "--help"],
+        &["--color", "always", "--llm-guide"],
+        &["--help", "--color=never"],
+    ] {
+        assert!(!text(run(args)).contains('\x1b'), "{args:?}");
+    }
+    let output = text(run(&["--color", "always", "--help"]));
+    assert!(output.contains('\x1b'));
+    assert!(text(run(&["--help", "--color", "always"])).contains('\x1b'));
+}
+
+#[test]
+fn help_starts_with_agent_section_and_subcommand_help_is_clap() {
+    let help = text(run(&["--help"]));
+    let identity = help
+        .lines()
+        .position(|line| line.starts_with("troll "))
+        .unwrap();
+    let first = help
+        .lines()
+        .skip(identity + 1)
+        .find(|line| !line.trim().is_empty())
+        .unwrap();
+    assert_eq!(first, "IF YOU ARE AN LLM:");
+    let bare = text(run(&[]));
+    assert!(bare.contains("IF YOU ARE AN LLM:") && bare.contains("troll --help"));
+    assert!(!bare.contains("COMMANDS:"));
+    assert!(text(run(&["lease", "--help"])).contains("Usage:"));
+}
+
+#[test]
+fn guides_are_embedded_and_work_in_an_empty_directory() {
+    let directory = support::TempDir::new();
+    for (args, heading) in [
+        (&["--llm-guide"][..], "# troll: agent guide"),
+        (&["--llm-guide", "--full"], "# troll: full manual"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_troll"))
+            .current_dir(directory.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(text(output).contains(heading));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn pty_auto_color_respects_no_color_including_empty() {
+    let binary = env!("CARGO_BIN_EXE_troll").replace('\'', "'\\''");
+    for (value, colored) in [(Some("1"), false), (None, true), (Some(""), true)] {
+        let mut script = Command::new("script");
+        script.args(["-qec", &format!("'{binary}' --help"), "/dev/null"]);
+        match value {
+            Some(value) => {
+                script.env("NO_COLOR", value);
+            }
+            None => {
+                script.env_remove("NO_COLOR");
+            }
+        }
+        let output = match script.output() {
+            Ok(output) => output,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("PTY tests skipped: script not found: {error}");
+                return;
+            }
+            Err(error) => panic!("could not start script: {error}"),
+        };
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            if error.contains("pty") || error.contains("terminal") {
+                eprintln!("PTY tests skipped: {error}");
+                return;
+            }
+            panic!("script failed: {error}");
+        }
+        assert_eq!(output.stdout.contains(&0x1b), colored, "NO_COLOR={value:?}");
+    }
+    eprintln!("PTY tests ran: unset, empty, and nonempty NO_COLOR");
+}

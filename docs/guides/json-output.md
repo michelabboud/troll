@@ -173,7 +173,6 @@ These invocations reply with `NotBuilt` and exit 1. For example,
 | `troll serve --port 8123 --json` | 3.1 |
 | `troll mcp --json` | 3.3 |
 | `troll list --drift --json` | 2.4 |
-| `troll --llm-guide --full --json` | 2.2 |
 
 ## Optional configuration
 

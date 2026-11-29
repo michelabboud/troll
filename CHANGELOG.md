@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.14 — 2026-11-30
+
+- Task 2.2: `troll --help` opens with an `IF YOU ARE AN LLM:` section, then
+  commands, commands coming later, global options, exit codes and files. Bare
+  `troll` prints a short form. Subcommand help is unchanged.
+- `--llm-guide` prints a one-screen guide for AI agents and `--llm-guide
+  --full` the complete manual; both are built into the binary.
+- Colour: `--color auto|always|never`. `auto` colours titles only on a
+  terminal with `NO_COLOR` unset or empty (the no-color.org convention).
+  Pipes and agents get plain text.
+
 ## 0.0.13 — 2026-11-30
 
 - Task 2.1: the first usable command line. `troll claim`, `lease`, `renew`,
