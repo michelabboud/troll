@@ -1,0 +1,455 @@
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use time::UtcOffset;
+use troll_core::{
+    DEFAULT_BIND, Entry, Registry, Role, SCHEMA_VERSION, TextField, Tier, ValidationError, validate,
+};
+
+const SPEC_EXAMPLE: &str = r#"
+# registry.toml — managed by troll. Do not edit by hand; use `troll`.
+schema = 1
+
+[[permanent]]
+port = 8123
+bind = "127.0.0.1"
+project = "notes-app"           # [a-z0-9._-]{1,64}
+service = "web UI"               # free text, 120 chars max, no control chars
+claimed = "2026-06-13"
+claimed_by = "agent@notes-app"   # free text, 80 chars max
+role = "app"                    # "app" | "service"; default "app"
+
+[[permanent]]
+port = 6379
+bind = "127.0.0.1"
+project = "shared-cache"
+service = "Redis"
+role = "service"
+container = "shared-redis"      # optional; a name, never used to touch the container
+used_by = ["notes-app", "blog"] # optional; projects that depend on it
+claimed = "2026-06-13"
+claimed_by = "admin"
+
+[[lease]]
+port = 20017
+bind = "127.0.0.1"
+project = "blog"
+purpose = "preview for review"
+holder = "agent@blog"
+holder_pid = 12345              # optional
+leased_at = "2026-11-29T10:00:00Z"
+expires_at = "2026-11-30T10:00:00Z"
+"#;
+
+fn example() -> Registry {
+    toml::from_str(SPEC_EXAMPLE).unwrap()
+}
+
+fn permanent(index: usize, port: i64) -> Entry {
+    Entry {
+        tier: Tier::Permanent,
+        index,
+        port,
+    }
+}
+
+fn lease(index: usize, port: i64) -> Entry {
+    Entry {
+        tier: Tier::Lease,
+        index,
+        port,
+    }
+}
+
+#[test]
+fn spec_example_round_trips_stably() {
+    let registry = example();
+    assert_eq!(registry.schema, SCHEMA_VERSION);
+    assert_eq!(registry.permanent.len(), 2);
+    assert_eq!(registry.lease.len(), 1);
+    validate(&registry).unwrap();
+
+    let serialized = toml::to_string(&registry).unwrap();
+    assert_eq!(serialized.matches("[[permanent]]").count(), 2);
+    assert_eq!(serialized.matches("[[lease]]").count(), 1);
+    assert!(serialized.contains("claimed = \"2026-06-13\""));
+    assert!(serialized.contains("expires_at = \"2026-11-30T10:00:00Z\""));
+    let reloaded: Registry = toml::from_str(&serialized).unwrap();
+    validate(&reloaded).unwrap();
+    assert_eq!(reloaded, registry);
+    assert_eq!(toml::to_string(&reloaded).unwrap(), serialized);
+}
+
+#[test]
+fn omitted_fields_have_the_spec_defaults() {
+    let without_bind_or_role = SPEC_EXAMPLE
+        .replace("bind = \"127.0.0.1\"\n", "")
+        .replace("role = \"app\"", "# role omitted");
+    let registry: Registry = toml::from_str(&without_bind_or_role).unwrap();
+    validate(&registry).unwrap();
+    assert_eq!(registry.permanent[0].bind, DEFAULT_BIND);
+    assert_eq!(registry.permanent[0].role, Role::App);
+    assert_eq!(registry.lease[0].bind, DEFAULT_BIND);
+    assert!(registry.permanent[0].container.is_none());
+    assert!(registry.permanent[0].used_by.is_none());
+
+    let empty: Registry = toml::from_str("schema = 1\n").unwrap();
+    assert_eq!(empty, Registry::default());
+    assert_eq!(toml::to_string(&empty).unwrap(), "schema = 1\n");
+
+    let mut registry = registry;
+    registry.permanent[1].used_by = Some(Vec::new());
+    registry.lease[0].holder_pid = None;
+    validate(&registry).unwrap();
+    let serialized = toml::to_string(&registry).unwrap();
+    assert!(!serialized.contains("used_by"));
+    assert!(!serialized.contains("holder_pid"));
+}
+
+#[test]
+fn timestamp_offsets_are_normalized_to_utc() {
+    let offset_example = SPEC_EXAMPLE
+        .replace("2026-11-29T10:00:00Z", "2026-11-29T12:30:00.125+02:30")
+        .replace("2026-11-30T10:00:00Z", "2026-11-30T05:00:00-05:00");
+    let registry: Registry = toml::from_str(&offset_example).unwrap();
+    validate(&registry).unwrap();
+    assert_eq!(registry.lease[0].leased_at.offset(), UtcOffset::UTC);
+    assert_eq!(registry.lease[0].expires_at.offset(), UtcOffset::UTC);
+    let serialized = toml::to_string(&registry).unwrap();
+    assert!(serialized.contains("leased_at = \"2026-11-29T10:00:00.125Z\""));
+    assert!(serialized.contains("expires_at = \"2026-11-30T10:00:00Z\""));
+}
+
+#[test]
+fn date_and_timestamp_require_valid_string_formats() {
+    for invalid in ["2026-02-29", "20260613", "2026-164"] {
+        let text = SPEC_EXAMPLE.replace("2026-06-13", invalid);
+        let error = toml::from_str::<Registry>(&text).unwrap_err();
+        assert!(error.to_string().contains("claimed"), "{error}");
+    }
+    for invalid in [
+        "2026-11-29 10:00:00",
+        "2026-11-29T10:00:00+24:00",
+        "0000-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
+    ] {
+        let text = SPEC_EXAMPLE.replace("2026-11-29T10:00:00Z", invalid);
+        let error = toml::from_str::<Registry>(&text).unwrap_err();
+        assert!(error.to_string().contains("leased_at"), "{error}");
+    }
+    for quoted in ["\"2026-06-13\"", "\"2026-11-29T10:00:00Z\""] {
+        let text = SPEC_EXAMPLE.replace(quoted, quoted.trim_matches('"'));
+        assert!(toml::from_str::<Registry>(&text).is_err());
+    }
+    let leap_day = SPEC_EXAMPLE.replace("2026-06-13", "2024-02-29");
+    validate(&toml::from_str(&leap_day).unwrap()).unwrap();
+}
+
+#[test]
+fn unknown_fields_are_rejected_at_every_level() {
+    for (marker, field) in [
+        ("schema = 1", "future_registry"),
+        ("[[permanent]]", "future_permanent"),
+        ("[[lease]]", "future_lease"),
+    ] {
+        let text = SPEC_EXAMPLE.replacen(marker, &format!("{marker}\n{field} = 1"), 1);
+        let error = toml::from_str::<Registry>(&text).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("unknown field") && message.contains(field),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn schema_requires_the_current_version() {
+    let mut registry = example();
+    assert_eq!(validate(&registry), Ok(()));
+    registry.schema = 0;
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::Schema { found: 0 })
+    );
+    registry.schema = SCHEMA_VERSION + 1;
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::NewerSchema {
+            found: i64::from(SCHEMA_VERSION) + 1
+        })
+    );
+}
+
+#[test]
+fn port_zero_is_reserved_and_valid_port_boundaries_pass() {
+    let mut registry = example();
+    registry.permanent[0].port = 0;
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::Port {
+            entry: permanent(0, 0)
+        })
+    );
+
+    registry.permanent[0].port = u16::MAX;
+    registry.lease[0].port = 0;
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::Port { entry: lease(0, 0) })
+    );
+    registry.lease[0].port = 1;
+    assert_eq!(validate(&registry), Ok(()));
+}
+
+#[test]
+fn project_names_share_the_same_rules_in_both_tiers_and_used_by() {
+    let long = "x".repeat(65);
+    for invalid in ["", ".", "..", "A", "a/b", "é", "a b", &long] {
+        let mut registry = example();
+        registry.permanent[0].project = invalid.into();
+        assert_eq!(
+            validate(&registry),
+            Err(ValidationError::Project {
+                entry: permanent(0, 8123)
+            }),
+        );
+        registry.permanent[0].project = "a".into();
+        registry.lease[0].project = invalid.into();
+        assert_eq!(
+            validate(&registry),
+            Err(ValidationError::Project {
+                entry: lease(0, 20017)
+            }),
+        );
+        registry.lease[0].project = "a".into();
+        registry.permanent[1].used_by = Some(vec!["valid".into(), invalid.into()]);
+        assert_eq!(
+            validate(&registry),
+            Err(ValidationError::UsedByProject {
+                entry: permanent(1, 6379),
+                item: 1
+            }),
+        );
+    }
+
+    let mut registry = example();
+    registry.permanent[0].project = "a0._-".repeat(12) + "abcd";
+    registry.lease[0].project = "-".into();
+    registry.permanent[1].used_by = Some(vec!["_".into(), "0".repeat(64)]);
+    assert_eq!(validate(&registry), Ok(()));
+}
+
+#[test]
+fn text_fields_use_character_limits_and_reject_controls() {
+    for (field, entry, max_chars) in [
+        (TextField::Service, permanent(0, 8123), 120),
+        (TextField::Purpose, lease(0, 20017), 120),
+        (TextField::ClaimedBy, permanent(0, 8123), 80),
+        (TextField::Holder, lease(0, 20017), 80),
+    ] {
+        let mut registry = example();
+        let mut assign = |value: String| {
+            let target = match field {
+                TextField::Service => &mut registry.permanent[0].service,
+                TextField::Purpose => &mut registry.lease[0].purpose,
+                TextField::ClaimedBy => &mut registry.permanent[0].claimed_by,
+                TextField::Holder => &mut registry.lease[0].holder,
+            };
+            *target = value;
+            validate(&registry)
+        };
+
+        assert_eq!(
+            assign(String::new()),
+            Err(ValidationError::TextLength { entry, field })
+        );
+        assert_eq!(
+            assign("界".repeat(max_chars + 1)),
+            Err(ValidationError::TextLength { entry, field })
+        );
+        assert_eq!(
+            assign("line\nbreak".into()),
+            Err(ValidationError::TextControl { entry, field })
+        );
+        assert_eq!(
+            assign("a\u{0085}b".into()),
+            Err(ValidationError::TextControl { entry, field })
+        );
+        assert_eq!(assign("界".into()), Ok(()));
+        assert_eq!(assign("界".repeat(max_chars)), Ok(()));
+    }
+}
+
+#[test]
+fn container_names_require_an_ascii_alphanumeric_start_and_valid_length() {
+    let mut registry = example();
+    let long = "x".repeat(129);
+    for invalid in ["", "-a", ".a", "_a", "a/b", "a b", "é", "aé", &long] {
+        registry.permanent[1].container = Some(invalid.into());
+        assert_eq!(
+            validate(&registry),
+            Err(ValidationError::Container {
+                entry: permanent(1, 6379)
+            })
+        );
+    }
+    for valid in ["A", "0", &("A0_.-".repeat(25) + "ABC")] {
+        registry.permanent[1].container = Some(valid.into());
+        assert_eq!(validate(&registry), Ok(()));
+    }
+}
+
+#[test]
+fn used_by_requires_service_role_even_when_explicitly_empty() {
+    let mut registry = example();
+    let entry = permanent(0, 8123);
+    for value in [vec![], vec!["notes".into()]] {
+        registry.permanent[0].used_by = Some(value);
+        assert_eq!(
+            validate(&registry),
+            Err(ValidationError::UsedByOnApp { entry })
+        );
+    }
+    registry.permanent[0].role = Role::Service;
+    assert_eq!(validate(&registry), Ok(()));
+    registry.permanent[0].used_by = Some(vec![]);
+    assert_eq!(validate(&registry), Ok(()));
+}
+
+#[test]
+fn used_by_projects_must_be_unique_within_an_entry() {
+    let mut registry = example();
+    registry.permanent[1].used_by = Some(vec!["a".into(), "b".into(), "a".into()]);
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::DuplicateUsedBy {
+            entry: permanent(1, 6379),
+            item: 2
+        })
+    );
+    registry.permanent[1].used_by.as_mut().unwrap().pop();
+    assert_eq!(validate(&registry), Ok(()));
+}
+
+#[test]
+fn holder_pid_must_be_positive_when_present() {
+    let mut registry = example();
+    registry.lease[0].holder_pid = Some(0);
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::HolderPid {
+            entry: lease(0, 20017)
+        }),
+    );
+    for pid in [None, Some(1), Some(u32::MAX)] {
+        registry.lease[0].holder_pid = pid;
+        assert_eq!(validate(&registry), Ok(()));
+    }
+}
+
+#[test]
+fn expiry_must_be_strictly_later_as_an_instant() {
+    let mut registry = example();
+    let value = &mut registry.lease[0];
+    let start = value.leased_at;
+    value.expires_at = start.to_offset(UtcOffset::from_hms(2, 0, 0).unwrap());
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::Expiry {
+            entry: lease(0, 20017)
+        })
+    );
+    registry.lease[0].expires_at = start - time::Duration::nanoseconds(1);
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::Expiry {
+            entry: lease(0, 20017)
+        })
+    );
+    registry.lease[0].expires_at = start + time::Duration::nanoseconds(1);
+    assert_eq!(validate(&registry), Ok(()));
+}
+
+#[test]
+fn exact_bind_collisions_are_rejected_within_and_between_tiers() {
+    let mut registry = example();
+    registry.permanent[1].port = 8123;
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::OverlappingBind {
+            entry: permanent(1, 8123),
+            bind: DEFAULT_BIND,
+            other: permanent(0, 8123),
+            other_bind: DEFAULT_BIND,
+        })
+    );
+
+    registry.permanent[1].port = 6379;
+    registry.lease[0].port = 8123;
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::OverlappingBind {
+            entry: lease(0, 8123),
+            bind: DEFAULT_BIND,
+            other: permanent(0, 8123),
+            other_bind: DEFAULT_BIND,
+        })
+    );
+
+    registry.permanent.clear();
+    registry.lease.push(registry.lease[0].clone());
+    assert_eq!(
+        validate(&registry),
+        Err(ValidationError::OverlappingBind {
+            entry: lease(1, 8123),
+            bind: DEFAULT_BIND,
+            other: lease(0, 8123),
+            other_bind: DEFAULT_BIND,
+        })
+    );
+}
+
+#[test]
+fn wildcards_overlap_only_in_their_family_in_either_entry_order() {
+    let mut registry = example();
+    registry.lease[0].port = 8123;
+    let v4_any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    let v6_any = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+    let v6_loopback = IpAddr::V6(Ipv6Addr::LOCALHOST);
+    for (first, second) in [
+        (v4_any, DEFAULT_BIND),
+        (DEFAULT_BIND, v4_any),
+        (v4_any, v4_any),
+        (v6_any, v6_loopback),
+        (v6_loopback, v6_any),
+        (v6_any, v6_any),
+    ] {
+        registry.permanent[0].bind = first;
+        registry.lease[0].bind = second;
+        assert_eq!(
+            validate(&registry),
+            Err(ValidationError::OverlappingBind {
+                entry: lease(0, 8123),
+                bind: second,
+                other: permanent(0, 8123),
+                other_bind: first,
+            })
+        );
+    }
+
+    for (first, second) in [
+        (v4_any, v6_any),
+        (v4_any, v6_loopback),
+        (DEFAULT_BIND, v6_any),
+        (DEFAULT_BIND, "127.0.0.2".parse().unwrap()),
+        (v6_loopback, "2001:db8::1".parse().unwrap()),
+    ] {
+        registry.permanent[0].bind = first;
+        registry.lease[0].bind = second;
+        assert_eq!(validate(&registry), Ok(()));
+    }
+
+    registry.permanent[0].bind = v4_any;
+    registry.lease[0].bind = v4_any;
+    registry.lease[0].port = 8124;
+    assert_eq!(validate(&registry), Ok(()));
+}
