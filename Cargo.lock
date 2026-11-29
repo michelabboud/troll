@@ -181,11 +181,11 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "troll"
-version = "0.0.10"
+version = "0.0.11"
 
 [[package]]
 name = "troll-core"
-version = "0.0.10"
+version = "0.0.11"
 dependencies = [
  "serde",
  "time",
@@ -194,7 +194,10 @@ dependencies = [
 
 [[package]]
 name = "troll-probe"
-version = "0.0.10"
+version = "0.0.11"
+dependencies = [
+ "troll-core",
+]
 
 [[package]]
 name = "unicode-ident"

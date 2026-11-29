@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.11 — 2026-11-29
+
+- Task 1.5: the Linux listener probe reads `/proc/net/tcp` and `/proc/net/tcp6`
+  and finds every process holding each listening socket. A cheap port check
+  reads only the tables. Process liveness treats zombies as dead and a read
+  error as unknown, never as dead.
+- The classifier labels each listener ours, system, third-party or unknown
+  (plan section 3.6). The executable decides third-party; the process's short
+  name is used only when the executable cannot be read.
+- Other platforms build and report that probing is not supported yet.
+- 108 tests, including a real socket on IPv4 and IPv6 that the probe finds as
+  its own.
+
 ## 0.0.10 — 2026-11-29
 
 - Task 1.4: permanent claims, leases with lowest-free-port allocation in the

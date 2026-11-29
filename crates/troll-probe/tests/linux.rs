@@ -1,0 +1,366 @@
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::io::ErrorKind;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use troll_core::{ListenerCheck, ProcessCheck};
+use troll_probe::{LinuxProbe, ListenerProbe, Owner};
+
+mod support;
+use support::Fixture;
+
+const HEADER: &str =
+    "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
+const IPV4_LISTENER: &str = "0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1001 0 4294967298 1 0";
+const IPV4_OTHER_SOCKET: &str =
+    "1: 00000000:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1002 0 13 1 0";
+const INODE_LINK: &str = "socket:[4294967298]";
+const EAFNOSUPPORT_LINUX: i32 = 97;
+const EAFNOSUPPORT_MIPS: i32 = 124;
+static LIVE_SOCKETS: Mutex<()> = Mutex::new(());
+
+fn proc_fixture() -> (Fixture, LinuxProbe) {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.path().join("net")).unwrap();
+    let probe = LinuxProbe::with_proc_root(fixture.path());
+    (fixture, probe)
+}
+
+fn write_tcp(fixture: &Fixture, table: &str, rows: &[&str]) {
+    let mut contents = String::from(HEADER);
+    for row in rows {
+        contents.push_str(row);
+        contents.push('\n');
+    }
+    fs::write(fixture.path().join("net").join(table), contents).unwrap();
+}
+
+fn process_fds(fixture: &Fixture, pid: u32) -> PathBuf {
+    let path = fixture.path().join(pid.to_string()).join("fd");
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+#[test]
+fn parses_ipv4_and_ipv6_and_counts_malformed_rows() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(
+        &fixture,
+        "tcp",
+        &[
+            IPV4_LISTENER,
+            "1: 0100007F:0016 0100007F:12F4 01 00000000:00000000 00:00000000 00000000 7 0 12",
+            "2: 0100007F:0017 00000000:0000 0A 0:0 00:0 0 7 0 bad-inode",
+            "3: broken",
+        ],
+    );
+    write_tcp(
+        &fixture,
+        "tcp6",
+        &[
+            "0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 0:0 00:0 0 8 0 16",
+            "1: 00000000000000000000000001000000:01BB 00000000000000000000000000000000:0000 0A 0:0 00:0 0 9 0 17",
+            "2: 0000000000000000FFFF00000100007F:1F92 00000000000000000000000000000000:0000 0A 0:0 00:0 0 10 0 18",
+            "3: B80D012078563412F0DEBC9A04030201:1F93 00000000000000000000000000000000:0000 0A 0:0 00:0 0 11 0 19",
+            "4: F0000000:1F94 00000000000000000000000000000000:0000 0A 0:0 00:0 0 12 0 20",
+        ],
+    );
+    let tcp6 = fixture.path().join("net/tcp6");
+    let mut bytes = fs::read(&tcp6).unwrap();
+    bytes.extend_from_slice(b"5: \xff\n");
+    fs::write(tcp6, bytes).unwrap();
+
+    let report = probe.report().unwrap();
+    assert_eq!(report.skipped_rows, 4);
+    assert!(
+        report
+            .listeners
+            .iter()
+            .all(|socket| socket.owners.is_empty())
+    );
+    let sockets: Vec<_> = report
+        .listeners
+        .iter()
+        .map(|socket| (socket.addr, socket.port, socket.inode, socket.uid))
+        .collect();
+    assert_eq!(
+        sockets,
+        [
+            (IpAddr::V4(Ipv4Addr::LOCALHOST), 8080, 4294967298, 1001),
+            (IpAddr::V6(Ipv6Addr::UNSPECIFIED), 8080, 16, 8),
+            (IpAddr::V6(Ipv6Addr::LOCALHOST), 443, 17, 9),
+            (
+                IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
+                8082,
+                18,
+                10,
+            ),
+            (
+                "2001:db8:1234:5678:9abc:def0:102:304".parse().unwrap(),
+                8083,
+                19,
+                11
+            ),
+        ]
+    );
+    assert!(probe.is_listening(443).unwrap());
+    assert!(!probe.is_listening(22).unwrap());
+    assert!(!probe.is_listening(23).unwrap());
+}
+
+#[test]
+fn missing_tcp6_is_empty() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
+    assert_eq!(probe.listeners().unwrap().len(), 1);
+    assert!(probe.is_listening(8080).unwrap());
+}
+
+#[test]
+fn missing_tcp_is_an_error() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp6", &[]);
+    assert!(probe.report().unwrap_err().to_string().contains("net/tcp"));
+    assert!(probe.is_listening(8080).is_err());
+}
+
+#[test]
+fn tcp_read_errors_are_reported() {
+    let (fixture, probe) = proc_fixture();
+    fs::create_dir(fixture.path().join("net/tcp")).unwrap();
+    assert!(probe.report().is_err());
+    assert!(probe.is_listening(8080).is_err());
+}
+
+#[test]
+fn tcp6_read_errors_are_reported() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
+    fs::create_dir(fixture.path().join("net/tcp6")).unwrap();
+    assert!(probe.report().unwrap_err().to_string().contains("net/tcp6"));
+    assert!(probe.is_listening(8080).is_err());
+}
+
+#[test]
+fn header_only_tables_are_empty() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &[]);
+    write_tcp(&fixture, "tcp6", &[]);
+    let report = probe.report().unwrap();
+    assert_eq!(report.skipped_rows, 0);
+    assert!(report.listeners.is_empty());
+    assert!(!probe.is_listening(8080).unwrap());
+}
+
+#[cfg(unix)]
+fn runs_as_root() -> bool {
+    fs::metadata("/proc/self").unwrap().uid() == 0
+}
+
+#[cfg(unix)]
+#[test]
+fn port_check_does_not_list_proc_root() {
+    if runs_as_root() {
+        eprintln!("skipping permission assertion as root");
+        return;
+    }
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
+    let original = fs::metadata(fixture.path()).unwrap().permissions();
+    fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o111)).unwrap();
+    let snapshot = probe.report();
+    let listening = probe.is_listening(8080);
+    fs::set_permissions(fixture.path(), original).unwrap();
+
+    assert!(snapshot.is_err());
+    assert!(listening.unwrap());
+}
+
+#[test]
+fn reports_shared_socket_owners_in_pid_order() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &[IPV4_LISTENER, IPV4_OTHER_SOCKET]);
+    let later = process_fds(&fixture, 42);
+    symlink(INODE_LINK, later.join("5")).unwrap();
+    let earlier = process_fds(&fixture, 7);
+    symlink(INODE_LINK, earlier.join("10")).unwrap();
+    symlink(INODE_LINK, earlier.join("11")).unwrap();
+    symlink("socket:[+13]", earlier.join("12")).unwrap();
+    symlink("socket:[99]", earlier.join("13")).unwrap();
+    symlink("pipe:[13]", earlier.join("14")).unwrap();
+    fs::write(fixture.path().join("7/comm"), "worker name\n").unwrap();
+    symlink("/opt/worker/bin", fixture.path().join("7/exe")).unwrap();
+    symlink("/opt/worker", fixture.path().join("7/cwd")).unwrap();
+    let uid = |pid: &str| fs::metadata(fixture.path().join(pid)).unwrap().uid();
+
+    let sockets = probe.listeners().unwrap();
+    assert_eq!(
+        sockets[0].owners,
+        [
+            Owner {
+                pid: 7,
+                name: Some("worker name".into()),
+                exe: Some("/opt/worker/bin".into()),
+                cwd: Some("/opt/worker".into()),
+                uid: Some(uid("7")),
+            },
+            Owner {
+                pid: 42,
+                name: None,
+                exe: None,
+                cwd: None,
+                uid: Some(uid("42")),
+            },
+        ]
+    );
+    assert!(sockets[1].owners.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn skips_unreadable_fd_directory_and_keeps_other_owners() {
+    if runs_as_root() {
+        eprintln!("skipping permission assertion as root");
+        return;
+    }
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &[IPV4_LISTENER, IPV4_OTHER_SOCKET]);
+    let hidden = process_fds(&fixture, 7);
+    symlink(INODE_LINK, hidden.join("10")).unwrap();
+    symlink("socket:[13]", hidden.join("11")).unwrap();
+    symlink(INODE_LINK, process_fds(&fixture, 42).join("10")).unwrap();
+    let original = fs::metadata(&hidden).unwrap().permissions();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+    let snapshot = probe.report();
+    fs::set_permissions(&hidden, original).unwrap();
+
+    let sockets = snapshot.unwrap().listeners;
+    assert_eq!(sockets[0].owners.len(), 1);
+    assert_eq!(sockets[0].owners[0].pid, 42);
+    assert!(sockets[1].owners.is_empty());
+}
+
+#[test]
+fn skips_pid_that_vanished_before_opening_fds() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
+    // Leave an enumerable PID with its target gone, as in a procfs race.
+    symlink("exited-process", fixture.path().join("7")).unwrap();
+    let sockets = probe.listeners().unwrap();
+    assert_eq!(sockets.len(), 1);
+    assert!(sockets[0].owners.is_empty());
+}
+
+#[test]
+fn process_liveness_handles_zombie_dead_and_missing_pids() {
+    let (fixture, probe) = proc_fixture();
+    for (pid, stat) in [
+        (7, b"7 (worker ) \xff name) S 1 0\n".as_slice()),
+        (8, b"8 (zombie) Z 1 0\n"),
+        (9, b"9 (dead) X 1 0\n"),
+    ] {
+        let pid_path = fixture.path().join(pid.to_string());
+        fs::create_dir(&pid_path).unwrap();
+        fs::write(pid_path.join("stat"), stat).unwrap();
+    }
+    assert!(probe.is_alive(7).unwrap());
+    assert!(!probe.is_alive(8).unwrap());
+    assert!(!probe.is_alive(9).unwrap());
+    assert!(!probe.is_alive(10).unwrap());
+}
+
+#[test]
+fn reports_current_process_alive() {
+    assert!(LinuxProbe::new().is_alive(std::process::id()).unwrap());
+}
+
+#[test]
+fn process_stat_malformed_is_an_error() {
+    let (fixture, probe) = proc_fixture();
+    let pid_path = fixture.path().join("7");
+    fs::create_dir(&pid_path).unwrap();
+    fs::write(pid_path.join("stat"), "7 (bad) \n").unwrap();
+    let error = probe.is_alive(7).unwrap_err();
+    assert!(error.to_string().contains("malformed process state"));
+}
+
+#[test]
+fn process_stat_read_failure_is_an_error() {
+    let (fixture, probe) = proc_fixture();
+    fs::create_dir_all(fixture.path().join("7/stat")).unwrap();
+    let error = probe.is_alive(7).unwrap_err();
+    assert!(error.to_string().contains("7/stat"));
+}
+
+#[cfg(unix)]
+#[test]
+fn process_stat_permission_denied_is_an_error() {
+    if runs_as_root() {
+        eprintln!("skipping permission assertion as root");
+        return;
+    }
+    let (fixture, probe) = proc_fixture();
+    fs::create_dir(fixture.path().join("7")).unwrap();
+    let stat = fixture.path().join("7/stat");
+    fs::write(&stat, "7 (worker) S 1 0\n").unwrap();
+    let original = fs::metadata(&stat).unwrap().permissions();
+    fs::set_permissions(&stat, fs::Permissions::from_mode(0o000)).unwrap();
+    let alive = probe.is_alive(7);
+    fs::set_permissions(stat, original).unwrap();
+
+    assert!(alive.is_err());
+}
+
+#[test]
+fn live_ipv4_self_bind() {
+    let _guard = LIVE_SOCKETS.lock().unwrap_or_else(|err| err.into_inner());
+    let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    assert_own_listener(socket);
+}
+
+#[test]
+fn live_ipv6_self_bind() {
+    let _guard = LIVE_SOCKETS.lock().unwrap_or_else(|err| err.into_inner());
+    let socket = match TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) {
+        Ok(socket) => socket,
+        Err(err)
+            if matches!(
+                err.kind(),
+                ErrorKind::AddrNotAvailable | ErrorKind::Unsupported
+            ) || matches!(
+                err.raw_os_error(),
+                Some(EAFNOSUPPORT_LINUX | EAFNOSUPPORT_MIPS)
+            ) =>
+        {
+            // EAFNOSUPPORT is 97 on most Linux architectures and 124 on MIPS.
+            eprintln!("IPv6 loopback unavailable: {err}");
+            return;
+        }
+        Err(err) => panic!("bind IPv6 loopback: {err}"),
+    };
+    assert_own_listener(socket);
+}
+
+fn assert_own_listener(socket: TcpListener) {
+    let probe = LinuxProbe::new();
+    let address = socket.local_addr().unwrap();
+    let pid = std::process::id();
+    let listeners = probe.listeners().unwrap();
+    let owner = listeners
+        .iter()
+        .filter(|listener| listener.port == address.port() && listener.addr == address.ip())
+        .flat_map(|listener| &listener.owners)
+        .find(|owner| owner.pid == pid)
+        .expect("self owns the bound listener");
+    assert!(owner.name.is_some());
+    assert!(owner.exe.is_some());
+    assert!(probe.is_listening(address.port()).unwrap());
+    assert!(probe.is_alive(pid).unwrap());
+
+    drop(socket);
+    assert!(!probe.is_listening(address.port()).unwrap());
+}

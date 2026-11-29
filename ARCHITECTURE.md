@@ -19,8 +19,14 @@
   with an atomic replacement and a backup of the previous file. The core
   takes listener checks, process checks, and a clock through traits. It
   computes lease states on demand and sweeps only reclaimable leases.
-- **`crates/troll-probe`** (empty; plan task 1.5): one trait, `ListenerProbe`,
-  with one implementation per operating system. Linux reads `/proc`.
+- **`crates/troll-probe`** implements `ListenerProbe` on Linux by reading
+  `/proc/net/tcp*` and matching socket inodes with visible process file
+  descriptors. Each socket keeps all visible owners, and `ProbeReport`
+  exposes the number of malformed table rows. The core's port check reads
+  only the TCP tables, and its process check reads `/proc/<pid>/stat`.
+  Display classification uses the lowest-PID owner and checks project paths
+  before executable names, with a process-name fallback when the executable
+  is unavailable. Probing on other platforms returns an unsupported error.
 - **`crates/troll`** (prints its version; plan task 2.1 onward): the binary.
   clap for the command tree, axum for the service, rmcp for MCP, and the web
   page's files embedded at compile time.
