@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.15 — 2026-11-30
+
+- Task 2.3: `troll with -- <command>` leases a port, runs the command with
+  `PORT` and `TROLL_PORT` set, and releases the port when the command ends,
+  passing its exit code through. troll waits for its child whatever happens.
+- The one signal exception (ADR 0004): troll passes a stop signal it received
+  to the child it started, unchanged and never escalated, from a single
+  function. A Ctrl-C in a terminal reaches the child once, not twice (ADR
+  0006). A test fails if signal-sending code appears anywhere else.
+- New dependencies, vetted: `tokio` (signal receipt and child waiting) and
+  `rustix` (sending the signal safely on Unix).
+- Fix: a `.git` entry now counts as a repository only when git would agree
+  (a folder holding `HEAD`, or a worktree's `gitdir:` file); `troll with`
+  honours `GIT_CEILING_DIRECTORIES`.
+
 ## 0.0.14 — 2026-11-30
 
 - Task 2.2: `troll --help` opens with an `IF YOU ARE AN LLM:` section, then

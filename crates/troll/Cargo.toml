@@ -16,6 +16,10 @@ clap = { version = "=4.6.10", default-features = false, features = ["derive", "e
 serde = { version = "=1.0.229", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
 time = { version = "=0.3.55", default-features = false, features = ["std", "parsing", "formatting"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "macros", "process", "signal", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "process", "termios"] }
 
 [lints]
 workspace = true

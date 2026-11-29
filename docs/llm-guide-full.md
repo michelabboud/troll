@@ -6,7 +6,7 @@ troll manages permanent TCP port claims and expiring leases for one machine and 
 
 `-h` or `--help` shows house help; a subcommand's `--help` shows clap help. `-V` or `--version` prints the version. `--llm-guide` prints the short embedded guide; add `--full` for this manual. Guides and help are plain text even with `--json`. `--json` before or after a command selects machine-readable output. `--color auto|always|never` controls house-help titles: auto colours only on a terminal when `NO_COLOR` is unset or empty; a nonempty value disables auto colour, as specified by [no-color.org](https://no-color.org/). Always overrides the terminal and environment; never disables colour. Guides never contain colour codes.
 
-Successful JSON results are one object with `schema: 1`; errors also provide an error object on stdout when `--json` is set, and a diagnostic on stderr. See the [JSON output guide](guides/json-output.md) for fields, examples, and error kinds. Help and version are plain text. Probe-dependent commands require Linux in this build.
+Registry and inspection commands return one JSON object with `schema: 1` on success. With `--json`, their errors include an error object on standard output and a diagnostic on standard error. `troll with` emits its JSON on standard error. Help and version are plain text. Probe-dependent commands require Linux in this build. See the [JSON output guide](guides/json-output.md) for fields, examples, and error kinds.
 
 ## claim
 
@@ -23,6 +23,14 @@ Successful JSON results are one object with `schema: 1`; errors also provide an 
 ## release
 
 `troll release <port> [--force-shared] [--json]` removes a claim or lease. A service listing dependents requires `--force-shared`. Human output confirms removal; JSON returns the removed entry and tier. A port with multiple entries is ambiguous and refused.
+
+## with
+
+`troll with [--project P] [--purpose S] [--json] -- <command...>` leases an available port before starting the command and makes the port available to it as `PORT` and `TROLL_PORT`. The child inherits all three standard streams. troll sends its diagnostics to standard error, as one JSON object per line when `--json` is set. The JSON guide describes the [lifecycle events](guides/json-output.md#with).
+
+The project defaults to the nearest ancestor with a `.git` directory containing `HEAD` or a `.git` file starting with `gitdir:`, stopping before any absolute directory in `GIT_CEILING_DIRECTORIES`, or to the current folder if none is found. troll uses the folder's basename, lowercases ASCII letters, replaces characters outside `[a-z0-9._-]` with hyphens and limits it to 64 characters. The purpose defaults to the command's basename, with control characters replaced by spaces and a limit of 120 characters. Missing basenames default to `unknown`. The holder uses `TROLL_HOLDER`, then `USER`, then `unknown`. The lease uses `lease_default` and tracks troll's own process ID.
+
+troll waits for the child and releases its lease after exit. On Unix it forwards SIGTERM to the child. It also forwards SIGINT and SIGHUP when outside the terminal's foreground group. In the foreground, Ctrl-C reaches the child through the terminal. The command exits with the child's exit code or 128 plus its terminating signal. A lease refusal exits 3 before spawn. A spawn error releases the lease and exits 127. A release failure prints the port and a `troll release <port>` hint. It changes a successful child exit to exit 1 and preserves any nonzero child exit.
 
 ## check
 
@@ -47,10 +55,6 @@ Successful JSON results are one object with `schema: 1`; errors also provide an 
 ## doctor
 
 `troll doctor [--json]` is coming in task 2.4; it currently reports `NotBuilt` in the same human and JSON error forms.
-
-## with
-
-`troll with [--project P] [--purpose S] [--json] -- <command...>` is coming in task 2.3; it currently reports `NotBuilt` in the same human and JSON error forms. Its planned lease lifetime follows its child.
 
 ## import-legacy
 

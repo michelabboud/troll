@@ -146,6 +146,14 @@ pub fn write<T: Serialize>(
     Ok(())
 }
 
+// Diagnostics must not interrupt child waiting or lease release if stderr closes.
+pub fn stderr_json(value: &impl Serialize) {
+    if let Ok(mut line) = serde_json::to_vec(value) {
+        line.push(b'\n');
+        let _ = io::stderr().lock().write_all(&line);
+    }
+}
+
 pub fn timestamp(time: OffsetDateTime) -> Result<String, CliError> {
     Ok(time.format(&Rfc3339)?)
 }

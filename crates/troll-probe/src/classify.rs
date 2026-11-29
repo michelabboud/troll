@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::{Listener, Owner};
@@ -97,16 +98,32 @@ impl ClassifierConfig {
     }
 }
 
+/// Whether a directory has a Git repository or worktree marker.
+pub fn is_git_top_level(path: &Path) -> bool {
+    let marker = path.join(".git");
+    let Ok(metadata) = fs::metadata(&marker) else {
+        return false;
+    };
+    if metadata.is_dir() {
+        return marker.join("HEAD").is_file();
+    }
+    if metadata.is_file() {
+        let mut prefix = [0; 7];
+        return fs::File::open(marker)
+            .and_then(|mut file| file.read_exact(&mut prefix))
+            .is_ok()
+            && &prefix == b"gitdir:";
+    }
+    false
+}
+
 fn project_under<'a>(path: &'a Path, root: &Path) -> Option<&'a OsStr> {
     let relative = path.strip_prefix(root).ok()?;
     let first_component = relative.components().next()?.as_os_str();
     // The configured root groups projects, so the Git search ends below it.
     path.ancestors()
         .take_while(|candidate| *candidate != root)
-        .find(|candidate| {
-            fs::symlink_metadata(candidate.join(".git"))
-                .is_ok_and(|metadata| metadata.is_file() || metadata.is_dir())
-        })
+        .find(|candidate| is_git_top_level(candidate))
         .and_then(Path::file_name)
         .or(Some(first_component))
 }

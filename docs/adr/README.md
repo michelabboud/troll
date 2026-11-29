@@ -7,3 +7,4 @@
 | [0003](0003-vendor-the-setup-wizard.md) | The setup wizard is vendored into this repository under MIT, not a dependency | accepted 2026-11-29 |
 | [0004](0004-one-signal-exception-for-troll-with.md) | One strict signal exception: `troll with` passes stop signals to its own child | accepted 2026-11-29 |
 | [0005](0005-ipv6-wildcard-covers-ipv4.md) | The IPv6 wildcard covers IPv4 | accepted 2026-11-29 (coordinator ruling on review finding I1) |
+| [0006](0006-signal-forwarding-and-the-terminal.md) | Prevent duplicate foreground terminal signals in `troll with` | accepted 2026-11-30 (coordinator ruling under ADR 0004) |

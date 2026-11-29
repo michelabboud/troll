@@ -50,6 +50,8 @@ fn help_starts_with_agent_section_and_subcommand_help_is_clap() {
         .find(|line| !line.trim().is_empty())
         .unwrap();
     assert_eq!(first, "IF YOU ARE AN LLM:");
+    let (built, coming) = help.split_once("COMING LATER:").unwrap();
+    assert!(built.contains("with") && !coming.contains("task 2.3"));
     let bare = text(run(&[]));
     assert!(bare.contains("IF YOU ARE AN LLM:") && bare.contains("troll --help"));
     assert!(!bare.contains("COMMANDS:"));
