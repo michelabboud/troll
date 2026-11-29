@@ -1,0 +1,204 @@
+# JSON output
+
+Pass `--json` before or after a command to get one JSON object followed by a
+newline on standard output. Each successful command reply has `"schema": 1`.
+Ports and process IDs are integers. A `bind` is an IPv4 or IPv6 address as a
+string. Lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
+set is an array with no elements. Help and version flags print plain text.
+
+## Permanent entries
+
+| Field | Meaning |
+|---|---|
+| `port`, `bind` | Registered TCP port and bind address. |
+| `project`, `service` | Project identifier and service description. |
+| `claimed` | UTC calendar date of the claim, in `YYYY-MM-DD` form. |
+| `claimed_by` | Person or agent who registered the claim. |
+| `role` | `app` or `service`. The default is `app`. |
+| `container` | Optional container name. Omitted when unset. |
+| `used_by` | Projects that use the shared service. Omitted when unset or empty. |
+
+### `claim`
+
+Returns the new permanent entry at the top level.
+
+```json
+{"schema":1,"port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"]}
+```
+
+## Lease entries
+
+| Field | Meaning |
+|---|---|
+| `port`, `bind` | Reserved TCP port and requested bind address. |
+| `project`, `purpose` | Project identifier and reason for the lease. |
+| `holder` | Person or agent who requested the lease. |
+| `holder_pid` | Optional process ID whose liveness informs sweep. Omitted when unset. |
+| `leased_at`, `expires_at` | Lease creation time and current expiration time. |
+
+New claims and leases use `TROLL_HOLDER`, then `USER`, then `unknown` for the
+person or agent. An empty variable is treated as unset.
+
+### `lease`
+
+Returns the new lease at the top level. In human mode the output is the port
+and a newline, suitable for command substitution.
+
+```json
+{"schema":1,"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}
+```
+
+### `renew`
+
+Returns the updated lease at the top level. `leased_at` records the original
+creation time. `expires_at` is reset from the current time, with the requested
+duration capped at `lease_max`.
+
+```json
+{"schema":1,"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T15:00:00Z"}
+```
+
+### `release`
+
+Returns the removed entry at the top level. `tier` is `permanent` or `lease`
+and identifies the entry fields. A service with dependents requires
+`--force-shared`.
+
+```json
+{"schema":1,"tier":"permanent","port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"]}
+```
+
+## Listener objects
+
+| Field | Meaning |
+|---|---|
+| `port`, `bind` | The socket's TCP port and actual listening address. |
+| `project` | Project inferred from the owner's working directory or executable, or `null` when unclassified. |
+| `kind` | Classifier result, one of `ours`, `system`, `third-party` or `unknown`. |
+| `owners` | All visible owners, sorted by process ID. Each object has a numeric `pid` and a `name` string or `null` when unreadable. |
+
+Classification uses the lowest-PID visible owner. Listener kinds and projects
+come from the probe and can differ across listeners attached to the same entry.
+
+### `check`
+
+`port` is the queried port. `permanent` and `lease` are arrays of registry
+entries on that port, ordered by bind address within each tier. `listeners`
+contains every observed socket on the port. `verdict` is `in use` when at
+least one socket listens, `claimed` when only a registry entry exists, and
+`free` otherwise. All three verdicts exit 0.
+
+```json
+{"schema":1,"port":8123,"verdict":"in use","permanent":[],"lease":[],"listeners":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}
+```
+
+### `list`
+
+- `services` and `apps` contain permanent entries by role. Each row adds
+  `status` and `listeners` to the entry fields.
+- `leases` contains lease entries with `status`, `listeners` and `state`.
+- `unregistered` contains listener objects for sockets that overlap no
+  registry entry. Every socket in this section is listening.
+
+An entry has `status` set to `listening` when at least one socket overlaps its
+bind on the same port, or `silent` when none do. `listeners` is an array of
+those socket objects. Bind overlap follows the registry's rules, including
+IPv4-mapped IPv6 addresses and wildcards. A socket on `::` can appear under
+a claim on `127.0.0.1`, with each address shown as observed or registered.
+Entries and listeners sort by numeric port and IP address, with IPv4 before
+IPv6. Sockets with the same port and address sort by inode.
+
+Lease `state` comes from the core's port-wide and process-liveness checks. It
+can be `active`, `overdue` (expired with a listener), `reclaimable` (silent
+after expiry or holder process exit), or `unknown` (a relevant probe failed).
+The port-wide check can see a listener at another bind while the row itself
+shows `silent`.
+
+`--kind ours|system|third-party` keeps sockets with that classifier result
+and the entries they overlap. `--role app|service` keeps only permanent entries
+of that role. Filters can be combined.
+
+```json
+{"schema":1,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","status":"listening","listeners":[{"port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
+```
+
+### `sweep`
+
+`dry_run` is whether the command ran with `--dry-run`. `removed` lists the
+leases removed or, in a dry run, the leases that would be removed.
+`kept_overdue` and `kept_unknown` list the leases retained in each state.
+Each array contains full lease entries sorted by port and bind.
+
+```json
+{"schema":1,"dry_run":true,"removed":[{"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}],"kept_overdue":[],"kept_unknown":[]}
+```
+
+## Errors and exit codes
+
+Errors print a human diagnostic to standard error. With `--json`, standard
+output also contains the `error` object. `kind` is a machine-readable name,
+`message` is the diagnostic text, and `exit_code` is the process exit status.
+
+```json
+{"error":{"kind":"PortTaken","message":"port 8123 is registered to 'notes-app'","exit_code":3}}
+```
+
+| Code | Meaning | Error kinds |
+|---|---|---|
+| 0 | Success | Successful reply with `schema`. |
+| 1 | Failure | `MissingConfigHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `Json`, `Output`, `Timestamp`, `NotBuilt`. |
+| 2 | Command usage error | `Usage`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `DurationTooLong`, `Ambiguous`. |
+| 4 | Registry lock deadline expired | `Locked`. |
+
+`claim`, `renew` and `release` can operate without a listener probe.
+`check`, `list`, `lease` and `sweep` require Linux in this version.
+
+### Commands scheduled for later tasks
+
+These invocations reply with `NotBuilt` and exit 1. For example,
+`troll init --json` emits this object.
+
+```json
+{"error":{"kind":"NotBuilt","message":"`troll init` is not built yet; it arrives in plan task 3.4.","exit_code":1}}
+```
+
+| Example invocation | Plan task |
+|---|---|
+| `troll init --json` | 3.4 |
+| `troll setup claude --json` | 3.4 |
+| `troll doctor --json` | 2.4 |
+| `troll with --json -- command arg` | 2.3 |
+| `troll import-legacy ./old-claims --dry-run --json` | 4.1 |
+| `troll serve --port 8123 --json` | 3.1 |
+| `troll mcp --json` | 3.3 |
+| `troll list --drift --json` | 2.4 |
+| `troll --llm-guide --full --json` | 2.2 |
+
+## Optional configuration
+
+troll reads `$XDG_CONFIG_HOME/troll/config.toml`. When `XDG_CONFIG_HOME` is
+unset or empty, it uses `$HOME/.config/troll/config.toml`. A missing file
+uses the defaults. Every field is optional and unknown fields are errors.
+
+```toml
+registry_home = "/path/to/registry"
+lease_default = "24h"
+lease_max = "7d"
+lease_range = [20000, 24999]
+project_roots = ["/path/to/projects"]
+third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb"]
+```
+
+| Field | Meaning and default |
+|---|---|
+| `registry_home` | Directory for `registry.toml` and `registry.lock`. Defaults to the config directory. |
+| `lease_default`, `lease_max` | Default and maximum positive durations, using an integer followed by `s`, `m`, `h` or `d`. Defaults are `24h` and `7d`. |
+| `lease_range` | Two integers in an array, inclusive. Defaults to `[20000, 24999]`. A known operating-system ephemeral range must be disjoint from this range. |
+| `project_roots` | Directories the classifier checks. Defaults to `$HOME/projects` when `HOME` is set. |
+| `third_party` | Exact executable names or prefixes ending in `*`. Defaults to the patterns shown above. |
+
+Relative `registry_home` and `project_roots` paths are resolved against the
+config directory. Empty classifier arrays disable their respective rules.
+When the operating system's ephemeral range is unavailable, troll skips the
+overlap check. The registry lock uses the store's 10-second default timeout.

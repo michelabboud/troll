@@ -27,9 +27,11 @@
   Display classification uses the lowest-PID owner and checks project paths
   before executable names, with a process-name fallback when the executable
   is unavailable. Probing on other platforms returns an unsupported error.
-- **`crates/troll`** (prints its version; plan task 2.1 onward): the binary.
-  clap for the command tree, axum for the service, rmcp for MCP, and the web
-  page's files embedded at compile time.
+- **`crates/troll`** is the binary. Its clap command tree resolves configuration
+  and runs registry operations through the core. It joins live listeners from
+  the probe to registry entries and renders human or versioned JSON output.
+  The [JSON guide](docs/guides/json-output.md) describes the fields and exit
+  codes. Later tasks add the axum service, embedded web page, and rmcp server.
 
 ## Invariants
 

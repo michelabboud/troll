@@ -1,5 +1,6 @@
 //! Platform-independent registry, allocation, and lease management for troll.
 
+mod config;
 mod duration;
 mod error;
 mod lease;
@@ -10,6 +11,7 @@ mod store;
 mod sweep;
 mod validate;
 
+pub use config::{Config, ConfigError};
 pub use duration::{ParseDurationError, parse_duration};
 pub use error::{OperationError, Refused, StoreError, UpdateError};
 pub use lease::{
@@ -21,4 +23,4 @@ pub use ops::{ClaimRequest, Released, claim, release};
 pub use probe::{Clock, ListenerCheck, ProbeError, ProcessCheck, SystemClock};
 pub use store::{DEFAULT_LOCK_TIMEOUT, Store};
 pub use sweep::{SweepReport, list_leases, sweep};
-pub use validate::{Entry, TextField, Tier, ValidationError, validate};
+pub use validate::{Entry, TextField, Tier, ValidationError, binds_overlap, validate};

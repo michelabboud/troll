@@ -2,7 +2,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use time::UtcOffset;
 use troll_core::{
-    DEFAULT_BIND, Entry, Registry, Role, SCHEMA_VERSION, TextField, Tier, ValidationError, validate,
+    DEFAULT_BIND, Entry, Registry, Role, SCHEMA_VERSION, TextField, Tier, ValidationError,
+    binds_overlap, validate,
 };
 
 const SPEC_EXAMPLE: &str = r#"
@@ -530,6 +531,57 @@ fn mapped_ipv6_and_native_binds_follow_canonical_overlap_in_both_orders_and_tier
         for (first, second) in [(left, right), (right, left)] {
             assert_bind_pair_in_each_tier(first, second, overlaps);
         }
+    }
+}
+
+#[test]
+fn binds_overlap_agrees_with_registry_validation_and_is_symmetric() {
+    let v4_loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let v4_any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    let v6_any = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+    let v6_loopback = IpAddr::V6(Ipv6Addr::LOCALHOST);
+    let binds = [
+        v4_loopback,
+        "127.0.0.2".parse().unwrap(),
+        v4_any,
+        v6_any,
+        v6_loopback,
+        "::ffff:127.0.0.1".parse().unwrap(),
+        "::ffff:0.0.0.0".parse().unwrap(),
+        "::ffff:127.0.0.2".parse().unwrap(),
+    ];
+
+    let mut registry = example();
+    registry.permanent.truncate(1);
+    let port = registry.permanent[0].port;
+    registry.lease[0].port = port;
+
+    for a in binds {
+        for b in binds {
+            registry.permanent[0].bind = a;
+            registry.lease[0].bind = b;
+            let overlaps = binds_overlap(a, b);
+            let expected = if overlaps {
+                Err(ValidationError::OverlappingBind {
+                    entry: lease(0, port.into()),
+                    bind: b,
+                    other: permanent(0, port.into()),
+                    other_bind: a,
+                })
+            } else {
+                Ok(())
+            };
+            assert_eq!(validate(&registry), expected, "validation for ({a}, {b})");
+            assert_eq!(overlaps, binds_overlap(b, a), "symmetry for ({a}, {b})");
+        }
+    }
+
+    for (a, b, expected) in [
+        (v4_loopback, v6_loopback, false),
+        (v6_any, v4_loopback, true),
+        (v4_any, v6_loopback, false),
+    ] {
+        assert_eq!(binds_overlap(a, b), expected, "overlap for ({a}, {b})");
     }
 }
 
