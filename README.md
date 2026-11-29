@@ -82,7 +82,7 @@ stateDiagram-v2
     reclaimable --> swept: Sweep
 ```
 
-`troll` never stops or kills a process to reclaim a port. Its one strict exception: `troll with` passes your Ctrl-C or another stop signal it received unchanged to the child it started, without escalating, so that child is not left orphaned holding the port.
+`troll` never stops or kills a process to reclaim a port. With ordinary terminal input the `troll with` child receives Ctrl-C once, from the terminal or from troll, whose one strict exception lets it pass received stop signals unchanged to its own child without escalating.
 
 ## Chapter 5 · Four doors, one troll
 

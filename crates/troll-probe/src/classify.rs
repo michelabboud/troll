@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::{Listener, Owner};
 
 const DEFAULT_PROJECT_ROOT: &str = "projects";
+// Match Git's gitfile size limit when inspecting another process's directory.
+const MAX_GITFILE_BYTES: u64 = 1024 * 1024;
 const DEFAULT_THIRD_PARTY: &[&str] = &[
     "docker-proxy",
     "com.docker.*",
@@ -105,16 +107,37 @@ pub fn is_git_top_level(path: &Path) -> bool {
         return false;
     };
     if metadata.is_dir() {
-        return marker.join("HEAD").is_file();
+        return fs::symlink_metadata(marker.join("HEAD"))
+            .is_ok_and(|head| head.is_file() || head.is_symlink());
     }
-    if metadata.is_file() {
-        let mut prefix = [0; 7];
-        return fs::File::open(marker)
-            .and_then(|mut file| file.read_exact(&mut prefix))
-            .is_ok()
-            && &prefix == b"gitdir:";
+    if !metadata.is_file() || metadata.len() > MAX_GITFILE_BYTES {
+        return false;
     }
-    false
+    let mut gitfile = Vec::new();
+    if fs::File::open(marker)
+        .and_then(|file| file.take(MAX_GITFILE_BYTES + 1).read_to_end(&mut gitfile))
+        .is_err()
+        || gitfile.len() as u64 > MAX_GITFILE_BYTES
+    {
+        return false;
+    }
+    let Some(target) = gitfile.strip_prefix(b"gitdir:").map(<[u8]>::trim_ascii) else {
+        return false;
+    };
+    if target.is_empty() {
+        return false;
+    }
+    #[cfg(unix)]
+    let target = {
+        use std::os::unix::ffi::OsStrExt;
+
+        OsStr::from_bytes(target)
+    };
+    #[cfg(not(unix))]
+    let Ok(target) = std::str::from_utf8(target) else {
+        return false;
+    };
+    path.join(target).is_dir()
 }
 
 fn project_under<'a>(path: &'a Path, root: &Path) -> Option<&'a OsStr> {

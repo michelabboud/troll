@@ -1,9 +1,11 @@
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
+    future::ready,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{self, Child, Command, ExitStatus},
+    time::Duration,
 };
 
 use serde::Serialize;
@@ -11,7 +13,7 @@ use troll_core::{Lease, LeaseRequest, Store, SystemClock};
 
 use crate::{
     error::CliError,
-    output::{SCHEMA, stderr_json},
+    output::{SCHEMA, stderr_json, timestamp},
     platform::{self, StopSignal},
 };
 
@@ -23,6 +25,10 @@ const MAX_PURPOSE_CHARS: usize = 120;
 const UNKNOWN_NAME: &str = "unknown";
 const SPAWN_FAILURE: i32 = 127;
 const SIGNAL_EXIT_OFFSET: i32 = 128;
+#[cfg(unix)]
+const CHILD_POLL_INTERVAL: Duration = Duration::from_secs(1);
+#[cfg(not(unix))]
+const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(super) fn run(
     context: &Context,
@@ -37,7 +43,7 @@ pub(super) fn run(
         None => {
             let cwd = env::current_dir()
                 .map_err(|error| CliError::WithSetup("read the working directory", error))?;
-            default_project(&cwd)
+            default_project(&cwd, env::var_os("GIT_CEILING_DIRECTORIES").as_deref())
         }
     };
     let purpose = purpose.unwrap_or_else(|| default_purpose(Path::new(program)));
@@ -48,8 +54,7 @@ pub(super) fn run(
         .map_err(|error| CliError::WithSetup("start the child supervisor", error))?;
 
     runtime.block_on(async {
-        // Install before acquiring the lease so an interrupt cannot leave an
-        // unstarted child with a lease between registration and spawn.
+        // Catch startup cancellation while acquiring the lease.
         let mut signals = Signals::install()
             .map_err(|error| CliError::WithSetup("install child supervision handlers", error))?;
         let lease = troll_core::lease(
@@ -65,40 +70,76 @@ pub(super) fn run(
                 duration: None,
                 bind: None,
             },
-        )?;
+        );
+        let cancelled = signals.pending_stop().await;
+        let lease = match lease {
+            Ok(lease) => lease,
+            Err(error) => {
+                let Some(received) = cancelled else {
+                    return Err(error.into());
+                };
+                let signal = received.name();
+                let exit_code = SIGNAL_EXIT_OFFSET + received.number();
+                let error = CliError::from(error).to_string();
+                report(
+                    json,
+                    Event::StartupCancelled {
+                        signal,
+                        exit_code,
+                        error: &error,
+                    },
+                    format_args!(
+                        "Startup cancelled by {signal}. Lease allocation reported: {error}"
+                    ),
+                );
+                return Ok(exit_code);
+            }
+        };
 
         let port = lease.port.to_string();
         // Keep the std child handle from spawn onwards. Inherited stdio needs
         // no async driver setup that could fail after starting the process.
-        let (status, mut exit_code, error) = match Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(args)
             .env("PORT", &port)
-            .env("TROLL_PORT", &port)
-            .spawn()
-        {
-            Ok(mut child) => {
-                report(
-                    json,
-                    Event::Started { lease: &lease },
-                    format_args!("Leased port {} for {}.", lease.port, lease.project),
-                );
-                match wait_for_child(&mut child, &mut signals, json).await {
-                    Ok(status) => {
-                        let status = ChildStatus::from(status);
-                        (Some(status), status.shell_code(), None)
-                    }
-                    Err(error) => (
-                        None,
-                        1,
-                        Some(format!("could not wait for {program:?}: {error}")),
-                    ),
-                }
-            }
-            Err(error) => (
+            .env("TROLL_PORT", &port);
+        let cancelled = match cancelled {
+            Some(received) => Some(received),
+            None => signals.pending_stop().await,
+        };
+        let (status, mut exit_code, error) = if let Some(received) = cancelled {
+            (
                 None,
-                SPAWN_FAILURE,
-                Some(format!("could not start {program:?}: {error}")),
-            ),
+                SIGNAL_EXIT_OFFSET + received.number(),
+                Some(format!("Startup cancelled by {}.", received.name())),
+            )
+        } else {
+            match command.spawn() {
+                Ok(mut child) => {
+                    report(
+                        json,
+                        Event::Started { lease: &lease },
+                        format_args!("Leased port {} for {}.", lease.port, lease.project),
+                    );
+                    match wait_for_child(&mut child, async || signals.next().await, json).await {
+                        Ok(status) => {
+                            let status = ChildStatus::from(status);
+                            (Some(status), status.shell_code(), None)
+                        }
+                        Err(error) => (
+                            None,
+                            1,
+                            Some(format!("could not wait for {program:?}: {error}")),
+                        ),
+                    }
+                }
+                Err(error) => (
+                    None,
+                    SPAWN_FAILURE,
+                    Some(format!("could not start {program:?}: {error}")),
+                ),
+            }
         };
 
         let release = match release_lease(&context.store, &lease) {
@@ -110,7 +151,7 @@ pub(super) fn run(
                 }
                 Release::Failed {
                     message: error.to_string(),
-                    hint: format!("troll release {}", lease.port),
+                    lease: &lease,
                 }
             }
         };
@@ -126,19 +167,8 @@ pub(super) fn run(
     })
 }
 
-fn default_project(cwd: &Path) -> String {
-    let ceilings: Vec<_> = env::var_os("GIT_CEILING_DIRECTORIES")
-        .map(|value| {
-            env::split_paths(&value)
-                .filter(|path| path.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default();
-    let root = cwd
-        .ancestors()
-        .take_while(|path| !ceilings.iter().any(|ceiling| ceiling == path))
-        .find(|path| troll_probe::is_git_top_level(path))
-        .unwrap_or(cwd);
+fn default_project(cwd: &Path, ceiling_directories: Option<&OsStr>) -> String {
+    let root = git_project_root(cwd, ceiling_directories).unwrap_or(cwd);
     let Some(name) = root.file_name() else {
         return UNKNOWN_NAME.into();
     };
@@ -150,6 +180,42 @@ fn default_project(cwd: &Path) -> String {
                 ch.to_ascii_lowercase()
             } else {
                 '-'
+            }
+        })
+        .collect()
+}
+
+fn git_project_root<'a>(cwd: &'a Path, ceiling_directories: Option<&OsStr>) -> Option<&'a Path> {
+    if troll_probe::is_git_top_level(cwd) {
+        return Some(cwd);
+    }
+    let ceilings = git_ceilings(ceiling_directories);
+    // Check the start above, even if it is itself a ceiling. Stop before
+    // examining any other ceiling or ascending beyond one.
+    cwd.ancestors()
+        .take_while(|path| !ceilings.iter().any(|ceiling| ceiling == path))
+        .skip(1)
+        .find(|path| troll_probe::is_git_top_level(path))
+}
+
+fn git_ceilings(value: Option<&OsStr>) -> Vec<PathBuf> {
+    let mut resolve = true;
+    value
+        .into_iter()
+        .flat_map(env::split_paths)
+        .filter_map(|path| {
+            if path.as_os_str().is_empty() {
+                // Git uses an empty path list entry to mark the rest as resolved.
+                resolve = false;
+                return None;
+            }
+            if !path.is_absolute() {
+                return None;
+            }
+            if resolve {
+                path.canonicalize().ok()
+            } else {
+                Some(path)
             }
         })
         .collect()
@@ -191,14 +257,19 @@ fn release_lease(store: &Store, lease: &Lease) -> Result<bool, CliError> {
 
 async fn wait_for_child(
     child: &mut Child,
-    signals: &mut Signals,
+    mut next_signal: impl AsyncFnMut() -> Option<StopSignal>,
     json: bool,
 ) -> io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
-        if let Some(received) = signals.next().await
+        let received = tokio::select! {
+            signal = next_signal() => signal,
+            // SIGCHLD can be missed or blocked by the launcher.
+            () = tokio::time::sleep(CHILD_POLL_INTERVAL) => None,
+        };
+        if let Some(received) = received
             && let Err(error) = platform::forward_stop_signal_to_own_child(child, received)
             && error.kind() != io::ErrorKind::Unsupported
         {
@@ -216,68 +287,102 @@ async fn wait_for_child(
     }
 }
 
-#[cfg(unix)]
 struct Signals {
+    #[cfg(unix)]
     child: tokio::signal::unix::Signal,
+    #[cfg(windows)]
+    ctrl_break: tokio::signal::windows::CtrlBreak,
+    stop: StopSignals,
+}
+
+impl Signals {
+    fn install() -> io::Result<Self> {
+        Ok(Self {
+            #[cfg(unix)]
+            child: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child())?,
+            #[cfg(windows)]
+            ctrl_break: tokio::signal::windows::ctrl_break()?,
+            stop: StopSignals::install()?,
+        })
+    }
+
+    async fn pending_stop(&mut self) -> Option<StopSignal> {
+        // On this current-thread runtime, a standalone yield lets the driver
+        // publish OS signals queued during synchronous allocation or setup.
+        tokio::task::yield_now().await;
+        tokio::select! {
+            biased;
+            signal = self.stop.next() => Some(signal),
+            () = ready(()) => None,
+        }
+    }
+
+    async fn next(&mut self) -> Option<StopSignal> {
+        #[cfg(unix)]
+        let wake = self.child.recv();
+        #[cfg(windows)]
+        let wake = self.ctrl_break.recv();
+        #[cfg(not(any(unix, windows)))]
+        let wake = std::future::pending::<()>();
+
+        tokio::select! {
+            _ = wake => None,
+            signal = self.stop.next() => Some(signal),
+        }
+    }
+}
+
+#[cfg(unix)]
+struct StopSignals {
     interrupt: tokio::signal::unix::Signal,
     terminate: tokio::signal::unix::Signal,
     hangup: tokio::signal::unix::Signal,
 }
 
 #[cfg(unix)]
-impl Signals {
+impl StopSignals {
     fn install() -> io::Result<Self> {
         use tokio::signal::unix::{SignalKind, signal};
 
         Ok(Self {
-            child: signal(SignalKind::child())?,
             interrupt: signal(SignalKind::interrupt())?,
             terminate: signal(SignalKind::terminate())?,
             hangup: signal(SignalKind::hangup())?,
         })
     }
 
-    async fn next(&mut self) -> Option<StopSignal> {
+    async fn next(&mut self) -> StopSignal {
         tokio::select! {
-            _ = self.child.recv() => None,
-            Some(()) = self.interrupt.recv() => Some(StopSignal::Interrupt),
-            Some(()) = self.terminate.recv() => Some(StopSignal::Terminate),
-            Some(()) = self.hangup.recv() => Some(StopSignal::Hangup),
+            Some(()) = self.interrupt.recv() => StopSignal::Interrupt,
+            Some(()) = self.terminate.recv() => StopSignal::Terminate,
+            Some(()) = self.hangup.recv() => StopSignal::Hangup,
         }
     }
 }
 
 #[cfg(not(unix))]
-struct Signals {
+struct StopSignals {
     #[cfg(windows)]
     interrupt: tokio::signal::windows::CtrlC,
-    #[cfg(windows)]
-    ctrl_break: tokio::signal::windows::CtrlBreak,
 }
 
 #[cfg(not(unix))]
-impl Signals {
+impl StopSignals {
     fn install() -> io::Result<Self> {
         Ok(Self {
             #[cfg(windows)]
             interrupt: tokio::signal::windows::ctrl_c()?,
-            #[cfg(windows)]
-            ctrl_break: tokio::signal::windows::ctrl_break()?,
         })
     }
 
-    async fn next(&mut self) -> Option<StopSignal> {
-        const CHILD_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-        let poll = tokio::time::sleep(CHILD_POLL_INTERVAL);
+    async fn next(&mut self) -> StopSignal {
         #[cfg(windows)]
-        tokio::select! {
-            _ = poll => {}
-            _ = self.interrupt.recv() => return Some(StopSignal::Interrupt),
-            _ = self.ctrl_break.recv() => {}
+        {
+            self.interrupt.recv().await;
+            StopSignal::Interrupt
         }
         #[cfg(not(windows))]
-        poll.await;
-        None
+        std::future::pending().await
     }
 }
 
@@ -312,10 +417,10 @@ impl ChildStatus {
 
 #[derive(Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
-enum Release {
+enum Release<'a> {
     Released,
     AlreadyAbsent,
-    Failed { message: String, hint: String },
+    Failed { message: String, lease: &'a Lease },
 }
 
 #[derive(Serialize)]
@@ -335,9 +440,14 @@ enum Event<'a> {
         port: u16,
         status: Option<ChildStatus>,
         exit_code: i32,
-        release: Release,
+        release: Release<'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'a str>,
+    },
+    StartupCancelled {
+        signal: &'a str,
+        exit_code: i32,
+        error: &'a str,
     },
     SignalForwardFailed {
         signal: &'a str,
@@ -362,7 +472,7 @@ fn report_finished(
     status: Option<ChildStatus>,
     exit_code: i32,
     error: Option<&str>,
-    release: Release,
+    release: Release<'_>,
 ) {
     if json {
         stderr_json(&Diagnostic {
@@ -389,11 +499,110 @@ fn report_finished(
         Release::AlreadyAbsent => {
             let _ = writeln!(out, "Lease on port {port} was already absent.");
         }
-        Release::Failed { message, hint } => {
+        Release::Failed { message, lease } => {
+            let holder_pid = lease
+                .holder_pid
+                .map_or_else(|| "unknown".into(), |pid| pid.to_string());
+            let leased_at =
+                timestamp(lease.leased_at).unwrap_or_else(|_| lease.leased_at.to_string());
             let _ = writeln!(
                 out,
-                "Could not release port {port}: {message}. Run `{hint}`."
+                "Could not release port {port} (bind {}, holder {:?}, holder PID {holder_pid}, leased at {leased_at}): {message}",
+                lease.bind, lease.holder,
+            );
+            let _ = writeln!(
+                out,
+                "Check with `troll check {port}` that this lease is still yours before releasing it. Add `--json` to see the full lease identity."
             );
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{fs, os::unix::fs::symlink, process::Stdio};
+
+    use crate::test_support::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn child_poll_reaps_an_exit_without_sigchld() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "read -r line; exit 37"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take();
+        // Enable only the timer driver. This fake signal source lets the child
+        // exit after the first try_wait and never produces a wake-up.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let status = runtime.block_on(async {
+            tokio::time::timeout(
+                CHILD_POLL_INTERVAL * 3,
+                wait_for_child(
+                    &mut child,
+                    async || {
+                        if let Some(mut stdin) = stdin.take() {
+                            stdin.write_all(b"exit\n").unwrap();
+                        }
+                        std::future::pending().await
+                    },
+                    false,
+                ),
+            )
+            .await
+        });
+        // Reap the fixture even if the supervisor timed out.
+        drop(stdin);
+        let reaped = child.wait().unwrap();
+        assert_eq!(status.expect("child polling timed out").unwrap(), reaped);
+        assert_eq!(reaped.code(), Some(37));
+    }
+
+    fn mark_git_top_level(path: &Path) {
+        fs::create_dir(path.join(".git")).unwrap();
+        fs::write(path.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+
+    #[test]
+    fn git_ceiling_resolves_symlinks_before_the_empty_entry() {
+        let fixture = TempDir::new();
+        let root = fixture.path().join("project");
+        let cwd = root.join("src");
+        fs::create_dir_all(&cwd).unwrap();
+        mark_git_top_level(&root);
+        let link = fixture.path().join("shortcut");
+        symlink(&root, &link).unwrap();
+
+        let resolving = env::join_paths([&link]).unwrap();
+        let resolves_before_sentinel = env::join_paths([&link, Path::new("")]).unwrap();
+        let literal = env::join_paths([Path::new(""), &link]).unwrap();
+        let relative = OsStr::new("project");
+        assert_eq!(default_project(&cwd, Some(&resolving)), "src");
+        assert_eq!(
+            default_project(&cwd, Some(&resolves_before_sentinel)),
+            "src"
+        );
+        assert_eq!(default_project(&cwd, Some(&literal)), "project");
+        assert_eq!(default_project(&cwd, Some(relative)), "project");
+    }
+
+    #[test]
+    fn git_ceiling_at_start_checks_only_the_start_directory() {
+        let fixture = TempDir::new();
+        let root = fixture.path().join("project");
+        let cwd = root.join("src");
+        fs::create_dir_all(&cwd).unwrap();
+        mark_git_top_level(&root);
+        let ceiling = cwd.as_os_str();
+        assert_eq!(git_project_root(&cwd, None), Some(root.as_path()));
+        assert_eq!(git_project_root(&cwd, Some(ceiling)), None);
+
+        mark_git_top_level(&cwd);
+        assert_eq!(git_project_root(&cwd, Some(ceiling)), Some(cwd.as_path()));
     }
 }

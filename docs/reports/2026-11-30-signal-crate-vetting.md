@@ -19,7 +19,7 @@ The API distinguishes a single process from a process group.
 ## Advisory results
 
 - **Rustix 1.1.6** is outside the affected ranges of GHSA-c827-hfw6-qwvm
-  (`fs::Dir` with the Linux raw backend, fixed in 0.35.15, 0.36.4, 0.37.25,
+  (`fs::Dir` with the Linux raw backend, fixed in 0.35.15, 0.36.16, 0.37.25,
   and 0.38.19 within their respective affected branches). It contains the
   fix for RUSTSEC-2026-0486 / GHSA-jh2m-fhpj-3vr7 (zero-length buffers in
   extended-attribute functions, affected `>=1.0.0,<1.1.6`). This use leaves
