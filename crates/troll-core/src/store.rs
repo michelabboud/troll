@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File, OpenOptions, TryLockError},
+    fs::{self, File, Metadata, OpenOptions, Permissions, TryLockError},
     io::{self, Write},
     path::{Path, PathBuf},
     process,
@@ -26,7 +26,42 @@ pub struct Store {
     home: PathBuf,
     lock_timeout: Duration,
     #[cfg(test)]
-    fail_before_replace: bool,
+    write_fault: Option<WriteFault>,
+    #[cfg(test)]
+    test_hook: Option<TestHook>,
+}
+
+struct RegistryFile {
+    text: String,
+    permissions: Permissions,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WriteFault {
+    BeforeBackup,
+    BeforeRegistryRename,
+    FinalDirectorySync,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TestPoint {
+    MissingRegistryRead,
+    AfterChange,
+    AfterRegistryStaged,
+    BeforeFirstInstall,
+    BeforeDirectorySync,
+}
+
+#[cfg(test)]
+struct TestHook(Box<dyn Fn(TestPoint) + Send + Sync>);
+
+#[cfg(test)]
+impl std::fmt::Debug for TestHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestHook").finish_non_exhaustive()
+    }
 }
 
 impl Store {
@@ -35,7 +70,9 @@ impl Store {
             home: home.into(),
             lock_timeout: DEFAULT_LOCK_TIMEOUT,
             #[cfg(test)]
-            fail_before_replace: false,
+            write_fault: None,
+            #[cfg(test)]
+            test_hook: None,
         }
     }
 
@@ -45,29 +82,36 @@ impl Store {
         self
     }
 
-    /// Read and validate the registry under the lock. A missing file is an empty registry.
+    /// Read and validate the registry under the lock. An absent registry starts
+    /// empty only when there is no backup.
     /// The first call may create the lock file in the existing home.
     pub fn load(&self) -> Result<Registry, StoreError> {
         let _lock = self.acquire_lock()?;
-        let (registry, _) = Self::read_current(&self.home.join(REGISTRY_FILE))?;
+        let (registry, _) =
+            self.read_current(&self.home.join(REGISTRY_FILE), &self.home.join(BACKUP_FILE))?;
         Ok(registry)
     }
 
     /// Run a change against the current registry under the lock and commit it on success.
     ///
     /// A closure error or invalid registry leaves the registry and backup intact.
-    /// The closure must not re-enter the store for the same home. If the final
-    /// directory sync fails, the new registry is visible but its durability is uncertain.
+    /// Identical serialized text leaves both files intact. The closure must not
+    /// re-enter the store for the same home. If the final directory sync fails,
+    /// [`StoreError::CommittedNotDurable`] reports that the new registry is in
+    /// place and its durability is uncertain.
     pub fn update<T, E>(
         &self,
         change: impl FnOnce(&mut Registry) -> Result<T, E>,
     ) -> Result<T, UpdateError<E>> {
         let _lock = self.acquire_lock()?;
         let path = self.home.join(REGISTRY_FILE);
-        let (mut registry, previous) = Self::read_current(&path)?;
+        let backup = self.home.join(BACKUP_FILE);
+        let (mut registry, previous) = self.read_current(&path, &backup)?;
         let result = change(&mut registry).map_err(UpdateError::Operation)?;
+        #[cfg(test)]
+        self.at_test_point(TestPoint::AfterChange);
         validate(&registry).map_err(|source| validation_error(&path, source))?;
-        self.write(&path, &registry, previous.as_deref())?;
+        self.write(&path, &backup, &registry, previous.as_ref())?;
         Ok(result)
     }
 
@@ -84,7 +128,7 @@ impl Store {
 
         // Keep this inode across updates. File releases the lock on drop.
         let path = self.home.join(LOCK_FILE);
-        regular_file_exists(&path)?;
+        regular_file_metadata(&path)?;
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
@@ -116,47 +160,82 @@ impl Store {
         })
     }
 
-    fn read_current(path: &Path) -> Result<(Registry, Option<String>), StoreError> {
-        if !regular_file_exists(path)? {
+    fn read_current(
+        &self,
+        path: &Path,
+        backup: &Path,
+    ) -> Result<(Registry, Option<RegistryFile>), StoreError> {
+        let Some(metadata) = self.registry_metadata(path, backup)? else {
             return Ok((Registry::default(), None));
-        }
+        };
+        regular_file_metadata(backup)?;
         let text =
             fs::read_to_string(path).map_err(|source| io_error(path, "read registry", source))?;
         let registry = parse(path, &text)?;
         validate(&registry).map_err(|source| validation_error(path, source))?;
-        Ok((registry, Some(text)))
+        Ok((
+            registry,
+            Some(RegistryFile {
+                text,
+                permissions: metadata.permissions(),
+            }),
+        ))
+    }
+
+    fn registry_metadata(
+        &self,
+        path: &Path,
+        backup: &Path,
+    ) -> Result<Option<Metadata>, StoreError> {
+        let metadata = regular_file_metadata(path)?;
+        if metadata.is_none() {
+            #[cfg(test)]
+            self.at_test_point(TestPoint::MissingRegistryRead);
+            if entry_metadata(backup)?.is_some() {
+                return Err(StoreError::RegistryMissingBackupPresent {
+                    registry: path.to_owned(),
+                    backup: backup.to_owned(),
+                });
+            }
+        }
+        Ok(metadata)
     }
 
     fn write(
         &self,
         path: &Path,
+        backup: &Path,
         registry: &Registry,
-        previous: Option<&str>,
+        previous: Option<&RegistryFile>,
     ) -> Result<(), StoreError> {
         let body = toml::to_string(registry).map_err(|source| StoreError::Serialize {
             path: path.to_owned(),
             source,
         })?;
         let text = format!("{HEADER}{body}");
-        let directory = File::open(&self.home)
-            .map_err(|source| io_error(&self.home, "open registry home for sync", source))?;
-        let next = write_temp(&self.home, text.as_bytes())?;
-
-        #[cfg(test)]
-        if self.fail_before_replace {
-            return Err(io_error(
-                &next,
-                "replace registry",
-                io::Error::other("simulated interruption after syncing staged registry"),
-            ));
+        if previous.is_some_and(|previous| previous.text == text) {
+            return Ok(());
         }
 
-        if let Some(previous) = previous {
-            let backup = self.home.join(BACKUP_FILE);
-            regular_file_exists(&backup)?;
-            let staged_backup = write_temp(&self.home, previous.as_bytes())?;
-            fs::rename(staged_backup, &backup)
-                .map_err(|source| io_error(&backup, "replace registry backup", source))?;
+        check_update_state(path, backup, previous.is_some())?;
+        let directory = File::open(&self.home)
+            .map_err(|source| io_error(&self.home, "open registry home for sync", source))?;
+        let permissions = previous.map(|previous| &previous.permissions);
+        let next = write_temp(&self.home, text.as_bytes(), permissions)?;
+
+        #[cfg(test)]
+        self.at_test_point(TestPoint::AfterRegistryStaged);
+        #[cfg(test)]
+        self.check_interruption(WriteFault::BeforeBackup, &next.path)?;
+
+        let staged_backup = previous
+            .map(|previous| write_temp(&self.home, previous.text.as_bytes(), permissions))
+            .transpose()?;
+        // Recheck before publishing either file. Recovery uses this same lock.
+        check_update_state(path, backup, previous.is_some())?;
+
+        if let Some(staged_backup) = staged_backup {
+            staged_backup.replace(backup, "replace registry backup")?;
             // Persist the backup's directory entry before replacing the primary.
             directory.sync_all().map_err(|source| {
                 io_error(
@@ -167,26 +246,89 @@ impl Store {
             })?;
         }
 
-        fs::rename(next, path).map_err(|source| io_error(path, "replace registry", source))?;
-        directory.sync_all().map_err(|source| {
-            io_error(
-                &self.home,
-                "sync registry home after replacing registry",
+        #[cfg(test)]
+        self.check_interruption(WriteFault::BeforeRegistryRename, &next.path)?;
+
+        if previous.is_some() {
+            next.replace(path, "replace registry")?;
+        } else {
+            #[cfg(test)]
+            self.at_test_point(TestPoint::BeforeFirstInstall);
+            next.install(path)?;
+        }
+        self.sync_after_replace(&directory)
+            .map_err(|source| StoreError::CommittedNotDurable {
+                path: path.to_owned(),
                 source,
-            )
-        })
+            })
+    }
+
+    #[cfg(test)]
+    fn at_test_point(&self, point: TestPoint) {
+        if let Some(hook) = &self.test_hook {
+            (hook.0)(point);
+        }
+    }
+
+    #[cfg(test)]
+    fn check_interruption(&self, point: WriteFault, staged: &Path) -> Result<(), StoreError> {
+        if self.write_fault == Some(point) {
+            return Err(io_error(
+                staged,
+                "replace registry",
+                io::Error::other("simulated interruption before replacing registry"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn sync_after_replace(&self, directory: &File) -> io::Result<()> {
+        #[cfg(test)]
+        self.at_test_point(TestPoint::BeforeDirectorySync);
+        #[cfg(test)]
+        if self.write_fault == Some(WriteFault::FinalDirectorySync) {
+            return Err(io::Error::other("simulated final directory sync failure"));
+        }
+        directory.sync_all()
     }
 }
 
-fn regular_file_exists(path: &Path) -> Result<bool, StoreError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() => Ok(true),
-        Ok(_) => Err(io_error(
+fn check_update_state(path: &Path, backup: &Path, had_registry: bool) -> Result<(), StoreError> {
+    let matches_read = if had_registry {
+        regular_file_metadata(path)?.is_some()
+    } else {
+        entry_metadata(path)?.is_none() && entry_metadata(backup)?.is_none()
+    };
+    if !matches_read {
+        return Err(StoreError::ChangedDuringUpdate {
+            path: path.to_owned(),
+        });
+    }
+    if had_registry {
+        regular_file_metadata(backup)?;
+    }
+    Ok(())
+}
+
+fn regular_file_metadata(path: &Path) -> Result<Option<Metadata>, StoreError> {
+    let metadata = entry_metadata(path)?;
+    if metadata
+        .as_ref()
+        .is_some_and(|metadata| !metadata.is_file())
+    {
+        return Err(io_error(
             path,
             "use registry file",
             io::Error::new(io::ErrorKind::InvalidData, "expected a regular file"),
-        )),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(false),
+        ));
+    }
+    Ok(metadata)
+}
+
+fn entry_metadata(path: &Path) -> Result<Option<Metadata>, StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(io_error(path, "inspect registry file", source)),
     }
 }
@@ -220,22 +362,77 @@ fn validation_error(path: &Path, source: ValidationError) -> StoreError {
     }
 }
 
-fn write_temp(home: &Path, contents: &[u8]) -> Result<PathBuf, StoreError> {
-    loop {
+struct StagedFile {
+    path: PathBuf,
+    renamed: bool,
+}
+
+impl StagedFile {
+    fn replace(mut self, destination: &Path, operation: &'static str) -> Result<(), StoreError> {
+        fs::rename(&self.path, destination)
+            .map_err(|source| io_error(destination, operation, source))?;
+        self.renamed = true;
+        Ok(())
+    }
+
+    fn install(self, destination: &Path) -> Result<(), StoreError> {
+        // The guard removes the staging name before the caller syncs the directory.
+        match fs::hard_link(&self.path, destination) {
+            Ok(()) => Ok(()),
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+                Err(StoreError::ChangedDuringUpdate {
+                    path: destination.to_owned(),
+                })
+            }
+            Err(source) => Err(io_error(destination, "install registry", source)),
+        }
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        if !self.renamed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn write_temp(
+    home: &Path,
+    contents: &[u8],
+    permissions: Option<&Permissions>,
+) -> Result<StagedFile, StoreError> {
+    // The file handle is dropped before the staging guard on error.
+    let (staged, mut file) = loop {
         let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let path = home.join(format!(".troll-registry-{}-{sequence}.tmp", process::id()));
-        let mut file = match File::create_new(&path) {
-            Ok(file) => file,
+        match File::create_new(&path) {
+            Ok(file) => {
+                break (
+                    StagedFile {
+                        path,
+                        renamed: false,
+                    },
+                    file,
+                );
+            }
             Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(source) => return Err(io_error(&path, "create temporary registry file", source)),
-        };
-        file.write_all(contents)
-            .map_err(|source| io_error(&path, "write temporary registry file", source))?;
-        file.sync_all()
-            .map_err(|source| io_error(&path, "sync temporary registry file", source))?;
-        // Close before rename. Orphaned staging files are never read as registry data.
-        return Ok(path);
+        }
+    };
+    // Apply the current registry's permissions before writing bytes to either
+    // staging file, including the one containing the previous registry.
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions.clone())
+            .map_err(|source| {
+                io_error(&staged.path, "set temporary registry permissions", source)
+            })?;
     }
+    file.write_all(contents)
+        .map_err(|source| io_error(&staged.path, "write temporary registry file", source))?;
+    file.sync_all()
+        .map_err(|source| io_error(&staged.path, "sync temporary registry file", source))?;
+    Ok(staged)
 }
 
 fn io_error(path: &Path, operation: &'static str, source: io::Error) -> StoreError {

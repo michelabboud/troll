@@ -408,8 +408,61 @@ fn exact_bind_collisions_are_rejected_within_and_between_tiers() {
     );
 }
 
+fn assert_overlap_in_each_tier_pair(first: IpAddr, second: IpAddr) {
+    let port = 8123;
+    let registry = example();
+    let claim = |bind| {
+        let mut claim = registry.permanent[0].clone();
+        claim.port = port;
+        claim.bind = bind;
+        claim
+    };
+    let reservation = |bind| {
+        let mut reservation = registry.lease[0].clone();
+        reservation.port = port;
+        reservation.bind = bind;
+        reservation
+    };
+
+    for (claims, leases, other, entry) in [
+        (
+            vec![claim(first), claim(second)],
+            vec![],
+            permanent(0, port.into()),
+            permanent(1, port.into()),
+        ),
+        (
+            vec![],
+            vec![reservation(first), reservation(second)],
+            lease(0, port.into()),
+            lease(1, port.into()),
+        ),
+        (
+            vec![claim(first)],
+            vec![reservation(second)],
+            permanent(0, port.into()),
+            lease(0, port.into()),
+        ),
+    ] {
+        let registry = Registry {
+            permanent: claims,
+            lease: leases,
+            ..Registry::default()
+        };
+        assert_eq!(
+            validate(&registry),
+            Err(ValidationError::OverlappingBind {
+                entry,
+                bind: second,
+                other,
+                other_bind: first,
+            })
+        );
+    }
+}
+
 #[test]
-fn wildcards_overlap_only_in_their_family_in_either_entry_order() {
+fn wildcards_overlap_their_family_and_the_ipv6_wildcard_also_overlaps_ipv4() {
     let mut registry = example();
     registry.lease[0].port = 8123;
     let v4_any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
@@ -422,24 +475,21 @@ fn wildcards_overlap_only_in_their_family_in_either_entry_order() {
         (v6_any, v6_loopback),
         (v6_loopback, v6_any),
         (v6_any, v6_any),
+        (v4_any, v6_any),
+        (v6_any, v4_any),
+        (DEFAULT_BIND, v6_any),
+        (v6_any, DEFAULT_BIND),
+        (v6_any, "::ffff:127.0.0.1".parse().unwrap()),
+        ("::ffff:127.0.0.1".parse().unwrap(), v6_any),
     ] {
-        registry.permanent[0].bind = first;
-        registry.lease[0].bind = second;
-        assert_eq!(
-            validate(&registry),
-            Err(ValidationError::OverlappingBind {
-                entry: lease(0, 8123),
-                bind: second,
-                other: permanent(0, 8123),
-                other_bind: first,
-            })
-        );
+        assert_overlap_in_each_tier_pair(first, second);
     }
 
     for (first, second) in [
-        (v4_any, v6_any),
         (v4_any, v6_loopback),
-        (DEFAULT_BIND, v6_any),
+        (v6_loopback, v4_any),
+        (DEFAULT_BIND, v6_loopback),
+        (v6_loopback, DEFAULT_BIND),
         (DEFAULT_BIND, "127.0.0.2".parse().unwrap()),
         (v6_loopback, "2001:db8::1".parse().unwrap()),
     ] {
@@ -448,8 +498,47 @@ fn wildcards_overlap_only_in_their_family_in_either_entry_order() {
         assert_eq!(validate(&registry), Ok(()));
     }
 
-    registry.permanent[0].bind = v4_any;
+    registry.permanent[0].bind = v6_any;
     registry.lease[0].bind = v4_any;
     registry.lease[0].port = 8124;
     assert_eq!(validate(&registry), Ok(()));
+}
+
+#[test]
+fn mapped_ipv6_binds_conflict_as_ipv4_in_both_orders_and_tiers() {
+    let v4_any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    let mapped_loopback = "::ffff:127.0.0.1".parse().unwrap();
+    let mapped_any = "::ffff:0.0.0.0".parse().unwrap();
+    for (ipv4, mapped) in [
+        (DEFAULT_BIND, mapped_loopback),
+        (v4_any, mapped_loopback),
+        (v4_any, mapped_any),
+        (DEFAULT_BIND, mapped_any),
+    ] {
+        for (first, second) in [(ipv4, mapped), (mapped, ipv4)] {
+            assert_overlap_in_each_tier_pair(first, second);
+        }
+    }
+}
+
+#[test]
+fn mapped_ipv6_bind_is_preserved_on_round_trip() {
+    let mut registry = example();
+    let mapped = "::ffff:127.0.0.1".parse().unwrap();
+    registry.permanent[0].bind = mapped;
+    validate(&registry).unwrap();
+    registry.lease[0].port = registry.permanent[0].port;
+
+    let serialized = toml::to_string(&registry).unwrap();
+    let reloaded: Registry = toml::from_str(&serialized).unwrap();
+    assert_eq!(reloaded.permanent[0].bind, mapped);
+    assert_eq!(
+        validate(&reloaded),
+        Err(ValidationError::OverlappingBind {
+            entry: lease(0, 8123),
+            bind: DEFAULT_BIND,
+            other: permanent(0, 8123),
+            other_bind: mapped,
+        })
+    );
 }

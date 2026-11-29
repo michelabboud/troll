@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.8 — 2026-11-29
+
+- Task 1.3 review fixes, after a deep review and two focused re-reviews:
+  - a missing `registry.toml` beside an existing backup is refused, never
+    treated as a new registry;
+  - the store decides under the lock, re-checks before publishing, and
+    installs the first registry without clobbering;
+  - IPv4-mapped IPv6 binds conflict with their IPv4 form, and `::` covers both
+    families on a port (ADR 0005);
+  - a no-op update writes nothing;
+  - abandoned staging files are removed;
+  - a failed final sync reports `CommittedNotDurable`;
+  - the registry's permissions carry over;
+  - each error layer prints once.
+  52 tests.
+
 ## 0.0.7 — 2026-11-29
 
 - README redesigned as a seven-chapter storybook starring Troll, a chibi anime

@@ -29,23 +29,33 @@ pub enum StoreError {
         path: PathBuf,
         source: toml::ser::Error,
     },
+    RegistryMissingBackupPresent {
+        registry: PathBuf,
+        backup: PathBuf,
+    },
+    ChangedDuringUpdate {
+        path: PathBuf,
+    },
+    /// The new registry is in place, and its durability is uncertain.
+    CommittedNotDurable {
+        path: PathBuf,
+        source: io::Error,
+    },
 }
 
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io {
-                path,
-                operation,
-                source,
+                path, operation, ..
             } => {
-                write!(f, "could not {operation} '{}': {source}", path.display())
+                write!(f, "could not {operation} '{}'", path.display())
             }
-            Self::Parse { path, source } => {
-                write!(f, "could not parse registry '{}': {source}", path.display())
+            Self::Parse { path, .. } => {
+                write!(f, "could not parse registry '{}'", path.display())
             }
-            Self::Invalid { path, source } => {
-                write!(f, "invalid registry '{}': {source}", path.display())
+            Self::Invalid { path, .. } => {
+                write!(f, "invalid registry '{}'", path.display())
             }
             Self::Locked { path, timeout } => {
                 write!(
@@ -59,13 +69,25 @@ impl fmt::Display for StoreError {
                 "registry '{}' has schema {found}, written by a newer troll (this troll supports {SCHEMA_VERSION})",
                 path.display()
             ),
-            Self::Serialize { path, source } => {
-                write!(
-                    f,
-                    "could not serialize registry '{}': {source}",
-                    path.display()
-                )
+            Self::Serialize { path, .. } => {
+                write!(f, "could not serialize registry '{}'", path.display())
             }
+            Self::RegistryMissingBackupPresent { registry, backup } => write!(
+                f,
+                "registry '{}' is missing but backup '{}' exists. Restore the backup or deliberately remove it",
+                registry.display(),
+                backup.display()
+            ),
+            Self::ChangedDuringUpdate { path } => write!(
+                f,
+                "registry '{}' or its backup changed during the update. No registry files were published",
+                path.display()
+            ),
+            Self::CommittedNotDurable { path, .. } => write!(
+                f,
+                "new registry '{}' is in place, but its durability is uncertain",
+                path.display()
+            ),
         }
     }
 }
@@ -73,11 +95,14 @@ impl fmt::Display for StoreError {
 impl Error for StoreError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Io { source, .. } => Some(source),
+            Self::Io { source, .. } | Self::CommittedNotDurable { source, .. } => Some(source),
             Self::Parse { source, .. } => Some(source),
             Self::Invalid { source, .. } => Some(source),
             Self::Serialize { source, .. } => Some(source),
-            Self::Locked { .. } | Self::NewerSchema { .. } => None,
+            Self::Locked { .. }
+            | Self::NewerSchema { .. }
+            | Self::RegistryMissingBackupPresent { .. }
+            | Self::ChangedDuringUpdate { .. } => None,
         }
     }
 }
@@ -107,8 +132,8 @@ impl<E: fmt::Display> fmt::Display for UpdateError<E> {
 impl<E: Error + 'static> Error for UpdateError<E> {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Store(error) => Some(error),
-            Self::Operation(error) => Some(error),
+            Self::Store(error) => error.source(),
+            Self::Operation(error) => error.source(),
         }
     }
 }

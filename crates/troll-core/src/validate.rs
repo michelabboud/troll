@@ -326,7 +326,7 @@ fn validate_used_by(entry: Entry, projects: &[String]) -> Result<(), ValidationE
 
 #[derive(Default)]
 struct Bindings {
-    exact: HashMap<(i64, IpAddr), Entry>,
+    exact: HashMap<(i64, IpAddr), (Entry, IpAddr)>,
     // A wildcard only needs one witness from its family, regardless of how many
     // specific addresses use this port.
     first_in_family: HashMap<(i64, IpAddr), (Entry, IpAddr)>,
@@ -334,21 +334,30 @@ struct Bindings {
 
 impl Bindings {
     fn insert(&mut self, entry: Entry, bind: IpAddr) -> Result<(), ValidationError> {
-        let wildcard = match bind {
-            IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        let canonical = bind.to_canonical();
+        let ipv4_any = (entry.port, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        let ipv6_any = (entry.port, IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+        let family = match canonical {
+            IpAddr::V4(_) => ipv4_any,
+            IpAddr::V6(_) => ipv6_any,
         };
-        let family = (entry.port, wildcard);
-        let socket = (entry.port, bind);
-        let conflict = if bind == wildcard {
-            self.first_in_family.get(&family).copied()
+        let socket = (entry.port, canonical);
+        // The IPv6 wildcard covers both families, including mapped addresses.
+        let conflict = if socket == ipv6_any {
+            self.first_in_family
+                .get(&ipv6_any)
+                .or_else(|| self.first_in_family.get(&ipv4_any))
+        } else if socket == ipv4_any {
+            self.first_in_family
+                .get(&ipv4_any)
+                .or_else(|| self.exact.get(&ipv6_any))
         } else {
             self.exact
                 .get(&socket)
-                .map(|other| (*other, bind))
-                .or_else(|| self.exact.get(&family).map(|other| (*other, wildcard)))
+                .or_else(|| self.exact.get(&family))
+                .or_else(|| self.exact.get(&ipv6_any))
         };
-        if let Some((other, other_bind)) = conflict {
+        if let Some(&(other, other_bind)) = conflict {
             return Err(ValidationError::OverlappingBind {
                 entry,
                 bind,
@@ -356,7 +365,7 @@ impl Bindings {
                 other_bind,
             });
         }
-        self.exact.insert(socket, entry);
+        self.exact.insert(socket, (entry, bind));
         self.first_in_family.entry(family).or_insert((entry, bind));
         Ok(())
     }
