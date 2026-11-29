@@ -1,7 +1,9 @@
 use std::{fs, path::Path};
 
+const FORWARD_NAME: &str = "forward_stop_signal_to_own_child";
 const FORWARD_FUNCTION: &str = "pub fn forward_stop_signal_to_own_child(";
 const SEND: &str = "rustix::process::kill_process(";
+const SIGNAL_UTILITIES: &[&str] = &["kill", "pkill", "killall", "skill", "xkill"];
 
 fn visit_rust_sources(dir: &Path, visit: &mut impl FnMut(&Path, &str)) {
     for entry in fs::read_dir(dir).unwrap() {
@@ -15,20 +17,111 @@ fn visit_rust_sources(dir: &Path, visit: &mut impl FnMut(&Path, &str)) {
     }
 }
 
+fn has_signal_utility(source: &str) -> bool {
+    source.match_indices("::new(").any(|(start, constructor)| {
+        let argument = &source[start + constructor.len()..];
+        // Accept both ordinary and raw string spellings when scanning.
+        let literal = if let Some(raw) = argument.strip_prefix('r') {
+            raw.trim_start_matches('#')
+        } else {
+            argument
+        };
+        literal
+            .strip_prefix('"')
+            .and_then(|rest| rest.split_once('"'))
+            .is_some_and(|(program, _)| SIGNAL_UTILITIES.contains(&program))
+    })
+}
+
+fn dependency_table(section: &str) -> Option<&str> {
+    for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        let path = if section.starts_with("target.") {
+            let Some((_, path)) = section.rsplit_once(&format!(".{kind}")) else {
+                continue;
+            };
+            path
+        } else if let Some(path) = section.strip_prefix(kind) {
+            path
+        } else {
+            continue;
+        };
+        if path.is_empty() {
+            return Some(path);
+        }
+        if let Some(name) = path.strip_prefix('.') {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn has_signal_dependency(manifest: &str) -> bool {
+    let banned = |name: &str| matches!(name, "nix" | "libc");
+    let mut in_dependencies = false;
+    for line in manifest.lines() {
+        let uncommented = line.split('#').next().unwrap();
+        let compact: String = uncommented
+            .chars()
+            .filter(|ch| !ch.is_whitespace() && !matches!(ch, '"' | '\''))
+            .collect();
+        if let Some(section) = compact
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            let table = dependency_table(section);
+            in_dependencies = table.is_some();
+            if table.is_some_and(banned) {
+                return true;
+            }
+        } else if in_dependencies
+            && (compact.split_once('=').is_some_and(|(key, _)| {
+                // Also detect dotted keys, such as libc.version.
+                banned(key.split('.').next().unwrap())
+            }) || compact
+                .split(['{', '}', ','])
+                .any(|field| field.strip_prefix("package=").is_some_and(banned)))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+// This plain source scan is the mechanical half of ADR 0004's control.
+// Reviews are the other half and verify the call's provenance and behavior.
 #[test]
 fn adr_0004_allows_only_one_child_signal_send_in_the_platform_function() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"));
     let platform = package.join("src/platform.rs");
+    let caller = package.join("src/commands/with.rs");
     let mut sends = 0;
+    let mut calls = 0;
     for krate in fs::read_dir(package.parent().unwrap()).unwrap() {
-        let src = krate.unwrap().path().join("src");
+        let root = krate.unwrap().path();
+        let manifest = root.join("Cargo.toml");
+        if manifest.is_file() {
+            assert!(
+                !has_signal_dependency(&fs::read_to_string(&manifest).unwrap()),
+                "direct nix or libc dependency in {}",
+                manifest.display(),
+            );
+        }
+        let src = root.join("src");
         if !src.is_dir() {
             continue;
         }
         visit_rust_sources(&src, &mut |path, source| {
+            let forward_refs = source.matches(FORWARD_NAME).count();
+            assert_eq!(
+                forward_refs,
+                usize::from(path == platform || path == caller),
+                "forwarding function referenced in {}",
+                path.display(),
+            );
             let rustix_refs = source.matches("rustix::").count();
+            let mut outside = source.to_owned();
             if path == platform {
-                let (_, from_function) = source.split_once(FORWARD_FUNCTION).unwrap();
+                let (before, from_function) = source.split_once(FORWARD_FUNCTION).unwrap();
                 let (signature, body) = from_function.split_once('{').unwrap();
                 assert!(signature.contains("child: &mut Child, received: StopSignal"));
                 let mut depth = 1;
@@ -43,29 +136,81 @@ fn adr_0004_allows_only_one_child_signal_send_in_the_platform_function() {
                         (depth == 0).then_some(index)
                     })
                     .unwrap();
-                let body = &body[..end];
-                assert_eq!(body.matches("rustix::").count(), rustix_refs);
-                assert_eq!(body.matches(SEND).count(), 1);
+                assert_eq!(body[..end].matches("rustix::").count(), rustix_refs);
+                assert_eq!(body[..end].matches(SEND).count(), 1);
                 sends += source.matches(SEND).count();
+                outside = format!("{before}\n{}", &body[end + 1..]);
             } else {
                 assert_eq!(rustix_refs, 0, "signal crate used in {}", path.display());
             }
 
-            // These APIs originate SIGKILL and must stay outside production code.
             let compact: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
-            for forbidden in [
-                ".kill(",
-                ".start_kill(",
-                ".kill_on_drop(",
-                "::Command::new(\"kill\")",
-            ] {
+            if path == caller {
+                assert_eq!(
+                    compact
+                        .matches("platform::forward_stop_signal_to_own_child(")
+                        .count(),
+                    1
+                );
+                calls += 1;
+            }
+            assert!(
+                !has_signal_utility(&compact),
+                "signal-sending executable in {}",
+                path.display()
+            );
+            // These APIs originate SIGKILL and must stay outside production code.
+            for forbidden in [".kill(", ".start_kill(", ".kill_on_drop("] {
                 assert!(
                     !compact.contains(forbidden),
                     "{forbidden} found in {}",
                     path.display()
                 );
             }
+            let outside: String = outside.chars().filter(|ch| !ch.is_whitespace()).collect();
+            for forbidden in [
+                "libc::kill",
+                "nix::sys::signal",
+                "signal::kill",
+                "kill_process_group",
+                "rustix::process::kill",
+            ] {
+                assert!(
+                    !outside.contains(forbidden),
+                    "{forbidden} found outside the forwarding function in {}",
+                    path.display()
+                );
+            }
         });
     }
-    assert_eq!(sends, 1, "the ADR permits one production call site");
+    assert_eq!(sends, 1, "the ADR permits one production send");
+    assert_eq!(calls, 1, "the ADR permits one forwarding call site");
+}
+
+#[test]
+fn signal_dependency_scan_covers_direct_renamed_and_target_dependencies() {
+    for manifest in [
+        "[dependencies]\nlibc = '0.2'",
+        "[dev-dependencies]\nwrapper = { package = 'nix', version = '0.32' }",
+        "[target.'cfg(unix)'.build-dependencies]\n\"libc\" = '0.2'",
+        "[target.'cfg(unix)'.dev-dependencies.wrapper]\npackage = 'nix'",
+        "[dependencies.nix]\nversion = '0.32'",
+    ] {
+        assert!(has_signal_dependency(manifest), "{manifest}");
+    }
+    assert!(!has_signal_dependency(
+        "[package.metadata]\nlibc = '0.2'\n[dependencies]\nnix-helper = '1'"
+    ));
+}
+
+#[test]
+fn signal_utility_scan_covers_short_qualified_and_aliased_constructors() {
+    for program in SIGNAL_UTILITIES {
+        assert!(has_signal_utility(&format!("Command::new(\"{program}\")")));
+    }
+    assert!(has_signal_utility(
+        r##"std::process::Command::new(r#"kill"#)"##
+    ));
+    assert!(has_signal_utility(r#"Process::new("pkill")"#));
+    assert!(!has_signal_utility(r#"Command::new("kill-helper")"#));
 }

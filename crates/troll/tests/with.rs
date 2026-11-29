@@ -277,6 +277,7 @@ fn json_reports_started_and_finished_with_worktree_defaults() {
     let inner = project.join("nested");
     fs::create_dir_all(&inner).unwrap();
     fs::create_dir(fixture.cwd.join(".git")).unwrap();
+    fs::create_dir(project.join("elsewhere")).unwrap();
     fs::write(project.join(".git"), "gitdir: elsewhere\n").unwrap();
     let mut command =
         fixture.with_shell(&["--json"], &format!("{MARK_READY}\n{WAIT_FOR_STOP}"), &[]);
@@ -461,7 +462,7 @@ fn with_json_usage_errors_stay_on_stderr() {
 }
 
 #[test]
-fn release_failure_reports_the_port_and_keeps_a_nonzero_child_status() {
+fn release_failure_reports_the_lease_identity_and_keeps_a_nonzero_child_status() {
     for (child_code, expected_code, json) in [("0", 1, true), ("29", 29, false)] {
         let fixture = Fixture::new();
         let script = format!("{MARK_READY}\n{WAIT_FOR_STOP}");
@@ -474,7 +475,7 @@ fn release_failure_reports_the_port_and_keeps_a_nonzero_child_status() {
         fixture.stop();
         let output = running.finish();
         assert_status(&output, expected_code);
-        let hint = format!("troll release {}", lease.port);
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("troll release "));
         if json {
             let events = events(&output);
             let finished = &events[1];
@@ -482,11 +483,20 @@ fn release_failure_reports_the_port_and_keeps_a_nonzero_child_status() {
             assert_eq!(finished["status"]["exit_code"], 0);
             assert_eq!(finished["exit_code"], expected_code);
             assert_eq!(finished["release"]["result"], "failed");
-            assert_eq!(finished["release"]["hint"], hint);
+            assert_eq!(finished["release"]["lease"], json!(lease));
+            assert!(finished["release"].get("hint").is_none());
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(stderr.contains(&format!("Could not release port {}", lease.port)));
-            assert!(stderr.contains(&hint));
+            assert!(stderr.contains(&format!("bind {}", lease.bind)));
+            assert!(stderr.contains(&format!("holder {:?}", lease.holder)));
+            assert!(stderr.contains(&format!("holder PID {}", lease.holder_pid.unwrap())));
+            assert!(stderr.contains(json!(lease)["leased_at"].as_str().unwrap()));
+            assert!(stderr.contains(&format!(
+                "Check with `troll check {}` that this lease is still yours before releasing it.",
+                lease.port
+            )));
+            assert!(stderr.contains("Add `--json` to see the full lease identity."));
         }
     }
 }
@@ -518,6 +528,47 @@ fn cleanup_preserves_a_replacement_lease_on_the_same_port() {
     assert_status(&output, 0);
     assert_eq!(events(&output)[1]["release"]["result"], "already_absent");
     assert_eq!(fixture.leases(), [replacement]);
+}
+
+#[test]
+fn stop_signals_while_waiting_for_the_registry_lock_cancel_startup() {
+    for (signal, code) in [("INT", 130), ("TERM", 143), ("HUP", 129)] {
+        let fixture = Fixture::new();
+        let lock_path = fixture.registry_home().join("registry.lock");
+        let lock = File::create_new(&lock_path).unwrap();
+        lock.lock().unwrap();
+        let mut running = fixture.start(fixture.with_shell(&["--json"], MARK_READY, &[]));
+        let pid = running.id();
+        let proc_fds = PathBuf::from(format!("/proc/{pid}/fd"));
+        // Opening this lock file proves troll has installed the handlers and
+        // reached allocation. Keep the lock until after sending the signal.
+        poll(TIMEOUT, || {
+            fs::read_dir(&proc_fds)
+                .ok()?
+                .filter_map(Result::ok)
+                .any(|entry| fs::read_link(entry.path()).is_ok_and(|path| path == lock_path))
+                .then_some(())
+        })
+        .expect("supervisor did not open the held registry lock");
+        send(signal, i64::from(pid));
+        drop(lock);
+
+        let output = running.finish();
+        assert_status(&output, code);
+        assert!(!fixture.root().join("child-pid").exists());
+        assert!(fixture.leases().is_empty());
+        let diagnostics = events(&output);
+        assert_eq!(diagnostics.len(), 1);
+        let finished = &diagnostics[0];
+        assert_eq!(finished["event"], "finished");
+        assert!(finished["status"].is_null());
+        assert_eq!(finished["exit_code"], code);
+        assert_eq!(
+            finished["error"],
+            format!("Startup cancelled by SIG{signal}.")
+        );
+        assert_eq!(finished["release"]["result"], "released");
+    }
 }
 
 #[test]

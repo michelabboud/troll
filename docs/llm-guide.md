@@ -21,3 +21,5 @@ troll sweep --dry-run --json
 ```
 
 Registry command exit codes are 0 for success, 1 for failure, 2 for usage errors, 3 for refusal, and 4 for a registry lock timeout. After spawning, `troll with` normally returns the child's code. Run `troll --llm-guide --full` for the manual and see `docs/guides/json-output.md` in the troll repository for every response field.
+
+On Unix, SIGINT, SIGTERM or SIGHUP during startup after signal handlers are installed cancels `troll with` before spawn. It releases any lease it acquired and exits with 128 plus the signal number. If release fails, troll reports the original lease's identity. Check with `troll check <port> --json` that the lease identity still matches before releasing it.

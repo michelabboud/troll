@@ -85,18 +85,34 @@ error can appear alongside troll's diagnostics.
   terminating `signal`. The other field is `null`. The top-level
   `exit_code` is troll's exit code, which is the child's code or 128 plus
   its signal. `release.result` is `released`, `already_absent` if the
-  original lease is gone, or `failed` with a `message` and a `hint` such as
-  `troll release 20000`. Release failure changes exit 0 to exit 1.
+  original lease is gone, or `failed` with a `message` and the original
+  `lease` object. Before releasing anything, use `troll check <port> --json`
+  to compare the port, bind, holder, holder PID and `leased_at` against the
+  current lease. A release failure changes exit 0 to exit 1.
 - Spawn failure emits `finished` with `status: null`, an `error` message,
   the release result and exit 127. A wait failure also uses `status: null`
   and an `error` message, with exit 1.
+- On Unix, SIGINT, SIGTERM or SIGHUP received after handler installation and
+  before spawn cancels startup. After allocation this emits `finished` with
+  `status: null`, an `error` describing the cancellation, the release result
+  and exit code 128 plus the received signal number. If allocation returned an
+  error, the sole event is `startup_cancelled` with `signal` (its name),
+  `exit_code` and the allocation `error` message.
 - A refusal or other error before allocation emits a single object with
   `schema` and the [`error` fields](#errors-and-exit-codes). Refusal exits 3.
   `WithSetup` identifies setup failures such as installing signal handlers.
 - `signal_forward_failed` reports a `signal` name and `message` if the
   operating system rejects a forward. troll keeps waiting for the child.
 
-The default project uses the nearest ancestor with a `.git` directory containing `HEAD` or a `.git` file starting with `gitdir:`, stopping before any absolute directory in `GIT_CEILING_DIRECTORIES`, and falls back to the current folder.
+The default project uses the nearest Git marker. A `.git` directory must
+contain a regular or symlinked `HEAD`. A `.git` file must start with
+`gitdir:` and point to an existing directory. Relative targets resolve
+against the folder containing the file. The search checks the current folder
+and stops before examining any ceiling above it. If the current folder
+itself is a ceiling, the search checks only that folder. In
+`GIT_CEILING_DIRECTORIES`, only absolute paths count. Symlinks are resolved
+for entries before the first empty entry. With no marker, the default is the
+current folder.
 
 ```json
 {"schema":1,"event":"started","lease":{"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"dev-server","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}}
@@ -218,6 +234,14 @@ With `--json`, standard output also contains the `error` object. `kind` is a mac
 | 2 | Command usage error | `Usage`. |
 | 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `DurationTooLong`, `Ambiguous`. |
 | 4 | Registry lock deadline expired | `Locked`. |
+
+A `CommittedNotDurable` error means the registry update took effect before
+the final directory sync failed. The registry may already contain a newly
+created lease or show that a release removed one. Before retrying, read the
+current registry using `troll check <port> --json` for a known port or
+`troll list --json` to locate an allocated lease. Match the entry's identity
+to your operation and check for any replacement. The visible result may not
+survive a crash or power loss.
 
 `claim`, `renew` and `release` can operate without a listener probe.
 `check`, `list`, `lease`, `sweep` and `with` require Linux in this version.

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.17 — 2026-11-30
+
+- `troll with` fixes from its deep review:
+  - a Ctrl-C (or other stop signal) during startup now cancels it: no child
+    starts and the port is released;
+  - troll rechecks its child every second, so it can never wait forever on a
+    child that already exited;
+  - after a failed cleanup it shows the lease and asks you to check it is
+    still yours, instead of suggesting a release that could remove someone
+    else's later lease;
+  - the guard test now catches any other way of sending a signal.
+- Project names from git follow git's own rules, including
+  `GIT_CEILING_DIRECTORIES`.
+
 ## 0.0.16 — 2026-11-30
 
 - Task 2.4: `troll doctor` checks the configuration, the lease range against

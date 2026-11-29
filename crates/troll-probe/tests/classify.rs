@@ -80,6 +80,7 @@ fn uses_git_file_from_executable_path() {
     let root = project_root(&fixture);
     let worktree = root.join("group/worktree");
     fs::create_dir_all(worktree.join("target/debug")).unwrap();
+    fs::create_dir_all(root.join("group/main/.git/worktrees/one")).unwrap();
     fs::write(
         worktree.join(".git"),
         "gitdir: ../main/.git/worktrees/one\n",
@@ -117,24 +118,41 @@ fn falls_back_to_first_component_below_project_root() {
 }
 
 #[test]
-fn git_top_level_requires_head_or_gitdir_prefix() {
+fn git_top_level_requires_head_or_an_existing_gitdir_target() {
     let fixture = Fixture::new();
     let empty = fixture.path().join("empty");
     let directory = fixture.path().join("directory");
     let worktree = fixture.path().join("worktree");
     let invalid = fixture.path().join("invalid");
-    for path in [&empty, &directory, &worktree, &invalid] {
+    let dangling = fixture.path().join("dangling");
+    for path in [&empty, &directory, &worktree, &invalid, &dangling] {
         fs::create_dir(path).unwrap();
     }
     fs::create_dir(empty.join(".git")).unwrap();
     fs::create_dir(directory.join(".git")).unwrap();
     fs::write(directory.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-    fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+    fs::create_dir(worktree.join("elsewhere")).unwrap();
+    fs::write(worktree.join(".git"), "gitdir: elsewhere \r\n").unwrap();
     fs::write(invalid.join(".git"), "not a gitdir\n").unwrap();
+    fs::write(dangling.join(".git"), "gitdir: elsewhere\n").unwrap();
     assert!(!is_git_top_level(&empty));
     assert!(is_git_top_level(&directory));
     assert!(is_git_top_level(&worktree));
     assert!(!is_git_top_level(&invalid));
+    assert!(!is_git_top_level(&dangling));
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_head_symlink_marks_a_git_top_level() {
+    let fixture = Fixture::new();
+    let git_dir = fixture.path().join(".git");
+    fs::create_dir(&git_dir).unwrap();
+    let head = git_dir.join("HEAD");
+    std::os::unix::fs::symlink("refs/heads/unborn", &head).unwrap();
+
+    assert!(!head.exists());
+    assert!(is_git_top_level(fixture.path()));
 }
 
 #[test]

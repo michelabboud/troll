@@ -61,6 +61,17 @@ pub enum StopSignal {
 }
 
 impl StopSignal {
+    pub fn number(self) -> i32 {
+        match self {
+            #[cfg(any(unix, windows))]
+            Self::Interrupt => 2,
+            #[cfg(unix)]
+            Self::Terminate => 15,
+            #[cfg(unix)]
+            Self::Hangup => 1,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             #[cfg(any(unix, windows))]
