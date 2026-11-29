@@ -1,0 +1,135 @@
+use std::net::{IpAddr, Ipv4Addr};
+
+use serde::{Deserialize, Serialize};
+use time::{Date, OffsetDateTime};
+
+pub const SCHEMA_VERSION: u32 = 1;
+pub const DEFAULT_BIND: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+/// The persisted allocation tiers. Ephemeral ports are allocated by the OS.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Registry {
+    pub schema: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permanent: Vec<Permanent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lease: Vec<Lease>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            schema: SCHEMA_VERSION,
+            permanent: Vec::new(),
+            lease: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Permanent {
+    pub port: u16,
+    #[serde(default = "default_bind")]
+    pub bind: IpAddr,
+    pub project: String,
+    pub service: String,
+    #[serde(with = "calendar_date")]
+    pub claimed: Date,
+    pub claimed_by: String,
+    #[serde(default)]
+    pub role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    /// An explicit list is allowed on services only. Empty lists serialize as absent.
+    #[serde(skip_serializing_if = "used_by_is_empty")]
+    pub used_by: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    #[default]
+    App,
+    Service,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lease {
+    pub port: u16,
+    #[serde(default = "default_bind")]
+    pub bind: IpAddr,
+    pub project: String,
+    pub purpose: String,
+    pub holder: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holder_pid: Option<u32>,
+    #[serde(with = "utc_timestamp")]
+    pub leased_at: OffsetDateTime,
+    #[serde(with = "utc_timestamp")]
+    pub expires_at: OffsetDateTime,
+}
+
+fn default_bind() -> IpAddr {
+    DEFAULT_BIND
+}
+
+fn used_by_is_empty(projects: &Option<Vec<String>>) -> bool {
+    projects.as_ref().is_none_or(Vec::is_empty)
+}
+
+mod calendar_date {
+    use serde::{Deserialize, Deserializer, Serializer, de, ser};
+    use time::{Date, format_description::well_known::Iso8601};
+
+    pub fn serialize<S: Serializer>(value: &Date, serializer: S) -> Result<S::Ok, S::Error> {
+        let text = value.format(&Iso8601::DATE).map_err(ser::Error::custom)?;
+        serializer.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Date, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let value = Date::parse(&text, &Iso8601::DATE).map_err(de::Error::custom)?;
+        // The ISO parser also accepts other date forms. The registry uses only YYYY-MM-DD.
+        if value.format(&Iso8601::DATE).map_err(de::Error::custom)? != text {
+            return Err(de::Error::custom(
+                "expected a calendar date in YYYY-MM-DD format",
+            ));
+        }
+        Ok(value)
+    }
+}
+
+mod utc_timestamp {
+    use serde::{Deserialize, Deserializer, Serializer, de, ser};
+    use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
+
+    const UTC_RANGE_ERROR: &str = "timestamp is outside the RFC 3339 range when converted to UTC";
+    const RFC_3339_YEARS: std::ops::RangeInclusive<i32> = 0..=9999;
+
+    fn in_utc(value: OffsetDateTime) -> Option<OffsetDateTime> {
+        // RFC 3339 permits four-digit unsigned years.
+        value
+            .checked_to_offset(UtcOffset::UTC)
+            .filter(|utc| RFC_3339_YEARS.contains(&utc.year()))
+    }
+
+    pub fn serialize<S: Serializer>(
+        value: &OffsetDateTime,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let utc = in_utc(*value).ok_or_else(|| ser::Error::custom(UTC_RANGE_ERROR))?;
+        let text = utc.format(&Rfc3339).map_err(ser::Error::custom)?;
+        serializer.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<OffsetDateTime, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let value = OffsetDateTime::parse(&text, &Rfc3339).map_err(de::Error::custom)?;
+        in_utc(value).ok_or_else(|| de::Error::custom(UTC_RANGE_ERROR))
+    }
+}

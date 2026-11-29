@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.6 — 2026-11-29
+
+- Registry model, validation and locked store in `troll-core` (plan task 1.3):
+  the `registry.toml` format of plan section 3.4 with unknown fields refused,
+  typed validation of every field and of port and bind-address overlap across
+  both tiers, and a store that locks a separate `registry.lock`, refuses to
+  overwrite a file that does not load, and writes by temporary file, fsync,
+  `.bak`, rename and directory sync. 30 new tests.
+- Decision records 0001 (the registry file under a lock is the source of
+  truth) and 0002 (three tiers).
+- First dependencies in a manifest: `serde`, `toml` and `time` in
+  `troll-core`, at the pins of the vetting report.
+
 ## 0.0.5 — 2026-11-29
 
 - Plan revised by the planner at the coordinator's request: D7, task 2.3 and

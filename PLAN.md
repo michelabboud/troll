@@ -2,4 +2,4 @@
 
 | Plan | Path | What | Status | Dates |
 |---|---|---|---|---|
-| Troll, the port manager | `docs/plans/2026-11-29-troll-plan.md` | Design and task list for versions 0.1.0 (Linux), 0.2.0 (macOS) and 0.3.0 (Windows) | **approved 2026-11-29, running** (tasks 1.1–1.2 done; 1.3 next) | written 2026-11-29 · approved 2026-11-29 · updated 2026-11-29 |
+| Troll, the port manager | `docs/plans/2026-11-29-troll-plan.md` | Design and task list for versions 0.1.0 (Linux), 0.2.0 (macOS) and 0.3.0 (Windows) | **approved 2026-11-29, running** (tasks 1.1–1.3 done; 1.4 next; deep review of 1.3 running) | written 2026-11-29 · approved 2026-11-29 · updated 2026-11-29 |

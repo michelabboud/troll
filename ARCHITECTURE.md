@@ -13,8 +13,11 @@
                          registry.toml (locked)      the OS's listening sockets
 ```
 
-- **`crates/troll-core`** (empty; plan task 1.3): the registry model, validation,
-  the locked store, leases and the sweep. No network code, no terminal code.
+- **`crates/troll-core`** implements the registry model, validation and the
+  locked store. It reads and validates `registry.toml` and commits updates
+  with an atomic replacement and a backup of the previous file. Lease
+  operations and the sweep are plan task 1.4. The core is independent of
+  the network and terminal.
 - **`crates/troll-probe`** (empty; plan task 1.5): one trait, `ListenerProbe`,
   with one implementation per operating system. Linux reads `/proc`.
 - **`crates/troll`** (prints its version; plan task 2.1 onward): the binary.
