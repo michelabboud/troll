@@ -408,7 +408,7 @@ fn exact_bind_collisions_are_rejected_within_and_between_tiers() {
     );
 }
 
-fn assert_overlap_in_each_tier_pair(first: IpAddr, second: IpAddr) {
+fn assert_bind_pair_in_each_tier(first: IpAddr, second: IpAddr, overlaps: bool) {
     let port = 8123;
     let registry = example();
     let claim = |bind| {
@@ -449,14 +449,20 @@ fn assert_overlap_in_each_tier_pair(first: IpAddr, second: IpAddr) {
             lease: leases,
             ..Registry::default()
         };
-        assert_eq!(
-            validate(&registry),
+        let expected = if overlaps {
             Err(ValidationError::OverlappingBind {
                 entry,
                 bind: second,
                 other,
                 other_bind: first,
             })
+        } else {
+            Ok(())
+        };
+        assert_eq!(
+            validate(&registry),
+            expected,
+            "{first} and {second} ({other}, {entry})"
         );
     }
 }
@@ -482,7 +488,7 @@ fn wildcards_overlap_their_family_and_the_ipv6_wildcard_also_overlaps_ipv4() {
         (v6_any, "::ffff:127.0.0.1".parse().unwrap()),
         ("::ffff:127.0.0.1".parse().unwrap(), v6_any),
     ] {
-        assert_overlap_in_each_tier_pair(first, second);
+        assert_bind_pair_in_each_tier(first, second, true);
     }
 
     for (first, second) in [
@@ -493,9 +499,7 @@ fn wildcards_overlap_their_family_and_the_ipv6_wildcard_also_overlaps_ipv4() {
         (DEFAULT_BIND, "127.0.0.2".parse().unwrap()),
         (v6_loopback, "2001:db8::1".parse().unwrap()),
     ] {
-        registry.permanent[0].bind = first;
-        registry.lease[0].bind = second;
-        assert_eq!(validate(&registry), Ok(()));
+        assert_bind_pair_in_each_tier(first, second, false);
     }
 
     registry.permanent[0].bind = v6_any;
@@ -505,18 +509,26 @@ fn wildcards_overlap_their_family_and_the_ipv6_wildcard_also_overlaps_ipv4() {
 }
 
 #[test]
-fn mapped_ipv6_binds_conflict_as_ipv4_in_both_orders_and_tiers() {
+fn mapped_ipv6_and_native_binds_follow_canonical_overlap_in_both_orders_and_tiers() {
     let v4_any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    let v6_any = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+    let v6_loopback = IpAddr::V6(Ipv6Addr::LOCALHOST);
     let mapped_loopback = "::ffff:127.0.0.1".parse().unwrap();
     let mapped_any = "::ffff:0.0.0.0".parse().unwrap();
-    for (ipv4, mapped) in [
-        (DEFAULT_BIND, mapped_loopback),
-        (v4_any, mapped_loopback),
-        (v4_any, mapped_any),
-        (DEFAULT_BIND, mapped_any),
+    for (left, right, overlaps) in [
+        (DEFAULT_BIND, mapped_loopback, true),
+        (v4_any, mapped_loopback, true),
+        (v4_any, mapped_any, true),
+        (DEFAULT_BIND, mapped_any, true),
+        (v6_any, mapped_any, true),
+        (mapped_any, mapped_loopback, true),
+        (mapped_loopback, mapped_loopback, true),
+        (v6_loopback, v6_loopback, true),
+        (v6_loopback, mapped_loopback, false),
+        (v6_loopback, mapped_any, false),
     ] {
-        for (first, second) in [(ipv4, mapped), (mapped, ipv4)] {
-            assert_overlap_in_each_tier_pair(first, second);
+        for (first, second) in [(left, right), (right, left)] {
+            assert_bind_pair_in_each_tier(first, second, overlaps);
         }
     }
 }

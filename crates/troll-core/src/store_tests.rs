@@ -767,6 +767,8 @@ fn assert_missing_registry_with_backup(home: &TestHome) {
         assert!(message.contains(&format!("'{}'", registry.display())));
         assert!(message.contains(&format!("'{}'", backup.display())));
         assert!(message.contains("Restore the backup") && message.contains("deliberately remove"));
+        assert!(message.contains("holding registry.lock"));
+        assert!(message.contains("all troll writers stopped throughout recovery"));
         assert!(matches!(
             error,
             StoreError::RegistryMissingBackupPresent { registry: r, backup: b }

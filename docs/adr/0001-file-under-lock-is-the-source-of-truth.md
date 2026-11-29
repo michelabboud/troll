@@ -17,7 +17,8 @@ service all use the same store.
 
 Use a separate `registry.lock` for reads and writes. Replacing
 `registry.toml` changes the file behind that name, so a lock on the old
-file would leave the replacement unprotected.
+file would leave the replacement unprotected. The first store access to
+a registry home creates `registry.lock`.
 
 Under the lock, an update reads and validates the current registry,
 applies the change, then validates and serializes the result. If the
@@ -39,12 +40,11 @@ The store holds the lock through the final directory sync.
 
 Reads and updates decide under the lock whether a missing registry can
 start empty. Any entry at the backup path prevents initialization.
-During recovery, stop Troll's writers and ensure nothing holds
-`registry.lock`, or acquire and hold that lock while restoring the
-backup or deliberately removing it. The same lock protects recovery
-across both paths. An unreadable, unparseable or invalid registry blocks
-the write and preserves the file and any existing backup. The reader
-refuses unknown fields because a rewrite could discard them.
+To restore or remove the backup, hold `registry.lock` or keep every
+troll writer stopped for the whole recovery. An unreadable, unparseable
+or invalid registry blocks the write and preserves the file and any
+existing backup. The reader refuses unknown fields because a rewrite
+could discard them.
 
 ## Alternatives rejected
 

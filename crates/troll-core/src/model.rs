@@ -102,14 +102,14 @@ mod calendar_date {
     }
 }
 
-mod utc_timestamp {
+pub(crate) mod utc_timestamp {
     use serde::{Deserialize, Deserializer, Serializer, de, ser};
     use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
     const UTC_RANGE_ERROR: &str = "timestamp is outside the RFC 3339 range when converted to UTC";
     const RFC_3339_YEARS: std::ops::RangeInclusive<i32> = 0..=9999;
 
-    fn in_utc(value: OffsetDateTime) -> Option<OffsetDateTime> {
+    pub(crate) fn in_utc(value: OffsetDateTime) -> Option<OffsetDateTime> {
         // RFC 3339 permits four-digit unsigned years.
         value
             .checked_to_offset(UtcOffset::UTC)

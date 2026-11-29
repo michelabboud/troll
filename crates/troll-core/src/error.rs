@@ -1,6 +1,77 @@
-use std::{error::Error, fmt, io, path::PathBuf, time::Duration};
+use std::{error::Error, fmt, io, ops::RangeInclusive, path::PathBuf, time::Duration};
 
-use crate::{SCHEMA_VERSION, ValidationError};
+use time::SignedDuration;
+
+use crate::{PolicyError, SCHEMA_VERSION, ValidationError};
+
+/// An allocation or mutation the caller may report as a refusal (exit 3).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Refused {
+    PortTaken { port: u16, by: String },
+    RangeExhausted { range: RangeInclusive<u16> },
+    NotHolder { port: u16, holder: String },
+    SharedService { port: u16, used_by: Vec<String> },
+    NotFound { port: u16 },
+    DurationTooLong { max: SignedDuration },
+    Ambiguous { port: u16 },
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PortTaken { port, by } => write!(f, "port {port} is registered to '{by}'"),
+            Self::RangeExhausted { range } => write!(
+                f,
+                "no free port in the lease range {}–{}",
+                range.start(),
+                range.end()
+            ),
+            Self::NotHolder { port, holder } => {
+                write!(f, "{holder:?} does not hold the lease on port {port}")
+            }
+            Self::SharedService { port, used_by } => write!(
+                f,
+                "service on port {port} is used by {} (release requires --force-shared)",
+                used_by.join(", ")
+            ),
+            Self::NotFound { port } => write!(f, "no matching entry for port {port}"),
+            Self::DurationTooLong { max } => write!(f, "lease duration exceeds {max}"),
+            Self::Ambiguous { port } => write!(f, "more than one entry matches port {port}"),
+        }
+    }
+}
+
+impl Error for Refused {}
+
+/// Errors from a mutation apart from store errors.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OperationError {
+    Refused(Refused),
+    InvalidPolicy(PolicyError),
+    NonPositiveDuration,
+    TimestampOutOfRange,
+}
+
+impl fmt::Display for OperationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(reason) => reason.fmt(f),
+            Self::InvalidPolicy(error) => error.fmt(f),
+            Self::NonPositiveDuration => f.write_str("lease duration must be positive"),
+            Self::TimestampOutOfRange => {
+                f.write_str("clock or lease expiry is outside the supported UTC range")
+            }
+        }
+    }
+}
+
+impl Error for OperationError {}
+
+impl From<Refused> for OperationError {
+    fn from(reason: Refused) -> Self {
+        Self::Refused(reason)
+    }
+}
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -74,7 +145,7 @@ impl fmt::Display for StoreError {
             }
             Self::RegistryMissingBackupPresent { registry, backup } => write!(
                 f,
-                "registry '{}' is missing but backup '{}' exists. Restore the backup or deliberately remove it",
+                "registry '{}' is missing but backup '{}' exists. Restore the backup or deliberately remove it while holding registry.lock or with all troll writers stopped throughout recovery",
                 registry.display(),
                 backup.display()
             ),
