@@ -195,6 +195,9 @@ dependencies = [
 [[package]]
 name = "troll-probe"
 version = "0.0.10"
+dependencies = [
+ "troll-core",
+]
 
 [[package]]
 name = "unicode-ident"

@@ -1,5 +1,51 @@
 //! Finds what is listening on this machine and who owns it. Everything that
-//! differs by operating system lives behind one trait here, so `troll-core`
+//! differs by operating system lives behind traits here, so `troll-core`
 //! never assumes Linux (plan decision D13).
-//!
-//! Empty until plan task 1.5 (`docs/plans/2026-11-29-troll-plan.md`).
+
+use std::{net::IpAddr, path::PathBuf};
+
+use troll_core::ProbeError;
+
+mod classify;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(not(target_os = "linux"))]
+mod unsupported;
+
+pub use classify::{Classification, ClassifierConfig, Kind};
+#[cfg(target_os = "linux")]
+pub use linux::LinuxProbe;
+#[cfg(not(target_os = "linux"))]
+pub use unsupported::LinuxProbe;
+
+/// One listening TCP socket, with any visible process owners ordered by PID.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Listener {
+    pub port: u16,
+    pub addr: IpAddr,
+    pub inode: u64,
+    pub uid: u32,
+    pub owners: Vec<Owner>,
+}
+
+/// A process holding a listener's socket, with metadata when readable.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Owner {
+    pub pid: u32,
+    pub name: Option<String>,
+    pub exe: Option<PathBuf>,
+    pub cwd: Option<PathBuf>,
+    pub uid: Option<u32>,
+}
+
+/// Discover the machine's listening TCP sockets and visible owners.
+pub trait ListenerProbe {
+    fn listeners(&self) -> Result<Vec<Listener>, ProbeError>;
+}
+
+/// A listener scan and the count of malformed TCP table rows it skipped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProbeReport {
+    pub listeners: Vec<Listener>,
+    pub skipped_rows: usize,
+}

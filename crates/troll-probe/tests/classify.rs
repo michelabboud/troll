@@ -1,0 +1,290 @@
+use std::fs;
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use troll_probe::{Classification, ClassifierConfig, Kind, Listener, Owner};
+
+mod support;
+use support::Fixture;
+
+const CURRENT_UID: u32 = 1000;
+const OTHER_UID: u32 = 1001;
+
+fn config(roots: Vec<PathBuf>) -> ClassifierConfig {
+    ClassifierConfig {
+        project_roots: roots,
+        ..ClassifierConfig::new(CURRENT_UID)
+    }
+}
+
+fn owner() -> Owner {
+    Owner {
+        pid: 10,
+        name: None,
+        exe: None,
+        cwd: None,
+        uid: Some(CURRENT_UID),
+    }
+}
+
+fn listener(owners: Vec<Owner>) -> Listener {
+    Listener {
+        addr: Ipv4Addr::LOCALHOST.into(),
+        port: 8080,
+        inode: 123,
+        uid: CURRENT_UID,
+        owners,
+    }
+}
+
+fn expected(kind: Kind, project: Option<&str>) -> Classification {
+    Classification {
+        kind,
+        project: project.map(str::to_owned),
+    }
+}
+
+fn project_root(fixture: &Fixture) -> PathBuf {
+    let root = fixture.path().join("projects");
+    fs::create_dir(&root).unwrap();
+    root
+}
+
+#[test]
+fn uses_git_directory_nearest_to_working_directory() {
+    let fixture = Fixture::new();
+    let root = project_root(&fixture);
+    fs::create_dir_all(root.join("group/.git")).unwrap();
+    fs::create_dir_all(root.join("group/app/.git")).unwrap();
+    let cwd = root.join("group/app/src/server");
+    fs::create_dir_all(&cwd).unwrap();
+    let socket = listener(vec![Owner {
+        cwd: Some(cwd),
+        exe: Some("/usr/bin/docker-proxy".into()),
+        uid: Some(OTHER_UID),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![root]).classify(&socket),
+        expected(Kind::Ours, Some("app"))
+    );
+}
+
+#[test]
+fn uses_git_file_from_executable_path() {
+    let fixture = Fixture::new();
+    let root = project_root(&fixture);
+    let worktree = root.join("group/worktree");
+    fs::create_dir_all(worktree.join("target/debug")).unwrap();
+    fs::write(
+        worktree.join(".git"),
+        "gitdir: ../main/.git/worktrees/one\n",
+    )
+    .unwrap();
+    let socket = listener(vec![Owner {
+        cwd: Some("/tmp".into()),
+        exe: Some(worktree.join("target/debug/binary")),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![root]).classify(&socket),
+        expected(Kind::Ours, Some("worktree"))
+    );
+}
+
+#[test]
+fn falls_back_to_first_component_below_project_root() {
+    let fixture = Fixture::new();
+    let root = project_root(&fixture);
+    fs::create_dir(root.join(".git")).unwrap();
+    let cwd = root.join("scratch/nested/app");
+    fs::create_dir_all(&cwd).unwrap();
+    let socket = listener(vec![Owner {
+        cwd: Some(cwd),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![root]).classify(&socket),
+        expected(Kind::Ours, Some("scratch"))
+    );
+}
+
+#[test]
+fn working_directory_wins_when_project_paths_disagree() {
+    let fixture = Fixture::new();
+    let root = project_root(&fixture);
+    let socket = listener(vec![Owner {
+        cwd: Some(root.join("working")),
+        exe: Some(root.join("built/bin")),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![root]).classify(&socket),
+        expected(Kind::Ours, Some("working"))
+    );
+}
+
+#[test]
+fn paths_with_shared_text_prefix_are_outside_project_root() {
+    let fixture = Fixture::new();
+    let root = project_root(&fixture);
+    let socket = listener(vec![Owner {
+        cwd: Some(root.with_file_name("projects2").join("app")),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![root]).classify(&socket),
+        expected(Kind::Unknown, None)
+    );
+}
+
+#[test]
+fn chooses_lowest_pid_when_owners_have_different_projects() {
+    let fixture = Fixture::new();
+    let root = project_root(&fixture);
+    let socket = listener(vec![
+        Owner {
+            pid: 100,
+            cwd: Some(root.join("later/src")),
+            ..owner()
+        },
+        Owner {
+            pid: 12,
+            cwd: Some(root.join("earlier/src")),
+            ..owner()
+        },
+    ]);
+
+    assert_eq!(
+        config(vec![root]).classify(&socket),
+        expected(Kind::Ours, Some("earlier"))
+    );
+}
+
+#[test]
+fn matches_executable_prefix_before_owner_uid() {
+    let socket = listener(vec![Owner {
+        exe: Some("/opt/docker/com.docker.backend".into()),
+        uid: Some(OTHER_UID),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![]).classify(&socket),
+        expected(Kind::ThirdParty, None)
+    );
+}
+
+#[test]
+fn exact_pattern_does_not_match_a_longer_executable_name() {
+    let config = config(vec![]);
+    let classify = |exe| {
+        config.classify(&listener(vec![Owner {
+            exe: Some(Path::new("/usr/bin").join(exe)),
+            ..owner()
+        }]))
+    };
+
+    assert_eq!(classify("docker-proxy"), expected(Kind::ThirdParty, None));
+    assert_eq!(
+        classify("docker-proxy-other"),
+        expected(Kind::Unknown, None)
+    );
+}
+
+#[test]
+fn executable_overrides_a_matching_comm_for_another_user() {
+    let socket = listener(vec![Owner {
+        name: Some("docker-proxy".into()),
+        exe: Some("/usr/bin/sleep".into()),
+        uid: Some(OTHER_UID),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![]).classify(&socket),
+        expected(Kind::System, None)
+    );
+}
+
+#[test]
+fn falls_back_to_comm_when_executable_could_not_be_read() {
+    let socket = listener(vec![Owner {
+        name: Some("docker-proxy".into()),
+        uid: Some(OTHER_UID),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![]).classify(&socket),
+        expected(Kind::ThirdParty, None)
+    );
+}
+
+#[test]
+fn system_when_there_is_no_visible_owner() {
+    assert_eq!(
+        config(vec![]).classify(&listener(vec![])),
+        expected(Kind::System, None)
+    );
+}
+
+#[test]
+fn unknown_when_visible_owner_uid_is_unavailable() {
+    let socket = listener(vec![Owner {
+        uid: None,
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![]).classify(&socket),
+        expected(Kind::Unknown, None)
+    );
+}
+
+#[test]
+fn defaults_use_home_and_documented_third_party_names() {
+    let config = ClassifierConfig::new(CURRENT_UID);
+    if let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) {
+        assert_eq!(config.project_roots, [PathBuf::from(home).join("projects")]);
+    } else {
+        assert!(config.project_roots.is_empty());
+    }
+    assert_eq!(
+        config.third_party,
+        [
+            "docker-proxy",
+            "com.docker.*",
+            "wslrelay",
+            "qemu-system-*",
+            "adb"
+        ]
+    );
+    assert_eq!(config.current_uid, CURRENT_UID);
+}
+
+#[test]
+fn no_default_project_root_when_home_is_unset() {
+    if std::env::var_os("HOME").is_none() {
+        assert!(ClassifierConfig::new(CURRENT_UID).project_roots.is_empty());
+        return;
+    }
+
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "no_default_project_root_when_home_is_unset"])
+        .env_remove("HOME")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
