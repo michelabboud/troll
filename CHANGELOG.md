@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.7 — 2026-11-29
+
+- README redesigned as a seven-chapter storybook starring Troll, a chibi anime
+  bridge guardian, at the maintainer's request. Every chapter still states the
+  facts: the problem, the three tiers, the planned commands, the lease
+  lifecycle and the strict signal exception, the four surfaces, the safety
+  promises and the roadmap. Five WebP illustrations (435 KB in total), with
+  their prompts in `docs/assets/README.md`.
+- The previous plain README is kept at `docs/archive/2026-11-29-README-plain.md`.
+
 ## 0.0.6 — 2026-11-29
 
 - Registry model, validation and locked store in `troll-core` (plan task 1.3):
