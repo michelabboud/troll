@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.5 — 2026-11-29
+
+- Plan revised by the planner at the coordinator's request: D7, task 2.3 and
+  section 10 cite ADR 0004 (the one `troll with` signal exception); task 2.3
+  needs a vetted signal-sending crate first; section 12's `troll with` example
+  now quotes `$PORT` correctly (`sh -c 'python3 -m http.server "$PORT"'`).
+
 ## 0.0.4 — 2026-11-29
 
 - Decision (ADR 0004): troll still never stops, kills or signals a process,

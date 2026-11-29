@@ -49,7 +49,7 @@ On a development machine shared by many coding agents, each project kept its por
 | D4 | **The registry file under a lock is the source of truth.** The command-line tool and the MCP server call the core directly. The HTTP service is optional: without it only the page and the automatic sweep are lost. | A service every claim must go through: when it is down nobody can get a port and agents go back to guessing. |
 | D5 | **One file, `registry.toml`, in the registry home**: `$XDG_CONFIG_HOME/troll/` (`~/.config/troll/` by default), configurable with `registry_home` in `config.toml`, so a machine with an existing claim folder can keep the registry there. | One file per project: no tool-enforced format, and it is how the folder filled. SQLite: not human-readable, and the data is tiny. |
 | D6 | **Leased range 20000–24999**, configurable. It is outside the operating system's range (32768–60999, read from `/proc/sys/net/ipv4/ip_local_port_range` at start; overlap is a startup error). The importer (task 4.1) reports any old claim inside the range that is still live. | Shrinking the operating system's range: a system configuration change. |
-| D7 | **`troll` never stops or kills a process.** An expired lease whose port still listens is marked *overdue* and shown, never reclaimed. | Killing overdue holders: destructive, and the process may be someone's live work. |
+| D7 | **`troll` never stops or kills a process.** An expired lease whose port still listens is marked *overdue* and shown, never reclaimed. **One strict exception (ADR 0004, Michel 2026-11-29):** `troll with` may pass a stop signal it received itself (SIGINT, SIGTERM, SIGHUP) on to the child it spawned, through the child handle, and never escalate it; no other code path sends a signal. | Killing overdue holders: destructive, and the process may be someone's live work. |
 | D8 | **`troll with -- <command>`** leases a port, exports `PORT` and `TROLL_PORT`, runs the command, and releases at exit. Release tied to process lifetime is the real fix for forgotten cleanup. | — |
 | D9 | **One binary, subcommands** (`troll serve`, `troll mcp`). Web page files are embedded in the binary: plain HTML, CSS and JavaScript, no framework, no separate build. | A separate front-end app: a second thing to install and keep running. |
 | D10 | **The web page has two actions only:** release a lease, run the sweep. A permanent claim is made from the command line or MCP, because it is a project decision. | — |
@@ -172,7 +172,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 |---|---|---|---|
 | 2.1 | clap command tree for every command in 3.5, `--json`, exit codes. | `troll/src/{main,cli,commands/*}.rs` | Integration tests run the binary against a temporary registry home for each command, including each refusal. |
 | 2.2 | House help: banner, sectioned help, colour detection, `--color`, `--llm-guide` and `--full`. | `troll/src/help.rs`, `docs/llm-guide.md`, `docs/llm-guide-full.md` | Test: piped output contains no escape byte; `NO_COLOR=1` on a terminal contains none; `--color always` contains some. Guide is embedded (binary run from an empty directory prints it). |
-| 2.3 | `troll with`: lease, export `PORT` and `TROLL_PORT`, run the child, forward signals, release on exit, return the child's exit code. | `troll/src/commands/with.rs` | Tests: release after normal exit, after a failing child, and after SIGTERM to `troll`. |
+| 2.3 | `troll with`: lease, export `PORT` and `TROLL_PORT`, run the child, pass on a received stop signal to that child only (ADR 0004, never escalated), release on exit, return the child's exit code. | `troll/src/commands/with.rs` | Tests: release after normal exit, after a failing child, and after SIGTERM to `troll`. Needs a vetted signal-sending crate first (a vetting note under `docs/reports/`, per task 1.2's rule). |
 | 2.4 | `troll doctor` and `troll list --drift` (listening but unclaimed; claimed but silent; leases expiring within 2 h). | `troll/src/commands/{doctor,list}.rs` | Integration test with a seeded registry and one real listener. |
 
 **Batch A review** (mechanical and deep, side by side) runs against the 2.4 commit.
@@ -249,7 +249,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 
 - macOS and Windows work before `v0.1.0` is released on Linux (D13).
 - UDP ports, and ports inside containers or other network namespaces.
-- Killing, restarting or signalling any process (D7).
+- Killing, restarting or signalling any process (D7), except the one `troll with` exception of ADR 0004.
 - A non-loopback service, remote machines, or a multi-host registry.
 - A dashboard panel in another tool. The API makes it a small later task.
 - A crates.io release before `v0.1.0` (a name placeholder is the maintainer's call).
@@ -264,7 +264,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 
 1. `just ci` green on `main`.
 2. `troll lease --project demo --purpose t --for 1m` prints a port in 20000–24999; `troll check <port>` says claimed; after expiry `troll sweep` removes it.
-3. `troll with -- python3 -m http.server '$PORT'` serves, shows as *leased, listening, ours* in `troll list`, and the lease is gone after Ctrl-C.
+3. `troll with -- sh -c 'python3 -m http.server "$PORT"'` serves, shows as *leased, listening, ours* in `troll list`, and the lease is gone after Ctrl-C.
 4. Sixteen shells running `troll lease` at once print sixteen different ports.
 5. `curl -H 'Host: evil.example' http://127.0.0.1:<port>/api/v1/ports` returns 403; a `DELETE` without the token returns 401.
 6. `troll --help | cat` contains no escape codes; `troll --llm-guide` prints the guide from any directory.
