@@ -1,6 +1,19 @@
 # Changelog
 
-## 0.0.1 — 2026-11-29
+## 0.0.2 — 2026-11-29
+
+- Dependency vetting report (plan task 1.2):
+  `docs/reports/2026-11-29-dependency-vetting.md`. Nine direct dependencies
+  approved with exact pins and minimal features: clap 4.6.10, serde 1.0.229,
+  toml 1.2.3, serde_json 1.0.154, tokio 1.54.1, axum 0.8.9, rmcp 3.12.0,
+  time 0.3.55, getrandom 0.4.3. No advisory affects any pin.
+- Changes from the plan's starting shape: rmcp moves from 3.9.0 to 3.12.0 and
+  clap from 4.6.7 to 4.6.10 (newer stable releases); `time` is chosen for
+  timestamps because `chrono` is marked unmaintained (RUSTSEC-2026-0543).
+- Kept to the standard library: error types, file locking (`File::lock`),
+  terminal detection, embedded web files, test temporary directories and
+  binary tests. No dependency has been added to a manifest yet; each lands
+  with the task that first uses it.
 
 - Repository created, public from its first commit (plan task 1.1): the
   approved plan, an MIT licence, a three-crate workspace (`troll-core`,
