@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.3 — 2026-11-29
+
+- README rewritten for first-time visitors: a hero illustration, the problem in
+  four sentences, the three tiers with a decision diagram, the planned commands,
+  the lease lifecycle (troll never kills a process), the four surfaces over one
+  core, and the security defaults. Diagrams are Mermaid, rendered by GitHub.
+- `docs/assets/troll-hero.png` with its prompt, generator and processing recorded
+  in `docs/assets/README.md`.
+
 ## 0.0.2 — 2026-11-29
 
 - Dependency vetting report (plan task 1.2):

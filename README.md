@@ -1,50 +1,115 @@
+<p align="center"><img src="docs/assets/troll-hero.png" alt="A friendly troll with a big wooden club guarding a stone bridge marked PORTS in front of a small castle" width="720"></p>
+
 # troll
 
-**The port manager that guards the bridge: nothing crosses without paying the toll.**
+The port manager that guards the bridge: nothing crosses without paying the toll.
 
-`troll` owns one machine's port registry. It gives out permanent ports and
-expiring leases, shows what is listening and who owns it, and takes back what
-is dead. It is one Rust binary with four surfaces over one core: a command
-line, an MCP server for coding agents, a local HTTP API and a web page.
+> **Status: early development.** Nothing works yet beyond `troll --version`. See the [plan](docs/plans/2026-11-29-troll-plan.md).
 
-> **Status: version 0.0.1, repository skeleton.** Nothing below works yet
-> except `troll --version`. The plan is `docs/plans/2026-11-29-troll-plan.md`.
+## The problem
 
-## Why
+On a machine shared by coding agents and development servers, everyone needs ports. Claims get written by hand, but nobody remembers to release them. The list grows stale, and port collisions follow. On one machine, 1,232 claim files listed 2,511 ports, only 24 of which were listening; another 29 ports were listening without a claim.
 
-On the machine this was born on, the hand-kept registry held 1,232 claim
-files. 2,511 ports were claimed and 24 of them were listening, while 29 ports
-were listening with no claim at all. A registry nobody can trust answers
-nothing. The cause was simple: every test run wrote a claim and none removed
-it.
+## How troll fixes it
 
-## The three tiers
+troll is planned as one Rust binary that manages ports on one machine using three tiers:
 
-| Tier | For | Lifetime |
-|---|---|---|
-| **Permanent** | A long-lived app, or a shared backend service such as a database | Until released |
-| **Leased** | Work that must know its port before it starts: a preview link, a callback address | Expires (24 hours by default), then swept |
-| **Ephemeral** | Tests and throwaway servers | Bind port 0 and register nothing |
+| Tier | When to use it | Lifetime |
+| --- | --- | --- |
+| Permanent | A long-lived app or shared service | Until released |
+| Leased | Work that must know its port before it starts | Expires, then can be swept when safe |
+| Ephemeral | Tests and throwaway servers | Bind port 0; register nothing |
+
+Binding port 0 asks the operating system to choose an available port.
+
+```mermaid
+flowchart TD
+    Start["Process needs a port"] --> Long{"Long-lived app or shared service?"}
+    Long -- Yes --> Permanent["Permanent claim"]
+    Long -- No --> Known{"Must know the port before it starts?"}
+    Known -- Yes --> Lease["Lease"]
+    Known -- No --> Ephemeral["Bind port 0"]
+```
+
+A shared backend service, such as a database or cache, is claimed once with the projects that use it. Only its owner releases it.
+
+## A quick look
+
+These commands are planned; they do not work yet.
+
+```sh
+troll lease --project demo --purpose preview  # Reserve a port that expires
+troll with -- sh -c 'python3 -m http.server "$PORT"'  # Run with a leased port
+troll check 20017                             # Check a port
+troll list                                    # List ports and their owners
+troll release 20017                           # Release a claim or lease
+troll sweep                                   # Remove reclaimable leases
+```
+
+## Leases never kill anything
+
+```mermaid
+stateDiagram-v2
+    active --> overdue: Expired and still listening
+    active --> reclaimable: Expired and silent
+    active --> reclaimable: Holder dead and port silent
+    overdue --> reclaimable: Port goes silent
+    reclaimable --> swept: Sweep
+```
+
+troll will never stop or signal a process. An overdue lease is shown, never reclaimed while its port is still listening.
+
+## Four ways in, one core
+
+Model Context Protocol (MCP) lets applications provide tools to coding agents.
+
+```mermaid
+flowchart LR
+    CLI["Command line"] --> Core["troll-core"]
+    MCP["MCP server"] --> Core
+    API["HTTP API"] --> Core
+    Web["Web page"] --> API
+    Core --> Registry["registry.toml under a file lock"]
+    Core --> Probe["troll-probe"]
+    Probe --> Sockets["Operating system listening sockets"]
+```
+
+- **Command line:** claim, lease, check and release ports from a terminal.
+- **MCP server:** lets coding agents such as Claude Code and Codex use troll.
+- **HTTP API:** gives local programs access to port information and lease actions.
+- **Web page:** shows ports and lets you release a lease or run a sweep.
+
+The registry file under a lock is the source of truth, so the command line and MCP server can still get ports when the HTTP service is down.
+
+## Safe by default
+
+The planned service will:
+
+- Bind to `127.0.0.1` only, keeping it on the local machine.
+- Check every request's `Host` against an allowlist to prevent DNS rebinding, a way a hostile web page can reach local services.
+- Require a token for every request that changes data.
+- Never show process arguments, which can carry secrets.
 
 ## Platforms
 
-Linux first. macOS and Windows follow, each as its own release.
+Linux comes first in 0.1.0, followed by macOS in 0.2.0 and Windows in 0.3.0.
 
-## Build and check
+## Build from source
 
+Rust 1.98.1 is pinned in `rust-toolchain.toml`; you also need `just`.
+
+```sh
+just ci
 ```
-just ci      # format check, clippy with warnings denied, tests
-```
-
-Requires Rust 1.98.1 (pinned in `rust-toolchain.toml`) and `just`.
 
 ## Documents
 
-- `docs/plans/2026-11-29-troll-plan.md`: the design and the task list.
-- `ARCHITECTURE.md`: the shape of the code.
-- `docs/adr/`: decisions and the alternatives rejected.
-- `SECURITY.md`: how to report a vulnerability.
+- [Plan](docs/plans/2026-11-29-troll-plan.md): the design and task list.
+- [Architecture](ARCHITECTURE.md): the shape of the code.
+- [Decision records](docs/adr/): decisions and alternatives considered.
+- [Security](SECURITY.md): how to report a vulnerability.
+- [Contributing](CONTRIBUTING.md): development and contribution guidance.
 
 ## Licence
 
-MIT. Copyright (c) 2026 Michel Abboud. See `LICENSE`.
+MIT. Copyright (c) 2026 Michel Abboud. See [LICENSE](LICENSE).
