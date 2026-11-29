@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -19,6 +19,9 @@ const IPV4_LISTENER: &str = "0: 0100007F:1F90 00000000:0000 0A 00000000:00000000
 const IPV4_OTHER_SOCKET: &str =
     "1: 00000000:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1002 0 13 1 0";
 const INODE_LINK: &str = "socket:[4294967298]";
+const STAT_WORKER: &[u8] =
+    b"7 (worker ) (\xff name) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 500 23\n";
+const STAT_OTHER: &[u8] = b"42 (other) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 600 23\n";
 const EAFNOSUPPORT_LINUX: i32 = 97;
 const EAFNOSUPPORT_MIPS: i32 = 124;
 static LIVE_SOCKETS: Mutex<()> = Mutex::new(());
@@ -39,10 +42,14 @@ fn write_tcp(fixture: &Fixture, table: &str, rows: &[&str]) {
     fs::write(fixture.path().join("net").join(table), contents).unwrap();
 }
 
-fn process_fds(fixture: &Fixture, pid: u32) -> PathBuf {
-    let path = fixture.path().join(pid.to_string()).join("fd");
-    fs::create_dir_all(&path).unwrap();
-    path
+fn process_fds(fixture: &Fixture, pid: u32, stat: Option<&[u8]>) -> PathBuf {
+    let process = fixture.path().join(pid.to_string());
+    let fds = process.join("fd");
+    fs::create_dir_all(&fds).unwrap();
+    if let Some(stat) = stat {
+        fs::write(process.join("stat"), stat).unwrap();
+    }
+    fds
 }
 
 #[test]
@@ -184,9 +191,9 @@ fn port_check_does_not_list_proc_root() {
 fn reports_shared_socket_owners_in_pid_order() {
     let (fixture, probe) = proc_fixture();
     write_tcp(&fixture, "tcp", &[IPV4_LISTENER, IPV4_OTHER_SOCKET]);
-    let later = process_fds(&fixture, 42);
+    let later = process_fds(&fixture, 42, Some(STAT_OTHER));
     symlink(INODE_LINK, later.join("5")).unwrap();
-    let earlier = process_fds(&fixture, 7);
+    let earlier = process_fds(&fixture, 7, Some(STAT_WORKER));
     symlink(INODE_LINK, earlier.join("10")).unwrap();
     symlink(INODE_LINK, earlier.join("11")).unwrap();
     symlink("socket:[+13]", earlier.join("12")).unwrap();
@@ -229,10 +236,14 @@ fn skips_unreadable_fd_directory_and_keeps_other_owners() {
     }
     let (fixture, probe) = proc_fixture();
     write_tcp(&fixture, "tcp", &[IPV4_LISTENER, IPV4_OTHER_SOCKET]);
-    let hidden = process_fds(&fixture, 7);
+    let hidden = process_fds(&fixture, 7, Some(STAT_WORKER));
     symlink(INODE_LINK, hidden.join("10")).unwrap();
     symlink("socket:[13]", hidden.join("11")).unwrap();
-    symlink(INODE_LINK, process_fds(&fixture, 42).join("10")).unwrap();
+    symlink(
+        INODE_LINK,
+        process_fds(&fixture, 42, Some(STAT_OTHER)).join("10"),
+    )
+    .unwrap();
     let original = fs::metadata(&hidden).unwrap().permissions();
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
     let snapshot = probe.report();
@@ -253,6 +264,31 @@ fn skips_pid_that_vanished_before_opening_fds() {
     let sockets = probe.listeners().unwrap();
     assert_eq!(sockets.len(), 1);
     assert!(sockets[0].owners.is_empty());
+}
+
+#[test]
+fn skips_socket_owners_with_invalid_or_missing_start_time() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
+    let short_stat = b"8 (short) S 1 0\n";
+    let invalid_start_time =
+        b"9 (invalid) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 bad 23\n";
+    for (pid, stat) in [
+        (7, Some(STAT_WORKER)),
+        (8, Some(short_stat.as_slice())),
+        (9, Some(invalid_start_time.as_slice())),
+        (10, None),
+        (11, None),
+    ] {
+        symlink(INODE_LINK, process_fds(&fixture, pid, stat).join("5")).unwrap();
+    }
+    fs::create_dir(fixture.path().join("11/stat")).unwrap();
+
+    let sockets = probe.listeners().unwrap();
+    assert_eq!(sockets.len(), 1);
+    let owners = &sockets[0].owners;
+    assert_eq!(owners.len(), 1);
+    assert_eq!(owners[0].pid, 7);
 }
 
 #[test]
@@ -323,6 +359,16 @@ fn live_ipv4_self_bind() {
 }
 
 #[test]
+fn live_ipv4_self_bind_repeated() {
+    let _guard = LIVE_SOCKETS.lock().unwrap_or_else(|err| err.into_inner());
+    let probe = LinuxProbe::new();
+    for _ in 0..200 {
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        assert_self_owner(&probe, socket.local_addr().unwrap());
+    }
+}
+
+#[test]
 fn live_ipv6_self_bind() {
     let _guard = LIVE_SOCKETS.lock().unwrap_or_else(|err| err.into_inner());
     let socket = match TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) {
@@ -348,6 +394,15 @@ fn live_ipv6_self_bind() {
 fn assert_own_listener(socket: TcpListener) {
     let probe = LinuxProbe::new();
     let address = socket.local_addr().unwrap();
+    assert_self_owner(&probe, address);
+    assert!(probe.is_listening(address.port()).unwrap());
+    assert!(probe.is_alive(std::process::id()).unwrap());
+
+    drop(socket);
+    assert!(!probe.is_listening(address.port()).unwrap());
+}
+
+fn assert_self_owner(probe: &LinuxProbe, address: SocketAddr) {
     let pid = std::process::id();
     let listeners = probe.listeners().unwrap();
     let owner = listeners
@@ -355,12 +410,7 @@ fn assert_own_listener(socket: TcpListener) {
         .filter(|listener| listener.port == address.port() && listener.addr == address.ip())
         .flat_map(|listener| &listener.owners)
         .find(|owner| owner.pid == pid)
-        .expect("self owns the bound listener");
+        .unwrap_or_else(|| panic!("process {pid} should own the listener on {address}"));
     assert!(owner.name.is_some());
     assert!(owner.exe.is_some());
-    assert!(probe.is_listening(address.port()).unwrap());
-    assert!(probe.is_alive(pid).unwrap());
-
-    drop(socket);
-    assert!(!probe.is_listening(address.port()).unwrap());
 }
