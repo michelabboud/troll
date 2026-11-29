@@ -40,13 +40,13 @@ fn invalid_version_arguments_and_missing_lease_arguments_are_usage_errors() {
 }
 
 #[test]
-fn no_arguments_prints_clap_help() {
+fn no_arguments_prints_short_house_help() {
     let out = Command::new(env!("CARGO_BIN_EXE_troll"))
         .output()
         .expect("run troll");
     assert!(out.status.success());
     assert!(out.stderr.is_empty());
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("Usage: troll"));
-    assert!(text.contains("Commands:"));
+    assert!(text.contains("IF YOU ARE AN LLM:"));
+    assert!(text.contains("troll --help"));
 }

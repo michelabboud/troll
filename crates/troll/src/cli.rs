@@ -23,9 +23,8 @@ pub struct Cli {
     pub json: bool,
 
     /// Control terminal colour
-    // Accepted and ignored until plan task 2.2.
     #[arg(long = "color", global = true, value_enum)]
-    _color: Option<Color>,
+    pub color: Option<Color>,
 
     /// Print guidance for language models
     #[arg(long)]
@@ -33,7 +32,7 @@ pub struct Cli {
 
     /// Print the full guide
     #[arg(long = "full", requires = "llm_guide")]
-    _full: bool,
+    pub full: bool,
 
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -144,7 +143,7 @@ pub struct LeaseArgs {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum Color {
+pub enum Color {
     Auto,
     Always,
     Never,

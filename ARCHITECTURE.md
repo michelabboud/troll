@@ -30,8 +30,9 @@
 - **`crates/troll`** is the binary. Its clap command tree resolves configuration
   and runs registry operations through the core. It joins live listeners from
   the probe to registry entries and renders human or versioned JSON output.
-  The [JSON guide](docs/guides/json-output.md) describes the fields and exit
-  codes. Later tasks add the axum service, embedded web page, and rmcp server.
+  House help uses a platform colour policy; the short and full agent guides are
+  embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes
+  the fields and exit codes. Later tasks add the axum service, embedded web page, and rmcp server.
 
 ## Invariants
 

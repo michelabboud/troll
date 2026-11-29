@@ -691,8 +691,6 @@ fn pending_commands_name_their_plan_tasks() {
         (&["serve", "--port", "8123"], "serve", "3.1"),
         (&["mcp"], "mcp", "3.3"),
         (&["list", "--drift"], "list --drift", "2.4"),
-        (&["--llm-guide"], "--llm-guide", "2.2"),
-        (&["--llm-guide", "--full"], "--llm-guide", "2.2"),
     ] {
         let fixture = Fixture::new();
         let expected =
@@ -720,7 +718,10 @@ fn color_is_accepted_in_either_position() {
         &["--color", "auto", "--help"],
     ] {
         let text = human(fixture.run(args));
-        assert!(text.contains("Usage:") && !text.contains('\x1b'));
+        assert!(
+            (text.contains("Usage:") || text.contains("IF YOU ARE AN LLM:"))
+                && !text.contains('\x1b')
+        );
     }
 }
 

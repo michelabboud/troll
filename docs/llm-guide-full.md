@@ -1,0 +1,96 @@
+# troll: full manual
+
+troll manages permanent TCP port claims and expiring leases for one machine and reports live listeners. Tests should bind port 0: the OS selects an available port and no registry entry is needed. Lease a port when it must be known before a development server starts, then release it. Never write a registry or claim file by hand. Permanent apps and shared services use the same registry; set `--role service` and `--used-by` for shared services, and use `--force-shared` only when deliberately releasing one with dependents.
+
+## Global options
+
+`-h` or `--help` shows house help; a subcommand's `--help` shows clap help. `-V` or `--version` prints the version. `--llm-guide` prints the short embedded guide; add `--full` for this manual. Guides and help are plain text even with `--json`. `--json` before or after a command selects machine-readable output. `--color auto|always|never` controls house-help titles: auto colours only on a terminal when `NO_COLOR` is unset or empty; a nonempty value disables auto colour, as specified by [no-color.org](https://no-color.org/). Always overrides the terminal and environment; never disables colour. Guides never contain colour codes.
+
+Successful JSON results are one object with `schema: 1`; errors also provide an error object on stdout when `--json` is set, and a diagnostic on stderr. See the [JSON output guide](guides/json-output.md) for fields, examples, and error kinds. Help and version are plain text. Probe-dependent commands require Linux in this build.
+
+## claim
+
+`troll claim <port> --project P --service S [--bind ADDRESS] [--role app|service] [--container C] [--used-by P,...] [--json]` registers a permanent claim. Bind defaults to `127.0.0.1`, role to `app`. Human output confirms the claim; JSON returns the entry. Holder identity comes from nonempty `TROLL_HOLDER`, then `USER`, then `unknown`.
+
+## lease
+
+`troll lease --project P --purpose S [--for DURATION] [--pid N] [--bind ADDRESS] [--json]` reserves an available port. Human output is only the port and newline; JSON returns the lease. Bind defaults to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. The optional PID informs lease state; it is not signalled.
+
+## renew
+
+`troll renew <port> [--for DURATION] [--json]` resets a lease's expiry from now. Human output confirms its new expiry; JSON returns the updated lease.
+
+## release
+
+`troll release <port> [--force-shared] [--json]` removes a claim or lease. A service listing dependents requires `--force-shared`. Human output confirms removal; JSON returns the removed entry and tier. A port with multiple entries is ambiguous and refused.
+
+## check
+
+`troll check <port> [--json]` reports claims, leases and observed listeners; verdict is `free`, `claimed`, or `in use`. Human output describes the verdict and entries; JSON contains the verdict and arrays. All three verdicts exit 0.
+
+## list
+
+`troll list [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table; JSON contains the grouped rows and listeners. Kind filters listeners and matching entries; role filters permanent entries. `--drift` is coming in task 2.4 and currently returns `NotBuilt`.
+
+## sweep
+
+`troll sweep [--dry-run] [--json]` removes reclaimable leases; `--dry-run` previews them. Human output lists removed or prospective ports and retained overdue or unknown leases; JSON returns the corresponding entries. Sweep never stops a process.
+
+## init
+
+`troll init [--json]` is coming in task 3.4. Until then it reports `NotBuilt`: a human diagnostic on stderr, plus a JSON error on stdout with `--json`.
+
+## setup
+
+`troll setup <claude|codex|service> [--json]` is coming in task 3.4; it currently reports `NotBuilt` in the same human and JSON error forms.
+
+## doctor
+
+`troll doctor [--json]` is coming in task 2.4; it currently reports `NotBuilt` in the same human and JSON error forms.
+
+## with
+
+`troll with [--project P] [--purpose S] [--json] -- <command...>` is coming in task 2.3; it currently reports `NotBuilt` in the same human and JSON error forms. Its planned lease lifetime follows its child.
+
+## import-legacy
+
+`troll import-legacy <dir> [--dry-run] [--json]` is coming in task 4.1; it currently reports `NotBuilt` in the same human and JSON error forms.
+
+## serve
+
+`troll serve [--port N] [--json]` is coming in task 3.1; it currently reports `NotBuilt` in the same human and JSON error forms. The planned service hosts the HTTP API, web page and automatic sweep.
+
+## mcp
+
+`troll mcp [--json]` is coming in task 3.3; it currently reports `NotBuilt` in the same human and JSON error forms. The planned Model Context Protocol server uses standard input and output.
+
+## Configuration and files
+
+The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml`, or `$HOME/.config/troll/config.toml` if `XDG_CONFIG_HOME` is unset or empty. A missing file uses defaults; unknown fields are errors. The built fields are:
+
+| Field | Default and meaning |
+| --- | --- |
+| `registry_home` | Config home; directory containing `registry.toml` and `registry.lock`. |
+| `lease_default` | `24h`; default lease duration. |
+| `lease_max` | `7d`; maximum lease duration. |
+| `lease_range` | `[20000, 24999]`, inclusive, disjoint from the OS ephemeral range when known. |
+| `project_roots` | `$HOME/projects` when `HOME` is set. |
+| `third_party` | `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`. |
+
+Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup; the lock timeout is 10 seconds. Sweep interval and service port configuration are not built yet.
+
+## Lease states and listener kinds
+
+An `active` lease has not expired; `overdue` has expired but its port listens; `reclaimable` is silent and expired or has a dead holder PID; `unknown` means a relevant probe failed. Sweep removes only reclaimable leases and retains overdue and unknown ones. There is no automatic sweep until `serve` is built in task 3.1.
+
+The classifier reports `ours` for a process under a configured project root, `third-party` for a configured executable pattern, `system` when no owner is visible or its UID belongs to another user, and `unknown` when classification is not established. It uses the lowest-PID visible owner, checking project paths before executable names.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success. |
+| 1 | Failure, including a feature not built yet. |
+| 2 | Usage error. |
+| 3 | Operation refused. |
+| 4 | Registry lock timeout. |
