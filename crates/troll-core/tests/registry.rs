@@ -409,7 +409,7 @@ fn exact_bind_collisions_are_rejected_within_and_between_tiers() {
 }
 
 #[test]
-fn wildcards_overlap_only_in_their_family_in_either_entry_order() {
+fn wildcards_overlap_their_family_and_the_ipv6_wildcard_also_overlaps_ipv4() {
     let mut registry = example();
     registry.lease[0].port = 8123;
     let v4_any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
@@ -422,6 +422,12 @@ fn wildcards_overlap_only_in_their_family_in_either_entry_order() {
         (v6_any, v6_loopback),
         (v6_loopback, v6_any),
         (v6_any, v6_any),
+        (v4_any, v6_any),
+        (v6_any, v4_any),
+        (DEFAULT_BIND, v6_any),
+        (v6_any, DEFAULT_BIND),
+        (v6_any, "::ffff:127.0.0.1".parse().unwrap()),
+        ("::ffff:127.0.0.1".parse().unwrap(), v6_any),
     ] {
         registry.permanent[0].bind = first;
         registry.lease[0].bind = second;
@@ -437,9 +443,10 @@ fn wildcards_overlap_only_in_their_family_in_either_entry_order() {
     }
 
     for (first, second) in [
-        (v4_any, v6_any),
         (v4_any, v6_loopback),
-        (DEFAULT_BIND, v6_any),
+        (v6_loopback, v4_any),
+        (DEFAULT_BIND, v6_loopback),
+        (v6_loopback, DEFAULT_BIND),
         (DEFAULT_BIND, "127.0.0.2".parse().unwrap()),
         (v6_loopback, "2001:db8::1".parse().unwrap()),
     ] {
@@ -448,8 +455,49 @@ fn wildcards_overlap_only_in_their_family_in_either_entry_order() {
         assert_eq!(validate(&registry), Ok(()));
     }
 
-    registry.permanent[0].bind = v4_any;
+    registry.permanent[0].bind = v6_any;
     registry.lease[0].bind = v4_any;
     registry.lease[0].port = 8124;
     assert_eq!(validate(&registry), Ok(()));
+}
+
+#[test]
+fn mapped_ipv6_binds_conflict_as_ipv4_in_both_orders_and_tiers() {
+    let mut registry = example();
+    registry.lease[0].port = 8123;
+    let v4_any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    let mapped_loopback = "::ffff:127.0.0.1".parse().unwrap();
+    let mapped_any = "::ffff:0.0.0.0".parse().unwrap();
+    for (ipv4, mapped) in [
+        (DEFAULT_BIND, mapped_loopback),
+        (v4_any, mapped_loopback),
+        (v4_any, mapped_any),
+        (DEFAULT_BIND, mapped_any),
+    ] {
+        for (first, second) in [(ipv4, mapped), (mapped, ipv4)] {
+            registry.permanent[0].bind = first;
+            registry.lease[0].bind = second;
+            assert_eq!(
+                validate(&registry),
+                Err(ValidationError::OverlappingBind {
+                    entry: lease(0, 8123),
+                    bind: second,
+                    other: permanent(0, 8123),
+                    other_bind: first,
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn mapped_ipv6_bind_is_preserved_on_round_trip() {
+    let mut registry = example();
+    let mapped = "::ffff:127.0.0.1".parse().unwrap();
+    registry.permanent[0].bind = mapped;
+    validate(&registry).unwrap();
+
+    let serialized = toml::to_string(&registry).unwrap();
+    let reloaded: Registry = toml::from_str(&serialized).unwrap();
+    assert_eq!(reloaded.permanent[0].bind, mapped);
 }

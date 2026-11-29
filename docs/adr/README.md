@@ -5,3 +5,4 @@
 | [0001](0001-file-under-lock-is-the-source-of-truth.md) | The registry file under a lock is the source of truth | accepted 2026-11-29 (plan approval) |
 | [0002](0002-three-tiers.md) | Three tiers for port allocation | accepted 2026-11-29 (plan approval) |
 | [0003](0003-vendor-the-setup-wizard.md) | The setup wizard is vendored into this repository under MIT, not a dependency | accepted 2026-11-29 |
+| [0005](0005-ipv6-wildcard-covers-ipv4.md) | The IPv6 wildcard covers IPv4 | accepted 2026-11-29 (coordinator ruling on review finding I1) |
