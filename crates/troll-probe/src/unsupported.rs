@@ -4,6 +4,10 @@ use crate::{Listener, ListenerProbe, ProbeReport};
 
 const LISTENER_UNSUPPORTED: &str = "listener probing is not supported on this platform yet";
 
+pub fn ephemeral_range() -> Option<std::ops::RangeInclusive<u16>> {
+    None
+}
+
 /// The Linux probe is unavailable on other operating systems.
 #[derive(Clone, Debug, Default)]
 pub struct LinuxProbe;
@@ -11,6 +15,10 @@ pub struct LinuxProbe;
 impl LinuxProbe {
     pub fn new() -> Self {
         Self
+    }
+
+    pub fn current_uid(&self) -> Result<u32, ProbeError> {
+        Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
 
     pub fn report(&self) -> Result<ProbeReport, ProbeError> {

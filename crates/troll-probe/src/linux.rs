@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::ops::RangeInclusive;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,19 @@ use crate::{Listener, ListenerProbe, Owner, ProbeReport};
 
 const PROC_ROOT: &str = "/proc";
 const TCP_LISTEN: u8 = 0x0a;
+const EPHEMERAL_RANGE_PATH: &str = "/proc/sys/net/ipv4/ip_local_port_range";
+
+/// The operating system's inclusive ephemeral port range, when readable.
+pub fn ephemeral_range() -> Option<RangeInclusive<u16>> {
+    parse_ephemeral_range(&fs::read_to_string(EPHEMERAL_RANGE_PATH).ok()?)
+}
+
+fn parse_ephemeral_range(text: &str) -> Option<RangeInclusive<u16>> {
+    let mut words = text.split_whitespace();
+    let first = parse_decimal::<u16>(words.next()?)?;
+    let last = parse_decimal::<u16>(words.next()?)?;
+    (first != 0 && first <= last && words.next().is_none()).then_some(first..=last)
+}
 
 /// A read-only Linux procfs probe.
 #[derive(Clone, Debug)]
@@ -34,6 +48,14 @@ impl LinuxProbe {
         Self {
             proc_root: path.into(),
         }
+    }
+
+    /// Identify this process using the same procfs metadata as socket owners.
+    pub fn current_uid(&self) -> Result<u32, ProbeError> {
+        let path = self.proc_root.join("self");
+        fs::metadata(&path)
+            .map(|metadata| metadata.uid())
+            .map_err(|err| read_error(&path, err))
     }
 
     /// Read the listening sockets, their visible owners and parse diagnostics.
@@ -316,5 +338,16 @@ mod tests {
         assert!(!same_process(Some(100), None));
         assert!(!same_process(None, Some(100)));
         assert!(!same_process(None, None));
+    }
+
+    #[test]
+    fn ephemeral_range_requires_two_ordered_nonzero_ports() {
+        assert_eq!(
+            parse_ephemeral_range(" 32768\t60999\n"),
+            Some(32768..=60999)
+        );
+        for malformed in ["", "20", "10 20 30", "10 70000", "0 20", "20 10", "x 20"] {
+            assert_eq!(parse_ephemeral_range(malformed), None, "{malformed:?}");
+        }
     }
 }

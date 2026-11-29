@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.13 — 2026-11-30
+
+- Task 2.1: the first usable command line. `troll claim`, `lease`, `renew`,
+  `release`, `check`, `list` and `sweep` work, each with `--json` (every reply
+  carries `"schema": 1`; see `docs/guides/json-output.md`).
+- Exit codes: 0 success, 1 failure, 2 usage error, 3 refused, 4 registry
+  locked.
+- `troll lease` prints only the port, so `PORT=$(troll lease ...)` works.
+- `troll list` shows Services, Apps, Leases and Unregistered listeners, with
+  `--kind` and `--role` filters.
+- Commands built in later tasks (`init`, `setup`, `doctor`, `with`,
+  `import-legacy`, `serve`, `mcp`, `list --drift`, `--llm-guide`) say which
+  task brings them and exit 1.
+- Optional `config.toml` sets the registry home, lease range and durations,
+  project roots and the third-party list. A lease range that overlaps the
+  system's ephemeral range stops troll at startup.
+
 ## 0.0.12 — 2026-11-30
 
 - Fix: the listener probe sometimes (about 1 scan in 25 on a busy machine)

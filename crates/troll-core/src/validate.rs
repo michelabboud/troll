@@ -358,26 +358,11 @@ impl Bindings {
     }
 
     pub(crate) fn conflict(&self, port: i64, bind: IpAddr) -> Option<(Entry, IpAddr)> {
-        let canonical = bind.to_canonical();
-        let ipv4_any = (port, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-        let ipv6_any = (port, IpAddr::V6(Ipv6Addr::UNSPECIFIED));
-        let socket = (port, canonical);
-        // The IPv6 wildcard covers both families, including mapped addresses.
-        if socket == ipv6_any {
-            self.first_in_family
-                .get(&ipv6_any)
-                .or_else(|| self.first_in_family.get(&ipv4_any))
-        } else if socket == ipv4_any {
-            self.first_in_family
-                .get(&ipv4_any)
-                .or_else(|| self.exact.get(&ipv6_any))
-        } else {
-            self.exact
-                .get(&socket)
-                .or_else(|| self.exact.get(&(port, family_wildcard(canonical))))
-                .or_else(|| self.exact.get(&ipv6_any))
-        }
-        .copied()
+        find_conflict(
+            bind,
+            |addr| self.exact.get(&(port, addr)).copied(),
+            |family| self.first_in_family.get(&(port, family)).copied(),
+        )
     }
 
     fn insert(&mut self, entry: Entry, bind: IpAddr) -> Result<(), ValidationError> {
@@ -398,6 +383,37 @@ impl Bindings {
         let family = (entry.port, family_wildcard(canonical));
         self.exact.insert((entry.port, canonical), (entry, bind));
         self.first_in_family.entry(family).or_insert((entry, bind));
+    }
+}
+
+/// Whether two bind addresses overlap on the same port under the registry's rules.
+pub fn binds_overlap(bind: IpAddr, other: IpAddr) -> bool {
+    let other = other.to_canonical();
+    find_conflict(
+        bind,
+        |addr| (addr == other).then_some(()),
+        |family| (family == family_wildcard(other)).then_some(()),
+    )
+    .is_some()
+}
+
+fn find_conflict<T>(
+    bind: IpAddr,
+    exact: impl Fn(IpAddr) -> Option<T>,
+    first_in_family: impl Fn(IpAddr) -> Option<T>,
+) -> Option<T> {
+    let canonical = bind.to_canonical();
+    let ipv4_any = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    let ipv6_any = IpAddr::V6(Ipv6Addr::UNSPECIFIED);
+    // The IPv6 wildcard covers both families, including mapped addresses.
+    if canonical == ipv6_any {
+        first_in_family(ipv6_any).or_else(|| first_in_family(ipv4_any))
+    } else if canonical == ipv4_any {
+        first_in_family(ipv4_any).or_else(|| exact(ipv6_any))
+    } else {
+        exact(canonical)
+            .or_else(|| exact(family_wildcard(canonical)))
+            .or_else(|| exact(ipv6_any))
     }
 }
 

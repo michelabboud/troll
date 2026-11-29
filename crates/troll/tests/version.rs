@@ -1,6 +1,5 @@
 //! The root `VERSION` file is the single source of truth for the version.
-//! These tests fail when the workspace version drifts from it, and prove the
-//! one command this build has.
+//! These tests fail when the workspace version drifts from it.
 
 use std::process::Command;
 
@@ -25,8 +24,12 @@ fn version_flag_prints_the_version() {
 }
 
 #[test]
-fn anything_else_is_a_usage_error_until_the_commands_land() {
-    for args in [&[][..], &["lease"][..], &["--version", "extra"][..]] {
+fn invalid_version_arguments_and_missing_lease_arguments_are_usage_errors() {
+    for args in [
+        &["lease"][..],
+        &["--version", "extra"],
+        &["--version", "doctor"],
+    ] {
         let out = Command::new(env!("CARGO_BIN_EXE_troll"))
             .args(args)
             .output()
@@ -34,4 +37,16 @@ fn anything_else_is_a_usage_error_until_the_commands_land() {
         assert_eq!(out.status.code(), Some(2), "args: {args:?}");
         assert!(out.stdout.is_empty(), "args: {args:?}");
     }
+}
+
+#[test]
+fn no_arguments_prints_clap_help() {
+    let out = Command::new(env!("CARGO_BIN_EXE_troll"))
+        .output()
+        .expect("run troll");
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Usage: troll"));
+    assert!(text.contains("Commands:"));
 }

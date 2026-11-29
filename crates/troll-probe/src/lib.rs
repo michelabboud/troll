@@ -14,9 +14,9 @@ mod unsupported;
 
 pub use classify::{Classification, ClassifierConfig, Kind};
 #[cfg(target_os = "linux")]
-pub use linux::LinuxProbe;
+pub use linux::{LinuxProbe, ephemeral_range};
 #[cfg(not(target_os = "linux"))]
-pub use unsupported::LinuxProbe;
+pub use unsupported::{LinuxProbe, ephemeral_range};
 
 /// One listening TCP socket, with any visible process owners ordered by PID.
 #[derive(Clone, Debug, Eq, PartialEq)]
