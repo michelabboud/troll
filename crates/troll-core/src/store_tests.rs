@@ -1,4 +1,8 @@
-use std::{convert::Infallible, error::Error, sync::mpsc};
+use std::{
+    convert::Infallible,
+    error::Error,
+    sync::{Mutex, mpsc},
+};
 
 use time::{Date, Month};
 
@@ -84,6 +88,23 @@ impl Drop for TestHome {
 
 fn no_change(_: &mut Registry) -> Result<(), Infallible> {
     Ok(())
+}
+
+fn pause_at(store: &mut Store, point: TestPoint) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    store.test_hook = Some(TestHook(Box::new(move |current| {
+        if current == point {
+            entered_tx.send(()).unwrap();
+            release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(LOCK_TEST_LIMIT)
+                .unwrap();
+        }
+    })));
+    (entered_rx, release_tx)
 }
 
 fn seed_and_assert_load_and_update_refuse(
@@ -341,6 +362,95 @@ fn writes_keep_the_previous_bytes_and_identical_updates_skip_rotation() {
 }
 
 #[test]
+fn first_write_preserves_a_registry_that_appears_during_update() {
+    for timing in [TestPoint::AfterChange, TestPoint::BeforeFirstInstall] {
+        let home = TestHome::new();
+        let mut store = home.store();
+        let path = home.registry();
+        store.test_hook = Some(TestHook(Box::new(move |point| {
+            if point == timing {
+                fs::write(&path, INITIAL_REGISTRY).unwrap();
+            }
+        })));
+
+        let result = store.update(|registry| {
+            assert_eq!(*registry, Registry::default());
+            Ok::<_, Infallible>(())
+        });
+        assert!(
+            matches!(
+                &result,
+                Err(UpdateError::Store(StoreError::ChangedDuringUpdate { path }))
+                    if path == &home.registry()
+            ),
+            "at {timing:?}: {result:?}"
+        );
+        assert_eq!(
+            fs::read(home.registry()).unwrap(),
+            INITIAL_REGISTRY.as_bytes()
+        );
+        assert!(!home.backup().exists());
+        home.assert_no_staging_files();
+    }
+}
+
+#[test]
+fn first_write_aborts_if_a_backup_appears_during_update() {
+    for timing in [TestPoint::AfterChange, TestPoint::AfterRegistryStaged] {
+        let home = TestHome::new();
+        let mut store = home.store();
+        let backup = home.backup();
+        store.test_hook = Some(TestHook(Box::new(move |point| {
+            if point == timing {
+                fs::write(&backup, EXISTING_BACKUP).unwrap();
+            }
+        })));
+
+        let result = store.update(no_change);
+        assert!(
+            matches!(
+                &result,
+                Err(UpdateError::Store(StoreError::ChangedDuringUpdate { path }))
+                    if path == &home.registry()
+            ),
+            "at {timing:?}: {result:?}"
+        );
+        assert!(!home.registry().exists());
+        assert_eq!(fs::read(home.backup()).unwrap(), EXISTING_BACKUP);
+        home.assert_no_staging_files();
+    }
+}
+
+#[test]
+fn update_does_not_rotate_backup_if_existing_registry_disappears_after_staging() {
+    let home = TestHome::new();
+    home.seed(INITIAL_REGISTRY.as_bytes());
+    let mut store = home.store();
+    let primary = home.registry();
+    let saved = home.0.join("saved-registry");
+    let moved_to = saved.clone();
+    store.test_hook = Some(TestHook(Box::new(move |point| {
+        if point == TestPoint::AfterRegistryStaged {
+            fs::rename(&primary, &moved_to).unwrap();
+        }
+    })));
+
+    let result = store.update(|registry| {
+        registry.permanent[0].service = "unpublished update".into();
+        Ok::<_, Infallible>(())
+    });
+    assert!(matches!(
+        result,
+        Err(UpdateError::Store(StoreError::ChangedDuringUpdate { path }))
+            if path == home.registry()
+    ));
+    assert!(!home.registry().exists());
+    assert_eq!(fs::read(saved).unwrap(), INITIAL_REGISTRY.as_bytes());
+    assert_eq!(fs::read(home.backup()).unwrap(), EXISTING_BACKUP);
+    home.assert_no_staging_files();
+}
+
+#[test]
 fn a_non_file_backup_is_preserved_and_prevents_replacement() {
     let home = TestHome::new();
     fs::write(home.registry(), INITIAL_REGISTRY).unwrap();
@@ -359,6 +469,47 @@ fn a_non_file_backup_is_preserved_and_prevents_replacement() {
     );
     assert_eq!(fs::read_to_string(marker).unwrap(), "existing content");
     home.assert_no_staging_files();
+}
+
+fn assert_backup_added_after_read_is_refused_before_staging(
+    home: &TestHome,
+    create_backup: impl Fn() + Send + Sync + 'static,
+) {
+    let mut store = home.store();
+    store.test_hook = Some(TestHook(Box::new(move |point| match point {
+        TestPoint::AfterChange => create_backup(),
+        TestPoint::AfterRegistryStaged => panic!("staged a write with an incompatible backup"),
+        _ => {}
+    })));
+
+    let result = store.update(|registry| {
+        registry.permanent[0].service = "unpublished update".into();
+        Ok::<_, Infallible>(())
+    });
+    assert!(matches!(
+        result,
+        Err(UpdateError::Store(StoreError::Io { path, source, .. }))
+            if path == home.backup() && source.kind() == io::ErrorKind::InvalidData
+    ));
+    assert_eq!(
+        fs::read(home.registry()).unwrap(),
+        INITIAL_REGISTRY.as_bytes()
+    );
+    home.assert_no_staging_files();
+}
+
+#[test]
+fn backup_directory_added_after_read_is_refused_before_staging() {
+    let home = TestHome::new();
+    fs::write(home.registry(), INITIAL_REGISTRY).unwrap();
+    let backup = home.backup();
+    let marker = backup.join("keep");
+    let marker_to_write = marker.clone();
+    assert_backup_added_after_read_is_refused_before_staging(&home, move || {
+        fs::create_dir(&backup).unwrap();
+        fs::write(&marker_to_write, "existing content").unwrap();
+    });
+    assert_eq!(fs::read_to_string(marker).unwrap(), "existing content");
 }
 
 #[test]
@@ -469,6 +620,92 @@ fn update_holds_the_lock_while_its_closure_is_running() {
 }
 
 #[test]
+fn update_holds_the_lock_through_publication_until_the_final_directory_sync() {
+    let home = TestHome::new();
+    home.seed(INITIAL_REGISTRY.as_bytes());
+    let mut first = home.store();
+    let second = home.store().with_lock_timeout(SHORT_TIMEOUT);
+    let (entered, release) = pause_at(&mut first, TestPoint::BeforeDirectorySync);
+
+    let primary = thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            first.update(|registry| {
+                registry.permanent[0].service = "published update".into();
+                Ok::<_, Infallible>(8123)
+            })
+        });
+        entered.recv_timeout(LOCK_TEST_LIMIT).unwrap();
+        let primary = fs::read_to_string(home.registry());
+        let start = Instant::now();
+        let result = second.update(|_| Err::<(), _>("second closure ran"));
+        let elapsed = start.elapsed();
+        release.send(()).unwrap();
+        assert_eq!(writer.join().unwrap().unwrap(), 8123);
+        assert!(
+            matches!(
+                &result,
+                Err(UpdateError::Store(StoreError::Locked { path, timeout }))
+                    if path == &home.0.join(LOCK_FILE) && *timeout == SHORT_TIMEOUT
+            ),
+            "{result:?}"
+        );
+        assert!(elapsed >= SHORT_TIMEOUT, "{elapsed:?}");
+        primary.unwrap()
+    });
+    assert_eq!(fs::read_to_string(home.registry()).unwrap(), primary);
+    assert_eq!(
+        second.load().unwrap().permanent[0].service,
+        "published update"
+    );
+    assert_eq!(
+        fs::read(home.backup()).unwrap(),
+        INITIAL_REGISTRY.as_bytes()
+    );
+    home.assert_no_staging_files();
+}
+
+#[test]
+fn missing_registry_and_backup_are_checked_under_one_lock() {
+    let home = TestHome::new();
+    let mut first = home.store();
+    let second = home.store().with_lock_timeout(SHORT_TIMEOUT);
+    let (entered, release) = pause_at(&mut first, TestPoint::MissingRegistryRead);
+    let initialize_then_update = || {
+        second.update(no_change)?;
+        second.update(|registry| {
+            *registry = toml::from_str(INITIAL_REGISTRY).unwrap();
+            Ok(())
+        })
+    };
+
+    thread::scope(|scope| {
+        let reader = scope.spawn(|| first.load());
+        entered.recv_timeout(LOCK_TEST_LIMIT).unwrap();
+        // A pre-lock read here would let both writes finish, stranding the
+        // reader between an absent primary and a newly published backup.
+        let writes = initialize_then_update();
+        release.send(()).unwrap();
+        assert_eq!(reader.join().unwrap().unwrap(), Registry::default());
+        assert!(
+            matches!(
+                &writes,
+                Err(UpdateError::Store(StoreError::Locked { path, timeout }))
+                    if path == &home.0.join(LOCK_FILE) && *timeout == SHORT_TIMEOUT
+            ),
+            "{writes:?}"
+        );
+    });
+
+    initialize_then_update().unwrap();
+    assert_eq!(first.load().unwrap().permanent[0].service, "web");
+    assert_eq!(
+        fs::read_to_string(home.backup()).unwrap(),
+        format!("{HEADER}schema = 1\n")
+    );
+    home.assert_no_staging_files();
+}
+
+#[test]
 fn missing_home_is_named_and_never_created() {
     let parent = TestHome::new();
     let missing = parent.0.join("missing");
@@ -495,14 +732,16 @@ fn existing_home_without_registry_loads_empty() {
 }
 
 #[test]
-fn missing_registry_with_a_backup_refuses_load_and_repeated_updates_without_writes() {
+fn missing_registry_with_a_backup_refuses_access_and_preserves_backup() {
     let home = TestHome::new();
     let backup = home.backup();
-    fs::write(&backup, INITIAL_REGISTRY).unwrap();
-    assert_missing_registry_with_backup(&home);
-    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 1);
-
     let lock = home.0.join(LOCK_FILE);
+    fs::write(&backup, INITIAL_REGISTRY).unwrap();
+    assert!(!lock.exists());
+    assert_missing_registry_with_backup(&home);
+    assert!(lock.is_file());
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 2);
+
     fs::write(&lock, "existing lock file").unwrap();
     assert_missing_registry_with_backup(&home);
     assert_eq!(fs::read_dir(&home.0).unwrap().count(), 2);
@@ -614,6 +853,9 @@ mod unix {
                 if name != REGISTRY_FILE {
                     fs::write(home.registry(), INITIAL_REGISTRY).unwrap();
                 }
+                if name != LOCK_FILE {
+                    File::create_new(home.0.join(LOCK_FILE)).unwrap();
+                }
                 if live {
                     fs::write(&target, INITIAL_REGISTRY).unwrap();
                 }
@@ -646,6 +888,21 @@ mod unix {
                 home.assert_no_staging_files();
             }
         }
+    }
+
+    #[test]
+    fn backup_symlink_added_after_read_is_refused_before_staging() {
+        let home = TestHome::new();
+        fs::write(home.registry(), INITIAL_REGISTRY).unwrap();
+        let target = home.0.join("target");
+        fs::write(&target, EXISTING_BACKUP).unwrap();
+        let link_target = target.clone();
+        let backup = home.backup();
+        assert_backup_added_after_read_is_refused_before_staging(&home, move || {
+            symlink(&link_target, &backup).unwrap();
+        });
+        assert_eq!(fs::read_link(home.backup()).unwrap(), target);
+        assert_eq!(fs::read(target).unwrap(), EXISTING_BACKUP);
     }
 
     #[test]

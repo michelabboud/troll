@@ -33,6 +33,9 @@ pub enum StoreError {
         registry: PathBuf,
         backup: PathBuf,
     },
+    ChangedDuringUpdate {
+        path: PathBuf,
+    },
     /// The new registry is in place, and its durability is uncertain.
     CommittedNotDurable {
         path: PathBuf,
@@ -75,6 +78,11 @@ impl fmt::Display for StoreError {
                 registry.display(),
                 backup.display()
             ),
+            Self::ChangedDuringUpdate { path } => write!(
+                f,
+                "registry '{}' or its backup changed during the update. No registry files were published",
+                path.display()
+            ),
             Self::CommittedNotDurable { path, .. } => write!(
                 f,
                 "new registry '{}' is in place, but its durability is uncertain",
@@ -93,7 +101,8 @@ impl Error for StoreError {
             Self::Serialize { source, .. } => Some(source),
             Self::Locked { .. }
             | Self::NewerSchema { .. }
-            | Self::RegistryMissingBackupPresent { .. } => None,
+            | Self::RegistryMissingBackupPresent { .. }
+            | Self::ChangedDuringUpdate { .. } => None,
         }
     }
 }

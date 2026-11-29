@@ -23,18 +23,28 @@ Under the lock, an update reads and validates the current registry,
 applies the change, then validates and serializes the result. If the
 serialized text matches the current file, the update returns without
 writing either file. Otherwise it writes and syncs a unique temporary
-file in the same directory. If a registry
-already exists, the update stages and syncs an exact copy of the bytes it
-read, renames the copy to `registry.toml.bak`, and syncs the directory.
-It then renames the staged registry to `registry.toml` and syncs the
-directory again. The first write has no prior file to back up.
+file in the same directory. If a registry already exists, the update
+also stages and syncs an exact copy of the bytes it read. Before
+publishing either file, the store re-checks that an existing registry is
+still present or that both entries are still absent for a first write.
+If that check detects a change, the store aborts before publishing.
 
-A missing registry starts empty only when the backup is also absent. If
-any entry exists at the backup path, reads and updates refuse until the
-operator restores the backup or deliberately removes it. An unreadable,
-unparseable or invalid registry blocks the write and preserves the file
-and any existing backup.
-The reader refuses unknown fields because a rewrite could discard them.
+For an existing registry, the update renames the copy to
+`registry.toml.bak` and syncs the directory. It then renames the staged
+registry to `registry.toml` and syncs the directory again. The first
+write creates `registry.toml` as a hard link to the staged file, removes
+the staging name, and syncs the directory. If a registry appears before
+the link is created, the first write aborts and preserves the new entry.
+The store holds the lock through the final directory sync.
+
+Reads and updates decide under the lock whether a missing registry can
+start empty. Any entry at the backup path prevents initialization.
+During recovery, stop Troll's writers and ensure nothing holds
+`registry.lock`, or acquire and hold that lock while restoring the
+backup or deliberately removing it. The same lock protects recovery
+across both paths. An unreadable, unparseable or invalid registry blocks
+the write and preserves the file and any existing backup. The reader
+refuses unknown fields because a rewrite could discard them.
 
 ## Alternatives rejected
 

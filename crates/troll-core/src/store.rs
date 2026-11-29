@@ -27,6 +27,8 @@ pub struct Store {
     lock_timeout: Duration,
     #[cfg(test)]
     write_fault: Option<WriteFault>,
+    #[cfg(test)]
+    test_hook: Option<TestHook>,
 }
 
 struct RegistryFile {
@@ -42,6 +44,26 @@ enum WriteFault {
     FinalDirectorySync,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TestPoint {
+    MissingRegistryRead,
+    AfterChange,
+    AfterRegistryStaged,
+    BeforeFirstInstall,
+    BeforeDirectorySync,
+}
+
+#[cfg(test)]
+struct TestHook(Box<dyn Fn(TestPoint) + Send + Sync>);
+
+#[cfg(test)]
+impl std::fmt::Debug for TestHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TestHook").finish_non_exhaustive()
+    }
+}
+
 impl Store {
     pub fn new(home: impl Into<PathBuf>) -> Self {
         Self {
@@ -49,6 +71,8 @@ impl Store {
             lock_timeout: DEFAULT_LOCK_TIMEOUT,
             #[cfg(test)]
             write_fault: None,
+            #[cfg(test)]
+            test_hook: None,
         }
     }
 
@@ -64,7 +88,7 @@ impl Store {
     pub fn load(&self) -> Result<Registry, StoreError> {
         let _lock = self.acquire_lock()?;
         let (registry, _) =
-            Self::read_current(&self.home.join(REGISTRY_FILE), &self.home.join(BACKUP_FILE))?;
+            self.read_current(&self.home.join(REGISTRY_FILE), &self.home.join(BACKUP_FILE))?;
         Ok(registry)
     }
 
@@ -82,8 +106,10 @@ impl Store {
         let _lock = self.acquire_lock()?;
         let path = self.home.join(REGISTRY_FILE);
         let backup = self.home.join(BACKUP_FILE);
-        let (mut registry, previous) = Self::read_current(&path, &backup)?;
+        let (mut registry, previous) = self.read_current(&path, &backup)?;
         let result = change(&mut registry).map_err(UpdateError::Operation)?;
+        #[cfg(test)]
+        self.at_test_point(TestPoint::AfterChange);
         validate(&registry).map_err(|source| validation_error(&path, source))?;
         self.write(&path, &backup, &registry, previous.as_ref())?;
         Ok(result)
@@ -102,10 +128,7 @@ impl Store {
 
         // Keep this inode across updates. File releases the lock on drop.
         let path = self.home.join(LOCK_FILE);
-        if regular_file_metadata(&path)?.is_none() {
-            // Refuse a stranded backup before creating even the lock file.
-            registry_metadata(&self.home.join(REGISTRY_FILE), &self.home.join(BACKUP_FILE))?;
-        }
+        regular_file_metadata(&path)?;
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
@@ -138,10 +161,11 @@ impl Store {
     }
 
     fn read_current(
+        &self,
         path: &Path,
         backup: &Path,
     ) -> Result<(Registry, Option<RegistryFile>), StoreError> {
-        let Some(metadata) = registry_metadata(path, backup)? else {
+        let Some(metadata) = self.registry_metadata(path, backup)? else {
             return Ok((Registry::default(), None));
         };
         regular_file_metadata(backup)?;
@@ -156,6 +180,25 @@ impl Store {
                 permissions: metadata.permissions(),
             }),
         ))
+    }
+
+    fn registry_metadata(
+        &self,
+        path: &Path,
+        backup: &Path,
+    ) -> Result<Option<Metadata>, StoreError> {
+        let metadata = regular_file_metadata(path)?;
+        if metadata.is_none() {
+            #[cfg(test)]
+            self.at_test_point(TestPoint::MissingRegistryRead);
+            if entry_metadata(backup)?.is_some() {
+                return Err(StoreError::RegistryMissingBackupPresent {
+                    registry: path.to_owned(),
+                    backup: backup.to_owned(),
+                });
+            }
+        }
+        Ok(metadata)
     }
 
     fn write(
@@ -174,18 +217,24 @@ impl Store {
             return Ok(());
         }
 
-        // Recheck before staging, since the update closure ran after the read.
-        regular_file_metadata(backup)?;
+        check_update_state(path, backup, previous.is_some())?;
         let directory = File::open(&self.home)
             .map_err(|source| io_error(&self.home, "open registry home for sync", source))?;
         let permissions = previous.map(|previous| &previous.permissions);
         let next = write_temp(&self.home, text.as_bytes(), permissions)?;
 
         #[cfg(test)]
+        self.at_test_point(TestPoint::AfterRegistryStaged);
+        #[cfg(test)]
         self.check_interruption(WriteFault::BeforeBackup, &next.path)?;
 
-        if let Some(previous) = previous {
-            let staged_backup = write_temp(&self.home, previous.text.as_bytes(), permissions)?;
+        let staged_backup = previous
+            .map(|previous| write_temp(&self.home, previous.text.as_bytes(), permissions))
+            .transpose()?;
+        // Recheck before publishing either file. Recovery uses this same lock.
+        check_update_state(path, backup, previous.is_some())?;
+
+        if let Some(staged_backup) = staged_backup {
             staged_backup.replace(backup, "replace registry backup")?;
             // Persist the backup's directory entry before replacing the primary.
             directory.sync_all().map_err(|source| {
@@ -200,12 +249,25 @@ impl Store {
         #[cfg(test)]
         self.check_interruption(WriteFault::BeforeRegistryRename, &next.path)?;
 
-        next.replace(path, "replace registry")?;
+        if previous.is_some() {
+            next.replace(path, "replace registry")?;
+        } else {
+            #[cfg(test)]
+            self.at_test_point(TestPoint::BeforeFirstInstall);
+            next.install(path)?;
+        }
         self.sync_after_replace(&directory)
             .map_err(|source| StoreError::CommittedNotDurable {
                 path: path.to_owned(),
                 source,
             })
+    }
+
+    #[cfg(test)]
+    fn at_test_point(&self, point: TestPoint) {
+        if let Some(hook) = &self.test_hook {
+            (hook.0)(point);
+        }
     }
 
     #[cfg(test)]
@@ -222,6 +284,8 @@ impl Store {
 
     fn sync_after_replace(&self, directory: &File) -> io::Result<()> {
         #[cfg(test)]
+        self.at_test_point(TestPoint::BeforeDirectorySync);
+        #[cfg(test)]
         if self.write_fault == Some(WriteFault::FinalDirectorySync) {
             return Err(io::Error::other("simulated final directory sync failure"));
         }
@@ -229,15 +293,21 @@ impl Store {
     }
 }
 
-fn registry_metadata(path: &Path, backup: &Path) -> Result<Option<Metadata>, StoreError> {
-    let metadata = regular_file_metadata(path)?;
-    if metadata.is_none() && entry_metadata(backup)?.is_some() {
-        return Err(StoreError::RegistryMissingBackupPresent {
-            registry: path.to_owned(),
-            backup: backup.to_owned(),
+fn check_update_state(path: &Path, backup: &Path, had_registry: bool) -> Result<(), StoreError> {
+    let matches_read = if had_registry {
+        regular_file_metadata(path)?.is_some()
+    } else {
+        entry_metadata(path)?.is_none() && entry_metadata(backup)?.is_none()
+    };
+    if !matches_read {
+        return Err(StoreError::ChangedDuringUpdate {
+            path: path.to_owned(),
         });
     }
-    Ok(metadata)
+    if had_registry {
+        regular_file_metadata(backup)?;
+    }
+    Ok(())
 }
 
 fn regular_file_metadata(path: &Path) -> Result<Option<Metadata>, StoreError> {
@@ -303,6 +373,19 @@ impl StagedFile {
             .map_err(|source| io_error(destination, operation, source))?;
         self.renamed = true;
         Ok(())
+    }
+
+    fn install(self, destination: &Path) -> Result<(), StoreError> {
+        // The guard removes the staging name before the caller syncs the directory.
+        match fs::hard_link(&self.path, destination) {
+            Ok(()) => Ok(()),
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+                Err(StoreError::ChangedDuringUpdate {
+                    path: destination.to_owned(),
+                })
+            }
+            Err(source) => Err(io_error(destination, "install registry", source)),
+        }
     }
 }
 
