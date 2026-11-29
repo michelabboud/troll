@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.16 — 2026-11-30
+
+- Task 2.4: `troll doctor` checks the configuration, the lease range against
+  the system's own port range, the registry, file locking and hard links where
+  the registry lives, the listener probe, and drift. It exits 1 only when a
+  check fails; a lock held by another troll command is a warning.
+- `troll list --drift` shows listeners nobody claimed, claims nobody listens
+  on, and leases expiring within two hours, with counts (`--json` too).
+
 ## 0.0.15 — 2026-11-30
 
 - Task 2.3: `troll with -- <command>` leases a port, runs the command with

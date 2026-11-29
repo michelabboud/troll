@@ -664,7 +664,6 @@ fn pending_commands_name_their_plan_tasks() {
         (&["setup", "claude"], "setup", "3.4"),
         (&["setup", "codex"], "setup", "3.4"),
         (&["setup", "service"], "setup", "3.4"),
-        (&["doctor"], "doctor", "2.4"),
         (
             &["import-legacy", "legacy", "--dry-run"],
             "import-legacy",
@@ -672,7 +671,6 @@ fn pending_commands_name_their_plan_tasks() {
         ),
         (&["serve", "--port", "8123"], "serve", "3.1"),
         (&["mcp"], "mcp", "3.3"),
-        (&["list", "--drift"], "list --drift", "2.4"),
     ] {
         let fixture = Fixture::new();
         let expected =
@@ -792,4 +790,157 @@ fn probe_commands_report_that_the_platform_is_unsupported() {
                 .contains("not supported on this platform")
         );
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_warns_when_registry_lock_is_held_then_recovers() {
+    let fixture = Fixture::new();
+    fixture.config("");
+    let lock = File::create_new(fixture.registry_home().join("registry.lock")).unwrap();
+    lock.lock().unwrap();
+
+    let reply = success(fixture.run(&["doctor", "--json"]));
+    assert_eq!(reply["checks"][2]["status"], "warning");
+    assert!(reply["counts"].is_null());
+    let row = reply["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "locking self-test")
+        .unwrap();
+    assert_eq!(row["status"], "warning");
+    assert_eq!(
+        row["detail"],
+        "registry lock is held by another troll process; self-test skipped"
+    );
+
+    lock.unlock().unwrap();
+    let reply = success(fixture.run(&["doctor", "--json"]));
+    let row = reply["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "locking self-test")
+        .unwrap();
+    assert_eq!(row["status"], "ok");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_healthy_missing_home_and_recovery() {
+    let fixture = Fixture::new();
+    let reply = success(fixture.run(&["doctor", "--json"]));
+    assert_eq!(reply["checks"].as_array().unwrap().len(), 8);
+    assert!(
+        reply["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] != "failed")
+    );
+    assert!(!fixture.registry_home().exists());
+    assert_eq!(reply["checks"][3]["status"], "warning");
+    assert_eq!(reply["checks"][4]["status"], "warning");
+
+    fixture.config("");
+    let reply = success(fixture.run(&["doctor", "--json"]));
+    assert!(
+        reply["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "ok"),
+        "{reply}"
+    );
+    let mut names = fs::read_dir(fixture.registry_home())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(names, vec!["config.toml", "registry.lock"]);
+    fs::write(fixture.registry_home().join("registry.toml.bak"), "backup").unwrap();
+    let output = fixture.run(&["doctor", "--json"]);
+    assert_status(&output, 1);
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["checks"][2]["status"], "failed");
+    assert!(
+        reply["checks"][2]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("backup")
+    );
+    assert!(reply["counts"].is_null());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_invalid_config_fails_with_rows() {
+    let fixture = Fixture::new();
+    fixture.config("unexpected = true");
+    let output = fixture.run(&["doctor", "--json"]);
+    assert_status(&output, 1);
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["checks"][0]["status"], "failed");
+    assert_eq!(reply["checks"].as_array().unwrap().len(), 8);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn live_drift_and_doctor_share_counts() {
+    use time::Duration;
+    let fixture = Fixture::new();
+    fixture.config("");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let silent_port = silent.local_addr().unwrap().port();
+    let lease_socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let lease_port = lease_socket.local_addr().unwrap().port();
+    drop(silent);
+    drop(lease_socket);
+    let now = OffsetDateTime::now_utc();
+    let ts = |v: OffsetDateTime| v.format(&Rfc3339).unwrap();
+    fs::write(fixture.registry_home().join("registry.toml"), format!("schema = 1\n[[permanent]]\nport = {silent_port}\nbind = '127.0.0.1'\nproject = 'test'\nservice = 'web'\nclaimed = '2026-11-29'\nclaimed_by = 'test'\nrole = 'app'\n[[lease]]\nport = {lease_port}\nbind = '127.0.0.1'\nproject = 'test'\npurpose = 'preview'\nholder = 'test'\nleased_at = '{}'\nexpires_at = '{}'\n", ts(now), ts(now + Duration::hours(1)))).unwrap();
+    let list = success(fixture.run(&["list", "--drift", "--json"]));
+    assert!(
+        list["listening_unclaimed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["port"] == port)
+    );
+    assert!(
+        list["claimed_silent"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["port"] == silent_port)
+    );
+    assert!(
+        list["leases_expiring"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["port"] == lease_port)
+    );
+    let doctor = success(fixture.run(&["doctor", "--json"]));
+    assert_eq!(list["counts"], doctor["counts"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_reports_overlapping_ranges() {
+    let fixture = Fixture::new();
+    let range = ephemeral_range().expect("system ephemeral range");
+    fixture.config(&format!(
+        "lease_range = [{}, {}]",
+        range.start(),
+        range.end()
+    ));
+    let output = fixture.run(&["doctor", "--json"]);
+    assert_status(&output, 1);
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["checks"][0]["status"], "ok");
+    assert_eq!(reply["checks"][1]["status"], "failed");
 }

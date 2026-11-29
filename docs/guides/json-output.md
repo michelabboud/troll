@@ -157,6 +157,39 @@ of that role. Filters can be combined.
 {"schema":1,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","status":"listening","listeners":[{"port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
 ```
 
+### `list --drift`
+
+Returns `listening_unclaimed` (listener objects), `claimed_silent` (full
+registry entries tagged with `tier: permanent` or `tier: lease`),
+`leases_expiring` (full lease entries), and `counts` with corresponding
+`listening_unclaimed`, `claimed_silent`, and `leases_expiring` integers.
+The expiry window includes active leases up to and including two hours away;
+expired leases are excluded. Matching uses the same bind overlap rule as the
+registry. `--kind` filters the unclaimed listener list; `--role` filters
+permanent entries in the silent list. Leases remain visible under either filter.
+Filters never change whether a socket is considered claimed. Counts describe
+the filtered lists.
+
+```json
+{"schema":1,"listening_unclaimed":[],"claimed_silent":[],"leases_expiring":[],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
+```
+
+### `doctor`
+
+Returns `checks`, an ordered array of objects with `name`, `status` (`ok`,
+`warning`, or `failed`) and a one-line `detail`, and `counts` with the same
+unfiltered drift count names as `list --drift`. Counts are `null` if the
+registry or probe could not be read. A failed check exits 1; warnings alone
+exit 0. The service check reports that the service is not built yet.
+Doctor does not create a missing registry home or registry file.
+If another process holds the registry lock through the read timeout, the
+registry read is skipped with a warning and counts are `null`. A held lock
+also causes the locking self-test to be skipped with a warning.
+
+```json
+{"schema":1,"checks":[{"name":"config","status":"ok","detail":"configuration and policy valid"}],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
+```
+
 ### `sweep`
 
 `dry_run` is whether the command ran with `--dry-run`. `removed` lists the
@@ -202,11 +235,9 @@ These invocations reply with `NotBuilt` and exit 1. For example,
 |---|---|
 | `troll init --json` | 3.4 |
 | `troll setup claude --json` | 3.4 |
-| `troll doctor --json` | 2.4 |
 | `troll import-legacy ./old-claims --dry-run --json` | 4.1 |
 | `troll serve --port 8123 --json` | 3.1 |
 | `troll mcp --json` | 3.3 |
-| `troll list --drift --json` | 2.4 |
 
 ## Optional configuration
 

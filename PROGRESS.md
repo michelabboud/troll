@@ -10,7 +10,7 @@
 | 2 command line | 2.1 command tree, `--json`, exit codes | done 2026-11-30, batch A review pending | `checkpoint/0.0.13` |
 | 2 command line | 2.2 house help, colour, agent guides | done 2026-11-30, batch A review pending | `checkpoint/0.0.14` |
 | 2 command line | 2.3 `troll with` and the signal exception | done 2026-11-30, its own deep review pending (ADR 0004) | `checkpoint/0.0.15` |
-| 2 command line | 2.4 doctor and drift | next | |
+| 2 command line | 2.4 doctor and drift | done 2026-11-30, batch A review pending | `checkpoint/0.0.16` |
 | 3 service, page, MCP | 3.1 to 3.4 | | |
 | 4 skills, migration, rules | 4.1 to 4.5 | | |
 | 5 release | 5.1 to 5.2 | | |

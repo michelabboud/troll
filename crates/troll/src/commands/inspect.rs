@@ -16,7 +16,7 @@ use crate::{
 
 use super::Context;
 
-fn observe(
+pub(super) fn observe(
     context: &Context,
     probe: &LinuxProbe,
     port: Option<u16>,

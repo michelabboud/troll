@@ -38,7 +38,7 @@ troll waits for the child and releases its lease after exit. On Unix it forwards
 
 ## list
 
-`troll list [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table; JSON contains the grouped rows and listeners. Kind filters listeners and matching entries; role filters permanent entries. `--drift` is coming in task 2.4 and currently returns `NotBuilt`.
+`troll list [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table; JSON contains the grouped rows and listeners. Kind filters listeners and matching entries; role filters permanent entries. `--drift` shows unclaimed listeners, silent claims and leases expiring within two hours. Its kind filter applies to unclaimed listeners, and its role filter applies to silent permanent entries; leases remain visible. Counts describe the filtered lists.
 
 ## sweep
 
@@ -54,7 +54,7 @@ troll waits for the child and releases its lease after exit. On Unix it forwards
 
 ## doctor
 
-`troll doctor [--json]` is coming in task 2.4; it currently reports `NotBuilt` in the same human and JSON error forms.
+`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service availability and drift counts. Warnings exit 0; failed checks exit 1. The service is not built yet.
 
 ## import-legacy
 

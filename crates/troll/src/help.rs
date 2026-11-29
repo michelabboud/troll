@@ -16,6 +16,7 @@ const AGENT: &[(&str, &str)] = &[
     ("troll --llm-guide --full", "Read the complete manual."),
 ];
 const BUILT: &[(&str, &str)] = &[
+    ("doctor", "Inspect registry health and drift."),
     ("claim", "Register a permanent port."),
     ("lease", "Reserve a port for a limited time."),
     ("renew", "Extend a lease."),
@@ -28,7 +29,6 @@ const BUILT: &[(&str, &str)] = &[
 const COMING: &[(&str, &str)] = &[
     ("init", "Setup wizard (coming in task 3.4)."),
     ("setup", "Install an integration (coming in task 3.4)."),
-    ("doctor", "Inspect registry health (coming in task 2.4)."),
     ("import-legacy", "Inspect old claims (coming in task 4.1)."),
     ("serve", "HTTP API and web page (coming in task 3.1)."),
     ("mcp", "Model Context Protocol server (coming in task 3.3)."),
