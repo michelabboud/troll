@@ -15,7 +15,8 @@ troll with --project demo --purpose preview --json -- your-dev-server
 troll renew 20000 --for 1h --json
 troll release 20000 --json
 troll check 8123 --json
-troll list --json
+troll list --drift --json
+troll doctor --json
 troll sweep --dry-run --json
 ```
 

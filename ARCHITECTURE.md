@@ -14,7 +14,7 @@
 ```
 
 - **`crates/troll-core`** implements the registry model, validation, claims,
-  leases, and the sweep. It allocates, renews, releases, and reclaims entries
+  leases, the sweep, and platform-free drift comparisons. It allocates, renews, releases, and reclaims entries
   through the locked store, which validates `registry.toml` and saves changes
   with an atomic replacement and a backup of the previous file. The core
   takes listener checks, process checks, and a clock through traits. It
@@ -28,7 +28,7 @@
   before executable names, with a process-name fallback when the executable
   is unavailable. Probing on other platforms returns an unsupported error.
 - **`crates/troll`** is the binary. Its clap command tree resolves configuration
-  and runs registry operations through the core. It joins live listeners from
+  and runs registry operations through the core. Doctor checks configuration, filesystem capabilities and live drift without creating a missing registry home. It joins live listeners from
   the probe to registry entries and renders human or versioned JSON output.
   House help uses a platform colour policy; the short and full agent guides are
   embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes

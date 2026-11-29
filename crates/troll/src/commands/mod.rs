@@ -5,7 +5,9 @@ use troll_probe::{ClassifierConfig, LinuxProbe, ephemeral_range};
 
 use crate::{cli::Command, error::CliError, platform};
 
+mod doctor;
 mod inspect;
+mod list;
 mod registry;
 mod with;
 
@@ -47,7 +49,7 @@ pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
     match command {
         Command::Init => not_built("init", "3.4"),
         Command::Setup { .. } => not_built("setup", "3.4"),
-        Command::Doctor => not_built("doctor", "2.4"),
+        Command::Doctor => return doctor::run(json),
         Command::With {
             project,
             purpose,
@@ -56,7 +58,16 @@ pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
         Command::ImportLegacy { .. } => not_built("import-legacy", "4.1"),
         Command::Serve { .. } => not_built("serve", "3.1"),
         Command::Mcp => not_built("mcp", "3.3"),
-        Command::List { drift: true, .. } => not_built("list --drift", "2.4"),
+        Command::List {
+            drift: true,
+            kind,
+            role,
+        } => list::run(
+            &Context::load()?,
+            kind.map(Into::into),
+            role.map(Into::into),
+            json,
+        ),
         Command::Claim(args) => registry::claim(&Context::load()?, args, json),
         Command::Lease(args) => registry::lease(&Context::load()?, args, json),
         Command::Renew { port, duration } => {

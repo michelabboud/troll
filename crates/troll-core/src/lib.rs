@@ -1,6 +1,7 @@
 //! Platform-independent registry, allocation, and lease management for troll.
 
 mod config;
+mod drift;
 mod duration;
 mod error;
 mod lease;
@@ -12,6 +13,7 @@ mod sweep;
 mod validate;
 
 pub use config::{Config, ConfigError};
+pub use drift::{DRIFT_EXPIRY_WINDOW, DriftCounts, DriftReport, SilentEntry, drift};
 pub use duration::{ParseDurationError, parse_duration};
 pub use error::{OperationError, Refused, StoreError, UpdateError};
 pub use lease::{
