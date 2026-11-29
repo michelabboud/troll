@@ -1,67 +1,92 @@
-<p align="center"><img src="docs/assets/troll-hero.png" alt="A friendly troll with a big wooden club guarding a stone bridge marked PORTS in front of a small castle" width="720"></p>
+<p align="center"><img src="docs/assets/readme/hero.webp" alt="A chibi troll at a PORTS toll booth asks for tickets as travellers queue with port-number flags" width="760"></p>
 
 # troll
 
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
-> **Status: early development.** Nothing works yet beyond `troll --version`. See the [plan](docs/plans/2026-11-29-troll-plan.md).
+> **Status: early development.** Nothing works yet beyond `troll --version`. Follow the [plan](docs/plans/2026-11-29-troll-plan.md) for what comes next.
 
-## The problem
+## Chapter 1 · The messy ledger
 
-On a machine shared by coding agents and development servers, everyone needs ports. Claims get written by hand, but nobody remembers to release them. The list grows stale, and port collisions follow. On one machine, 1,232 claim files listed 2,511 ports, only 24 of which were listening; another 29 ports were listening without a claim.
+*In which the bridge gets rather crowded.*
 
-## How troll fixes it
+On a machine full of development servers and coding agents, handwritten port claims can outlive the work that needed them. Troll peers at one anonymised ledger, eyes sparkling with concern:
 
-troll is planned as one Rust binary that manages ports on one machine using three tiers:
+| Claim files | Ports claimed | Claimed ports listening | Listening without a claim |
+| ---: | ---: | ---: | ---: |
+| 1,232 | 2,511 | 24 | 29 |
 
-| Tier | When to use it | Lifetime |
-| --- | --- | --- |
-| Permanent | A long-lived app or shared service | Until released |
-| Leased | Work that must know its port before it starts | Expires, then can be swept when safe |
-| Ephemeral | Tests and throwaway servers | Bind port 0; register nothing |
+`troll` is planned as one Rust binary to manage ports on one machine: claim long-lived ports, lend out expiring ones, and see what's listening and who owns it.
 
-Binding port 0 asks the operating system to choose an available port.
+## Chapter 2 · Three kinds of travellers
+
+*In which every cart gets the right ticket.*
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/readme/permanent.webp" alt="Troll plants a port 8123 flag on a castle tower beneath a permanent banner" width="220"></td>
+    <td align="center"><img src="docs/assets/readme/lease.webp" alt="Troll hands a fox a golden ticket for a 24-hour lease on port 20017" width="220"></td>
+    <td align="center"><img src="docs/assets/readme/ephemeral.webp" alt="Troll waves a robot cart with a port zero flag through the gate" width="220"></td>
+  </tr>
+  <tr>
+    <td><strong>Permanent</strong><br>For a long-lived app or shared service; stays until released.</td>
+    <td><strong>Leased</strong><br>For a port needed before startup; defaults to 24 hours, maximum 7 days, in range 20000–24999.</td>
+    <td><strong>Ephemeral</strong><br>Bind port 0; the operating system picks an available port. Nothing is registered.</td>
+  </tr>
+</table>
 
 ```mermaid
 flowchart TD
-    Start["Process needs a port"] --> Long{"Long-lived app or shared service?"}
-    Long -- Yes --> Permanent["Permanent claim"]
-    Long -- No --> Known{"Must know the port before it starts?"}
-    Known -- Yes --> Lease["Lease"]
-    Known -- No --> Ephemeral["Bind port 0"]
+    Start["Need a port"] --> Long{"Long-lived app or shared service?"}
+    Long -- "Yes" --> Permanent["Permanent claim"]
+    Long -- "No" --> Known{"Must know the port before startup?"}
+    Known -- "Yes" --> Lease["Lease"]
+    Known -- "No" --> Ephemeral["Bind port 0"]
 ```
 
-A shared backend service, such as a database or cache, is claimed once with the projects that use it. Only its owner releases it.
+>A shared service, such as a database or cache, is claimed once with the projects that use it. Only its owner releases it; a service listing dependent projects requires `--force-shared` to release.
 
-## A quick look
+## Chapter 3 · The troll's spellbook
 
-These commands are planned; they do not work yet.
+*In which a ticket earns a most satisfying stamp.*
+
+These commands are **planned**; they do not work yet. *Ba-dum!*
 
 ```sh
-troll lease --project demo --purpose preview  # Reserve a port that expires
-troll with -- sh -c 'python3 -m http.server "$PORT"'  # Run with a leased port
-troll check 20017                             # Check a port
-troll list                                    # List ports and their owners
-troll release 20017                           # Release a claim or lease
-troll sweep                                   # Remove reclaimable leases
+troll claim 8123 --project demo --service web  # Claim a permanent port
+troll lease --project demo --purpose preview  # Lease a port
+troll with -- sh -c 'python3 -m http.server "$PORT"'  # Run a command with a leased port
+troll check 20017  # Check a port
+troll list  # List ports and their owners
+troll renew 20017  # Extend a lease
+troll release 20017  # Release a claim or lease
+troll sweep --dry-run  # Preview reclaimable leases
+troll serve  # Start the local API and web page
+troll mcp  # Start the MCP server
 ```
 
-## Leases never kill anything
+Every command is planned to accept `--json`; `troll --llm-guide` will provide a guide for AI agents.
+
+## Chapter 4 · A lease's little life
+
+*In which an expired ticket does not mean an empty cart.*
 
 ```mermaid
 stateDiagram-v2
     active --> overdue: Expired and still listening
     active --> reclaimable: Expired and silent
-    active --> reclaimable: Holder dead and port silent
+    active --> reclaimable: Holder process dead and port silent
     overdue --> reclaimable: Port goes silent
     reclaimable --> swept: Sweep
 ```
 
-troll will never stop or kill a process. An overdue lease is shown, never reclaimed while its port is still listening. The one exception is strict: when you press Ctrl-C on `troll with`, troll passes that stop signal on to the command it started, so no orphan keeps holding the port.
+`troll` never stops or kills a process to reclaim a port. Its one strict exception: `troll with` passes your Ctrl-C or another stop signal it received unchanged to the child it started, without escalating, so that child is not left orphaned holding the port.
 
-## Four ways in, one core
+## Chapter 5 · Four doors, one troll
 
-Model Context Protocol (MCP) lets applications provide tools to coding agents.
+*In which all roads lead to the same ledger.*
+
+Model Context Protocol (MCP) is how coding agents such as Claude Code and Codex call tools.
 
 ```mermaid
 flowchart LR
@@ -69,30 +94,43 @@ flowchart LR
     MCP["MCP server"] --> Core
     API["HTTP API"] --> Core
     Web["Web page"] --> API
-    Core --> Registry["registry.toml under a file lock"]
+    Core --> Registry["registry.toml under a lock"]
     Core --> Probe["troll-probe"]
     Probe --> Sockets["Operating system listening sockets"]
 ```
 
-- **Command line:** claim, lease, check and release ports from a terminal.
-- **MCP server:** lets coding agents such as Claude Code and Codex use troll.
-- **HTTP API:** gives local programs access to port information and lease actions.
-- **Web page:** shows ports and lets you release a lease or run a sweep.
+| Door | Who uses it | What it does |
+| --- | --- | --- |
+| Command line | People and scripts | Claim, lease, check and release ports. |
+| MCP server | Coding agents | Call port-management tools. |
+| HTTP API | Local programs | Read port information and manage leases. |
+| Web page | People in a browser | See ports, release a lease or run a sweep. |
 
-The registry file under a lock is the source of truth, so the command line and MCP server can still get ports when the HTTP service is down.
+The planned page shows every listening port with its owner, kind and tier, grouped into **Services**, **Apps**, **Leases** and **Unregistered**. The file under a lock is the source of truth: the command line and MCP server can still get ports when the HTTP service is down.
 
-## Safe by default
+## Chapter 6 · The troll's oath
 
-The planned service will:
+*In which the club is strictly decorative.*
 
-- Bind to `127.0.0.1` only, keeping it on the local machine.
-- Check every request's `Host` against an allowlist to prevent DNS rebinding, a way a hostile web page can reach local services.
-- Require a token for every request that changes data.
-- Never show process arguments, which can carry secrets.
+<p align="center"><img src="docs/assets/readme/oath.webp" alt="Troll hugs a locked registry book while his club rests beside it with a flower" width="260"></p>
 
-## Platforms
+These are promises for the planned tool:
 
-Linux comes first in 0.1.0, followed by macOS in 0.2.0 and Windows in 0.3.0.
+- **Never swing the club.** No killing or stopping processes; only `troll with` forwards a received stop signal to its own child, as described above.
+- **Never lose the ledger.** Each registry write uses a lock, a temporary file, fsync and rename, keeping the previous file as a backup.
+- **Open the door only at home.** The service binds to `127.0.0.1`, checks every request's `Host` against an allowlist to guard against DNS rebinding, and requires a token for every change.
+- **Keep secrets.** The token is never logged, and process arguments are never shown.
+
+## Chapter 7 · The road ahead
+
+*In which our little guardian packs for three journeys.*
+
+| Version | Destination |
+| --- | --- |
+| 0.0.x | Early development; the core is being built. |
+| 0.1.0 | Linux. |
+| 0.2.0 | macOS. |
+| 0.3.0 | Windows. |
 
 ## Build from source
 
@@ -109,6 +147,7 @@ just ci
 - [Decision records](docs/adr/): decisions and alternatives considered.
 - [Security](SECURITY.md): how to report a vulnerability.
 - [Contributing](CONTRIBUTING.md): development and contribution guidance.
+- [The plain README](docs/archive/2026-11-29-README-plain.md)
 
 ## Licence
 
