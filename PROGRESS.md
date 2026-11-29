@@ -1,0 +1,15 @@
+# Progress
+
+| Phase | Task | State | Checkpoint |
+|---|---|---|---|
+| 1 core | 1.1 repository skeleton | done 2026-11-29 | `checkpoint/0.0.1` |
+| 1 core | 1.2 dependency vetting report | next | |
+| 1 core | 1.3 registry model and locked store | | |
+| 1 core | 1.4 claims, leases, sweep | | |
+| 1 core | 1.5 Linux listener probe | | |
+| 2 command line | 2.1 to 2.4 | | |
+| 3 service, page, MCP | 3.1 to 3.4 | | |
+| 4 skills, migration, rules | 4.1 to 4.5 | | |
+| 5 release | 5.1 to 5.2 | | |
+| 6 macOS | 6.1 to 6.3 | | |
+| 7 Windows | 7.1 to 7.4 | | |

@@ -1,0 +1,272 @@
+# Troll — the port manager: design and executable plan
+
+- **Status:** approved 2026-11-29 by Michel Abboud ("OK agree, go ahead"). Public from its first commit at his word of the same day. Written with Claude (Anthropic) at his request.
+- **Dev mode:** mvp (the default for a new project; only the maintainer changes it).
+- **Name:** `troll`, the bridge troll: nothing crosses without paying the toll. Repository `michelabboud/troll`, binary `troll`. `troll` is free on crates.io and Homebrew; it is taken on npm and PyPI by abandoned packages, which do not matter for a Rust binary.
+- **Licence:** MIT, from the first commit.
+- **Tasks run back to back.** A task close-out starts the next approved task in the same turn. The only stops are the gates named in section 9.
+- **Scope of this file:** the design and the build of the tool. The maintainer's own rollout on his machines (migrating his existing claim folder, his agents' rules, who runs which task) is kept in his private notes; tasks 4.3–4.5 are listed by number only so the numbering stays stable.
+
+## 1. Objective
+
+Build `troll`: one Rust binary that owns the machine's port registry. It gives out permanent ports and expiring leases, shows what is listening and who owns it, and takes back what is dead. It is a command-line tool, an MCP server (Model Context Protocol, how Claude and Codex sessions call tools), a local HTTP API and a web page, all over one core.
+
+**Done means:**
+
+1. `troll list` shows every listening TCP port on the machine with its process, project, kind (ours, system, third-party) and tier (permanent, leased, unregistered).
+2. `troll lease` returns a port from the reserved range, and the port is released automatically after expiry once nothing listens on it.
+3. Two sessions asking at the same moment never get the same port (proved by a concurrency test).
+4. `troll import-legacy` turns a folder of hand-written per-project claim files into a report, and the permanent claims into registry entries, without deleting anything.
+5. Claude and Codex skills teach agents to use `troll`: tests bind port 0, leases expire, nobody hand-writes a claim.
+
+## 2. Threat sketch (rule 14.8)
+
+- **Mode:** mvp. **Worth breaking:** the registry (a wrong release makes two apps collide) and the machine's process list (the API shows process names and paths).
+- **Entry points:** the command line (same user), the MCP server over standard input and output (same user's agents), the HTTP API and web page on 127.0.0.1.
+- **Trust boundary:** the local user is trusted. A web page open in the user's browser is not.
+- **Attacker:** a hostile web page in the browser, reaching 127.0.0.1 by cross-site request or by DNS rebinding. What it gets if unguarded: releasing or leasing ports, and reading process names and paths.
+- **Floor items touched and how they are met:**
+  - *Nothing reachable beyond localhost without login:* the service binds 127.0.0.1 only. A non-loopback bind address is refused at start unless a token is configured, and is out of scope for version one.
+  - *No endpoint skips its peers' check:* every request is checked against a `Host` allowlist (`127.0.0.1:<port>`, `localhost:<port>`), which defeats DNS rebinding. Every mutating request needs the session token in an `X-Troll-Token` header. The token is random, generated at `serve` start, stored in the state directory at mode 0600, and embedded in the served page.
+  - *No data-loss path:* every registry write is lock, write a temporary file, fsync, rename. The previous registry is kept as `registry.toml.bak` on every write.
+  - *No injection:* names and notes are validated against a fixed character set and length at the boundary; nothing is passed to a shell.
+  - *No secret in logs:* the token is never logged. Command lines of other processes are shown as executable name only, never with arguments, because arguments can carry credentials.
+- **Hardening, not blocking (recorded in the security backlog at task 1.1):** another local user reading the page to learn the token; an attacker who already has a shell as the user.
+
+## 3. Context and rationale
+
+### 3.1 The problem
+
+On a development machine shared by many coding agents, each project kept its port claims as a hand-written file in a shared folder, and every test run wrote one more. The machine that prompted troll had 1,232 claim files: 2,511 distinct ports claimed, 24 of them listening, most of the rest inside the range the operating system hands out by itself (32768–60999), and 29 ports listening with no claim at all (17 of them fixed services such as PostgreSQL 5432 and Redis 6379). The files used three extensions and at least two schemas. A registry in that state cannot answer "is this port free?".
+
+### 3.2 Decisions
+
+| # | Decision | Rejected alternative, and why |
+|---|---|---|
+| D1 | **Three tiers.** Permanent (claimed, never expires), leased (reserved range, expires), ephemeral (bind port 0, never registered). | One pool with expiry for everything: tests would still register, and unregistered throwaway ports cannot leak. |
+| D2 | **Tests bind port 0 and never register.** Confirmed by Michel 2026-11-29: "yes test bind ports in none destructive way". Port 0 can never take a port someone else holds, which is what makes it non-destructive. A test never binds a fixed port, never frees a port, and never stops a process to get one. | Leasing every test port: bookkeeping an agent can forget is how the claim folder filled. |
+| D3 | **A lease exists only when the port number must be known before the process starts** (a preview link, a callback address, two processes that must find each other). | — |
+| D4 | **The registry file under a lock is the source of truth.** The command-line tool and the MCP server call the core directly. The HTTP service is optional: without it only the page and the automatic sweep are lost. | A service every claim must go through: when it is down nobody can get a port and agents go back to guessing. |
+| D5 | **One file, `registry.toml`, in the registry home**: `$XDG_CONFIG_HOME/troll/` (`~/.config/troll/` by default), configurable with `registry_home` in `config.toml`, so a machine with an existing claim folder can keep the registry there. | One file per project: no tool-enforced format, and it is how the folder filled. SQLite: not human-readable, and the data is tiny. |
+| D6 | **Leased range 20000–24999**, configurable. It is outside the operating system's range (32768–60999, read from `/proc/sys/net/ipv4/ip_local_port_range` at start; overlap is a startup error). The importer (task 4.1) reports any old claim inside the range that is still live. | Shrinking the operating system's range: a system configuration change. |
+| D7 | **`troll` never stops or kills a process.** An expired lease whose port still listens is marked *overdue* and shown, never reclaimed. | Killing overdue holders: destructive, and the process may be someone's live work. |
+| D8 | **`troll with -- <command>`** leases a port, exports `PORT` and `TROLL_PORT`, runs the command, and releases at exit. Release tied to process lifetime is the real fix for forgotten cleanup. | — |
+| D9 | **One binary, subcommands** (`troll serve`, `troll mcp`). Web page files are embedded in the binary: plain HTML, CSS and JavaScript, no framework, no separate build. | A separate front-end app: a second thing to install and keep running. |
+| D10 | **The web page has two actions only:** release a lease, run the sweep. A permanent claim is made from the command line or MCP, because it is a project decision. | — |
+| D13 | **Linux first, then macOS, then Windows** (Michel, 2026-11-29). Version 0.1.0 is Linux only. macOS and Windows are phases 6 and 7 of this plan, each with its own release. From task 1.1 on, everything that differs by platform sits behind a trait in `troll-probe` or a `platform` module (listener probe, config and state paths, service install, terminal colour), so the core never assumes Linux. | Building all three at once: three untested platforms delay the fix for the machine that has the problem. Linux-only code paths in the core: the later ports would become rewrites. |
+| D11 | **The maintainer's house layout** for the three surfaces and the agent plugins: `integrations/claude-code/`, `integrations/codex/`, `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `AGENTS.md`. | Inventing a new layout per tool. |
+| D12 | **Apps and backend services get the same mechanism and separate sections.** Both are permanent entries in the same registry, so one check answers "is this port free?". Each entry carries `role = "app"` or `role = "service"` (Redis, PostgreSQL, a message broker, anything in a container that apps depend on). A service entry may also carry `container` (the Docker container that publishes the port) and `used_by` (the projects that depend on it). `troll list` and the web page show Services and Apps as two sections. `troll release` on a service that lists `used_by` is refused without `--force-shared`. Michel asked 2026-11-29 whether they should differ; this is the planner's answer. | Two registries or two tools: a port is one namespace, and splitting it brings back the collision the tool exists to prevent. Identical treatment with no field: a shared database port would look like one project's property, and its owner could release it under everyone else. |
+
+### 3.3 House conventions the executor must match
+
+- **Shape:** pinned `axum = "=0.8.9"` and `rmcp = "=3.9.0"` with features `server`, `macros`, `transport-io` (subject to task 1.2's vetting); the Codex plugin's `.mcp.json` runs `"command": "troll", "args": ["mcp"]`.
+- **Help and the agent guide:**
+  - a banner and identity line, then gold-titled sections of aligned rows, the first section titled `IF YOU ARE AN LLM:` and pointing to `--llm-guide`;
+  - colour only when standard output is a terminal and `NO_COLOR` is unset; plain text otherwise, so agents and pipes get no escape codes;
+  - `--llm-guide` prints a short guide embedded at compile time with `include_str!`; `--llm-guide --full` prints the complete manual;
+  - a global `--color <auto|always|never>` flag;
+  - subcommand `--help` stays clap's own.
+- **Setup wizard:** a vendored copy of the parts of the maintainer's `setup-wizard-core` (tag `v0.1.4`) that `troll init` needs, under `crates/troll/vendor/setup-wizard/`, released here under MIT by his grant of 2026-11-29 (ADR 0003). No git or registry dependency on it. It renders only: no prompting, no input, no colour policy. Drive it behind a `Prompter` trait so the flow is tested without a terminal.
+- **Toolchain:** Rust 1.98.1, edition 2024, `rust-toolchain.toml` with `rustfmt` and `clippy`. Dependencies pinned with `=`. File locking uses the standard library's `File::lock`, so no locking crate.
+- **Repository:** public, solo maintainer, pushes to `main`. `LICENSE` is MIT, Copyright (c) 2026 Michel Abboud.
+- **Gate:** a local `just ci`. A hosted CI workflow is a later task (backlog).
+- **Every new direct dependency is vetted on the web and recorded** under `docs/reports/` before it is added.
+
+### 3.4 Data model (this is the spec)
+
+```toml
+# registry.toml — managed by troll. Do not edit by hand; use `troll`.
+schema = 1
+
+[[permanent]]
+port = 8123
+bind = "127.0.0.1"
+project = "notes-app"           # [a-z0-9._-]{1,64}
+service = "web UI"               # free text, 120 chars max, no control chars
+claimed = "2026-06-13"
+claimed_by = "agent@notes-app"   # free text, 80 chars max
+role = "app"                    # "app" | "service"; default "app"
+
+[[permanent]]
+port = 6379
+bind = "127.0.0.1"
+project = "shared-cache"
+service = "Redis"
+role = "service"
+container = "shared-redis"      # optional; a name, never used to touch the container
+used_by = ["notes-app", "blog"] # optional; projects that depend on it
+claimed = "2026-06-13"
+claimed_by = "admin"
+
+[[lease]]
+port = 20017
+bind = "127.0.0.1"
+project = "blog"
+purpose = "preview for review"
+holder = "agent@blog"
+holder_pid = 12345              # optional
+leased_at = "2026-11-29T10:00:00Z"
+expires_at = "2026-11-30T10:00:00Z"
+```
+
+Lease states, computed and never stored: **active** (not expired), **overdue** (expired, port still listening), **reclaimable** (expired and silent, or `holder_pid` set, dead and the port silent). The sweep deletes only reclaimable leases.
+
+Defaults, all named constants and all in `config.toml`: lease duration 24 h, maximum 7 days, lease range 20000–24999, sweep interval 1 h, service port (claimed as the first permanent entry at `troll init`; the wizard proposes one after checking it is free).
+
+### 3.5 Command surface
+
+```
+troll                         banner and short help
+troll --help | --llm-guide [--full] | --version | --color <auto|always|never>
+troll init                    setup wizard: registry home, ranges, service port, skills
+troll setup <claude|codex|service>   install one integration (non-interactive)
+troll doctor                  registry readable, ranges sane, service state, drift counts
+troll claim <port> --project P --service S [--bind A] [--role app|service] [--container C] [--used-by P,...]   permanent
+troll lease --project P --purpose S [--for 24h] [--pid N] prints the port
+troll renew <port> [--for 24h]
+troll release <port>
+troll with [--project P] [--purpose S] -- <command...>
+troll check <port>            registry entry, listener, verdict: free | claimed | in use
+troll list [--json] [--kind ours|system|third-party] [--role app|service] [--drift]
+troll sweep [--dry-run]
+troll import-legacy <dir> [--dry-run]
+troll serve [--port N]        HTTP API and web page, plus the hourly sweep
+troll mcp                     MCP server over standard input and output
+```
+
+Every command takes `--json`. Exit codes: 0 success, 1 failure, 2 usage error, 3 refused (port taken, range exhausted, not the holder), 4 registry locked past the timeout.
+
+HTTP API: `GET /api/v1/ports`, `GET /api/v1/ports/{port}`, `GET /api/v1/drift`, `POST /api/v1/leases`, `POST /api/v1/leases/{port}/renew`, `DELETE /api/v1/leases/{port}`, `POST /api/v1/sweep`, `GET /healthz`. There is no permanent-claim endpoint (D10).
+
+MCP tools: `troll_check`, `troll_list`, `troll_lease`, `troll_renew`, `troll_release`, `troll_claim`.
+
+### 3.6 How kind and project are decided
+
+For each listening socket: find the owning process; if its working directory or executable is under a configured project root (default `~/projects`), kind is *ours* and project is the git top-level folder name. If the executable matches the configured third-party list (default: `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`), kind is *third-party*. If the owner is another user or cannot be read, kind is *system*. Unknown is shown as *unknown*, never guessed.
+
+## 4. Crate layout
+
+One workspace, edition 2024:
+
+- `crates/troll-core` — registry model, locked store, lease logic, sweep, drift, validation. No network, no terminal.
+- `crates/troll-probe` — `ListenerProbe` trait and the Linux implementation (parses `/proc/net/tcp` and `/proc/net/tcp6`, maps socket inodes to processes through `/proc/<pid>/fd`). Other platforms compile to a probe that returns a clear "not supported on this platform yet" error until their phase lands.
+- `crates/troll` — the binary: clap, help, wizard, `serve` (axum), `mcp` (rmcp), embedded page under `crates/troll/web/`.
+
+## 5. Tasks
+
+Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one commit, `checkpoint/<VERSION>` tag, push). Risk markers: `[FLOOR]` touches the security floor and gets a deep review of its own; `[JUDGMENT-HEAVY]` means re-read section 3 first.
+
+### Phase 1 — core (batch A)
+
+| # | Task | Files | Acceptance |
+|---|---|---|---|
+| 1.1 | **Done 2026-11-29 (`checkpoint/0.0.1`).** Create the repository `michelabboud/troll`, public from its first commit; workspace skeleton; every file rule 5.1 requires; `CLAUDE.md` with `Dev mode: mvp`; `docs/security/backlog.md` with the two hardening entries from section 2; `justfile` with `ci` (fmt check, clippy `-D warnings`, tests); this plan. | repo root | `just ci` green on an empty workspace. |
+| 1.2 | Dependency vetting report for clap, serde, toml, tokio, axum, rmcp, time handling. The setup wizard is vendored (ADR 0003), so the report records its source tag and commit instead of vetting it as a dependency. Prefer the standard library; add nothing not listed in the report. | `docs/reports/2026-..-dependency-vetting.md` | Report lists version, advisories checked, alternative considered, for each. |
+| 1.3 | Registry model, validation, and the locked store (lock, temp file, fsync, rename, `.bak`). ADR 0001: file under lock as source of truth. ADR 0002: three tiers. `[FLOOR]` | `troll-core/src/{model,store,validate}.rs` | Unit tests for round trip, every validation failure, a corrupt file (refused with a clear error, never overwritten), and a crash between temp write and rename. |
+| 1.4 | Claim, lease, renew, release, lease states, sweep. Range allocation picks the lowest free port in range that is also not listening. `[JUDGMENT-HEAVY]` | `troll-core/src/{lease,sweep}.rs` | Tests: a `used_by` service refuses release without `--force-shared`; expiry, overdue is never reclaimed, dead `holder_pid` reclaims early, range exhausted returns exit-3 error. **Concurrency test: 32 threads and 4 processes lease at once; every returned port is unique.** |
+| 1.5 | Linux listener probe and the kind and project classifier. | `troll-probe/src/{lib,linux,classify}.rs` | Test binds a real socket on port 0 and finds itself with the right process id; fixture tests for `/proc/net/tcp` parsing, IPv6, and an unreadable process. |
+
+### Phase 2 — command line (batch A continues)
+
+| # | Task | Files | Acceptance |
+|---|---|---|---|
+| 2.1 | clap command tree for every command in 3.5, `--json`, exit codes. | `troll/src/{main,cli,commands/*}.rs` | Integration tests run the binary against a temporary registry home for each command, including each refusal. |
+| 2.2 | House help: banner, sectioned help, colour detection, `--color`, `--llm-guide` and `--full`. | `troll/src/help.rs`, `docs/llm-guide.md`, `docs/llm-guide-full.md` | Test: piped output contains no escape byte; `NO_COLOR=1` on a terminal contains none; `--color always` contains some. Guide is embedded (binary run from an empty directory prints it). |
+| 2.3 | `troll with`: lease, export `PORT` and `TROLL_PORT`, run the child, forward signals, release on exit, return the child's exit code. | `troll/src/commands/with.rs` | Tests: release after normal exit, after a failing child, and after SIGTERM to `troll`. |
+| 2.4 | `troll doctor` and `troll list --drift` (listening but unclaimed; claimed but silent; leases expiring within 2 h). | `troll/src/commands/{doctor,list}.rs` | Integration test with a seeded registry and one real listener. |
+
+**Batch A review** (mechanical and deep, side by side) runs against the 2.4 commit.
+
+### Phase 3 — service, page, MCP (batch B)
+
+| # | Task | Files | Acceptance |
+|---|---|---|---|
+| 3.1 | `troll serve`: axum on 127.0.0.1, the API in 3.5, `Host` allowlist, token on mutating routes, refusal of a non-loopback bind, hourly sweep task, graceful shutdown. `[FLOOR]` | `troll/src/serve/*.rs` | Tests: wrong `Host` gets 403; mutating call without token gets 401; with token succeeds; bind to `0.0.0.0` refused at start; token absent from logs. |
+| 3.2 | Web page: two sections, Services and Apps (D12), then Leases and Unregistered; each a table (port, status, owner, kind, tier, lease expiry), three drift counters, filter by kind, release and sweep buttons with an in-page confirmation, refresh every 5 s. Light and dark. | `troll/web/{index.html,app.js,style.css}` | Playwright or equivalent check: table renders from a seeded registry; release removes the row; page works with JavaScript fetch failing (shows the error, no blank page). |
+| 3.3 | `troll mcp` with the six tools; tool descriptions say when to lease and when to bind port 0. | `troll/src/mcp.rs` | Test drives the server over standard input and output: list tools, lease, check, release. |
+| 3.4 | Vendor the needed modules of setup-wizard-core `v0.1.4` into `crates/troll/vendor/setup-wizard/` per ADR 0003 (only what `init` uses; a `PROVENANCE.md` with source URL, tag, commit and the list of files; the MIT notice Michel granted; no edits in place beyond removing unused modules), then build the `troll init` wizard on it behind a `Prompter` trait; `troll setup service` writes a `systemd --user` unit (not enabled without a yes in the wizard); non-interactive `--yes` path. | `troll/vendor/setup-wizard/*`, `troll/src/{wizard,setup}/*.rs` | `PROVENANCE.md` present and `Cargo.toml` names no wizard dependency; wizard flow unit-tested with a scripted prompter; off a terminal `init` exits 2 with the `--yes` hint. |
+
+### Phase 4 — skills, migration, rules (batch B continues)
+
+| # | Task | Files | Acceptance |
+|---|---|---|---|
+| 4.1 | `troll import-legacy`: read the old folder (both schemas, `.toml`, `.md`, `.json`), and write a report with three lists: permanent candidates (port below 32768, not marked released), dead claims, and unparseable files. `--dry-run` is the default; it writes nothing but the report. `[JUDGMENT-HEAVY]` | `troll-core/src/legacy.rs` | Fixture test with anonymised samples of each legacy shape. |
+| 4.2 | Claude and Codex plugins and skills, in the layout of D11. The skill text: the three tiers, "tests bind port 0", apps versus shared services, when to lease, `troll with`, never hand-write a claim file. `troll setup claude` and `troll setup codex` install them. | `integrations/claude-code/**`, `integrations/codex/**`, `.agents/plugins/marketplace.json`, `.claude-plugin/marketplace.json`, `AGENTS.md` | Both plugin manifests validate; a fresh Claude session lists the skill and the six MCP tools. |
+| 4.3–4.5 | The maintainer's rollout on his own machines (migration of his existing claim folder, his agents' rules, letters to the projects whose harnesses wrote claims). Tracked in his private notes. | — | — |
+
+**Batch B review** runs against the 4.2 commit.
+
+### Phase 5 — release
+
+| # | Task | Acceptance |
+|---|---|---|
+| 5.1 | Docs: `README.md`, `ARCHITECTURE.md`, `RUNBOOK.md` (start, stop, ports, after-reboot check), `docs/guides/` for the three surfaces. | A new contributor can install and lease from the README alone. |
+| 5.2 | **Release gate G2:** the maintainer's high deep review, then `v0.1.0`, `cargo install --path crates/troll`, `troll init`. | Review ruled; `troll doctor` green. |
+
+### Phase 6 — macOS (after v0.1.0, its own release)
+
+| # | Task | Acceptance |
+|---|---|---|
+| 6.1 | macOS listener probe behind `ListenerProbe` (`lsof -nP -iTCP -sTCP:LISTEN -F` parsing, or `libproc` if vetting prefers it), paths under `~/Library/Application Support/troll` for state and the same registry-home setting, kind classification list for macOS (Docker Desktop, `mDNSResponder`, `rapportd`). | Fixture tests for the parser; on a real Mac, the self-bind test finds its own socket. |
+| 6.2 | `troll setup service` writes a `launchd` user agent; the reserved-range check reads `sysctl net.inet.ip.portrange.first` and `.last`. | Unit tests with a scripted prompter; range overlap is a startup error. |
+| 6.3 | Run the full suite and section 12 on a real Mac; record what could not be run. Release `v0.2.0`. | Suite green on macOS, or each gap listed as unverified. |
+
+### Phase 7 — Windows (after phase 6, its own release)
+
+| # | Task | Acceptance |
+|---|---|---|
+| 7.1 | Windows listener probe (`GetExtendedTcpTable` through the vetted `windows-sys` crate, or parsing `netstat -ano` if vetting refuses the dependency), process names through the same API, paths under `%APPDATA%\troll`. `[JUDGMENT-HEAVY]` | Self-bind test finds its own socket on Windows. |
+| 7.2 | Excluded-range awareness: Windows reserves port blocks (`netsh int ipv4 show excludedportrange`); WinNAT is known to reserve ports such as 5432. `troll check` and the allocator treat an excluded port as not free and say why. | Fixture test for the parser; `troll doctor` lists the excluded ranges. |
+| 7.3 | Terminal colour: enable virtual-terminal processing before any escape code is written (the wizard library does not do it; see its README), with plain text as the fallback. File locking verified on NTFS by `troll doctor`'s self-test. `troll setup service` registers a per-user scheduled task at logon. | No escape bytes when redirected; lock self-test passes; concurrency test from task 1.4 passes on Windows. |
+| 7.4 | Run the full suite and section 12 on a real Windows machine; the WSL case is documented: a `troll` inside WSL sees only WSL's listeners. Release `v0.3.0`. | Suite green on Windows, or each gap listed as unverified. |
+
+## 6. Coordination
+
+- **Worktrees:** one per concurrent lane, beside the repository, each with its own cargo target directory. Never under `/tmp`, `/dev/shm` or `/mnt/wsl`.
+- **Phases 1 and 2 are sequential** (shared core). In phase 3, tasks 3.1, 3.3 and 3.4 touch separate files and may run as parallel lanes; 3.2 follows 3.1.
+- **Evidence** is the pushed commit and its test output, never a message saying it is done.
+- Who runs which task, and the review seats, are the maintainer's and live in his private notes.
+
+## 7. Agent guidance (for task 4.2's skill text)
+
+> **Ports come in three tiers, and a shared backend service is marked as one.** *Permanent:* a long-lived app claims its port in the registry. *Leased:* work that must know its port before it starts takes a lease from the reserved range; a lease expires. *Ephemeral:* a test, a fixture or any throwaway server binds port 0, reads back the port the operating system gave it, and registers nothing. A test never binds a fixed port and never frees a port or stops a process to get one. A backend service that several projects use is claimed once, marked as a service, with the projects that depend on it; only its owner releases it. Use `troll` for every claim, lease and check, and never write a registry file by hand.
+
+## 8. Contingencies
+
+- **Docker Desktop's published ports do not appear in `/proc/net/tcp` inside WSL, or appear under `wslrelay`:** classify what is visible as third-party and record the gap in `RUNBOOK.md`. Do not call the Docker API in version one.
+- **`File::lock` behaves differently on the registry's filesystem (network or Windows mount):** `troll doctor` detects it with a self-test and refuses to run on that path. Do not add a locking crate without a vetting report.
+- **rmcp 3.9.0's API differs from the version the house layout was built on:** follow rmcp's own examples for that version. If a newer rmcp is required, vet and record it first.
+- **The importer finds a live listener inside the leased range:** list it in the report and exclude that port from allocation. Never move someone's port.
+- **Anything not covered here: stop and report. Do not improvise around an undocumented obstacle.**
+
+## 9. Gates (the only stops)
+
+- **G2 — task 5.2:** the release review for `v0.1.0`. The `v0.2.0` and `v0.3.0` releases each get the same gate.
+- **A real Mac and a Windows machine are needed for 6.3 and 7.4.** If none is reachable, that task waits and says so; it is never marked done from fixtures alone.
+- A blocking review finding; a real blocker escalated with `ESCALATE:`; the maintainer's word.
+
+## 10. Out of scope
+
+- macOS and Windows work before `v0.1.0` is released on Linux (D13).
+- UDP ports, and ports inside containers or other network namespaces.
+- Killing, restarting or signalling any process (D7).
+- A non-loopback service, remote machines, or a multi-host registry.
+- A dashboard panel in another tool. The API makes it a small later task.
+- A crates.io release before `v0.1.0` (a name placeholder is the maintainer's call).
+
+## 11. Settled before the first commit
+
+1. **Public from day one** (Michel, 2026-11-29). The repository's history starts with a clean first commit.
+2. **The setup wizard is vendored** under this repository's MIT licence by the maintainer's grant (ADR 0003). Nothing private is needed to build troll.
+3. **The crates.io name** `troll` is to be reserved with an empty placeholder crate by the maintainer.
+
+## 12. End-to-end verification
+
+1. `just ci` green on `main`.
+2. `troll lease --project demo --purpose t --for 1m` prints a port in 20000–24999; `troll check <port>` says claimed; after expiry `troll sweep` removes it.
+3. `troll with -- python3 -m http.server '$PORT'` serves, shows as *leased, listening, ours* in `troll list`, and the lease is gone after Ctrl-C.
+4. Sixteen shells running `troll lease` at once print sixteen different ports.
+5. `curl -H 'Host: evil.example' http://127.0.0.1:<port>/api/v1/ports` returns 403; a `DELETE` without the token returns 401.
+6. `troll --help | cat` contains no escape codes; `troll --llm-guide` prints the guide from any directory.
+7. The web page shows the three drift counters matching `troll list --drift --json`.
+8. A fresh Claude session and a fresh Codex session each lease and release a port through the MCP tools.

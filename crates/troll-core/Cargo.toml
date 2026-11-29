@@ -1,0 +1,13 @@
+[package]
+name = "troll-core"
+description = "Registry model, locked store, leases and sweep for troll. No network, no terminal."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

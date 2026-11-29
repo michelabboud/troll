@@ -1,0 +1,41 @@
+# Architecture
+
+*Version 0.0.1: this describes the intended shape. Each section says what exists.*
+
+## One core, four surfaces
+
+```
+            command line      MCP server       HTTP API + web page
+            (troll ...)       (troll mcp)      (troll serve)
+                  \               |               /
+                   +----------- troll-core ------+        troll-probe
+                                  |                           |
+                         registry.toml (locked)      the OS's listening sockets
+```
+
+- **`crates/troll-core`** (empty; plan task 1.3): the registry model, validation,
+  the locked store, leases and the sweep. No network code, no terminal code.
+- **`crates/troll-probe`** (empty; plan task 1.5): one trait, `ListenerProbe`,
+  with one implementation per operating system. Linux reads `/proc`.
+- **`crates/troll`** (prints its version; plan task 2.1 onward): the binary.
+  clap for the command tree, axum for the service, rmcp for MCP, and the web
+  page's files embedded at compile time.
+
+## Invariants
+
+1. **The registry file under a lock is the source of truth.** The command line
+   and the MCP server call the core directly. The HTTP service is optional;
+   when it is down, only the page and the automatic sweep are lost.
+2. **Every write is lock, temporary file, fsync, rename**, and keeps the
+   previous file as a backup.
+3. **troll never stops, kills or signals a process.** An expired lease whose
+   port still listens is shown as overdue, never reclaimed.
+4. **Nothing platform-specific in the core.** It goes behind a trait in
+   `troll-probe` or a `platform` module in the binary.
+5. **The service binds 127.0.0.1.** Every request is checked against a `Host`
+   allowlist; every mutating request carries a token.
+
+## Version
+
+The root `VERSION` file is the single source of truth. The workspace version
+in `Cargo.toml` must equal it; `crates/troll/tests/version.rs` enforces that.

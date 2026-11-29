@@ -1,0 +1,13 @@
+[package]
+name = "troll"
+description = "The port manager that guards the bridge: permanent claims, expiring leases, and a live view of who listens where."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
