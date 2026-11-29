@@ -4,12 +4,12 @@ version = 4
 
 [[package]]
 name = "troll"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "troll-core"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "troll-probe"
-version = "0.0.3"
+version = "0.0.4"

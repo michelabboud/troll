@@ -9,7 +9,9 @@ HTTP API and web page over one core.
 - **The plan is the authority:** `docs/plans/2026-11-29-troll-plan.md`. Read
   section 3 before changing any design decision.
 - **Gate:** `just ci`. Measure host load before any build.
-- **Never:** stop or signal a process from troll's code; add a dependency
+- **Never:** stop or signal a process from troll's code (the one exception,
+  `troll with` passing a received stop signal to its own child, is ADR 0004 and
+  is strict); add a dependency
   without a vetting note; put platform-specific code in `troll-core`.
 - **Public repository, solo maintainer:** pushes go to `main`. Nothing machine-specific or private in tracked files; local notes go in the git-ignored `CLAUDE.local.md`.
 - **Licence:** MIT.

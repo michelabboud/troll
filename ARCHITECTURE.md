@@ -29,7 +29,11 @@
 2. **Every write is lock, temporary file, fsync, rename**, and keeps the
    previous file as a backup.
 3. **troll never stops, kills or signals a process.** An expired lease whose
-   port still listens is shown as overdue, never reclaimed.
+   port still listens is shown as overdue, never reclaimed. **One strict
+   exception (ADR 0004):** `troll with` passes a stop signal that troll itself
+   received (SIGINT, SIGTERM, SIGHUP) on to the child it spawned, through its
+   child handle, unchanged and never escalated. No other code path sends a
+   signal.
 4. **Nothing platform-specific in the core.** It goes behind a trait in
    `troll-probe` or a `platform` module in the binary.
 5. **The service binds 127.0.0.1.** Every request is checked against a `Host`

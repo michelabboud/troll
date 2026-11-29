@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.4 — 2026-11-29
+
+- Decision (ADR 0004): troll still never stops, kills or signals a process,
+  with one strict exception decided by the maintainer: `troll with` passes a
+  stop signal that troll itself received on to the child it started, through
+  its child handle, unchanged and never escalated, so an interrupted run leaves
+  no orphan holding a port. `CLAUDE.md`, `AGENTS.md`, `ARCHITECTURE.md` and the
+  README state it; the backlog decision is closed.
+
 ## 0.0.3 — 2026-11-29
 
 - README rewritten for first-time visitors: a hero illustration, the problem in

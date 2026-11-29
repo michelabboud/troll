@@ -57,7 +57,7 @@ stateDiagram-v2
     reclaimable --> swept: Sweep
 ```
 
-troll will never stop or signal a process. An overdue lease is shown, never reclaimed while its port is still listening.
+troll will never stop or kill a process. An overdue lease is shown, never reclaimed while its port is still listening. The one exception is strict: when you press Ctrl-C on `troll with`, troll passes that stop signal on to the command it started, so no orphan keeps holding the port.
 
 ## Four ways in, one core
 
