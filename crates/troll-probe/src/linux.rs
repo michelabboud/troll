@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::os::unix::fs::{DirEntryExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use troll_core::{ListenerCheck, ProbeError, ProcessCheck};
@@ -98,6 +98,10 @@ impl LinuxProbe {
                 continue;
             };
             let path = process.path();
+            let start_time = read_start_time(&path);
+            if start_time.is_none() {
+                continue;
+            }
             let Ok(fds) = fs::read_dir(path.join("fd")) else {
                 continue;
             };
@@ -110,7 +114,7 @@ impl LinuxProbe {
                 continue;
             }
 
-            if let Some(owner) = read_owner(&path, pid, process.ino()) {
+            if let Some(owner) = read_owner(&path, pid, start_time) {
                 for inode in inodes {
                     if let Some(processes) = owners.get_mut(&inode) {
                         processes.push(owner.clone());
@@ -149,9 +153,7 @@ impl ProcessCheck for LinuxProbe {
             Err(err) => return Err(read_error(&path, err)),
         };
 
-        // comm can contain whitespace, parentheses and non-UTF-8 bytes.
-        // The fields after the last closing parenthesis are numeric except for state.
-        let state = process_state(&stat).ok_or_else(|| {
+        let (state, _) = process_stat_fields(&stat).ok_or_else(|| {
             ProbeError::new(format!("malformed process state in {}", path.display()))
         })?;
         Ok(!matches!(state, b'Z' | b'X'))
@@ -234,7 +236,7 @@ fn socket_inode(target: &Path) -> Option<u64> {
     parse_decimal(value)
 }
 
-fn read_owner(path: &Path, pid: u32, observed_inode: u64) -> Option<Owner> {
+fn read_owner(path: &Path, pid: u32, start_time: Option<u64>) -> Option<Owner> {
     let name = fs::read_to_string(path.join("comm")).ok().map(|mut name| {
         if name.ends_with('\n') {
             name.pop();
@@ -244,11 +246,14 @@ fn read_owner(path: &Path, pid: u32, observed_inode: u64) -> Option<Owner> {
     let exe = fs::read_link(path.join("exe")).ok();
     let cwd = fs::read_link(path.join("cwd")).ok();
     let uid = match fs::metadata(path) {
-        Ok(metadata) if metadata.ino() == observed_inode => Some(metadata.uid()),
-        Ok(_) => return None, // The directory changed while scanning.
+        Ok(metadata) => Some(metadata.uid()),
         Err(err) if err.kind() == ErrorKind::NotFound => return None,
         Err(_) => None,
     };
+    // The PID may have been reused while reading the descriptors or owner details.
+    if !same_process(start_time, read_start_time(path)) {
+        return None;
+    }
     Some(Owner {
         pid,
         name,
@@ -258,18 +263,58 @@ fn read_owner(path: &Path, pid: u32, observed_inode: u64) -> Option<Owner> {
     })
 }
 
-fn process_state(stat: &[u8]) -> Option<u8> {
+fn read_start_time(path: &Path) -> Option<u64> {
+    process_start_time(&fs::read(path.join("stat")).ok()?)
+}
+
+fn process_start_time(stat: &[u8]) -> Option<u64> {
+    let (_, fields) = process_stat_fields(stat)?;
+    // The numeric fields start at field 4. Start time is field 22.
+    const START_TIME_INDEX: usize = 22 - 4;
+    let field = fields
+        .split(u8::is_ascii_whitespace)
+        .filter(|field| !field.is_empty())
+        .nth(START_TIME_INDEX)?;
+    parse_decimal(std::str::from_utf8(field).ok()?)
+}
+
+fn same_process(before: Option<u64>, after: Option<u64>) -> bool {
+    before.is_some() && before == after
+}
+
+fn process_stat_fields(stat: &[u8]) -> Option<(u8, &[u8])> {
+    // comm can contain whitespace, parentheses and non-UTF-8 bytes.
     let open = stat.iter().position(|&byte| byte == b'(')?;
     let close = stat.iter().rposition(|&byte| byte == b')')?;
     if open >= close {
         return None;
     }
     match stat.get(close + 1..)? {
-        [b' ', state, b' ', ..] if state.is_ascii_alphabetic() => Some(*state),
+        [b' ', state, b' ', fields @ ..] if state.is_ascii_alphabetic() => Some((*state, fields)),
         _ => None,
     }
 }
 
 fn read_error(path: &Path, error: io::Error) -> ProbeError {
     ProbeError::new(format!("could not read {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_field_22_as_process_start_time() {
+        let stat = b"7 (worker ) (\xff name) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 4294967298 23\n";
+        assert_eq!(process_start_time(stat), Some(4_294_967_298));
+    }
+
+    #[test]
+    fn requires_matching_start_times_to_keep_owner() {
+        assert!(same_process(Some(100), Some(100)));
+        assert!(!same_process(Some(100), Some(200)));
+        assert!(!same_process(Some(100), None));
+        assert!(!same_process(None, Some(100)));
+        assert!(!same_process(None, None));
+    }
 }

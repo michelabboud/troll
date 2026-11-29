@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.12 — 2026-11-30
+
+- Fix: the listener probe sometimes (about 1 scan in 25 on a busy machine)
+  showed a live port with no owner. It identified a process by a `/proc`
+  folder number that Linux does not keep stable; it now uses the process's
+  start time, which never changes for a live process. A test repeats the
+  real-socket check 200 times so this cannot come back unnoticed.
+
 ## 0.0.11 — 2026-11-29
 
 - Task 1.5: the Linux listener probe reads `/proc/net/tcp` and `/proc/net/tcp6`
