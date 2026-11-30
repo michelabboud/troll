@@ -38,7 +38,17 @@ Consider optional, user-configurable port pools for groups of similar services, 
 - Keep ephemeral port 0 as the simplest choice when a test can discover the assigned port dynamically.
 - Treat a pool or port label as allocation metadata, never as proof of which program is listening; the live probe remains authoritative for observed listeners.
 
-## 5. Local claim history
+## 5. Labeled restricted ports and ranges
+
+Add a deny policy that is separate from permanent claims and reservations:
+
+- A claim says Troll reserves a port for a named app or service; a restriction says Troll must not allocate or claim this port space because another system or local policy needs it.
+- Let users configure individual ports or ranges, each with a label and optional reason (for example, `legacy VPN` or `shared database cluster`).
+- Apply restrictions consistently to new permanent claims, leases, and Troll's own service-port selection. Explain the matching label in errors and diagnostics.
+- Keep showing listeners found inside a restricted range; the rule affects Troll's choices, not the OS, and must not hide observed activity.
+- Add platform-derived safeguards where the OS reports explicit excluded/reserved ranges. Continue checking the OS ephemeral range for lease-pool overlap. A Troll default deny rule for ports 0–1023 may be useful, but describe it as Troll policy: the IANA system-port range is not a guarantee that every OS has blocked every port in it.
+
+## 6. Local claim history
 
 Consider a `troll history` view for recent claims, renewals, releases and sweep decisions. This could make port conflicts easier to diagnose after the current registry state has changed.
 
