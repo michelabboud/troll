@@ -304,6 +304,7 @@ impl Store {
 }
 
 fn registry_body(text: &str) -> &str {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let content = line.trim_ascii_start();

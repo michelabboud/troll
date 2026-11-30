@@ -37,6 +37,8 @@ fn parse_ephemeral_range(text: &str) -> Option<RangeInclusive<u16>> {
 #[derive(Clone, Debug)]
 pub struct LinuxProbe {
     proc_root: PathBuf,
+    #[cfg(test)]
+    on_missing_pid: Option<fn(&Path)>,
 }
 
 impl Default for LinuxProbe {
@@ -54,6 +56,8 @@ impl LinuxProbe {
     pub fn with_proc_root(path: impl Into<PathBuf>) -> Self {
         Self {
             proc_root: path.into(),
+            #[cfg(test)]
+            on_missing_pid: None,
         }
     }
 
@@ -77,7 +81,13 @@ impl LinuxProbe {
             Some(b'Z' | b'X') => group_is_alive(&process),
             Some(_) => Ok(true),
             None => match self.hides_pids() {
-                PidVisibility::Unfiltered => Ok(false),
+                PidVisibility::Unfiltered => {
+                    #[cfg(test)]
+                    if let Some(on_missing_pid) = self.on_missing_pid {
+                        on_missing_pid(&stat);
+                    }
+                    Ok(false)
+                }
                 PidVisibility::Filtered => Err(ProbeError::new(format!(
                     "process not visible under hidepid (PID {pid})"
                 ))),
@@ -587,9 +597,8 @@ mod tests {
     use super::*;
     use test_support::Fixture;
 
-    fn confirm_missing_pid(second_stat: Option<&str>) -> Result<bool, ProbeError> {
+    fn missing_pid_fixture() -> Fixture {
         let fixture = Fixture::new();
-        let probe = LinuxProbe::with_proc_root(fixture.path());
         let mount_point = mountinfo_path(&fixture.path().canonicalize().unwrap());
         let mountinfo = [
             b"25 20 0:23 / ".as_slice(),
@@ -599,8 +608,14 @@ mod tests {
         .concat();
         fs::create_dir(fixture.path().join("self")).unwrap();
         fs::write(fixture.path().join("self/mountinfo"), mountinfo).unwrap();
+        fs::create_dir(fixture.path().join("7")).unwrap();
+        fixture
+    }
+
+    fn confirm_missing_pid(second_stat: Option<&str>) -> Result<bool, ProbeError> {
+        let fixture = missing_pid_fixture();
+        let probe = LinuxProbe::with_proc_root(fixture.path());
         let process = fixture.path().join("7");
-        fs::create_dir(&process).unwrap();
 
         let mut samples = [None, second_stat].into_iter();
         let result = recheck_if_dead(|| {
@@ -616,6 +631,18 @@ mod tests {
     #[test]
     fn dead_then_running_reports_alive() {
         assert!(confirm_missing_pid(Some("7 (worker) R 1 0\n")).unwrap());
+    }
+
+    #[test]
+    fn process_check_rechecks_a_missing_pid() {
+        let fixture = missing_pid_fixture();
+        let mut probe = LinuxProbe::with_proc_root(fixture.path());
+        probe.on_missing_pid = Some(|stat| {
+            fs::write(stat, "7 (worker) R 1 0\n").unwrap();
+        });
+
+        assert!(ProcessCheck::is_alive(&probe, 7).unwrap());
+        assert!(fixture.path().join("7/stat").is_file());
     }
 
     #[test]
