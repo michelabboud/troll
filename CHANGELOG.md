@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.38 — 2026-11-30
+
+Batch B fix round 5, after the focused review of 0.0.37. Both fixes replace
+growing special cases with a conservative rule.
+
+- `import-legacy`: the hand-written Markdown fence tracking is gone. A
+  Markdown legacy file that contains any code-fence marker is never imported
+  automatically: each claim-looking line is reported for review, and its
+  readable live port still disputes that port, so a conflicting claim from
+  another file is not written. Fence-free files keep the column-0 bullet rule.
+- `troll init`: when a troll service started by an earlier version (whose
+  status does not record its registry) is running on a port init would use,
+  init writes nothing and refuses with `ServiceIdentityUnknown` (exit 3),
+  saying how to relaunch the service with the upgraded troll before rerunning
+  init. It no longer prints a `systemctl` restart command.
+- An untouched `troll.service` unit written by 0.0.33 upgrades without
+  `--force` under any combination of exported XDG overrides.
+- README: the lease examples guard both `renew` and `release` with
+  `--leased-at` from your own lease reply.
+
 ## 0.0.37 — 2026-11-30
 
 Batch B fix round 4, after the focused review of 0.0.36.

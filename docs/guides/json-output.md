@@ -357,9 +357,17 @@ absent after `check`, `list` or `sweep --dry-run`.
 `troll import-legacy <dir> [--dry-run | --apply] --json` emits one report on
 stdout. Both preview modes and `--apply` use the same report fields.
 
-Markdown claims are top-level bullets starting at column 0, such as
-`- **PORT** — …`. The importer ignores indented bullets and bullets inside
-code fences.
+A Markdown claim file needs manual review if any line starts with at least
+three backticks or tildes after leading spaces and tabs. The importer excludes
+the entire file from automatic import. It reports each `- **` bullet with a
+readable decimal port in `unparseable` with its line number, including indented
+bullets. If there are no such bullets, it reports the file once. Each reported
+row with a port in 1–32767 disputes other claims for that port unless marked
+released.
+
+In files without a fence marker, claims are top-level bullets starting at
+column 0, such as `- **PORT** — …`. The importer ignores indented bullets in
+these files.
 
 ```json
 {

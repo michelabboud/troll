@@ -14,6 +14,8 @@ const LEGACY_FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../troll-core/tests/fixtures/legacy"
 );
+const FENCE_REVIEW_REASON: &str =
+    "Markdown file contains a code fence; claims are not imported automatically, review the file";
 
 struct Fixture {
     root: support::TempDir,
@@ -51,10 +53,11 @@ impl Fixture {
         }
     }
 
-    fn copy(&self, file: &str) {
+    fn copy(&self, path: &str) {
+        let path = Path::new(path);
         fs::copy(
-            Path::new(LEGACY_FIXTURES).join(file),
-            self.legacy.join(file),
+            Path::new(LEGACY_FIXTURES).join(path),
+            self.legacy.join(path.file_name().unwrap()),
         )
         .unwrap();
     }
@@ -337,83 +340,71 @@ fn malformed_structured_rows_dispute_only_ports_they_might_hold() {
 }
 
 #[test]
-fn apply_ignores_a_column_zero_example_in_an_indented_fence_with_an_indented_closer() {
-    assert_lightly_indented_markdown_example_is_ignored("  ```");
+fn apply_reports_every_claim_bullet_in_fenced_review_fixtures() {
+    for (file, lines) in [
+        ("mixed-example.md", [1, 4]),
+        ("deep-fence-marker.md", [3, 6]),
+        ("unclosed-list-fence.md", [4, 5]),
+        ("list-fence-shallower-example.md", [4, 6]),
+        ("list-marker-fence.md", [2, 4]),
+        ("indented-example.md", [4, 7]),
+        ("two-space-fence.md", [2, 4]),
+        ("two-space-fence-unindented-closer.md", [2, 4]),
+        ("heading-after-list.md", [4, 6]),
+        ("one-space-list-fence.md", [3, 4]),
+        ("list-fence-before-top-level-fence.md", [5, 7]),
+    ] {
+        let fixture = Fixture::new();
+        fixture.copy(&format!("markdown-review/{file}"));
+
+        let out = fixture.run(&["--apply", "--json"]);
+        assert_status(&out, 0);
+        let report = json_reply(&out.stdout);
+        assert_eq!(
+            report["permanent_candidates"],
+            json!([]),
+            "{file}: {report}"
+        );
+        assert_eq!(
+            report["unparseable"],
+            json!(lines.map(|line| {
+                json!({"source": {"file": file, "line": line}, "reason": FENCE_REVIEW_REASON})
+            })),
+            "{file}: {report}"
+        );
+        assert_eq!(json_reply(&out.stderr)["written"], json!([]), "{file}");
+        assert!(!fixture.registry.exists(), "{file}");
+    }
 }
 
 #[test]
-fn apply_ignores_a_column_zero_example_in_an_indented_fence_with_a_column_zero_closer() {
-    assert_lightly_indented_markdown_example_is_ignored("```");
-}
-
-fn assert_lightly_indented_markdown_example_is_ignored(closer: &str) {
-    assert_markdown_example_is_ignored(
-        &format!(
-            "  ```markdown\n- **8123** — `example-ui` Sample claim.\n{closer}\n\
-             - **8124** — `real-ui` Real claim.\n"
-        ),
-        4,
-    );
-}
-
-#[test]
-fn apply_ignores_a_markdown_example_indented_less_than_its_fence() {
-    assert_markdown_example_is_ignored(
-        concat!(
-            "- Documentation for the example\n\n",
-            "    ```markdown\n",
-            "  - **8123** — `example-ui` Sample claim.\n",
-            "  ```\n",
-            "- **8124** — `real-ui` Real claim.\n",
-        ),
-        6,
-    );
-}
-
-#[test]
-fn apply_ignores_a_markdown_example_after_a_list_marker_fence() {
-    assert_markdown_example_is_ignored(
-        concat!(
-            "- ```markdown\n",
-            "  - **8123** — `example-ui` Sample claim.\n",
-            "  ```\n",
-            "- **8124** — `real-ui` Real claim.\n",
-        ),
-        4,
-    );
-}
-
-#[test]
-fn apply_ignores_claims_in_an_indented_markdown_example() {
-    assert_markdown_example_is_ignored(
-        concat!(
-            "## Example\n\n",
-            "    ```markdown\n",
-            "    - **8123** — `example-ui` Sample claim.\n",
-            "    ```\n\n",
-            "- **8124** — `real-ui` Real claim.\n",
-        ),
-        7,
-    );
-}
-
-fn assert_markdown_example_is_ignored(contents: &str, real_line: usize) {
+fn fenced_markdown_disputes_a_valid_claim_from_another_file_under_apply() {
     let fixture = Fixture::new();
-    fs::write(fixture.legacy.join("ports.md"), contents).unwrap();
+    fixture.copy("markdown-review/one-space-list-fence.md");
+    fs::write(
+        fixture.legacy.join("valid.toml"),
+        "port = 8123\nservice = 'Example UI'",
+    )
+    .unwrap();
 
     let out = fixture.run(&["--apply", "--json"]);
     assert_status(&out, 0);
     let report = json_reply(&out.stdout);
-    assert_eq!(ports(&report["permanent_candidates"]), [8124], "{report}");
+    assert_eq!(report["permanent_candidates"], json!([]));
+    assert_eq!(ports(&report["conflicts"]), [8123]);
+    let conflict = &report["conflicts"][0];
+    assert_eq!(ports(&conflict["candidates"]), [8123]);
+    assert_eq!(conflict["candidates"][0]["source"]["file"], "valid.toml");
     assert_eq!(
-        report["permanent_candidates"][0]["source"],
-        json!({"file": "ports.md", "line": real_line})
+        conflict["invalid_claimants"],
+        json!([{
+            "source": {"file": "one-space-list-fence.md", "line": 3},
+            "reason": FENCE_REVIEW_REASON
+        }])
     );
-    assert_eq!(report["unparseable"], json!([]));
-    assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8124]);
-    let registry = Store::new(&fixture.registry).load().unwrap();
-    let written: Vec<_> = registry.permanent.iter().map(|claim| claim.port).collect();
-    assert_eq!(written, [8124]);
+    assert_eq!(conflict["invalid_claimants"][0], report["unparseable"][0]);
+    assert_eq!(json_reply(&out.stderr)["written"], json!([]));
+    assert!(!fixture.registry.exists());
 }
 
 #[test]
