@@ -236,10 +236,11 @@ impl TrollServer {
         description = "Lease the lowest free port in the configured range. Release when done. \
                        Durations above the maximum are refused. A sweep reclaims a silent port \
                        after expiry, or earlier if the supplied pid has exited. Tests bind port 0 \
-                       and never lease. After cancellation, timeout or failure, a call may still \
-                       commit while waiting for the registry lock (10 seconds by default). Wait \
-                       for that timeout, then use troll_check before retrying; use troll_list if \
-                       the port is unknown."
+                       and never lease. After cancellation, timeout or failure, wait for the lock \
+                       timeout (10 seconds by default), then use troll_check or troll_list. This \
+                       is a snapshot: the call may still be approaching the lock, so a negative \
+                       result leaves its outcome uncertain. Check again later; prefer renewing or \
+                       releasing a lease found there over issuing a second lease."
     )]
     async fn troll_lease(
         &self,
@@ -260,9 +261,10 @@ impl TrollServer {
                        at the configured maximum). A shorter duration can shorten the lease. \
                        Pass the original leased_at. If you only know the port, use troll_check or \
                        troll_list. Tests bind port 0 and never lease. After cancellation, timeout \
-                       or failure, a call may still commit while waiting for the registry lock \
-                       (10 seconds by default). Wait for that timeout, then use troll_check \
-                       before retrying."
+                       or failure, wait for the lock timeout (10 seconds by default), then use \
+                       troll_check or troll_list. This snapshot may precede the call reaching the \
+                       lock; a negative result leaves its outcome uncertain. Check again later; \
+                       prefer renewing or releasing a lease found there over issuing a second lease."
     )]
     async fn troll_renew(
         &self,
@@ -282,9 +284,11 @@ impl TrollServer {
     #[tool(
         description = "Release a lease when done. Pass the original leased_at. If you only know \
                        the port, use troll_check or troll_list. Release permanent claims from the \
-                       command line. After cancellation, timeout or failure, a call may still commit \
-                       while waiting for the registry lock (10 seconds by default). Wait for that \
-                       timeout, then use troll_check before retrying."
+                       command line. After cancellation, timeout or failure, wait for the lock \
+                       timeout (10 seconds by default), then use troll_check or troll_list. This \
+                       snapshot may precede the call reaching the lock; a negative result leaves \
+                       its outcome uncertain. Check again later; prefer renewing or releasing a \
+                       lease found there over issuing a second lease."
     )]
     async fn troll_release(
         &self,
@@ -299,9 +303,10 @@ impl TrollServer {
     #[tool(
         description = "Register a project's long-lived service or app port permanently. Prefer a \
                        lease when unsure. Tests bind port 0 and never lease. After cancellation, \
-                       timeout or failure, a call may still commit while waiting for the registry lock \
-                       (10 seconds by default). Wait for that timeout, then use troll_check \
-                       before retrying."
+                       timeout or failure, wait for the lock timeout (10 seconds by default), then \
+                       use troll_check or troll_list. This snapshot may precede the call reaching \
+                       the lock; a negative result leaves its outcome uncertain. Check again later; \
+                       prefer renewing or releasing a lease found there over issuing a second lease."
     )]
     async fn troll_claim(
         &self,

@@ -107,10 +107,11 @@ identity. Every request carries the version and client capabilities in
 Renew and release require the lease's original `leased_at`. Read it from
 `troll_check` or `troll_list` if you only know the port. After a cancelled,
 timed-out or failed lease, claim, renew or release call, wait for the registry
-lock timeout (10 seconds by default), then read the port with `troll_check`
-before retrying. The original call can still commit while waiting for that
-lock after cancellation or timeout. Use `troll_list` to find the lease if a
-lost reply left you without the port.
+lock timeout (10 seconds by default), then read the port with `troll_check`,
+or use `troll_list` if the port is unknown. The read is a snapshot: the
+original call may still be on its way to the lock and can commit later, so a
+negative result leaves its outcome uncertain. Check again later; prefer
+renewing or releasing a lease the read shows over issuing a second lease.
 
 Invalid arguments to a known tool return `isError: true` with the CLI error
 envelope, kind `InvalidRequest` and exit code 2, in both structured and text

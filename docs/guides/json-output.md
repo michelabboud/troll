@@ -390,8 +390,10 @@ capabilities in `params._meta`.
 
 The discovery result lists `supportedVersions` and identifies troll in
 `_meta["io.modelcontextprotocol/serverInfo"]`. An unsupported inline version
-returns `-32022` with `error.data.supported`. Clients using the handshake
-revision `2025-11-25` can still start with `initialize`.
+returns `-32022` with `error.data.supported`, except that a startup `ping`
+before lifecycle selection returns an empty result without validating the
+version. Clients using the handshake revision `2025-11-25` can still start with
+`initialize`.
 
 | Tool | Required arguments | Optional arguments | Reply |
 |---|---|---|---|
@@ -422,9 +424,10 @@ A shorter duration can shorten the lease.
 
 After a cancelled, timed-out or failed lease, claim, renew or release call,
 wait for the registry lock timeout (10 seconds by default), then read the port
-with `troll_check` before retrying. The original call may still commit while
-waiting for that lock after cancellation or timeout. If you lost a lease reply before learning
-the port, use `troll_list` to find the lease first.
+with `troll_check`, or use `troll_list` if the port is unknown. The read is a
+snapshot: the original call may still be on its way to the lock and can commit
+later, so a negative result leaves its outcome uncertain. Check again later;
+prefer renewing or releasing a lease the read shows over issuing a second lease.
 
 The tool result's `structuredContent` is the same JSON object as the command
 line's `--json` output. The result also carries that object as JSON text in

@@ -67,6 +67,14 @@ impl Fixture {
     fn check(&self, port: u16) -> Value {
         self.cli(&["check", &port.to_string()], 0)
     }
+
+    fn registry(&self) -> Option<Vec<u8>> {
+        match fs::read(self.0.path().join("config/troll/registry.toml")) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => panic!("reading registry: {error}"),
+        }
+    }
 }
 
 struct Client {
@@ -457,11 +465,13 @@ fn leases_checks_renews_and_releases_with_cli_json() {
         entry_with_schema(fixture.check(port)["lease"][0].clone())
     );
 
+    let registry_before = fixture.registry();
     let refused = client.call(
         "troll_renew",
         json!({"port": port, "leased_at": STALE}),
         true,
     );
+    assert_eq!(fixture.registry(), registry_before);
     assert_error(&refused, "Changed", 3);
 
     let released = client.call(
@@ -505,7 +515,9 @@ fn renew_and_release_require_identity_and_preserve_replacement_lease() {
     let before = fixture.check(port);
     assert_eq!(replacement, entry_with_schema(before["lease"][0].clone()));
     for name in ["troll_renew", "troll_release"] {
+        let registry_before = fixture.registry();
         let error = client.call(name, json!({"port": port}), true);
+        assert_eq!(fixture.registry(), registry_before);
         assert_error(&error, "InvalidRequest", 2);
         assert!(
             error["error"]["message"]
@@ -515,11 +527,13 @@ fn renew_and_release_require_identity_and_preserve_replacement_lease() {
         );
         assert_eq!(fixture.check(port), before);
 
+        let registry_before = fixture.registry();
         let error = client.call(
             name,
             json!({"port": port, "leased_at": original_identity}),
             true,
         );
+        assert_eq!(fixture.registry(), registry_before);
         assert_error(&error, "Changed", 3);
         assert_eq!(fixture.check(port), before);
     }
@@ -529,6 +543,7 @@ fn renew_and_release_require_identity_and_preserve_replacement_lease() {
 #[test]
 fn release_refuses_permanent_claim() {
     let fixture = Fixture::new();
+    fixture.cli(&["lease", "--project", "demo", "--purpose", "fixture"], 0);
     let mut client = Client::start(&fixture);
     let claim = client.call(
         "troll_claim",
@@ -547,11 +562,13 @@ fn release_refuses_permanent_claim() {
     assert_eq!(claim["bind"], "::1");
     assert_eq!(claim["container"], "redis");
     assert_eq!(claim["used_by"], json!(["demo"]));
+    let registry_before = fixture.registry();
     let error = client.call(
         "troll_release",
         json!({"port": CLAIM_PORT, "leased_at": STALE}),
         true,
     );
+    assert_eq!(fixture.registry(), registry_before);
     assert_error(&error, "NotFound", 3);
     let check = client.call("troll_check", json!({"port": CLAIM_PORT}), false);
     assert_eq!(check, fixture.check(CLAIM_PORT));
@@ -607,12 +624,26 @@ fn handshake_protocol_errors_keep_the_server_running() {
 fn invalid_tool_arguments_are_results_and_preserve_registry_on_both_lifecycles() {
     for inline in [false, true] {
         let fixture = Fixture::new();
+        let lease = fixture.cli(&["lease", "--project", "demo", "--purpose", "fixture"], 0);
+        let lease_port = lease["port"].as_u64().unwrap();
+        fixture.cli(
+            &[
+                "claim",
+                &CLAIM_PORT.to_string(),
+                "--project",
+                "demo",
+                "--service",
+                "web",
+            ],
+            0,
+        );
         let mut client = if inline {
             Client::open(&fixture)
         } else {
             Client::start(&fixture)
         };
         let before = fixture.check(CLAIM_PORT);
+        assert!(fixture.registry().is_some());
         for (name, arguments, field) in [
             ("troll_check", json!({"port": 0}), "port"),
             (
@@ -621,15 +652,21 @@ fn invalid_tool_arguments_are_results_and_preserve_registry_on_both_lifecycles()
                 "extra",
             ),
             ("troll_check", json!({"port": "8123"}), "port"),
-            ("troll_release", json!({"port": CLAIM_PORT}), "leased_at"),
+            ("troll_list", json!({"kind": "nope"}), "kind"),
+            ("troll_release", json!({"port": lease_port}), "leased_at"),
             (
                 "troll_renew",
-                json!({"port": CLAIM_PORT, "leased_at": null}),
+                json!({"port": lease_port, "leased_at": null}),
                 "leased_at",
             ),
             (
                 "troll_release",
-                json!({"port": CLAIM_PORT, "leased_at": "bad"}),
+                json!({"port": lease_port, "leased_at": "bad"}),
+                "leased_at",
+            ),
+            (
+                "troll_renew",
+                json!({"port": lease_port, "leased_at": "2026-01-01T00:00:00.1234567890Z"}),
                 "leased_at",
             ),
             (
@@ -639,12 +676,14 @@ fn invalid_tool_arguments_are_results_and_preserve_registry_on_both_lifecycles()
             ),
             ("troll_lease", json!({"purpose": "preview"}), "project"),
         ] {
+            let registry_before = fixture.registry();
             let params = json!({"name": name, "arguments": arguments});
             let reply = if inline {
                 client.request_inline(INLINE_VERSION, "tools/call", params)
             } else {
                 client.request("tools/call", params)
             };
+            assert_eq!(fixture.registry(), registry_before, "{name}");
             let error = tool_result(&reply, true);
             assert_error(&error, "InvalidRequest", 2);
             assert!(
@@ -664,11 +703,13 @@ fn invalid_tool_arguments_are_results_and_preserve_registry_on_both_lifecycles()
             json!({"name": "troll_unknown", "arguments": {}}),
             json!({"arguments": {}}),
         ] {
+            let registry_before = fixture.registry();
             let reply = if inline {
                 client.request_inline(INLINE_VERSION, "tools/call", params)
             } else {
                 client.request("tools/call", params)
             };
+            assert_eq!(fixture.registry(), registry_before);
             assert_eq!(reply["error"]["code"], -32602, "{reply}");
             let params = json!({"name": "troll_check", "arguments": {"port": CLAIM_PORT}});
             let check = if inline {
@@ -685,12 +726,15 @@ fn invalid_tool_arguments_are_results_and_preserve_registry_on_both_lifecycles()
 #[test]
 fn domain_errors_match_cli_and_keep_the_server_running() {
     let fixture = Fixture::new();
+    fixture.cli(&["lease", "--project", "demo", "--purpose", "fixture"], 0);
     let mut client = Client::start(&fixture);
+    let registry_before = fixture.registry();
     let error = client.call(
         "troll_claim",
         json!({"port": CLAIM_PORT, "project": "Invalid Project", "service": "web"}),
         true,
     );
+    assert_eq!(fixture.registry(), registry_before);
     assert_error(&error, "InvalidRequest", 2);
     assert_eq!(
         error,
@@ -712,11 +756,13 @@ fn domain_errors_match_cli_and_keep_the_server_running() {
         false,
     );
     assert_eq!(claim["role"], "app");
+    let registry_before = fixture.registry();
     let duplicate = client.call(
         "troll_claim",
         json!({"port": CLAIM_PORT, "project": "other", "service": "web"}),
         true,
     );
+    assert_eq!(fixture.registry(), registry_before);
     assert_error(&duplicate, "PortTaken", 3);
     assert_eq!(
         duplicate,
