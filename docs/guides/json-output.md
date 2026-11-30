@@ -66,6 +66,11 @@ Returns the removed entry at the top level. `tier` is `permanent` or `lease`
 and identifies the entry fields. A service with dependents requires
 `--force-shared`.
 
+Registries written by troll 0.0.16 or earlier can hold the same port on
+distinct binds. An operation returns `Ambiguous` when more than one entry
+matches in the tiers it searches. `release` searches permanent claims and
+leases. `renew` and lease-only release search leases.
+
 ```json
 {"schema":1,"tier":"permanent","port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"]}
 ```
@@ -92,11 +97,10 @@ error can appear alongside troll's diagnostics.
 - Spawn failure emits `finished` with `status: null`, an `error` message,
   the release result and exit 127. A wait failure also uses `status: null`
   and an `error` message, with exit 1.
-- On Unix, SIGINT, SIGTERM or SIGHUP received after handler installation and
-  before the child starts cancels startup. A signal arriving as the child starts
-  may reach the already-started child instead; press Ctrl-C again if needed.
-  troll keeps supervising the child. After allocation, cancellation emits
-  `finished` with
+- On Unix, a SIGINT, SIGTERM or SIGHUP that troll sees at its final startup
+  check cancels startup. A signal arriving around spawn can leave the child
+  running under troll's supervision. Press Ctrl-C again if needed. After
+  allocation, cancellation emits `finished` with
   `status: null`, an `error` describing the cancellation, the release result
   and exit code 128 plus the received signal number. If allocation returned an
   error, the sole event is `startup_cancelled` with `signal` (its name),
@@ -157,9 +161,11 @@ listener, `check` reports `Probe` and exits 1.
 - `unregistered` contains listener objects for sockets that overlap no
   registry entry. Every socket in this section is listening.
 
-An entry has `status` set to `listening` when at least one socket overlaps its
-bind on the same port, or `silent` when none do. `listeners` is an array of
-those socket objects. Bind overlap follows the registry's rules, including
+An entry has `status` set to `listening` when a parsed listener overlaps its
+bind on the same port. With no overlap, `status` is `unknown` if any skipped
+row has an unreadable port or TCP state, or if a skipped LISTEN row names the
+entry's port. Otherwise `status` is `silent`. `listeners` contains the matching
+socket objects. Bind overlap follows the registry's rules, including
 IPv4-mapped IPv6 addresses and wildcards. A socket on `::` can appear under
 a claim on `127.0.0.1`, with each address shown as observed or registered.
 Entries and listeners sort by numeric port and IP address, with IPv4 before
@@ -168,9 +174,8 @@ IPv6. Sockets with the same port and address sort by inode.
 Lease `state` comes from the core's port-wide and process-liveness checks. It
 can be `active`, `overdue` (expired with a listener), `reclaimable` (silent
 after expiry or holder process exit), or `unknown` (a relevant probe failed).
-The port-wide check can see a listener at another bind while the row itself
-shows `silent`. With an incomplete scan, a lease can show `status: unknown`
-when the available socket details cannot establish its bind's status.
+The port-wide check can see a listener at another bind. For example, an
+expired lease can be `overdue` while its bind's status is `silent` or `unknown`.
 
 `--kind ours|system|third-party` keeps sockets with that classifier result
 and the entries they overlap. `--role app|service` keeps only permanent entries
@@ -193,8 +198,14 @@ permanent entries in the silent list. Leases remain visible under either filter.
 Filters never change whether a socket is considered claimed. Counts describe
 the filtered lists.
 
+`skipped_rows` counts TCP table rows that could not be fully parsed. `complete`
+is `true` when `skipped_rows` is zero. With `complete: false`, the listener
+buckets and their counts reflect only parsed listeners, so `claimed_silent`
+can include an entry whose bind is actually listening. Human output warns
+before printing the buckets.
+
 ```json
-{"schema":1,"listening_unclaimed":[],"claimed_silent":[],"leases_expiring":[],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
+{"schema":1,"complete":true,"skipped_rows":0,"listening_unclaimed":[],"claimed_silent":[],"leases_expiring":[],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
 ```
 
 ### `doctor`
@@ -205,8 +216,10 @@ unfiltered drift count names as `list --drift`. Counts are `null` if the
 registry or probe could not be read. If the listener scan skips rows, the
 drift-count check warns and reports how many rows were skipped. If the
 registry holds the same port more than once, a warning names the port and
-asks you to edit the registry. A dangling registry-home link fails the
-registry check. Doctor leaves an absent registry home and registry file absent.
+asks you to stop other troll writers before editing the registry by hand.
+Repairing a duplicate port is the only exception to the hand-editing rule.
+A dangling registry-home link fails the registry check. Doctor leaves an absent
+registry home and registry file absent.
 
 Warnings alone exit 0. Failed checks exit 1. If another process holds the
 registry lock through the read timeout, doctor returns the full report with

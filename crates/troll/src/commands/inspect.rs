@@ -5,10 +5,8 @@ use std::{
 };
 
 use time::OffsetDateTime;
-use troll_core::{
-    Clock, LeaseState, ListenerCheck, ProbeError, Role, SystemClock, binds_overlap, lease_state,
-};
-use troll_probe::{Kind, LinuxProbe, Listener};
+use troll_core::{Clock, ListenerCheck, ProbeError, Role, SystemClock, binds_overlap, lease_state};
+use troll_probe::{Kind, LinuxProbe, Listener, ListenerProbe};
 
 use crate::{
     error::CliError,
@@ -115,7 +113,7 @@ pub(super) fn list(
     let mut observed = ListenersByPort::new(
         observe(context, &probe, scan.listeners, None)?,
         scan.unparsed_listening_ports,
-        (scan.skipped_rows != 0).then_some(&probe),
+        scan.unreadable_rows,
     );
     registry
         .permanent
@@ -139,7 +137,7 @@ pub(super) fn list(
             Role::App => &mut result.apps,
         };
         section.push(PermanentRow {
-            status: status(&listeners),
+            status: observed.bind_status(entry.port, &listeners),
             entry,
             listeners,
         });
@@ -152,17 +150,9 @@ pub(super) fn list(
                 continue;
             }
             let state = lease_state(&entry, &observed, &probe, now);
-            let status = if listeners.is_empty()
-                && (observed.unparsed_ports.contains(&entry.port)
-                    || (scan.skipped_rows != 0 && state == LeaseState::Unknown))
-            {
-                "unknown"
-            } else {
-                status(&listeners)
-            };
             result.leases.push(LeaseRow {
                 state: output::lease_state_name(state),
-                status,
+                status: observed.bind_status(entry.port, &listeners),
                 entry,
                 listeners,
             });
@@ -177,17 +167,17 @@ struct Observation {
     registered: bool,
 }
 
-struct ListenersByPort<'a> {
+struct ListenersByPort {
     sockets: BTreeMap<u16, Vec<Observation>>,
     unparsed_ports: Vec<u16>,
-    fallback_probe: Option<&'a LinuxProbe>,
+    unreadable_rows: usize,
 }
 
-impl<'a> ListenersByPort<'a> {
+impl ListenersByPort {
     fn new(
         listeners: Vec<ListenerOutput>,
         unparsed_ports: Vec<u16>,
-        fallback_probe: Option<&'a LinuxProbe>,
+        unreadable_rows: usize,
     ) -> Self {
         let mut sockets = BTreeMap::<_, Vec<_>>::new();
         for socket in listeners {
@@ -199,7 +189,7 @@ impl<'a> ListenersByPort<'a> {
         Self {
             sockets,
             unparsed_ports,
-            fallback_probe,
+            unreadable_rows,
         }
     }
 
@@ -222,6 +212,16 @@ impl<'a> ListenersByPort<'a> {
             .collect()
     }
 
+    fn bind_status(&self, port: u16, listeners: &[ListenerOutput]) -> &'static str {
+        if !listeners.is_empty() {
+            "listening"
+        } else if self.unreadable_rows != 0 || self.unparsed_ports.contains(&port) {
+            "unknown"
+        } else {
+            "silent"
+        }
+    }
+
     fn into_unregistered(self, kind: Option<Kind>) -> Vec<ListenerOutput> {
         self.sockets
             .into_values()
@@ -236,23 +236,18 @@ impl<'a> ListenersByPort<'a> {
 
 // Lease state uses the core's port-wide listening check. Display status uses
 // overlapping binds, so the two can differ when a distinct bind is listening.
-impl ListenerCheck for ListenersByPort<'_> {
+impl ListenerCheck for ListenersByPort {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
         if self.sockets.contains_key(&port) || self.unparsed_ports.contains(&port) {
             return Ok(true);
         }
-        // Only the probe can distinguish a skipped row with a known port
-        // and state from one that prevents a conclusive negative answer.
-        self.fallback_probe
-            .map_or(Ok(false), |probe| probe.is_listening(port))
-    }
-}
-
-fn status(listeners: &[ListenerOutput]) -> &'static str {
-    if listeners.is_empty() {
-        "silent"
-    } else {
-        "listening"
+        if self.unreadable_rows != 0 {
+            return Err(ProbeError::new(format!(
+                "listener scan was incomplete ({} unreadable rows)",
+                self.unreadable_rows
+            )));
+        }
+        Ok(false)
     }
 }
 
@@ -374,7 +369,7 @@ mod tests {
                 owners: Vec::new(),
             }],
             Vec::new(),
-            None,
+            0,
         );
         let rows = observed.attach(8123, "127.0.0.1".parse().unwrap(), None);
         assert_eq!(rows.len(), 1);
@@ -393,7 +388,7 @@ mod tests {
                 owners: Vec::new(),
             }],
             Vec::new(),
-            None,
+            0,
         );
         assert!(
             observed

@@ -26,6 +26,9 @@ mod support;
 const TEST_PROC_ROOT: &str = "TROLL_TEST_PROC_ROOT";
 #[cfg(all(target_os = "linux", debug_assertions))]
 const EPHEMERAL_RANGE_FILE: &str = "sys/net/ipv4/ip_local_port_range";
+#[cfg(all(target_os = "linux", debug_assertions))]
+const TCP_HEADER: &str =
+    "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
 
 struct Fixture {
     dir: support::TempDir,
@@ -61,7 +64,7 @@ impl Fixture {
         let root = fixture.proc_root();
         fs::create_dir_all(root.join("self")).unwrap();
         fs::create_dir_all(root.join("net")).unwrap();
-        fs::write(root.join("net/tcp"), format!("header\n{rows}")).unwrap();
+        fs::write(root.join("net/tcp"), format!("{TCP_HEADER}{rows}")).unwrap();
         let range = root.join(EPHEMERAL_RANGE_FILE);
         fs::create_dir_all(range.parent().unwrap()).unwrap();
         fs::write(range, "32768\t60999\n").unwrap();
@@ -455,10 +458,10 @@ claimed_by = "test-holder"
         let reply = success(fixture.run(&["doctor", "--json"]));
         let row = doctor_check(&reply, "duplicate ports");
         assert_eq!(row["status"], "warning");
-        assert_eq!(
-            row["detail"],
-            "port 8123 is held by more than one entry; edit the registry"
-        );
+        let detail = row["detail"].as_str().unwrap();
+        assert!(detail.contains("port 8123 is held by more than one entry"));
+        assert!(detail.contains("Stop other troll writers before editing the registry by hand"));
+        assert!(detail.contains("Duplicate-port repair is the only exception"));
     }
 }
 
@@ -475,7 +478,7 @@ fn check_distinguishes_partial_positive_evidence_from_an_unreadable_scan() {
 
     fs::write(
         fixture.proc_root().join("net/tcp"),
-        format!("header\n{partial_listener}unreadable row\n"),
+        format!("{TCP_HEADER}{partial_listener}unreadable row\n"),
     )
     .unwrap();
     let known = success(fixture.run(&["check", "8123", "--json"]));
@@ -506,6 +509,112 @@ fn list_marks_an_expired_lease_unknown_on_an_unreadable_scan() {
     assert_eq!(reply["leases"][0]["listeners"], json!([]));
     let text = human(fixture.run(&["list"]));
     assert!(text.contains("unknown / 2000-01-02T00:00:00Z"), "{text}");
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn list_uses_bind_evidence_independent_of_lease_state() {
+    let other_loopback = if cfg!(target_endian = "big") {
+        "7F000002"
+    } else {
+        "0200007F"
+    };
+    let fixture = Fixture::with_tcp_rows(&format!(
+        "0: {other_loopback}:1FBC 0:0 0A 0:0 00:0 0 1000 0 12345\n\
+         1: 00000000:1FBE 0:0 0A 0:0 00:0 0 1000 0 12346\n\
+         unreadable row\n"
+    ));
+    fixture.config("");
+    fs::write(
+        fixture.registry_home().join("registry.toml"),
+        format!(
+            "schema = 1\n{}{}",
+            lease_entry(8123, "2000-01-01T00:00:00Z", "9999-01-01T00:00:00Z"),
+            lease_entry(8124, "2000-01-01T00:00:00Z", "2000-01-02T00:00:00Z"),
+        ),
+    )
+    .unwrap();
+    assert_status(&fixture.claim(8125), 0);
+    assert_status(&fixture.claim(8126), 0);
+
+    let reply = success(fixture.run(&["list", "--json"]));
+    for (row, port, state) in [
+        (&reply["leases"][0], 8123, "active"),
+        (&reply["leases"][1], 8124, "overdue"),
+    ] {
+        assert_eq!(row["port"], port);
+        assert_eq!(row["bind"], "127.0.0.1");
+        assert!(row.get("holder_pid").is_none());
+        assert_eq!(row["state"], state);
+        assert_eq!(row["status"], "unknown");
+        assert_eq!(row["listeners"], json!([]));
+    }
+    assert_eq!(reply["unregistered"][0]["port"], 8124);
+    assert_eq!(reply["unregistered"][0]["bind"], "127.0.0.2");
+    assert_eq!(reply["apps"][0]["port"], 8125);
+    assert_eq!(reply["apps"][0]["status"], "unknown");
+    assert_eq!(reply["apps"][1]["port"], 8126);
+    assert_eq!(reply["apps"][1]["status"], "listening");
+
+    let text = human(fixture.run(&["list"]));
+    for port in ["8123", "8124", "8125"] {
+        assert!(
+            text.lines().any(|line| {
+                let mut columns = line.split_whitespace();
+                columns.next() == Some(port)
+                    && columns.next() == Some("127.0.0.1")
+                    && columns.next() == Some("unknown")
+            }),
+            "{text}"
+        );
+    }
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn list_limits_partial_listen_evidence_to_its_port() {
+    let fixture = Fixture::with_tcp_rows("0: 00000000:1FBB 0:0 0A\n1: 00000000:1FBC 0:0 01\n");
+    seed_lease(
+        &fixture,
+        8125,
+        "2000-01-01T00:00:00Z",
+        "2000-01-02T00:00:00Z",
+    );
+    assert_status(&fixture.claim(8123), 0);
+    assert_status(&fixture.claim(8124), 0);
+
+    let reply = success(fixture.run(&["list", "--json"]));
+    assert_eq!(reply["apps"][0]["status"], "unknown");
+    assert_eq!(reply["apps"][1]["status"], "silent");
+    assert_eq!(reply["leases"][0]["status"], "silent");
+    assert_eq!(reply["leases"][0]["state"], "reclaimable");
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn list_drift_reports_scan_completeness_and_warns_before_buckets() {
+    let fixture = Fixture::with_tcp_rows("unreadable row\n0: 00000000:1FBB 0:0 0A\n");
+    assert_status(&fixture.claim(8123), 0);
+
+    let reply = success(fixture.run(&["list", "--drift", "--json"]));
+    assert_eq!(reply["complete"], false);
+    assert_eq!(reply["skipped_rows"], 2);
+    assert_eq!(reply["counts"]["claimed_silent"], 1);
+    let text = human(fixture.run(&["list", "--drift"]));
+    let mut lines = text.lines();
+    let warning = lines.next().unwrap();
+    assert!(
+        warning.starts_with("Warning:") && warning.contains("skipped 2 malformed rows"),
+        "{text}"
+    );
+    assert_eq!(lines.next(), Some("Listening but unclaimed"));
+
+    let fixture = Fixture::with_tcp_rows("");
+    let reply = success(fixture.run(&["list", "--drift", "--json"]));
+    assert_eq!(reply["complete"], true);
+    assert_eq!(reply["skipped_rows"], 0);
+    let text = human(fixture.run(&["list", "--drift"]));
+    assert_eq!(text.lines().next(), Some("Listening but unclaimed"));
 }
 
 #[cfg(all(target_os = "linux", debug_assertions))]
@@ -1162,6 +1271,29 @@ fn doctor_reports_a_dangling_registry_home_symlink_as_failed() {
     assert!(row["detail"].as_str().unwrap().contains("registry-link"));
     assert!(!home.join("missing-registry").exists());
     assert!(reply["counts"].is_null());
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn trailing_slash_on_dangling_registry_home_is_an_error() {
+    let fixture = Fixture::with_tcp_rows("");
+    fixture.config("registry_home = 'registry-link/'");
+    let home = fixture.registry_home();
+    std::os::unix::fs::symlink("missing-registry", home.join("registry-link")).unwrap();
+
+    let reply = doctor_report(fixture.run(&["doctor", "--json"]), 1);
+    let row = doctor_check(&reply, "registry readable");
+    assert_eq!(row["status"], "failed");
+    assert!(row["detail"].as_str().unwrap().contains("registry-link"));
+    assert!(reply["counts"].is_null());
+
+    let error = failure(fixture.run(&["check", "8123", "--json"]), 1, "RegistryIo");
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("inspect registry home") && message.contains("registry-link"),
+        "{message}"
+    );
+    assert!(!home.join("missing-registry").exists());
 }
 
 #[cfg(target_os = "linux")]

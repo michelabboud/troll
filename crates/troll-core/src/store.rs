@@ -86,7 +86,8 @@ impl Store {
     /// read and validate under the lock, treating a missing registry as empty
     /// only when there is no backup. The first call may create the lock file.
     pub fn load(&self) -> Result<Registry, StoreError> {
-        match self.home.symlink_metadata() {
+        // A trailing separator makes symlink_metadata follow the last link.
+        match self.home.components().as_path().symlink_metadata() {
             Ok(_) => {}
             Err(source) if source.kind() == io::ErrorKind::NotFound => {
                 return Ok(Registry::default());

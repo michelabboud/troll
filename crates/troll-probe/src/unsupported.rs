@@ -1,6 +1,6 @@
 use troll_core::{ListenerCheck, ProbeError, ProcessCheck};
 
-use crate::{Listener, ListenerProbe, ProbeReport};
+use crate::{ListenerProbe, ProbeReport};
 
 const LISTENER_UNSUPPORTED: &str = "listener probing is not supported on this platform yet";
 
@@ -21,15 +21,11 @@ impl LinuxProbe {
     pub fn current_uid(&self) -> Result<u32, ProbeError> {
         Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
-
-    pub fn report(&self) -> Result<ProbeReport, ProbeError> {
-        Err(ProbeError::new(LISTENER_UNSUPPORTED))
-    }
 }
 
 impl ListenerProbe for LinuxProbe {
-    fn listeners(&self) -> Result<Vec<Listener>, ProbeError> {
-        Ok(self.report()?.listeners)
+    fn report(&self) -> Result<ProbeReport, ProbeError> {
+        Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
 }
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.22 — 2026-11-30
+
+- Second round of batch A fixes, from the focused re-review:
+  - `list` shows a port as `unknown`, not silent, whenever the socket scan
+    could not see its address, and `list --drift` says when the scan was
+    incomplete (`complete`, `skipped_rows`);
+  - a socket table without its header line is an error, not an empty table;
+  - a holder process counts as dead only on proof: its `/proc` entry is gone
+    on a mount known not to hide processes, or the kernel's thread count
+    shows no live thread;
+  - a registry folder written with a trailing `/` no longer hides a broken
+    link;
+  - the guides describe Ctrl-C at startup precisely, and say how to repair a
+    port number held twice.
+
 ## 0.0.21 — 2026-11-30
 
 - Command-line fixes from the batch A review:
