@@ -6,7 +6,7 @@ troll manages permanent TCP port claims and expiring leases for one machine and 
 
 `-h` or `--help` shows house help; a subcommand's `--help` shows clap help. `-V` or `--version` prints the version. `--llm-guide` prints the short embedded guide; add `--full` for this manual. Guides and help are plain text even with `--json`. `--json` before or after a command selects machine-readable output. `--color auto|always|never` controls house-help titles: auto colours only on a terminal when `NO_COLOR` is unset or empty; a nonempty value disables auto colour, as specified by [no-color.org](https://no-color.org/). Always overrides the terminal and environment; never disables colour. Guides never contain colour codes.
 
-Registry and inspection commands return one JSON object with `schema: 1` on success. With `--json`, their errors include an error object on standard output and a diagnostic on standard error. `troll with` emits its JSON on standard error. Help and version are plain text. Probe-dependent commands require Linux in this build. See the [JSON output guide](guides/json-output.md) for fields, examples, and error kinds.
+Registry and inspection commands with `--json` return one JSON object with `schema: 1`, including on failure. Command errors include an error object on standard output and a diagnostic on standard error. `doctor` returns its report on check failure or lock timeout. `troll with` emits its JSON on standard error. Help and version are plain text. Probe-dependent commands require Linux in this build. See the [JSON output guide](guides/json-output.md) for fields, examples, and error kinds.
 
 ## claim
 
@@ -22,7 +22,7 @@ Registry and inspection commands return one JSON object with `schema: 1` on succ
 
 ## release
 
-`troll release <port> [--force-shared] [--json]` removes a claim or lease. A service listing dependents requires `--force-shared`. Human output confirms removal; JSON returns the removed entry and tier. A port with multiple entries is ambiguous and refused.
+`troll release <port> [--force-shared] [--json]` removes a claim or lease. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. A port with multiple entries is ambiguous and refused.
 
 ## with
 
@@ -36,15 +36,15 @@ A release failure prints the original lease's port, bind, holder, holder PID and
 
 ## check
 
-`troll check <port> [--json]` reports claims, leases and observed listeners; verdict is `free`, `claimed`, or `in use`. Human output describes the verdict and entries; JSON contains the verdict and arrays. All three verdicts exit 0.
+`troll check <port> [--json]` reports claims, leases and observed listeners. The verdict is `free`, `claimed`, or `in use`. Human output describes the verdict and entries, and JSON contains the verdict and arrays. All three verdicts exit 0. A partially readable listener may establish `in use` with no listener details. If unreadable rows prevent a verdict for a port with no known listener, the command reports `Probe` and exits 1.
 
 ## list
 
-`troll list [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table; JSON contains the grouped rows and listeners. Kind filters listeners and matching entries; role filters permanent entries. `--drift` shows unclaimed listeners, silent claims and leases expiring within two hours. Its kind filter applies to unclaimed listeners, and its role filter applies to silent permanent entries; leases remain visible. Counts describe the filtered lists.
+`troll list [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table, and JSON contains the grouped rows and listeners. Kind filters listeners and matching entries, and role filters permanent entries. A lease whose required port check fails has state `unknown`. `--drift` shows unclaimed listeners, silent claims and leases whose expiry falls within the next two hours. Its kind filter applies to unclaimed listeners, and its role filter applies to silent permanent entries. Leases remain visible under either filter. Counts describe the filtered lists.
 
 ## sweep
 
-`troll sweep [--dry-run] [--json]` removes reclaimable leases; `--dry-run` previews them. Human output lists removed or prospective ports and retained overdue or unknown leases; JSON returns the corresponding entries. Sweep never stops a process.
+`troll sweep [--dry-run] [--json]` removes reclaimable leases. A dry run previews them and preserves the registry and backup. It may create a lock file in an existing home. `check`, `list` and `sweep --dry-run` leave a missing registry home absent. Human output lists removed or prospective ports and retained overdue or unknown leases, and JSON returns the corresponding entries. Sweep never stops a process.
 
 ## init
 
@@ -56,7 +56,7 @@ A release failure prints the original lease's port, bind, holder, holder PID and
 
 ## doctor
 
-`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service availability and drift counts. Warnings exit 0; failed checks exit 1. The service is not built yet.
+`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service availability and drift counts. It warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the capability self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report. The service is planned for task 3.1.
 
 ## import-legacy
 
@@ -72,7 +72,7 @@ A release failure prints the original lease's port, bind, holder, holder PID and
 
 ## Configuration and files
 
-The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml`, or `$HOME/.config/troll/config.toml` if `XDG_CONFIG_HOME` is unset or empty. A missing file uses defaults; unknown fields are errors. The built fields are:
+The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CONFIG_HOME` is absolute. Otherwise troll uses `$HOME/.config/troll/config.toml` and requires an absolute `HOME`. An absent entry uses defaults. An unreadable entry, including a dangling symlink, or an unknown field causes an error. The following fields are available.
 
 | Field | Default and meaning |
 | --- | --- |
@@ -83,7 +83,7 @@ The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml`, or `$HOME/.c
 | `project_roots` | `$HOME/projects` when `HOME` is set. |
 | `third_party` | `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`. |
 
-Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup; the lock timeout is 10 seconds. Sweep interval and service port configuration are not built yet.
+Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease` and `with` fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check. Sweep interval and service port configuration are planned.
 
 ## Lease states and listener kinds
 

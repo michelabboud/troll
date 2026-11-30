@@ -13,11 +13,17 @@ use crate::{Listener, ListenerProbe, Owner, ProbeReport};
 
 const PROC_ROOT: &str = "/proc";
 const TCP_LISTEN: u8 = 0x0a;
-const EPHEMERAL_RANGE_PATH: &str = "/proc/sys/net/ipv4/ip_local_port_range";
+const EPHEMERAL_RANGE_PATH: &str = "sys/net/ipv4/ip_local_port_range";
 
-/// The operating system's inclusive ephemeral port range, when readable.
-pub fn ephemeral_range() -> Option<RangeInclusive<u16>> {
-    parse_ephemeral_range(&fs::read_to_string(EPHEMERAL_RANGE_PATH).ok()?)
+fn ephemeral_range(proc_root: &Path) -> Result<RangeInclusive<u16>, ProbeError> {
+    let path = proc_root.join(EPHEMERAL_RANGE_PATH);
+    let text = fs::read_to_string(&path).map_err(|err| read_error(&path, err))?;
+    parse_ephemeral_range(&text).ok_or_else(|| {
+        ProbeError::new(format!(
+            "invalid ephemeral port range in {}",
+            path.display()
+        ))
+    })
 }
 
 fn parse_ephemeral_range(text: &str) -> Option<RangeInclusive<u16>> {
@@ -49,6 +55,11 @@ impl LinuxProbe {
         Self {
             proc_root: path.into(),
         }
+    }
+
+    /// Read the kernel's inclusive ephemeral port range from this procfs root.
+    pub fn ephemeral_range(&self) -> Result<Option<RangeInclusive<u16>>, ProbeError> {
+        ephemeral_range(&self.proc_root).map(Some)
     }
 
     /// Identify this process using the same procfs metadata as socket owners.

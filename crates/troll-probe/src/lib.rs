@@ -2,7 +2,7 @@
 //! differs by operating system lives behind traits here, so `troll-core`
 //! never assumes Linux (plan decision D13).
 
-use std::{net::IpAddr, path::PathBuf};
+use std::{net::IpAddr, ops::RangeInclusive, path::PathBuf};
 
 use troll_core::ProbeError;
 
@@ -14,9 +14,15 @@ mod unsupported;
 
 pub use classify::{Classification, ClassifierConfig, Kind, is_git_top_level};
 #[cfg(target_os = "linux")]
-pub use linux::{LinuxProbe, ephemeral_range};
+pub use linux::LinuxProbe;
 #[cfg(not(target_os = "linux"))]
-pub use unsupported::{LinuxProbe, ephemeral_range};
+pub use unsupported::LinuxProbe;
+
+/// Read the operating system's inclusive ephemeral port range.
+/// Returns `Ok(None)` on unsupported platforms.
+pub fn ephemeral_range() -> Result<Option<RangeInclusive<u16>>, ProbeError> {
+    LinuxProbe::new().ephemeral_range()
+}
 
 /// One listening TCP socket, with any visible process owners ordered by PID.
 #[derive(Clone, Debug, Eq, PartialEq)]

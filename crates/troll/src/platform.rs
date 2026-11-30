@@ -30,12 +30,13 @@ fn color_decision(choice: Color, terminal: bool, no_color: Option<&OsStr>) -> bo
 
 pub fn config_home() -> Result<PathBuf, CliError> {
     let base = env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
         .or_else(|| {
             env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(|home| PathBuf::from(home).join(".config"))
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .map(|home| home.join(".config"))
         })
         .ok_or(CliError::MissingConfigHome)?;
     Ok(base.join("troll"))
@@ -44,10 +45,20 @@ pub fn config_home() -> Result<PathBuf, CliError> {
 // Allocation and sweep treat indeterminate probe results conservatively.
 // Fail explicitly on unsupported platforms before running either operation.
 pub fn probe() -> Result<LinuxProbe, ProbeError> {
-    let probe = LinuxProbe::new();
+    let probe = proc_probe();
     #[cfg(not(target_os = "linux"))]
     probe.report()?;
     Ok(probe)
+}
+
+pub fn proc_probe() -> LinuxProbe {
+    // CLI integration tests use an isolated procfs fixture. Release builds
+    // always read the real kernel tables and ephemeral port range.
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    if let Some(path) = env::var_os("TROLL_TEST_PROC_ROOT") {
+        return LinuxProbe::with_proc_root(PathBuf::from(path));
+    }
+    LinuxProbe::new()
 }
 
 #[derive(Clone, Copy)]
