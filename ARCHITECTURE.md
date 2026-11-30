@@ -1,6 +1,6 @@
 # Architecture
 
-*Version 0.0.1: this describes the intended shape. Each section says what exists.*
+*This document describes the Linux implementation on `main`; platform status is noted where relevant.*
 
 ## One core, four surfaces
 

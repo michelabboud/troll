@@ -136,9 +136,9 @@ The page shows registered ports and observed listeners with their owner, kind an
 
 <p align="center"><img src="docs/assets/readme/oath.webp" alt="Troll hugs a locked registry book while his club rests beside it with a flower" width="260"></p>
 
-These are promises for the planned tool:
+These are troll's promises:
 
-- **Never swing the club.** No killing or stopping processes; only `troll with` forwards a received stop signal to its own child, as described above.
+- **Never swing the club.** Troll never kills, stops or signals arbitrary processes. A sweep removes only a reclaimable lease from the registry; it never signals the listener. The documented exception is `troll with`, which forwards a stop signal it received unchanged to its own child, without escalation.
 - **Never lose the ledger.** Each registry write uses a lock, a temporary file, fsync and rename, keeping the previous file as a backup.
 - **Open the door only at home.** The service binds to `127.0.0.1`, checks every request's `Host` against an allowlist to guard against DNS rebinding, and requires a token for every change.
 - **Keep secrets.** The token is never logged, and process arguments are never shown.
@@ -149,10 +149,25 @@ These are promises for the planned tool:
 
 | Version | Destination |
 | --- | --- |
-| 0.0.x | Early development; the core is being built. |
-| 0.1.0 | Linux. |
-| 0.2.0 | macOS. |
-| 0.3.0 | Windows. |
+| 0.0.x | Early development. Linux CLI, MCP, HTTP API and dashboard work today; interfaces may change before 0.1.0. |
+| 0.1.0 | Linux release target. |
+| 0.2.0 | macOS, after the Linux release. |
+| 0.3.0 | Windows, after macOS. |
+
+## Quick start (Linux)
+
+Linux is the supported runtime today. From a Troll checkout, install the binary with the pinned Rust toolchain (1.98.1):
+
+```sh
+cargo install --path crates/troll --locked
+troll init
+troll check 8200
+troll claim 8200 --project demo --service web
+troll list
+troll release 8200
+```
+
+Check the port first: `claim` refuses a port that is already registered, and `troll check` also shows whether something is listening there. `troll init` configures the local registry and claims a free port for the dashboard, using 7201 when it is free. On other operating systems, listener probing is not supported yet.
 
 ## Build from source
 
@@ -166,6 +181,7 @@ just ci
 
 - [Illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y): an interactive explainer of claims, leases and the bridge.
 - [Plan](docs/plans/2026-11-29-troll-plan.md): the design and task list.
+- [Feature ideas](docs/ideas/port-management-improvements.md): exploratory follow-up ideas for diagnosis, leases and local history.
 - [Architecture](ARCHITECTURE.md): the shape of the code.
 - [Decision records](docs/adr/): decisions and alternatives considered.
 - [Security](SECURITY.md): how to report a vulnerability.
