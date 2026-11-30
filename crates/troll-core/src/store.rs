@@ -20,7 +20,7 @@ const LOCK_FILE: &str = "registry.lock";
 const HEADER: &str = "# registry.toml — managed by troll. Do not edit by hand; use `troll`.\n\n";
 static TEMP_FILE_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
-/// Reads and updates the registry in a caller-supplied, existing directory.
+/// Reads and updates the registry at a caller-supplied directory.
 #[derive(Debug)]
 pub struct Store {
     home: PathBuf,
@@ -82,10 +82,17 @@ impl Store {
         self
     }
 
-    /// Read and validate the registry under the lock. An absent registry starts
-    /// empty only when there is no backup.
-    /// The first call may create the lock file in the existing home.
+    /// Read an absent home as empty without creating it. In an existing home,
+    /// read and validate under the lock, treating a missing registry as empty
+    /// only when there is no backup. The first call may create the lock file.
     pub fn load(&self) -> Result<Registry, StoreError> {
+        match self.home.symlink_metadata() {
+            Ok(_) => {}
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(Registry::default());
+            }
+            Err(source) => return Err(io_error(&self.home, "inspect registry home", source)),
+        }
         let _lock = self.acquire_lock()?;
         let (registry, _) =
             self.read_current(&self.home.join(REGISTRY_FILE), &self.home.join(BACKUP_FILE))?;
@@ -93,6 +100,7 @@ impl Store {
     }
 
     /// Run a change against the current registry under the lock and commit it on success.
+    /// The registry home must exist.
     ///
     /// A closure error or invalid registry leaves the registry and backup intact.
     /// Identical serialized text leaves both files intact. The closure must not

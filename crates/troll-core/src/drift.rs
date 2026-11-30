@@ -126,6 +126,8 @@ mod tests {
                 lease(8002, now, 119),
                 lease(8003, now, 121),
                 lease(8004, now, -1),
+                lease(8005, now, 120),
+                lease(8006, now, 0),
             ],
         };
         let listeners = [
@@ -134,14 +136,14 @@ mod tests {
         ];
         let report = drift(&registry, &listeners, now);
         assert_eq!(report.listening_unclaimed, vec![listeners[1]]);
-        assert_eq!(report.claimed_silent.len(), 4);
+        assert_eq!(report.claimed_silent.len(), 6);
         assert_eq!(
             report
                 .leases_expiring
                 .iter()
                 .map(|l| l.port)
                 .collect::<Vec<_>>(),
-            vec![8002]
+            vec![8002, 8005]
         );
         let counts = report.counts();
         assert_eq!(
@@ -150,7 +152,7 @@ mod tests {
                 counts.claimed_silent,
                 counts.leases_expiring
             ),
-            (1, 4, 1)
+            (1, 6, 2)
         );
     }
     #[test]

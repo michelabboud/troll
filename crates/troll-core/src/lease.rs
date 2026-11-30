@@ -1,13 +1,13 @@
-use std::{fmt, net::IpAddr, ops::RangeInclusive};
+use std::{collections::HashSet, fmt, net::IpAddr, ops::RangeInclusive};
 
 use time::{OffsetDateTime, SignedDuration};
 
 use crate::{
-    Clock, DEFAULT_BIND, Lease, ListenerCheck, OperationError, ProcessCheck, Refused, Store,
-    UpdateError,
+    Clock, DEFAULT_BIND, Entry, Lease, ListenerCheck, OperationError, ProcessCheck, Refused, Store,
+    Tier, UpdateError,
     model::utc_timestamp::in_utc,
     ops::{check_holder, only_match},
-    validate::Bindings,
+    validate::validate_lease_fields,
 };
 
 pub const DEFAULT_LEASE_DURATION: SignedDuration = SignedDuration::hours(24);
@@ -90,7 +90,8 @@ pub struct LeaseRequest {
     pub bind: Option<IpAddr>,
 }
 
-/// Lease the lowest eligible port. A failed listener check makes a port ineligible.
+/// Lease the lowest unregistered port verified to be silent.
+/// If none is found, report the first probe failure, if any.
 pub fn lease(
     store: &Store,
     policy: &Policy,
@@ -98,8 +99,21 @@ pub fn lease(
     clock: &dyn Clock,
     request: LeaseRequest,
 ) -> Result<Lease, UpdateError<OperationError>> {
+    let duration = requested_duration(policy, request.duration).map_err(UpdateError::Operation)?;
+    validate_lease_fields(
+        Entry {
+            tier: Tier::Lease,
+            index: 0,
+            port: (*policy.lease_range.start()).into(),
+        },
+        &request.project,
+        &request.purpose,
+        &request.holder,
+        request.holder_pid,
+    )
+    .map_err(UpdateError::invalid_request)?;
+
     store.update(|registry| {
-        let duration = requested_duration(policy, request.duration)?;
         if duration > policy.lease_max {
             return Err(Refused::DurationTooLong {
                 max: policy.lease_max,
@@ -107,22 +121,30 @@ pub fn lease(
             .into());
         }
 
-        let bind = request.bind.unwrap_or(DEFAULT_BIND);
-        let bindings = Bindings::from_registry(registry);
+        let held: HashSet<_> = registry.allocations().map(|(port, _)| port).collect();
+        let mut first_probe_error = None;
         let port = policy
             .lease_range
             .clone()
-            .find(|&port| {
-                bindings.conflict(port.into(), bind).is_none()
-                    && matches!(listeners.is_listening(port), Ok(false))
+            .filter(|port| !held.contains(port))
+            .find(|&port| match listeners.is_listening(port) {
+                Ok(listening) => !listening,
+                Err(error) => {
+                    first_probe_error.get_or_insert(error);
+                    false
+                }
             })
-            .ok_or_else(|| Refused::RangeExhausted {
-                range: policy.lease_range.clone(),
+            .ok_or_else(|| match first_probe_error {
+                Some(error) => OperationError::Probe(error.to_string()),
+                None => Refused::RangeExhausted {
+                    range: policy.lease_range.clone(),
+                }
+                .into(),
             })?;
         let (leased_at, expires_at) = lease_times(clock, duration)?;
         let lease = Lease {
             port,
-            bind,
+            bind: request.bind.unwrap_or(DEFAULT_BIND),
             project: request.project,
             purpose: request.purpose,
             holder: request.holder,

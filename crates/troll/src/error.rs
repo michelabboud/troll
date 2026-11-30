@@ -159,6 +159,8 @@ impl CliError {
                     };
                     (kind, 3)
                 }
+                OperationError::Probe(_) => ("Probe", 1),
+                OperationError::InvalidRequest(_) => ("InvalidRequest", 2),
                 OperationError::InvalidPolicy(_) => ("InvalidPolicy", 1),
                 OperationError::NonPositiveDuration => ("NonPositiveDuration", 1),
                 OperationError::TimestampOutOfRange => ("TimestampOutOfRange", 1),
@@ -280,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_every_other_operation_error_to_exit_one() {
+    fn maps_operational_failures_to_exit_one() {
         for (error, name) in [
             (
                 OperationError::InvalidPolicy(PolicyError::ZeroPort),
@@ -288,9 +290,18 @@ mod tests {
             ),
             (OperationError::NonPositiveDuration, "NonPositiveDuration"),
             (OperationError::TimestampOutOfRange, "TimestampOutOfRange"),
+            (OperationError::Probe("test".into()), "Probe"),
         ] {
             assert_mapping(UpdateError::Operation(error), (name, 1));
         }
+    }
+
+    #[test]
+    fn maps_invalid_request_to_exit_two() {
+        assert_mapping(
+            UpdateError::Operation(OperationError::InvalidRequest("test".into())),
+            ("InvalidRequest", 2),
+        );
     }
 
     #[test]

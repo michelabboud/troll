@@ -116,7 +116,7 @@ fn claim_human_and_json_register_permanent_entries() {
     let reply = success(fixture.run(&[
         "--json",
         "claim",
-        "8123",
+        "8124",
         "--project",
         "cache",
         "--service",
@@ -130,7 +130,7 @@ fn claim_human_and_json_register_permanent_entries() {
         "--used-by",
         "test,blog",
     ]));
-    assert_eq!(reply["port"], 8123);
+    assert_eq!(reply["port"], 8124);
     assert_eq!(reply["bind"], "::1");
     assert_eq!(reply["project"], "cache");
     assert_eq!(reply["service"], "Redis");
@@ -352,22 +352,31 @@ fn release_refuses_shared_services_unless_forced() {
 }
 
 #[test]
-fn release_refuses_ambiguous_binds() {
+fn release_refuses_ambiguous_binds_in_a_hand_edited_registry() {
     let fixture = Fixture::new();
-    assert_status(&fixture.claim(8123), 0);
-    assert_status(
-        &fixture.run(&[
-            "claim",
-            "8123",
-            "--project",
-            "other",
-            "--service",
-            "web",
-            "--bind",
-            "127.0.0.2",
-        ]),
-        0,
-    );
+    fs::create_dir_all(fixture.registry_home()).unwrap();
+    fs::write(
+        fixture.registry_home().join("registry.toml"),
+        r#"schema = 1
+
+[[permanent]]
+port = 8123
+bind = "127.0.0.1"
+project = "test"
+service = "web"
+claimed = "2026-11-29"
+claimed_by = "test-holder"
+
+[[permanent]]
+port = 8123
+bind = "127.0.0.2"
+project = "other"
+service = "web"
+claimed = "2026-11-29"
+claimed_by = "test-holder"
+"#,
+    )
+    .unwrap();
     failure(fixture.run(&["release", "8123", "--json"]), 3, "Ambiguous");
 }
 

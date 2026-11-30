@@ -21,7 +21,7 @@ pub use lease::{
     Policy, PolicyError, lease, lease_state, renew,
 };
 pub use model::{DEFAULT_BIND, Lease, Permanent, Registry, Role, SCHEMA_VERSION};
-pub use ops::{ClaimRequest, Released, claim, release};
+pub use ops::{ClaimRequest, Released, claim, duplicate_ports, release, release_lease};
 pub use probe::{Clock, ListenerCheck, ProbeError, ProcessCheck, SystemClock};
 pub use store::{DEFAULT_LOCK_TIMEOUT, Store};
 pub use sweep::{SweepReport, list_leases, sweep};

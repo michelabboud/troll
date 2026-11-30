@@ -1,12 +1,18 @@
 mod common;
 
-use std::{fs::File, net::IpAddr, ops::RangeInclusive, time::Duration};
+use std::{
+    cell::RefCell,
+    fs::{self, File},
+    ops::RangeInclusive,
+    time::Duration,
+};
 
 use time::{OffsetDateTime, SignedDuration, UtcOffset, format_description::well_known::Rfc3339};
 use troll_core::{
     ClaimRequest, Clock, DEFAULT_BIND, DEFAULT_LEASE_RANGE, LeaseRequest, ListenerCheck,
     OperationError, ParseDurationError, Policy, PolicyError, ProbeError, Refused, Released, Role,
-    StoreError, UpdateError, claim, lease, parse_duration, release, renew,
+    Store, StoreError, UpdateError, claim, duplicate_ports, lease, parse_duration, release,
+    release_lease, renew,
 };
 
 use common::TestHome;
@@ -29,12 +35,16 @@ fn clock() -> FixedClock {
 struct Listeners<'a> {
     listening: &'a [u16],
     errors: &'a [u16],
+    checked: RefCell<Vec<u16>>,
 }
 
 impl ListenerCheck for Listeners<'_> {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
+        self.checked.borrow_mut().push(port);
         if self.errors.contains(&port) {
-            return Err(ProbeError::new("listener check failed"));
+            return Err(ProbeError::new(format!(
+                "listener check failed on port {port}"
+            )));
         }
         Ok(self.listening.contains(&port))
     }
@@ -107,16 +117,16 @@ fn claim_saves_fields_and_uses_the_utc_date() {
 }
 
 #[test]
-fn claim_refuses_existing_overlaps_in_both_tiers() {
+fn claim_refuses_numbers_already_held_on_distinct_binds() {
     let home = TestHome::new();
     let store = home.store();
-    let wildcard: IpAddr = "::".parse().unwrap();
+    let other_bind = Some("::1".parse().unwrap());
 
     let entry = claim(
         &store,
         &clock(),
         ClaimRequest {
-            bind: Some(wildcard),
+            bind: other_bind,
             ..claim_request(PORT)
         },
     )
@@ -143,7 +153,7 @@ fn claim_refuses_existing_overlaps_in_both_tiers() {
             &store,
             &clock(),
             ClaimRequest {
-                bind: Some(wildcard),
+                bind: other_bind,
                 ..claim_request(port)
             },
         ),
@@ -153,6 +163,84 @@ fn claim_refuses_existing_overlaps_in_both_tiers() {
         },
     );
     assert_eq!(store.load().unwrap().permanent.len(), 1);
+}
+
+#[test]
+fn invalid_claim_project_is_rejected_before_locking_and_preserves_registry_bytes() {
+    let home = TestHome::new();
+    let store = home.store().with_lock_timeout(Duration::ZERO);
+    let clock = clock();
+    claim(&store, &clock, claim_request(PORT)).unwrap();
+    claim(&store, &clock, claim_request(PORT + 1)).unwrap();
+    let paths = ["registry.toml", "registry.toml.bak"].map(|name| home.path().join(name));
+    let read_bytes = || paths.each_ref().map(|path| fs::read(path).unwrap());
+    let before = read_bytes();
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .open(home.path().join("registry.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+
+    let request = ClaimRequest {
+        project: "Demo".into(),
+        ..claim_request(PORT + 2)
+    };
+    let error = claim(&store, &clock, request).unwrap_err();
+    assert!(
+        matches!(error, UpdateError::Operation(OperationError::InvalidRequest(message))
+        if message.starts_with("project must match"))
+    );
+    assert_eq!(read_bytes(), before);
+}
+
+#[test]
+fn invalid_lease_fields_are_rejected_before_store_access() {
+    let parent = TestHome::new();
+    let path = parent.path().join("missing");
+    let store = Store::new(&path);
+    let listeners = Listeners::default();
+    let policy = Policy::default();
+    let clock = clock();
+    for (request, field) in [
+        (
+            LeaseRequest {
+                project: "Demo".into(),
+                ..lease_request()
+            },
+            "project",
+        ),
+        (
+            LeaseRequest {
+                purpose: String::new(),
+                ..lease_request()
+            },
+            "purpose",
+        ),
+        (
+            LeaseRequest {
+                holder: "agent\n".into(),
+                ..lease_request()
+            },
+            "holder",
+        ),
+        (
+            LeaseRequest {
+                holder_pid: Some(0),
+                ..lease_request()
+            },
+            "holder_pid",
+        ),
+    ] {
+        let error = lease(&store, &policy, &listeners, &clock, request).unwrap_err();
+        assert!(
+            matches!(error, UpdateError::Operation(OperationError::InvalidRequest(ref message))
+            if message.starts_with(&format!("{field} must"))),
+            "{error:?}"
+        );
+    }
+    assert!(listeners.checked.borrow().is_empty());
+    assert!(!path.exists());
 }
 
 #[test]
@@ -207,7 +295,7 @@ fn policy_validates_ranges_durations_and_ephemeral_overlap() {
 }
 
 #[test]
-fn lease_picks_the_lowest_port_after_registry_and_probe_exclusions() {
+fn lease_skips_held_numbers_and_stops_at_the_first_verified_free_port() {
     let home = TestHome::new();
     let store = home.store();
     let clock = clock();
@@ -215,7 +303,7 @@ fn lease_picks_the_lowest_port_after_registry_and_probe_exclusions() {
         &store,
         &clock,
         ClaimRequest {
-            bind: Some("::".parse().unwrap()),
+            bind: Some("::1".parse().unwrap()),
             ..claim_request(PORT)
         },
     )
@@ -226,7 +314,10 @@ fn lease_picks_the_lowest_port_after_registry_and_probe_exclusions() {
         &policy_for(taken..=taken),
         &Listeners::default(),
         &clock,
-        lease_request(),
+        LeaseRequest {
+            bind: Some("::1".parse().unwrap()),
+            ..lease_request()
+        },
     )
     .unwrap();
 
@@ -234,9 +325,11 @@ fn lease_picks_the_lowest_port_after_registry_and_probe_exclusions() {
     let probes = Listeners {
         listening: &[PORT + 2],
         errors: &[PORT + 3],
+        ..Listeners::default()
     };
     let request = lease_request();
     let first = lease(&store, &policy, &probes, &clock, request.clone()).unwrap();
+    assert_eq!(*probes.checked.borrow(), [PORT + 2, PORT + 3, PORT + 4]);
     let second = lease(&store, &policy, &probes, &clock, request.clone()).unwrap();
     assert_eq!(first.port, PORT + 4);
     assert_eq!(second.port, PORT + 5);
@@ -252,7 +345,7 @@ fn lease_picks_the_lowest_port_after_registry_and_probe_exclusions() {
 }
 
 #[test]
-fn lease_exhausted_range_returns_a_typed_refusal() {
+fn lease_all_candidates_listening_returns_range_exhausted() {
     let home = TestHome::new();
     let store = home.store();
     let range = PORT..=PORT + 2;
@@ -272,6 +365,38 @@ fn lease_exhausted_range_returns_a_typed_refusal() {
         Refused::RangeExhausted { range },
     );
     assert!(store.load().unwrap().lease.is_empty());
+}
+
+#[test]
+fn lease_without_a_verified_free_port_returns_the_first_probe_error() {
+    let home = TestHome::new();
+    let store = home.store();
+    let range = PORT..=PORT + 2;
+    for (listening, errors) in [
+        (&[][..], &[PORT, PORT + 1, PORT + 2][..]),
+        (&[PORT + 1][..], &[PORT, PORT + 2][..]),
+    ] {
+        let probes = Listeners {
+            listening,
+            errors,
+            ..Listeners::default()
+        };
+        let error = lease(
+            &store,
+            &policy_for(range.clone()),
+            &probes,
+            &clock(),
+            lease_request(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, UpdateError::Operation(OperationError::Probe(ref message))
+            if message == &format!("listener check failed on port {PORT}")),
+            "{error:?}"
+        );
+        assert_eq!(*probes.checked.borrow(), [PORT, PORT + 1, PORT + 2]);
+    }
+    assert!(!home.path().join("registry.toml").exists());
 }
 
 #[test]
@@ -299,7 +424,7 @@ fn lease_respects_custom_duration_bind_and_policy_default() {
         ..lease_request()
     };
     let custom = lease(&store, &policy, &listeners, &clock, request).unwrap();
-    assert_eq!(custom.port, default.port);
+    assert_eq!(custom.port, default.port + 1);
     assert_eq!(custom.expires_at - custom.leased_at, duration);
     assert_eq!(custom.bind, bind);
 }
@@ -534,53 +659,148 @@ fn release_shared_service_requires_force_and_reports_dependents() {
 }
 
 #[test]
-fn port_only_mutations_refuse_ambiguous_entries() {
+fn release_lease_checks_holder_and_removes_the_lease() {
     let home = TestHome::new();
     let store = home.store();
-    let policy = policy_for(PORT..=PORT);
-    let clock = clock();
-    let listeners = Listeners::default();
+    let entry = lease(
+        &store,
+        &policy_for(PORT..=PORT),
+        &Listeners::default(),
+        &clock(),
+        lease_request(),
+    )
+    .unwrap();
+    assert_refusal(
+        release_lease(&store, PORT, Some("other-holder")),
+        Refused::NotHolder {
+            port: PORT,
+            holder: "other-holder".into(),
+        },
+    );
+    assert_eq!(
+        store.load().unwrap().lease.as_slice(),
+        std::slice::from_ref(&entry)
+    );
+    assert_eq!(
+        release_lease(&store, PORT, Some(&entry.holder)).unwrap(),
+        entry
+    );
+    assert!(store.load().unwrap().lease.is_empty());
+}
 
-    claim(&store, &clock, claim_request(PORT)).unwrap();
-    let v6_bind = Some("::1".parse().unwrap());
-    let request = LeaseRequest {
-        bind: v6_bind,
-        holder: "other-holder".into(),
-        ..lease_request()
-    };
-    lease(&store, &policy, &listeners, &clock, request.clone()).unwrap();
+#[test]
+fn release_lease_refuses_a_port_held_only_by_a_permanent_claim() {
+    let home = TestHome::new();
+    let store = home.store();
+    let entry = claim(&store, &clock(), claim_request(PORT)).unwrap();
     assert_refusal(
-        release(&store, PORT, None, true),
-        Refused::Ambiguous { port: PORT },
+        release_lease(&store, PORT, None),
+        Refused::NotFound { port: PORT },
     );
-    assert!(renew(&store, &policy, &clock, PORT, None, None).is_ok());
+    assert_eq!(store.load().unwrap().permanent, [entry]);
+}
 
-    let claims_home = TestHome::new();
-    let claims = claims_home.store();
-    claim(&claims, &clock, claim_request(PORT)).unwrap();
-    let second_claim = ClaimRequest {
-        bind: Some("127.0.0.2".parse().unwrap()),
-        ..claim_request(PORT)
-    };
-    claim(&claims, &clock, second_claim).unwrap();
-    assert_refusal(
-        release(&claims, PORT, None, true),
-        Refused::Ambiguous { port: PORT },
-    );
+#[test]
+fn legacy_duplicate_ports_load_and_port_only_mutations_refuse_ambiguity() {
+    let home = TestHome::new();
+    let store = home.store();
+    let mixed_port = PORT + 2;
+    let claim_port = PORT + 1;
+    let path = home.path().join("registry.toml");
+    let fixture = format!(
+        r#"schema = 1
 
-    let leases_home = TestHome::new();
-    let leases = leases_home.store();
-    let v6_lease = lease(&leases, &policy, &listeners, &clock, request).unwrap();
-    let v4_lease = lease(&leases, &policy, &listeners, &clock, lease_request()).unwrap();
+[[permanent]]
+port = {mixed_port}
+project = "backend"
+service = "web"
+claimed = "2026-11-28"
+claimed_by = "agent@backend"
+
+[[permanent]]
+port = {mixed_port}
+bind = "127.0.0.2"
+project = "jobs"
+service = "queue"
+claimed = "2026-11-28"
+claimed_by = "agent@jobs"
+
+[[permanent]]
+port = {claim_port}
+project = "reports"
+service = "stats"
+claimed = "2026-11-28"
+claimed_by = "agent@reports"
+
+[[permanent]]
+port = {claim_port}
+bind = "127.0.0.2"
+project = "blog"
+service = "web"
+claimed = "2026-11-28"
+claimed_by = "agent@blog"
+
+[[lease]]
+port = {mixed_port}
+bind = "::1"
+project = "frontend"
+purpose = "preview"
+holder = "agent@frontend"
+leased_at = "2026-11-28T22:15:00Z"
+expires_at = "2026-11-29T22:15:00Z"
+
+[[lease]]
+port = {PORT}
+project = "frontend"
+purpose = "preview"
+holder = "agent@frontend"
+leased_at = "2026-11-28T22:15:00Z"
+expires_at = "2026-11-29T22:15:00Z"
+
+[[lease]]
+port = {PORT}
+bind = "::1"
+project = "docs"
+purpose = "preview"
+holder = "agent@docs"
+leased_at = "2026-11-28T22:15:00Z"
+expires_at = "2026-11-29T22:15:00Z"
+"#
+    );
+    fs::write(&path, &fixture).unwrap();
+    let initial = store.load().unwrap();
+    assert_eq!(duplicate_ports(&initial), [PORT, claim_port, mixed_port]);
+
+    let holder = Some("agent@frontend");
+    for port in [PORT, claim_port, mixed_port] {
+        assert_refusal(
+            release(&store, port, holder, true),
+            Refused::Ambiguous { port },
+        );
+    }
     assert_refusal(
-        release(&leases, PORT, Some(&v4_lease.holder), false),
+        renew(&store, &Policy::default(), &clock(), PORT, holder, None),
         Refused::Ambiguous { port: PORT },
     );
     assert_refusal(
-        renew(&leases, &policy, &clock, PORT, Some(&v4_lease.holder), None),
+        release_lease(&store, PORT, holder),
         Refused::Ambiguous { port: PORT },
     );
-    assert_eq!(leases.load().unwrap().lease, [v6_lease, v4_lease]);
+    assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
+
+    let renewed = renew(
+        &store,
+        &Policy::default(),
+        &clock(),
+        mixed_port,
+        holder,
+        None,
+    )
+    .unwrap();
+    assert_eq!(release_lease(&store, mixed_port, holder).unwrap(), renewed);
+    let remaining = store.load().unwrap();
+    assert_eq!(remaining.permanent, initial.permanent);
+    assert_eq!(remaining.lease, initial.lease[1..]);
 }
 
 #[test]

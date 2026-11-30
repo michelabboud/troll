@@ -706,15 +706,12 @@ fn missing_registry_and_backup_are_checked_under_one_lock() {
 }
 
 #[test]
-fn missing_home_is_named_and_never_created() {
+fn missing_home_loads_empty_and_update_refuses_without_creating_it() {
     let parent = TestHome::new();
     let missing = parent.0.join("missing");
     let store = Store::new(&missing);
-    assert!(matches!(
-        store.load(),
-        Err(StoreError::Io { path, source, .. })
-            if path == missing && source.kind() == io::ErrorKind::NotFound
-    ));
+    assert_eq!(store.load().unwrap(), Registry::default());
+    assert!(!missing.exists());
     assert!(matches!(
         store.update(no_change),
         Err(UpdateError::Store(StoreError::Io { path, source, .. }))
@@ -727,8 +724,21 @@ fn missing_home_is_named_and_never_created() {
 fn existing_home_without_registry_loads_empty() {
     let home = TestHome::new();
     assert_eq!(home.store().load().unwrap(), Registry::default());
+    assert!(home.0.join(LOCK_FILE).is_file());
     assert!(!home.registry().exists());
     assert!(!home.backup().exists());
+}
+
+#[test]
+fn registry_home_that_is_a_file_is_a_read_error() {
+    let parent = TestHome::new();
+    let home = parent.0.join("registry-home");
+    fs::write(&home, "not a directory").unwrap();
+    assert!(matches!(
+        Store::new(&home).load(),
+        Err(StoreError::Io { path, source, .. })
+            if path == home && source.kind() == io::ErrorKind::NotADirectory
+    ));
 }
 
 #[test]
