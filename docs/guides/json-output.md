@@ -20,7 +20,7 @@ is `null` or includes `status` (`created` or `reused`) and the permanent
 Declining to continue interactively returns `cancelled: true` and exits 0.
 
 ```json
-{"schema":1,"cancelled":false,"config":{"path":"/home/demo/.config/troll/config.toml","status":"written"},"claim":{"status":"created","entry":{"port":8123,"bind":"127.0.0.1","project":"troll","service":"troll serve","claimed":"2026-11-30","claimed_by":"demo","role":"service"}},"service":null}
+{"schema":1,"cancelled":false,"config":{"path":"/home/demo/.config/troll/config.toml","status":"written"},"claim":{"status":"created","entry":{"port":7201,"bind":"127.0.0.1","project":"troll","service":"troll serve","claimed":"2026-11-30","claimed_by":"demo","role":"service"}},"service":null}
 ```
 
 Existing configuration is kept when `--yes` is used. In that case
@@ -469,7 +469,7 @@ let the operating system pick the port. Standard error announces the actual
 address. With `--json`, the announcement is a JSON event.
 
 ```json
-{"schema":1,"event":"listening","addr":"127.0.0.1:8123"}
+{"schema":1,"event":"listening","addr":"127.0.0.1:7201"}
 ```
 
 Every request requires an exact `Host` of `127.0.0.1:<port>` or
@@ -496,7 +496,7 @@ must exclude group and other access. On graceful shutdown the service attempts
 to remove `serve.status`. The token and lock files remain.
 
 ```json
-{"schema":1,"pid":12345,"start_time":987654,"boot_id":"bc1e97f4-08a6-451a-b68f-2c428cdbfb80","port":8123}
+{"schema":1,"pid":12345,"start_time":987654,"boot_id":"bc1e97f4-08a6-451a-b68f-2c428cdbfb80","port":7201}
 ```
 
 ### Browser dashboard
@@ -696,7 +696,7 @@ registry_home = "/path/to/registry"
 lease_default = "24h"
 lease_max = "7d"
 lease_range = [20000, 24999]
-service_port = 8123
+service_port = 7201
 sweep_interval = "1h"
 project_roots = ["/path/to/projects"]
 third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb"]

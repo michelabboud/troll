@@ -24,7 +24,7 @@ troll check 8123 --json
 troll list --drift --json
 troll doctor --json
 troll sweep --dry-run --json
-troll serve --port 8123 --json
+troll serve --port 7201 --json
 ```
 
 Registry command exit codes are 0 for success, 1 for failure, 2 for usage errors, 3 for refusal, and 4 for a registry lock timeout. After spawning, `troll with` normally returns the child's code. Run `troll --llm-guide --full` for the manual and see `docs/guides/json-output.md` in the troll repository for every response field.

@@ -11,8 +11,8 @@ use crate::{
 };
 
 const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
-// The plan and existing CLI examples use this port for troll serve.
-const DEFAULT_SERVICE_PORT: u16 = 8123;
+// A local preference: 7201 reads like TROL.
+const DEFAULT_SERVICE_PORT: u16 = 7201;
 pub(super) const PROJECT: &str = "troll";
 pub(super) const SERVICE: &str = "troll serve";
 

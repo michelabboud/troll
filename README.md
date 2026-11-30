@@ -80,8 +80,9 @@ Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
 
 Run `troll init` to configure a lease range and claim the dashboard's service
-port. Use `troll init --yes` for defaults in scripts. Run `troll serve` and open
-the loopback address printed on standard error. To run the dashboard as a user
+port, starting with 7201 when it is free. Use `troll init --yes` for defaults
+in scripts. Run `troll serve` and open the loopback address printed on standard
+error. To run the dashboard as a user
 service on Linux, use `troll setup service` and follow the printed commands.
 
 Register `troll mcp` as a standard-input/output server in your agent's Model
