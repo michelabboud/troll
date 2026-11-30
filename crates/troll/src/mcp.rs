@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     io,
     net::IpAddr,
     num::{NonZeroU16, NonZeroU32},
@@ -12,8 +13,8 @@ use rmcp::{
     },
     model::{
         CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult,
-        ConstString, CustomRequest, CustomResult, ErrorCode, Implementation, ServerCapabilities,
-        ServerConfig,
+        ConstString, CustomRequest, CustomResult, ErrorCode, Implementation, ProtocolVersion,
+        ServerCapabilities, ServerConfig,
     },
     schemars::{self, JsonSchema},
     service::{QuitReason, RequestContext, ServerInitializeError},
@@ -26,9 +27,13 @@ use troll_core::parse_duration;
 
 use crate::{
     cli::{ClaimArgs, KindArg, LeaseArgs, RoleArg},
-    commands::{Context, inspect, list, registry, timestamp::deserialize_leased_at},
+    commands::{Context, inspect, list, registry, timestamp::parse_leased_at},
     error::{CliError, ErrorOutput},
 };
+
+const PRIMARY_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;
+const SUPPORTED_PROTOCOL_VERSIONS: &[ProtocolVersion] =
+    &[PRIMARY_PROTOCOL_VERSION, ProtocolVersion::V_2025_11_25];
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -102,20 +107,20 @@ struct RenewInput {
     #[serde(default, deserialize_with = "deserialize_duration")]
     #[schemars(with = "Option<String>", regex(pattern = "^[0-9]*[1-9][0-9]*[smhd]$"))]
     duration: Option<SignedDuration>,
-    /// Original RFC 3339 leased_at from troll. Supply it to guard against replacement.
-    #[serde(default, deserialize_with = "deserialize_leased_at")]
+    /// Original RFC 3339 lease identity from troll.
+    #[serde(deserialize_with = "deserialize_required_leased_at")]
     #[schemars(with = "String")]
-    leased_at: Option<OffsetDateTime>,
+    leased_at: OffsetDateTime,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ReleaseInput {
     port: NonZeroU16,
-    /// Original RFC 3339 leased_at from troll. Supply it to guard against replacement.
-    #[serde(default, deserialize_with = "deserialize_leased_at")]
+    /// Original RFC 3339 lease identity from troll.
+    #[serde(deserialize_with = "deserialize_required_leased_at")]
     #[schemars(with = "String")]
-    leased_at: Option<OffsetDateTime>,
+    leased_at: OffsetDateTime,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -138,6 +143,12 @@ fn deserialize_duration<'de, D: Deserializer<'de>>(
         .map(parse_duration)
         .transpose()
         .map_err(serde::de::Error::custom)
+}
+
+fn deserialize_required_leased_at<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<OffsetDateTime, D::Error> {
+    parse_leased_at(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
 struct TrollServer {
@@ -173,7 +184,11 @@ impl TrollServer {
     }
 
     #[tool(
-        description = "Return a free port for a dev server, preview, or other process that needs a known port for a while. Renew before expiry if still needed and release when done. A lease expires on its own. Tests bind port 0 so the operating system chooses the port. Tests never lease."
+        description = "Lease a known port for a temporary process. Release when done. \
+                       An expired lease on a silent port is removed by troll sweep or the HTTP \
+                       service's sweep (hourly by default). It stays overdue while the port listens. \
+                       Tests bind port 0 and never lease. After cancellation, timeout or failure, \
+                       use troll_check before retrying. Use troll_list if you need to find the port."
     )]
     async fn troll_lease(
         &self,
@@ -190,33 +205,47 @@ impl TrollServer {
     }
 
     #[tool(
-        description = "Extend an existing lease you still need. Pass its original leased_at to renew that specific lease. Tests bind port 0 and never lease."
+        description = "Set expiry to now plus the duration (configured default if omitted, capped \
+                       at the configured maximum). A shorter duration can shorten the lease. \
+                       Pass the original leased_at. If you only know the port, use troll_check or \
+                       troll_list. Tests bind port 0 and never lease. After cancellation, timeout \
+                       or failure, use troll_check before retrying."
     )]
     async fn troll_renew(
         &self,
         Parameters(input): Parameters<RenewInput>,
     ) -> Result<CallToolResult, ErrorData> {
         run_tool(move |context| {
-            registry::build_renew(context, input.port.get(), input.duration, input.leased_at)
+            registry::build_renew(
+                context,
+                input.port.get(),
+                input.duration,
+                Some(input.leased_at),
+            )
         })
         .await
     }
 
     #[tool(
-        description = "Release a lease when you are done. Pass its original leased_at to release that specific lease. Release permanent claims from the command line."
+        description = "Release a lease when done. Pass the original leased_at. If you only know \
+                       the port, use troll_check or troll_list. Release permanent claims from the \
+                       command line. After cancellation, timeout or failure, use troll_check \
+                       before retrying."
     )]
     async fn troll_release(
         &self,
         Parameters(input): Parameters<ReleaseInput>,
     ) -> Result<CallToolResult, ErrorData> {
         run_tool(move |context| {
-            registry::build_release_lease(context, input.port.get(), input.leased_at)
+            registry::build_release_lease(context, input.port.get(), Some(input.leased_at))
         })
         .await
     }
 
     #[tool(
-        description = "Register a project's long-lived service or app port permanently. Prefer a lease when unsure. Tests bind port 0 and never lease."
+        description = "Register a project's long-lived service or app port permanently. Prefer a \
+                       lease when unsure. Tests bind port 0 and never lease. After cancellation, \
+                       timeout or failure, use troll_check before retrying."
     )]
     async fn troll_claim(
         &self,
@@ -271,8 +300,13 @@ impl ServerHandler for TrollServer {
         ))
     }
 
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        Cow::Borrowed(SUPPORTED_PROTOCOL_VERSIONS)
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_protocol_version(PRIMARY_PROTOCOL_VERSION)
             .with_server_info(Implementation::new("troll", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Claim a port for a long-lived service or app that belongs in the registry. \

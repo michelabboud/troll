@@ -91,12 +91,23 @@ Use the same configuration home as your shell if you use a custom registry.
 The server works directly against the registry and exits when the client
 closes standard input. The protocol always uses JSON.
 
+Troll serves MCP `2026-07-28` and `2025-11-25`. For `2026-07-28`, send
+`server/discover` to read supported versions, capabilities and server
+identity. Every request carries the version and client capabilities in
+`params._meta`. Clients using `2025-11-25` start with `initialize`.
+
 - `troll_check` shows registry entries and live listeners for one port. Call it before binding a fixed port.
 - `troll_list` shows the port inventory. Pass `drift: true` to see differences between the registry and live listeners.
-- `troll_lease` returns a free port for a dev server, preview or other temporary process that needs a known port. Tests bind port 0 and never lease.
-- `troll_renew` extends a lease you still need. Pass the original `leased_at` from the lease to guard against replacement.
-- `troll_release` releases a lease when you finish. Pass the original `leased_at` to guard against replacement. Use `troll release` on the command line for permanent claims.
+- `troll_lease` returns a free port for a temporary process that needs a known port. Release it when done. A sweep reclaims expired leases on silent ports. An expired lease on a listening port stays overdue. Tests bind port 0 and never lease.
+- `troll_renew` sets expiry to now plus the duration, which defaults to the configured lease duration and is capped at the configured maximum. A shorter duration can shorten a lease.
+- `troll_release` releases a lease when you finish. Use `troll release` on the command line for permanent claims.
 - `troll_claim` registers a fixed port for a project's long-lived service or app. Prefer a lease when unsure.
+
+Renew and release require the lease's original `leased_at`. Read it from
+`troll_check` or `troll_list` if you only know the port. After a cancelled,
+timed-out or failed lease, claim, renew or release call, read the port with
+`troll_check` before retrying. Use `troll_list` to find the lease if a lost
+reply left you without the port.
 
 [Tool arguments and JSON replies](guides/json-output.md#mcp)
 

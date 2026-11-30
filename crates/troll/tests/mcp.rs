@@ -15,7 +15,10 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 mod support;
 
 const WAIT: Duration = Duration::from_secs(15);
-const PROTOCOL_VERSION: &str = "2025-11-25";
+const INLINE_VERSION: &str = "2026-07-28";
+const HANDSHAKE_VERSION: &str = "2025-11-25";
+const SUPPORTED_VERSIONS: [&str; 2] = [INLINE_VERSION, HANDSHAKE_VERSION];
+const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const CLAIM_PORT: u16 = 8123;
 const STALE: &str = "2000-01-01T00:00:00Z";
 #[cfg(debug_assertions)]
@@ -104,20 +107,28 @@ impl Client {
         }
     }
 
-    fn start(fixture: &Fixture) -> Self {
+    fn open(fixture: &Fixture) -> Self {
         let mut command = fixture.command();
         command.args(["mcp", "--json"]);
-        let mut client = Self::launch(command);
+        Self::launch(command)
+    }
+
+    fn start(fixture: &Fixture) -> Self {
+        Self::start_with_version(fixture, HANDSHAKE_VERSION)
+    }
+
+    fn start_with_version(fixture: &Fixture, version: &str) -> Self {
+        let mut client = Self::open(fixture);
         let reply = client.request(
             "initialize",
             json!({
-                "protocolVersion": PROTOCOL_VERSION,
+                "protocolVersion": version,
                 "capabilities": {},
                 "clientInfo": {"name": "troll-integration-test", "version": "1"}
             }),
         );
         let server = &reply["result"];
-        assert_eq!(server["protocolVersion"], PROTOCOL_VERSION, "{reply}");
+        assert_eq!(server["protocolVersion"], HANDSHAKE_VERSION, "{reply}");
         assert_eq!(server["serverInfo"]["name"], "troll");
         assert_eq!(server["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
         assert!(server["capabilities"]["tools"].is_object());
@@ -145,19 +156,27 @@ impl Client {
         reply
     }
 
+    fn request_inline(&mut self, version: &str, method: &str, mut params: Value) -> Value {
+        params["_meta"] = json!({
+            (PROTOCOL_VERSION_KEY): version,
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {"name": "troll-integration-test", "version": "1"}
+        });
+        self.request(method, params)
+    }
+
     fn call(&mut self, name: &str, arguments: Value, is_error: bool) -> Value {
         let reply = self.request("tools/call", json!({"name": name, "arguments": arguments}));
-        let result = &reply["result"];
-        assert_eq!(result["isError"], is_error, "{reply}");
-        let structured = &result["structuredContent"];
-        assert!(structured.is_object(), "{result}");
-        assert_eq!(structured["schema"], 1);
-        let content = result["content"].as_array().unwrap();
-        assert_eq!(content.len(), 1);
-        assert_eq!(content[0]["type"], "text");
-        let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(text, *structured);
-        structured.clone()
+        tool_result(&reply, is_error)
+    }
+
+    fn call_inline(&mut self, name: &str, arguments: Value) -> Value {
+        let reply = self.request_inline(
+            INLINE_VERSION,
+            "tools/call",
+            json!({"name": name, "arguments": arguments}),
+        );
+        tool_result(&reply, false)
     }
 
     fn finish(self) {
@@ -174,6 +193,20 @@ impl Client {
             Err(RecvTimeoutError::Disconnected)
         ));
     }
+}
+
+fn tool_result(reply: &Value, is_error: bool) -> Value {
+    let result = &reply["result"];
+    assert_eq!(result["isError"], is_error, "{reply}");
+    let structured = &result["structuredContent"];
+    assert!(structured.is_object(), "{result}");
+    assert_eq!(structured["schema"], 1);
+    let content = result["content"].as_array().unwrap();
+    assert_eq!(content.len(), 1);
+    assert_eq!(content[0]["type"], "text");
+    let text: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text, *structured);
+    structured.clone()
 }
 
 fn entry_with_schema(mut entry: Value) -> Value {
@@ -204,6 +237,20 @@ fn lists_exactly_six_tools_with_strict_input_schemas() {
         if name != "troll_release" {
             assert!(description.contains("port 0"), "{tool}");
         }
+        if matches!(name, "troll_renew" | "troll_release") {
+            let schema = &tool["inputSchema"];
+            assert!(
+                schema["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("leased_at")),
+                "{tool}"
+            );
+            assert_eq!(
+                schema["properties"]["leased_at"]["type"], "string",
+                "{tool}"
+            );
+        }
     }
     names.sort_unstable();
     assert_eq!(
@@ -217,6 +264,120 @@ fn lists_exactly_six_tools_with_strict_input_schemas() {
             "troll_renew",
         ]
     );
+    client.finish();
+}
+
+#[test]
+fn inline_discovery_and_lease_flow_without_initialize() {
+    let fixture = Fixture::new();
+    let mut client = Client::open(&fixture);
+    let reply = client.request_inline(INLINE_VERSION, "server/discover", json!({}));
+    let discovery = &reply["result"];
+    assert_eq!(
+        discovery["supportedVersions"],
+        json!(SUPPORTED_VERSIONS),
+        "{reply}"
+    );
+    assert!(discovery["capabilities"]["tools"].is_object(), "{reply}");
+    let server = &discovery["_meta"]["io.modelcontextprotocol/serverInfo"];
+    assert_eq!(server["name"], "troll", "{reply}");
+    assert_eq!(server["version"], env!("CARGO_PKG_VERSION"), "{reply}");
+    assert!(
+        discovery["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("port 0")
+    );
+
+    let reply = client.request_inline(INLINE_VERSION, "tools/list", json!({}));
+    assert_eq!(
+        reply["result"]["tools"].as_array().unwrap().len(),
+        6,
+        "{reply}"
+    );
+
+    let lease = client.call_inline(
+        "troll_lease",
+        json!({"project": "demo", "purpose": "preview"}),
+    );
+    let port = lease["port"].as_u64().unwrap();
+    let check = client.call_inline("troll_check", json!({"port": port}));
+    assert_eq!(check["verdict"], "claimed");
+    assert_eq!(lease, entry_with_schema(check["lease"][0].clone()));
+    let released = client.call_inline(
+        "troll_release",
+        json!({"port": port, "leased_at": check["lease"][0]["leased_at"]}),
+    );
+    let mut expected = lease;
+    expected["tier"] = json!("lease");
+    assert_eq!(released, expected);
+    let check = client.call_inline("troll_check", json!({"port": port}));
+    assert_eq!(check["verdict"], "free");
+    assert_eq!(check["lease"], json!([]));
+    client.finish();
+}
+
+#[test]
+fn inline_protocol_errors_keep_the_server_running() {
+    let fixture = Fixture::new();
+    let mut client = Client::open(&fixture);
+    let unsupported = "2025-06-18";
+    // Check both stdio startup and requests after the inline lifecycle starts.
+    for _ in 0..2 {
+        let reply = client.request_inline(unsupported, "tools/list", json!({}));
+        assert_eq!(reply["error"]["code"], -32022, "{reply}");
+        assert_eq!(reply["error"]["data"]["requested"], unsupported, "{reply}");
+        assert_eq!(
+            reply["error"]["data"]["supported"],
+            json!(SUPPORTED_VERSIONS),
+            "{reply}"
+        );
+        let reply = client.request("tools/list", json!({}));
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(PROTOCOL_VERSION_KEY)
+        );
+        let reply = client.request_inline(INLINE_VERSION, "tools/list", json!({}));
+        assert!(reply["result"]["tools"].is_array(), "{reply}");
+    }
+
+    for params in [
+        json!({"name": "troll_check", "arguments": {"port": 0}}),
+        json!({"name": "troll_check", "arguments": []}),
+        json!({"name": "troll_unknown", "arguments": {}}),
+    ] {
+        let reply = client.request_inline(INLINE_VERSION, "tools/call", params);
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    }
+    let reply = client.request_inline(INLINE_VERSION, "troll/unknown", json!({}));
+    assert_eq!(reply["error"]["code"], -32601, "{reply}");
+    let reply = client.request_inline(INLINE_VERSION, "tools/list", json!({}));
+    assert!(reply["result"]["tools"].is_array(), "{reply}");
+    client.finish();
+}
+
+#[test]
+fn initialize_counters_the_oldest_version_with_2025_11_25() {
+    let fixture = Fixture::new();
+    let mut client = Client::start_with_version(&fixture, "2024-11-05");
+    let reply = client.request("tools/list", json!({}));
+    assert!(reply["result"]["tools"].is_array(), "{reply}");
+    client.finish();
+}
+
+#[test]
+fn ping_before_lifecycle_selection_bypasses_version_validation() {
+    let fixture = Fixture::new();
+    let mut client = Client::open(&fixture);
+    let reply = client.request_inline("2025-06-18", "ping", json!({}));
+    assert_eq!(reply["result"], json!({}), "{reply}");
+    let reply = client.request_inline(INLINE_VERSION, "tools/list", json!({}));
+    assert!(reply["result"]["tools"].is_array(), "{reply}");
+    let reply = client.request_inline(INLINE_VERSION, "ping", json!({}));
+    assert_eq!(reply["error"]["code"], -32601, "{reply}");
     client.finish();
 }
 
@@ -288,7 +449,7 @@ fn leases_checks_renews_and_releases_with_cli_json() {
 }
 
 #[test]
-fn release_refuses_stale_identity_and_permanent_claim() {
+fn renew_and_release_require_identity_and_preserve_replacement_lease() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);
     let lease = client.call(
@@ -297,15 +458,44 @@ fn release_refuses_stale_identity_and_permanent_claim() {
         false,
     );
     let port = u16::try_from(lease["port"].as_u64().unwrap()).unwrap();
-    let error = client.call(
+    let original_identity = lease["leased_at"].as_str().unwrap();
+    client.call(
         "troll_release",
-        json!({"port": port, "leased_at": STALE}),
-        true,
+        json!({"port": port, "leased_at": original_identity}),
+        false,
     );
-    assert_error(&error, "Changed", 3);
-    let check = client.call("troll_check", json!({"port": port}), false);
-    assert_eq!(lease, entry_with_schema(check["lease"][0].clone()));
+    let replacement = client.call(
+        "troll_lease",
+        json!({"project": "replacement", "purpose": "preview", "duration": "2h"}),
+        false,
+    );
+    assert_eq!(replacement["port"], port);
+    assert_ne!(replacement["leased_at"], original_identity);
+    let before = fixture.check(port);
+    assert_eq!(replacement, entry_with_schema(before["lease"][0].clone()));
+    for name in ["troll_renew", "troll_release"] {
+        let reply = client.request(
+            "tools/call",
+            json!({"name": name, "arguments": {"port": port}}),
+        );
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert_eq!(fixture.check(port), before);
 
+        let error = client.call(
+            name,
+            json!({"port": port, "leased_at": original_identity}),
+            true,
+        );
+        assert_error(&error, "Changed", 3);
+        assert_eq!(fixture.check(port), before);
+    }
+    client.finish();
+}
+
+#[test]
+fn release_refuses_permanent_claim() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
     let claim = client.call(
         "troll_claim",
         json!({
@@ -323,7 +513,11 @@ fn release_refuses_stale_identity_and_permanent_claim() {
     assert_eq!(claim["bind"], "::1");
     assert_eq!(claim["container"], "redis");
     assert_eq!(claim["used_by"], json!(["demo"]));
-    let error = client.call("troll_release", json!({"port": CLAIM_PORT}), true);
+    let error = client.call(
+        "troll_release",
+        json!({"port": CLAIM_PORT, "leased_at": STALE}),
+        true,
+    );
     assert_error(&error, "NotFound", 3);
     let check = client.call("troll_check", json!({"port": CLAIM_PORT}), false);
     assert_eq!(check, fixture.check(CLAIM_PORT));
@@ -355,7 +549,7 @@ fn release_refuses_stale_identity_and_permanent_claim() {
 }
 
 #[test]
-fn invalid_arguments_are_protocol_errors_and_keep_the_server_running() {
+fn handshake_protocol_errors_keep_the_server_running() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);
     for (name, arguments) in [
@@ -364,6 +558,7 @@ fn invalid_arguments_are_protocol_errors_and_keep_the_server_running() {
         ("troll_check", json!({"port": 0})),
         ("troll_check", json!([])),
         ("troll_list", json!({"kind": "unknown"})),
+        ("troll_unknown", json!({})),
         (
             "troll_lease",
             json!({"project": "demo", "purpose": "preview", "duration": "0h"}),
@@ -380,6 +575,8 @@ fn invalid_arguments_are_protocol_errors_and_keep_the_server_running() {
         let reply = client.request("tools/call", json!({"name": name, "arguments": arguments}));
         assert_eq!(reply["error"]["code"], -32602, "{reply}");
     }
+    let reply = client.request("troll/unknown", json!({}));
+    assert_eq!(reply["error"]["code"], -32601, "{reply}");
     let check = client.call("troll_check", json!({"port": CLAIM_PORT}), false);
     assert_eq!(check, fixture.check(CLAIM_PORT));
     client.finish();

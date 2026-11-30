@@ -9,3 +9,4 @@
 | [0005](0005-ipv6-wildcard-covers-ipv4.md) | The IPv6 wildcard covers IPv4 | accepted 2026-11-29 (coordinator ruling on review finding I1) |
 | [0006](0006-signal-forwarding-and-the-terminal.md) | Prevent duplicate foreground terminal signals in `troll with` | accepted 2026-11-30 (coordinator ruling under ADR 0004) |
 | [0007](0007-one-entry-per-port-number.md) | A new entry takes a port number nobody holds | accepted 2026-11-30 (coordinator ruling on batch A) |
+| [0008](0008-mcp-protocol-versions.md) | Serve MCP 2026-07-28 and 2025-11-25 | accepted 2026-11-30 |
