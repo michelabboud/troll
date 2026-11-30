@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.43 — 2026-12-01
+
+- Plan: revision for the web console (phase 4W, tasks 4.6–4.12, new gate G3
+  for the redesign), written by the planner at the maintainer's request. It
+  supersedes D10 with D14 (full console), and adds D15 (red zones in the
+  registry, schema 2) and D16 (web links built from a field, never stored as a
+  URL). **Draft:** no work starts on it before the maintainer approves it.
+
 ## 0.0.42 — 2026-11-30
 
 - `troll init` suggests **7201** for troll's own service port (`troll

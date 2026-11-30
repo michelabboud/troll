@@ -1,6 +1,7 @@
 # Troll — the port manager: design and executable plan
 
 - **Status:** approved 2026-11-29 by Michel Abboud ("OK agree, go ahead"). Public from its first commit at his word of the same day. Written with Claude (Anthropic) at his request.
+- **Revision 2026-12-01 — the web console (phase 4W, tasks 4.6–4.12): DRAFT at the maintainer's gate.** Michel asked the same day: "redesign the webui"; "add feature where we remove/update type/modify leases/add ports/add red zones/add apps"; "our apps that have a webui, should have links we can click and a new webpage would open". This revision supersedes D10 with D14 and adds D15 and D16. No lane starts on phase 4W until he approves it.
 - **Dev mode:** mvp (the default for a new project; only the maintainer changes it).
 - **Name:** `troll`, the bridge troll: nothing crosses without paying the toll. Repository `michelabboud/troll`, binary `troll`. `troll` is free on crates.io and Homebrew; it is taken on npm and PyPI by abandoned packages, which do not matter for a Rust binary.
 - **Licence:** MIT, from the first commit.
@@ -31,6 +32,7 @@ Build `troll`: one Rust binary that owns the machine's port registry. It gives o
   - *No data-loss path:* every registry write is lock, write a temporary file, fsync, rename. The previous registry is kept as `registry.toml.bak` on every write.
   - *No injection:* names and notes are validated against a fixed character set and length at the boundary; nothing is passed to a shell.
   - *No secret in logs:* the token is never logged. Command lines of other processes are shown as executable name only, never with arguments, because arguments can carry credentials.
+- **Revision 2026-12-01, the console (D14):** the page can now create, edit and release permanent claims and red zones, so a hostile page that got past the checks could squat ports, retarget a claim, or release a shared service under its users. Met by: the same `Host` allowlist and token on every mutating route, **plus an `Origin` check** (a mutating request whose `Origin` is not the served origin gets 403), a request body limit, the core's boundary validation on every field, and an `If-Match` entry tag on every edit so a stale page cannot overwrite a newer entry. Releasing a service with `used_by`, or disabling a red zone, needs an in-page confirmation that names the port or zone. Every registry string is rendered with `textContent`, never as HTML, because claims are written by agents. The page sets `Content-Security-Policy: default-src 'self'` and loads nothing from outside. A web link (D16) is built by the page from the port, bind and a validated path, never from a stored URL, so a claim cannot carry a `javascript:` or off-host link.
 - **Hardening, not blocking (recorded in the security backlog at task 1.1):** another local user reading the page to learn the token; an attacker who already has a shell as the user.
 
 ## 3. Context and rationale
@@ -52,7 +54,10 @@ On a development machine shared by many coding agents, each project kept its por
 | D7 | **`troll` never stops or kills a process.** An expired lease whose port still listens is marked *overdue* and shown, never reclaimed. **One strict exception (ADR 0004, Michel 2026-11-29):** `troll with` may pass a stop signal it received itself (SIGINT, SIGTERM, SIGHUP) on to the child it spawned, through the child handle, and never escalate it; no other code path sends a signal. | Killing overdue holders: destructive, and the process may be someone's live work. |
 | D8 | **`troll with -- <command>`** leases a port, exports `PORT` and `TROLL_PORT`, runs the command, and releases at exit. Release tied to process lifetime is the real fix for forgotten cleanup. | — |
 | D9 | **One binary, subcommands** (`troll serve`, `troll mcp`). Web page files are embedded in the binary: plain HTML, CSS and JavaScript, no framework, no separate build. | A separate front-end app: a second thing to install and keep running. |
-| D10 | **The web page has two actions only:** release a lease, run the sweep. A permanent claim is made from the command line or MCP, because it is a project decision. | — |
+| D10 | ~~**The web page has two actions only:** release a lease, run the sweep. A permanent claim is made from the command line or MCP, because it is a project decision.~~ **Superseded by D14 (Michel, 2026-12-01).** | — |
+| D14 | **The page is a full console** (Michel, 2026-12-01, superseding D10): create, edit and release permanent claims (apps and services), take, edit, renew and release leases, and add, enable, disable and remove red zones. **Every page action calls the same core function the command line and MCP call;** the page holds no rule of its own. Every new action is also added to the command line and MCP, so an agent can do anything the page can. "Update type" is the `role` field (app or service). An edit is an in-place update under the lock, checked against the entry tag the client read (`If-Match`), not a release followed by a claim, so the port is never free in between. Changing a service to an app is refused while its `used_by` is not empty. ADR 0010. | Release-then-claim for an edit: the port is briefly free and another process can take it. Page-only rules: the page and the command line would drift. Keeping D10: Michel asked for the console. |
+| D15 | **Red zones are troll's own deny list, stored in `registry.toml`** as `[[zone]]` entries (label, optional reason, ports and ranges, enabled). Claims, leases and `troll init`'s service-port choice refuse a port inside an enabled zone, and the refusal names the zone. Enabling or disabling a zone never releases, moves or hides anything: an existing claim or lease inside a newly enabled zone is reported as a conflict for the user to resolve. A zone is troll policy only; it changes no system, firewall or other program. `troll init` offers a "well-known ports" zone (0–1023), default yes. Storing zones in the registry raises the schema to 2; a schema-1 file is read as before and written as 2 on its next write (the `.bak` keeps the schema-1 copy). ADR 0011. Source: `docs/ideas/port-management-improvements.md` section 5. | Zones in `config.toml`: hand-edited, never written by the service, and invisible to the other surfaces' locking. A firewall rule: system configuration, outside troll's job. |
+| D16 | **A web link is a field, never a URL.** A permanent claim may carry `web = { scheme = "http", path = "/" }` (scheme `http` or `https`, default `http`; path starts with `/`, characters `[A-Za-z0-9._~/-]`, 128 at most). The page builds the link itself: `127.0.0.1` for a bind of `127.0.0.1` or `0.0.0.0`, `[::1]` for `::1` or `::`, and no link for any other bind. It opens with `target="_blank" rel="noopener noreferrer"`. The command line shows the same link in `troll list` and `troll check`. ADR 0012. | A stored free-form URL: claims are written by agents and harnesses, and a stored URL is a `javascript:` or phishing vector on the dashboard. Probing ports over HTTP to guess which serve a page: it sends requests to other people's servers. |
 | D13 | **Linux first, then macOS, then Windows** (Michel, 2026-11-29). Version 0.1.0 is Linux only. macOS and Windows are phases 6 and 7 of this plan, each with its own release. From task 1.1 on, everything that differs by platform sits behind a trait in `troll-probe` or a `platform` module (listener probe, config and state paths, service install, terminal colour), so the core never assumes Linux. | Building all three at once: three untested platforms delay the fix for the machine that has the problem. Linux-only code paths in the core: the later ports would become rewrites. |
 | D11 | **The maintainer's house layout** for the three surfaces and the agent plugins: `integrations/claude-code/`, `integrations/codex/`, `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `AGENTS.md`. | Inventing a new layout per tool. |
 | D12 | **Apps and backend services get the same mechanism and separate sections.** Both are permanent entries in the same registry, so one check answers "is this port free?". Each entry carries `role = "app"` or `role = "service"` (Redis, PostgreSQL, a message broker, anything in a container that apps depend on). A service entry may also carry `container` (the Docker container that publishes the port) and `used_by` (the projects that depend on it). `troll list` and the web page show Services and Apps as two sections. `troll release` on a service that lists `used_by` is refused without `--force-shared`. Michel asked 2026-11-29 whether they should differ; this is the planner's answer. | Two registries or two tools: a port is one namespace, and splitting it brings back the collision the tool exists to prevent. Identical treatment with no field: a shared database port would look like one project's property, and its owner could release it under everyone else. |
@@ -86,6 +91,7 @@ service = "web UI"               # free text, 120 chars max, no control chars
 claimed = "2026-06-13"
 claimed_by = "agent@notes-app"   # free text, 80 chars max
 role = "app"                    # "app" | "service"; default "app"
+web = { scheme = "http", path = "/" }   # optional (D16); the page builds the link
 
 [[permanent]]
 port = 6379
@@ -107,7 +113,15 @@ holder = "agent@blog"
 holder_pid = 12345              # optional
 leased_at = "2026-11-29T10:00:00Z"
 expires_at = "2026-11-30T10:00:00Z"
+
+[[zone]]                         # schema 2 (D15)
+label = "well-known"             # [a-z0-9._-]{1,64}, unique
+reason = "system ports"          # optional, 120 chars max
+ports = ["0-1023"]               # single ports or inclusive ranges
+enabled = true
 ```
+
+With zones the file says `schema = 2`. Every entry's tag for `If-Match` is computed (a hash of the entry's canonical form), never stored.
 
 Lease states, computed and never stored: **active** (not expired), **overdue** (expired, port still listening), **reclaimable** (expired and silent, or `holder_pid` set, dead and the port silent). The sweep deletes only reclaimable leases.
 
@@ -121,10 +135,13 @@ troll --help | --llm-guide [--full] | --version | --color <auto|always|never>
 troll init                    setup wizard: shows the resolved registry home and asks to use it (choose another with `registry_home` in config.toml before init), ranges, service port; skills come from `troll setup`
 troll setup <claude|codex|service>   install one integration (non-interactive)
 troll doctor                  registry readable, ranges sane, service state, drift counts
-troll claim <port> --project P --service S [--bind A] [--role app|service] [--container C] [--used-by P,...]   permanent
+troll claim <port> --project P --service S [--bind A] [--role app|service] [--container C] [--used-by P,...] [--web PATH] [--web-scheme http|https]   permanent
 troll lease --project P --purpose S [--for 24h] [--pid N] prints the port
 troll renew <port> [--for 24h]
 troll release <port>
+troll edit <port> [--service S] [--role app|service] [--bind A] [--used-by P,...] [--container C] [--web PATH | --no-web] [--web-scheme http|https]   (D14)
+troll lease-edit <port> [--purpose S] [--expires-in 24h]   (D14; within the maximum lease)
+troll zone <add|list|enable|disable|remove> [<label>] [--ports 0-1023,5432] [--reason S]   (D15)
 troll with [--project P] [--purpose S] -- <command...>
 troll check <port>            registry entry, listener, verdict: free | claimed | in use
 troll list [--json] [--kind ours|system|third-party] [--role app|service] [--drift]
@@ -136,9 +153,9 @@ troll mcp                     MCP server over standard input and output
 
 Every command takes `--json`. Exit codes: 0 success, 1 failure, 2 usage error, 3 refused (port taken, range exhausted, not the holder), 4 registry locked past the timeout.
 
-HTTP API: `GET /api/v1/ports`, `GET /api/v1/ports/{port}`, `GET /api/v1/drift`, `POST /api/v1/leases`, `POST /api/v1/leases/{port}/renew`, `DELETE /api/v1/leases/{port}`, `POST /api/v1/sweep`, `GET /healthz`. There is no permanent-claim endpoint (D10).
+HTTP API: `GET /api/v1/ports`, `GET /api/v1/ports/{port}`, `GET /api/v1/drift`, `POST /api/v1/leases`, `POST /api/v1/leases/{port}/renew`, `DELETE /api/v1/leases/{port}`, `POST /api/v1/sweep`, `GET /healthz`. Added by D14 (phase 4W): `POST /api/v1/claims`, `PATCH /api/v1/claims/{port}`, `DELETE /api/v1/claims/{port}` (a service with `used_by` needs `?force_shared=true`), `PATCH /api/v1/leases/{port}`, `GET /api/v1/zones`, `POST /api/v1/zones`, `PATCH /api/v1/zones/{label}`, `DELETE /api/v1/zones/{label}`. Every `PATCH` needs `If-Match` with the entry tag from the last `GET` (412 when stale). Every mutating route needs the token, an allowed `Host` and the served `Origin`.
 
-MCP tools: `troll_check`, `troll_list`, `troll_lease`, `troll_renew`, `troll_release`, `troll_claim`.
+MCP tools: `troll_check`, `troll_list`, `troll_lease`, `troll_renew`, `troll_release`, `troll_claim`; added by D14 and D15: `troll_edit`, `troll_lease_edit`, `troll_zone` (add, list, enable, disable, remove).
 
 ### 3.6 How kind and project are decided
 
@@ -196,6 +213,20 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 
 **Batch B review** runs against the 4.2 commit.
 
+### Phase 4W — the web console (batch D; revision 2026-12-01, draft at the maintainer's gate)
+
+Runs before phase 5, so the one `v0.1.0` release review covers the console once. Order: 4.6 → 4.7 → 4.8 and 4.9 (parallel lanes, separate files) → 4.11 → 4.12. Task 4.10 is design only and may start at once; 4.11 waits for gate G3.
+
+| # | Task | Files | Acceptance |
+|---|---|---|---|
+| 4.6 | Core model and store for the console: schema 2 (`[[zone]]`, `web` on permanent entries), reading schema 1 unchanged and writing 2; the edit operation for permanent entries and the lease edit (purpose, expiry within the maximum) under the lock with an entry-tag check; the service-to-app refusal while `used_by` is not empty. ADRs 0010, 0011, 0012. `[FLOOR]` `[JUDGMENT-HEAVY]` | `troll-core/src/{model,store,validate,edit}.rs`, `docs/adr/0010-*`–`0012-*` | Tests: schema-1 file round-trips and is written as 2 with its `.bak` still schema 1; a stale tag is refused and writes nothing; an edit never leaves the port unclaimed (concurrency test: an edit and 16 claimers on the same port, the claimers all refused); every new field's validation failure; a `web` path outside the character set is refused. |
+| 4.7 | Red-zone enforcement: claim, lease allocation and `init`'s service-port choice refuse an enabled zone and name it; overlaps with existing entries are reported by `troll doctor`, `troll list --drift` and the zone commands, and never released; the well-known zone offered by `init`. | `troll-core/src/{zone,lease}.rs`, `troll/src/wizard/*` | Tests: a lease never returns a port in an enabled zone (exhaustion inside the range counts zone ports as taken); enabling a zone over a live claim reports one conflict and changes nothing else; disabling allows the port again only after the normal listener check. |
+| 4.8 | Command line and MCP parity: `troll edit`, `troll lease-edit`, `troll zone …`, `--web` and `--web-scheme` on `claim` and `edit`; `troll list` and `troll check` show the link; MCP tools `troll_edit`, `troll_lease_edit`, `troll_zone`; help, `--llm-guide` and `--full` updated. | `troll/src/commands/{edit,zone}.rs`, `troll/src/mcp.rs`, `troll/src/help.rs`, `docs/llm-guide*.md` | Integration tests for each command and each refusal (exit 3 with the zone or tag named); MCP test drives an edit and a zone round trip. |
+| 4.9 | HTTP routes of section 3.5 for D14 and D15, with the `Origin` check on every mutating route, `If-Match` on every `PATCH`, a 64 KiB body limit, and the CSP header on the page. `[FLOOR]` | `troll/src/serve/*.rs` | Tests: wrong `Origin` 403; missing token 401; stale `If-Match` 412; oversized body 413; releasing a `used_by` service without `force_shared` refused; every route's success path; token absent from logs. |
+| 4.10 | **Design pass for the redesign** (Michel: "redesign the webui"): a short design brief (who reads the page, what they do first, the layout of Services, Apps, Leases, Unregistered and Zones, the edit and confirmation flows, light and dark) and a static mockup of the main screens with realistic fake data. No code in the product. | `docs/design/2026-12-..-console-design.md` and the mockup | **Gate G3:** Michel approves the design (or marks it up) before task 4.11 starts. |
+| 4.11 | Build the approved design: the tables with their actions (claim, edit, release; lease, edit, renew, release; zone add, enable, disable, remove), forms that validate as the core does and show the core's refusal text, in-page confirmations, clickable web links per D16, refresh every 5 s that does not wipe a form being typed. Plain HTML, CSS and JavaScript embedded in the binary (D9); no external asset. | `troll/web/{index.html,app.js,style.css}` | Browser checks (Playwright or equivalent) against a seeded registry: each action round-trips; a registry string containing `<script>` renders as text; a link opens `http://127.0.0.1:<port><path>` in a new tab and a claim bound elsewhere shows no link; fetch failure shows the error, not a blank page; light and dark both readable. |
+| 4.12 | Docs and skills for the console: README section with screenshots, `docs/guides/` page for the console, skill text (zones, web links, "edit, never release and re-claim"), the CHANGELOG. Then the batch D reviews. | `README.md`, `docs/guides/*`, `integrations/**` | A new contributor can claim, edit, zone and open a link from the guide alone; skill text names the new MCP tools. |
+
 ### Phase 5 — release
 
 | # | Task | Acceptance |
@@ -223,7 +254,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 ## 6. Coordination
 
 - **Worktrees:** one per concurrent lane, beside the repository, each with its own cargo target directory. Never under `/tmp`, `/dev/shm` or `/mnt/wsl`.
-- **Phases 1 and 2 are sequential** (shared core). In phase 3, tasks 3.1, 3.3 and 3.4 touch separate files and may run as parallel lanes; 3.2 follows 3.1.
+- **Phases 1 and 2 are sequential** (shared core). In phase 4W, 4.8 and 4.9 may run as parallel lanes after 4.7; 4.10 runs beside everything (design only). In phase 3, tasks 3.1, 3.3 and 3.4 touch separate files and may run as parallel lanes; 3.2 follows 3.1.
 - **Evidence** is the pushed commit and its test output, never a message saying it is done.
 - Who runs which task, and the review seats, are the maintainer's and live in his private notes.
 
@@ -241,6 +272,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 
 ## 9. Gates (the only stops)
 
+- **G3 — task 4.10 (revision 2026-12-01):** Michel approves the console design before task 4.11 builds it. The redesign is a matter of his taste, so the design is shown, not assumed.
 - **G2 — task 5.2:** the release review for `v0.1.0`. The `v0.2.0` and `v0.3.0` releases each get the same gate.
 - **A real Mac and a Windows machine are needed for 6.3 and 7.4.** If none is reachable, that task waits and says so; it is never marked done from fixtures alone.
 - A blocking review finding; a real blocker escalated with `ESCALATE:`; the maintainer's word.
@@ -252,6 +284,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 - Killing, restarting or signalling any process (D7), except the one `troll with` exception of ADR 0004.
 - A non-loopback service, remote machines, or a multi-host registry.
 - A dashboard panel in another tool. The API makes it a small later task.
+- Port groups (`docs/ideas/port-management-improvements.md` section 7) and web links on leases: not in phase 4W unless the maintainer adds them.
 - A crates.io release before `v0.1.0` (a name placeholder is the maintainer's call).
 
 ## 11. Settled before the first commit
@@ -270,3 +303,5 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 6. `troll --help | cat` contains no escape codes; `troll --llm-guide` prints the guide from any directory.
 7. The web page shows the three drift counters matching `troll list --drift --json`.
 8. A fresh Claude session and a fresh Codex session each lease and release a port through the MCP tools.
+9. (Phase 4W) From the page: claim a port with a web path, click its link and see the app open in a new tab; edit its role; add a zone over it and see the conflict reported with nothing released; release it. `troll list --json` matches after each step.
+10. (Phase 4W) `curl -X PATCH` with a foreign `Origin`, or with a stale `If-Match`, is refused (403, 412) and the registry is unchanged.
