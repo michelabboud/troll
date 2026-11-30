@@ -16,13 +16,16 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{MapAccess, Visitor, value::MapAccessDeserializer},
 };
-use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc3339};
+use time::{OffsetDateTime, SignedDuration};
 use tokio::task::spawn_blocking;
 use troll_core::parse_duration;
 
 use crate::{
     cli::{KindArg, LeaseArgs, RoleArg},
-    commands::{Context, inspect, list, registry},
+    commands::{
+        Context, inspect, list, registry,
+        timestamp::{deserialize_leased_at, parse_leased_at},
+    },
     error::{CliError, ErrorOutput},
     output::SCHEMA,
 };
@@ -33,7 +36,6 @@ const TOKEN_HEADER: &str = "x-troll-token";
 const JSON_TYPE: &str = "application/json";
 const DEFAULT_HTTP_PORT: u16 = 80;
 const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
-const INVALID_LEASED_AT: &str = "leased_at must be an RFC 3339 timestamp";
 
 pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log: Logger) -> Router {
     Router::new()
@@ -249,65 +251,6 @@ struct RenewBody {
     duration: Option<String>,
     #[serde(default, deserialize_with = "deserialize_leased_at")]
     leased_at: Option<OffsetDateTime>,
-}
-
-fn deserialize_leased_at<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<OffsetDateTime>, D::Error> {
-    parse_leased_at(&String::deserialize(deserializer)?)
-        .map(Some)
-        .map_err(serde::de::Error::custom)
-}
-
-fn parse_leased_at(value: &str) -> Result<OffsetDateTime, &'static str> {
-    // The RFC 3339 parser accepts some spellings that would lose precision.
-    if !valid_leased_at_format(value.as_bytes()) {
-        return Err(INVALID_LEASED_AT);
-    }
-    OffsetDateTime::parse(value, &Rfc3339).map_err(|_| INVALID_LEASED_AT)
-}
-
-fn valid_leased_at_format(value: &[u8]) -> bool {
-    let Some((date_time, suffix)) = value.split_at_checked("YYYY-MM-DDThh:mm:ss".len()) else {
-        return false;
-    };
-    if !date_time
-        .iter()
-        .enumerate()
-        .all(|(index, &byte)| match index {
-            4 | 7 => byte == b'-',
-            10 => matches!(byte, b'T' | b't'),
-            13 | 16 => byte == b':',
-            17 => matches!(byte, b'0'..=b'5'), // Tens digit of seconds.
-            _ => byte.is_ascii_digit(),
-        })
-    {
-        return false;
-    }
-    let offset = if let [b'.', fraction_and_offset @ ..] = suffix {
-        let digits = fraction_and_offset
-            .iter()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
-        if !(1..=9).contains(&digits) {
-            return false;
-        }
-        &fraction_and_offset[digits..]
-    } else {
-        suffix
-    };
-    matches!(
-        offset,
-        [b'Z' | b'z']
-            | [
-                b'+' | b'-',
-                b'0'..=b'9',
-                b'0'..=b'9',
-                b':',
-                b'0'..=b'9',
-                b'0'..=b'9'
-            ]
-    )
 }
 
 async fn renew(
@@ -573,6 +516,7 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use clap::error::ErrorKind;
     use serde_json::{Value, json};
+    use time::format_description::well_known::Rfc3339;
     use troll_core::{OperationError, ProbeError, Refused, StoreError};
 
     use super::*;

@@ -1085,7 +1085,6 @@ fn pending_commands_name_their_plan_tasks() {
             "import-legacy",
             "4.1",
         ),
-        (&["mcp"], "mcp", "3.3"),
     ] {
         let fixture = Fixture::new();
         let expected =

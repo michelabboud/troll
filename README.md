@@ -5,9 +5,9 @@
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
 > **Status** — The Linux command line supports `claim`, `lease`, `check`,
-> `list`, `renew`, `release`, `sweep`, `with`, `doctor`, `serve` and `--llm-guide`.
+> `list`, `renew`, `release`, `sweep`, `with`, `doctor`, `serve`, `mcp` and `--llm-guide`.
 > `troll serve` serves the local HTTP API and browser dashboard.
-> `mcp`, `import-legacy`, `init` and `setup` are planned. See the
+> `import-legacy`, `init` and `setup` are planned. See the
 > [plan](docs/plans/2026-11-29-troll-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
@@ -75,9 +75,9 @@ Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
 
 Run `troll serve --port N` and open the loopback address printed on standard
-error to view the dashboard. The Model Context Protocol server (`mcp`), legacy
-import (`import-legacy`), setup wizard (`init`) and integration setup (`setup`)
-are planned.
+error to view the dashboard. Register `troll mcp` as a standard-input/output
+server in your agent's Model Context Protocol client. The
+[agent guide](docs/llm-guide-full.md#mcp) has a configuration example.
 
 ## Chapter 4 · A lease's little life
 
@@ -118,7 +118,7 @@ flowchart LR
 | HTTP API | Local programs | Read port information and manage leases. |
 | Web page | People in a browser | See ports, release a lease or run a sweep. |
 
-The page shows registered ports and observed listeners with their owner, kind and tier, grouped into **Services**, **Apps**, **Leases** and **Unregistered**. The file under a lock is the source of truth. The command line works independently of the HTTP service, and the planned MCP server will too.
+The page shows registered ports and observed listeners with their owner, kind and tier, grouped into **Services**, **Apps**, **Leases** and **Unregistered**. The file under a lock is the source of truth. The command line and MCP server work independently of the HTTP service.
 
 ## Chapter 6 · The troll's oath
 

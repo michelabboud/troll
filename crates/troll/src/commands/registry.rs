@@ -22,7 +22,7 @@ pub(super) fn holder() -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-fn build_claim(context: &Context, args: ClaimArgs) -> Result<ClaimOutput, CliError> {
+pub(crate) fn build_claim(context: &Context, args: ClaimArgs) -> Result<ClaimOutput, CliError> {
     let request = ClaimRequest {
         port: args.port,
         bind: args.bind,

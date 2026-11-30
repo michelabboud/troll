@@ -3,12 +3,13 @@ use std::{fs, io, path::Path};
 use troll_core::{Config, ProbeError, Store};
 use troll_probe::{ClassifierConfig, LinuxProbe};
 
-use crate::{cli::Command, error::CliError, platform, serve};
+use crate::{cli::Command, error::CliError, mcp, platform, serve};
 
 mod doctor;
 pub(crate) mod inspect;
 pub(crate) mod list;
 pub(crate) mod registry;
+pub(crate) mod timestamp;
 mod with;
 
 pub(crate) struct Context {
@@ -105,7 +106,7 @@ pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
         }
         Command::ImportLegacy { .. } => not_built("import-legacy", "4.1"),
         Command::Serve { port, bind } => serve::run(port, bind, json),
-        Command::Mcp => not_built("mcp", "3.3"),
+        Command::Mcp => mcp::run(),
         Command::List {
             drift: true,
             kind,

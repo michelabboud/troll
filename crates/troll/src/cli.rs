@@ -111,6 +111,7 @@ pub enum Command {
         bind: IpAddr,
     },
     /// Serve the Model Context Protocol over standard input and output
+    #[command(after_help = "The MCP protocol is always JSON. --json has no effect.")]
     Mcp,
 }
 

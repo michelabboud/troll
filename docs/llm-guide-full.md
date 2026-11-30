@@ -78,7 +78,27 @@ Mutations require exactly one `X-Troll-Token` header with the token from `$XDG_S
 
 ## mcp
 
-`troll mcp [--json]` is coming in task 3.3; it currently reports `NotBuilt` in the same human and JSON error forms. The planned Model Context Protocol server uses standard input and output.
+Register `troll mcp` as a Model Context Protocol (MCP) server using standard
+input and output. Set the command to `troll` or the absolute path to the binary,
+and set the arguments to `["mcp"]`. For clients that use an `mcpServers` JSON
+configuration, the entry looks like this.
+
+```json
+{"mcpServers":{"troll":{"command":"troll","args":["mcp"]}}}
+```
+
+Use the same configuration home as your shell if you use a custom registry.
+The server works directly against the registry and exits when the client
+closes standard input. The protocol always uses JSON.
+
+- `troll_check` shows registry entries and live listeners for one port. Call it before binding a fixed port.
+- `troll_list` shows the port inventory. Pass `drift: true` to see differences between the registry and live listeners.
+- `troll_lease` returns a free port for a dev server, preview or other temporary process that needs a known port. Tests bind port 0 and never lease.
+- `troll_renew` extends a lease you still need. Pass the original `leased_at` from the lease to guard against replacement.
+- `troll_release` releases a lease when you finish. Pass the original `leased_at` to guard against replacement. Use `troll release` on the command line for permanent claims.
+- `troll_claim` registers a fixed port for a project's long-lived service or app. Prefer a lease when unsure.
+
+[Tool arguments and JSON replies](guides/json-output.md#mcp)
 
 ## Configuration and files
 
