@@ -18,6 +18,8 @@ HTTP API and web page over one core.
 
 ## Using troll from an agent
 
-Install the Claude Code or Codex plugin with `troll setup claude` or
-`troll setup codex`, then follow the bundled `troll` skill. The plugin sources
-are in `integrations/claude-code/` and `integrations/codex/`.
+Install `troll` on the host's PATH. Run `troll setup claude` or
+`troll setup codex`, then run the two commands it prints to add the
+marketplace and install the plugin. Restart the agent session and select the
+bundled `troll` skill. The plugin sources are in `integrations/claude-code/`
+and `integrations/codex/`.

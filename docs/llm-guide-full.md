@@ -1,12 +1,20 @@
 # troll: full manual
 
-troll manages permanent TCP port claims and expiring leases for one machine and reports live listeners. Tests should bind port 0: the OS selects an available port and no registry entry is needed. Lease a port when it must be known before a development server starts, then release it. Use troll commands to change registry and claim files. The only exception is repairing a port held by two or more entries. Stop other troll writers before editing the registry by hand to repair a duplicate. Permanent apps and shared services use the same registry; set `--role service` and `--used-by` for shared services, and use `--force-shared` only when deliberately releasing one with dependents.
+troll manages permanent TCP port claims and expiring leases for one machine and reports live listeners.
+
+- **Ephemeral ports.** Tests and any throwaway server that can report its assigned port bind port 0, read back the port the OS chose, and register nothing.
+- **Leases.** Use a lease (or `troll with`) for a temporary process that needs its port number before it starts and must be reachable by a person or another process.
+- **Permanent claims.** Make a claim as a project decision for a long-lived app or shared service.
+
+If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
+
+Use troll commands to change registry and claim files. The only exception is repairing a port held by two or more entries. Stop other troll writers before editing the registry by hand to repair a duplicate. Permanent apps and shared services use the same registry; set `--role service` and `--used-by` for shared services, and use `--force-shared` only when deliberately releasing one with dependents.
 
 ## Global options
 
 `-h` or `--help` shows house help; a subcommand's `--help` shows clap help. `-V` or `--version` prints the version. `--llm-guide` prints the short embedded guide; add `--full` for this manual. Guides and help are plain text even with `--json`. `--json` before or after a command selects machine-readable output. `--color auto|always|never` controls house-help titles and setup wizard cards. In auto mode, troll colours output only on a terminal when `NO_COLOR` is unset or empty; a nonempty value disables auto colour, as specified by [no-color.org](https://no-color.org/). Always overrides the terminal and environment; never disables colour. Guides never contain colour codes.
 
-Registry and inspection commands with `--json` return one JSON object with `schema: 1`, including on failure. Command errors include an error object on standard output and a diagnostic on standard error. `doctor` returns its report on check failure or lock timeout. `troll with` emits its JSON on standard error. Help and version are plain text. Probe-dependent commands require Linux in this build. See the [JSON output guide](guides/json-output.md) for fields, examples, and error kinds.
+Registry and inspection commands with `--json` return one JSON object with `schema: 1`, including on failure. Command errors include an error object on standard output and a diagnostic on standard error. `import-legacy --apply --json` is an exception. It prints the report on standard output and the apply result or any later error on standard error. `doctor` returns its report on check failure or lock timeout. `troll with` emits its JSON on standard error. Help and version are plain text. Probe-dependent commands require Linux in this build. See the [JSON output guide](guides/json-output.md) for fields, examples, and error kinds.
 
 ## claim
 
@@ -52,13 +60,17 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## init
 
-`troll init [--yes [--service]] [--json]` confirms the configuration, registry and state locations, proposes an inclusive lease range of 20000–24999 on a fresh install, and claims the dashboard port as a permanent service entry for project `troll` and service `troll serve`. It looks for an unclaimed, silent service port starting at 8123 on a fresh registry and skips the lease and kernel ephemeral ranges. A matching troll service claim can be reused. The wizard writes the configuration after the final confirmation and asks separately before replacing an existing configuration. It shows the file changes and retains the values of other supported settings.
+`troll init [--yes [--service]] [--json]` confirms the configuration, registry and state locations, proposes an inclusive lease range of 20000–24999 on a fresh install, and claims the dashboard port as a permanent service entry for project `troll` and service `troll serve`. It looks for an unclaimed, silent service port starting at 8123 on a fresh registry and skips the lease and kernel ephemeral ranges. If searching from the configured port reaches 65535 without a candidate, the search continues from 8123 through the lower ports it has yet to check. A matching troll service claim can be reused even while troll is listening on that port. The wizard writes the configuration after the final confirmation and asks separately before replacing an existing configuration. It shows the file changes and retains the values of other supported settings.
 
 Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` byte for byte and skips registry changes. Adding `--service` also installs the user unit. Interactive init can offer to install the unit and asks separately before enabling and starting it. A failure from systemctl is reported with its status and the installed configuration is usable. Interactive prompts go to standard error. `--json` alone still requires terminal input.
 
 ## setup
 
-`troll setup service [--force] [--json]` writes `$XDG_CONFIG_HOME/systemd/user/troll.service` on Linux, using `$HOME/.config` when `XDG_CONFIG_HOME` is unset or relative. The unit runs the current executable with `serve` and restarts it on failure. Identical content is kept. A differing unit exits 3 unless `--force` is given. The command prints the two manual activation commands, `systemctl --user daemon-reload` and `systemctl --user enable --now troll.service`. If you set a custom configuration home in your shell, make the same path available to the systemd user manager before starting the unit.
+`troll setup service [--force] [--json]` writes `$XDG_CONFIG_HOME/systemd/user/troll.service` on Linux, using `$HOME/.config` when `XDG_CONFIG_HOME` is unset or relative. The unit runs the current executable with `serve` and restarts it on failure. Setup refuses an executable path with a quote, backslash or control character with `InvalidExecutablePath` (exit 3). Install troll under a plain path. Spaces and literal percent signs are supported.
+
+The unit installed by setup or init includes `Environment=` assignments for absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` values. This gives the service the same overrides that setup used. Unset or relative values are omitted. An absolute value with invalid UTF-8, control characters or Unicode noncharacters returns `SetupIo` (exit 1). When `XDG_CONFIG_HOME` is set, setup includes a `note` in the human and JSON results. The systemd user manager reads units from its own config home, so it may need the unit under `~/.config/systemd/user`.
+
+Identical content is kept. A differing unit exits 3 unless `--force` is given. The command prints the two manual activation commands, `systemctl --user daemon-reload` and `systemctl --user enable --now troll.service`.
 
 `troll setup claude [--force] [--json]` and `troll setup codex [--force] [--json]` write self-contained marketplaces under `$XDG_DATA_HOME/troll/plugins/<host>`, or `$HOME/.local/share/troll/plugins/<host>` when the XDG path is unset or relative. Identical files are unchanged; a differing file exits 3 unless `--force` is supplied. Setup prints the marketplace and plugin installation commands; it does not run either host or edit its configuration. Install `troll` on the host PATH and start a fresh session after running those commands.
 
@@ -129,7 +141,7 @@ identity. Every request carries the version and client capabilities in
 - `troll_lease` picks the lowest free port in the configured lease range. Release it when done. A new lease duration above the maximum is refused. A sweep reclaims silent expired leases and can reclaim a silent lease earlier if its supplied PID has exited. An expired lease on a listening port stays overdue. Tests bind port 0 and never lease.
 - `troll_renew` sets expiry to now plus the duration, which defaults to the configured lease duration and is capped at the configured maximum. A shorter duration can shorten a lease.
 - `troll_release` releases a lease when you finish. Use `troll release` on the command line for permanent claims.
-- `troll_claim` registers a fixed port for a project's long-lived service or app. Prefer a lease when unsure.
+- `troll_claim` registers a fixed port for a project's long-lived service or app.
 
 Renew and release require the lease's original `leased_at`. Read it from
 `troll_check` or `troll_list` if you only know the port. After a cancelled,
@@ -137,8 +149,11 @@ timed-out or failed lease, claim, renew or release call, wait for the registry
 lock timeout (10 seconds by default), then read the port with `troll_check`,
 or use `troll_list` if the port is unknown. The read is a snapshot: the
 original call may still be on its way to the lock and can commit later, so a
-negative result leaves its outcome uncertain. Check again later; prefer
-renewing or releasing a lease the read shows over issuing a second lease.
+negative result leaves its outcome uncertain. Check again later. Retry a
+renew or release only with the `leased_at` you already had. A different
+`leased_at` on that port identifies a replacement. Leave it alone. If a lease
+reply was lost, treat a lease found later as yours only if its project and
+purpose both match your request. Otherwise leave it alone and take a new lease.
 
 Invalid arguments to a known tool return `isError: true` with the CLI error
 envelope, kind `InvalidRequest` and exit code 2, in both structured and text
@@ -156,6 +171,8 @@ The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CON
 | `lease_default` | `24h`; default lease duration. |
 | `lease_max` | `7d`; maximum lease duration. |
 | `lease_range` | `[20000, 24999]`, inclusive, disjoint from the OS ephemeral range when known. |
+| `service_port` | No default. Written by `troll init` and used by `troll serve` when `--port` is omitted. |
+| `sweep_interval` | `1h`, maximum `7d`. Interval between automatic sweeps. |
 | `project_roots` | `$HOME/projects` when `HOME` is set. |
 | `third_party` | `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`. |
 

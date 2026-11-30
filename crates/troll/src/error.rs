@@ -31,6 +31,7 @@ pub enum CliError {
     NoServicePort(u16),
     SetupIo(&'static str, PathBuf, io::Error),
     UnitExists(PathBuf),
+    InvalidExecutablePath(PathBuf),
     PluginExists(PathBuf, &'static str),
     Unsupported(&'static str),
     Json(serde_json::Error),
@@ -103,6 +104,10 @@ impl fmt::Display for CliError {
             Self::UnitExists(path) => write!(
                 f,
                 "systemd user unit {path:?} already exists with different content; use `troll setup service --force` to replace it"
+            ),
+            Self::InvalidExecutablePath(path) => write!(
+                f,
+                "systemd cannot load the executable path {path:?}. Please install troll under a plain path (absolute UTF-8 without quotes, backslashes or control characters)."
             ),
             Self::PluginExists(path, host) => write!(
                 f,
@@ -232,6 +237,7 @@ impl CliError {
             Self::NoServicePort(..) => ("NoServicePort", 3),
             Self::SetupIo(..) => ("SetupIo", 1),
             Self::UnitExists(..) => ("UnitExists", 3),
+            Self::InvalidExecutablePath(..) => ("InvalidExecutablePath", 3),
             Self::PluginExists(..) => ("PluginExists", 3),
             Self::Unsupported(..) => ("Unsupported", 1),
             Self::Json(_) => ("Json", 1),

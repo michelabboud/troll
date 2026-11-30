@@ -222,6 +222,50 @@ fn entry_with_schema(mut entry: Value) -> Value {
     entry
 }
 
+#[test]
+fn lease_tool_descriptions_require_identity_when_recovering() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let reply = client.request("tools/list", json!({}));
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    for (name, guidance) in [
+        (
+            "troll_lease",
+            "only if its project and purpose match your request",
+        ),
+        ("troll_renew", "Retry only with the same leased_at"),
+        ("troll_release", "Retry only with the same leased_at"),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains(guidance), "{name}: {description}");
+        assert!(
+            description.contains("lock timeout"),
+            "{name}: {description}"
+        );
+        assert!(
+            description.contains("snapshot may precede"),
+            "{name}: {description}"
+        );
+        if name == "troll_lease" {
+            assert!(description.contains("Otherwise leave it alone and take a new lease."));
+        } else {
+            assert!(description.contains("A different leased_at identifies a replacement"));
+        }
+    }
+    let claim = tools
+        .iter()
+        .find(|tool| tool["name"] == "troll_claim")
+        .unwrap();
+    assert!(
+        !claim["description"]
+            .as_str()
+            .unwrap()
+            .contains("lease found")
+    );
+    client.finish();
+}
+
 fn assert_error(value: &Value, kind: &str, exit_code: u8) {
     assert_eq!(value["error"]["kind"], kind, "{value}");
     assert_eq!(value["error"]["exit_code"], exit_code, "{value}");

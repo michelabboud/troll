@@ -182,7 +182,19 @@ fn init_yes_service_writes_the_unit_without_activation() {
     assert_eq!(kept["config"]["status"], "kept");
     assert_eq!(kept["service"]["status"], "unchanged");
     assert_eq!(kept["service"]["activation"], serde_json::json!([]));
-    assert!(f.unit().is_file());
+    let unit = fs::read_to_string(f.unit()).unwrap();
+    for (name, home) in [
+        ("XDG_CONFIG_HOME", f.xdg_config()),
+        ("XDG_STATE_HOME", f.root().join("xdg-state")),
+    ] {
+        assert!(unit.contains(&format!("Environment=\"{name}={}\"\n", home.display())));
+    }
+    assert!(
+        created["service"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("~/.config/systemd/user")
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -211,10 +223,18 @@ fn setup_service_writes_the_running_binary_path_and_requires_force_to_replace() 
 
     let content = fs::read_to_string(&unit).unwrap();
     let exe = fs::canonicalize(env!("CARGO_BIN_EXE_troll")).unwrap();
+    let exe = exe.to_str().unwrap();
+    let mut command = exe.replace('%', "%%");
+    if exe.contains('$') {
+        command.insert(0, ':');
+    }
+    if exe.chars().any(char::is_whitespace) {
+        command = format!("\"{command}\"");
+    }
     assert!(
         content
             .lines()
-            .any(|line| line == format!("ExecStart={} serve", exe.display()))
+            .any(|line| line == format!("ExecStart={command} serve"))
     );
     assert!(content.contains("[Unit]\nDescription="));
     assert!(content.contains("Restart=on-failure"));
@@ -265,6 +285,113 @@ fn setup_service_writes_the_running_binary_path_and_requires_force_to_replace() 
 
 #[cfg(target_os = "linux")]
 #[test]
+fn setup_service_pins_absolute_xdg_homes_and_explains_unit_discovery() {
+    let f = Fixture::new();
+    let config = f.root().join("config with spaces % and $");
+    let state = f
+        .root()
+        .join(r#"state with "quotes", 'apostrophe' and a \slash %"#);
+    let run = |args: &[&str]| {
+        f.command(args)
+            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_STATE_HOME", &state)
+            .output()
+            .unwrap()
+    };
+    let human = run(&["setup", "service"]);
+    assert!(human.status.success());
+    let human = String::from_utf8(human.stdout).unwrap();
+    let result = json(run(&["setup", "service", "--json"]), 0);
+    let note = result["note"].as_str().unwrap();
+    assert!(human.contains(note));
+    assert!(note.contains("~/.config/systemd/user"));
+
+    let unit = fs::read_to_string(config.join("systemd/user/troll.service")).unwrap();
+    let lines: Vec<_> = unit
+        .lines()
+        .filter(|line| line.starts_with("Environment="))
+        .collect();
+    let root = f.root().display();
+    assert_eq!(
+        lines,
+        [
+            format!(r#"Environment="XDG_CONFIG_HOME={root}/config with spaces %% and $""#),
+            format!(
+                r#"Environment="XDG_STATE_HOME={root}/state with \"quotes\", 'apostrophe' and a \\slash %%""#
+            ),
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_service_omits_environment_assignments_for_unset_xdg_homes() {
+    let f = Fixture::new();
+    let output = f
+        .command(&["setup", "service", "--json"])
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .unwrap();
+    let result = json(output, 0);
+    let unit = fs::read_to_string(f.home().join(".config/systemd/user/troll.service")).unwrap();
+    assert!(!unit.contains("Environment="));
+    assert!(result.get("note").is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_service_refuses_unrepresentable_xdg_homes_before_writing() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let f = Fixture::new();
+    for state in [
+        "state\nwith newline".as_ref(),
+        "state-\u{fdd0}".as_ref(),
+        std::ffi::OsStr::from_bytes(b"state-\xff"),
+    ] {
+        let output = f
+            .command(&["setup", "service", "--json"])
+            .env("XDG_STATE_HOME", f.root().join(state))
+            .output()
+            .unwrap();
+        let result = json(output, 1);
+        assert_eq!(result["error"]["kind"], "SetupIo");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("XDG_STATE_HOME")
+        );
+        assert!(!f.unit().exists());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_service_refuses_an_unloadable_executable_path_before_writing() {
+    let f = Fixture::new();
+    let binary = f.root().join("troll's bin");
+    fs::copy(env!("CARGO_BIN_EXE_troll"), &binary).unwrap();
+    let output = Command::new(binary)
+        .args(["setup", "service", "--json"])
+        .env("XDG_CONFIG_HOME", f.xdg_config())
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .unwrap();
+    let result = json(output, 3);
+    assert_eq!(result["error"]["kind"], "InvalidExecutablePath");
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("install troll under a plain path")
+    );
+    assert!(!f.unit().exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn setup_service_keeps_an_identical_link_and_force_replaces_only_the_link() {
     use std::os::unix::fs::symlink;
 
@@ -303,7 +430,15 @@ fn setup_service_uses_home_when_xdg_config_home_is_relative() {
     let result = json(output, 0);
     let unit = f.home().join(".config/systemd/user/troll.service");
     assert_eq!(result["path"], unit.to_str().unwrap());
-    assert!(unit.is_file());
+    let contents = fs::read_to_string(unit).unwrap();
+    assert!(!contents.contains("Environment=\"XDG_CONFIG_HOME="));
+    assert!(contents.contains("Environment=\"XDG_STATE_HOME="));
+    assert!(
+        result["note"]
+            .as_str()
+            .unwrap()
+            .contains("~/.config/systemd/user")
+    );
     assert!(!f.xdg_config().exists());
 }
 

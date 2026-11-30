@@ -29,6 +29,7 @@ below are for the pinned tag.
 - Lines 459–532: removed `render_progress_row`, `styled_progress_status`,
   `truncate_middle`, and `is_rendered_card`.
 - Lines 577–582: removed `pad_right_visible`.
+- Lines 4, 395, 440, 458, and 576: removed blank lines.
 
 There are no compile-only code adjustments. Troll includes `display.rs`
 via a path attribute in its own wizard module. The upstream `lib.rs`,

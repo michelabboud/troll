@@ -2,7 +2,11 @@
 
 troll manages TCP port claims and leases on one machine. It also shows live listeners and their owners.
 
-Choose the right ticket: permanent claims are for long-lived apps and shared services; leases expire and are for ports needed before startup; tests bind port 0 and let the OS choose, without registering anything.
+- **Ephemeral ports.** Tests and any throwaway server that can report its assigned port bind port 0, read back the port the OS chose, and register nothing.
+- **Leases.** Use a lease (or `troll with`) for a temporary process that needs its port number before it starts and must be reachable by a person or another process.
+- **Permanent claims.** Make a claim as a project decision for a long-lived app or shared service.
+
+If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 
 Use `troll with -- your-dev-server` to lease a port, set the child's `PORT` and `TROLL_PORT`, and release the lease after the child exits. The child owns standard output. With `--json`, troll writes its diagnostics to standard error. Never hand-write a registry or claim file. Mark shared backend services with `--role service`, record their users with `--used-by`, and release a service with dependents only when appropriate using `--force-shared`. Ordinary apps use the default `app` role.
 
