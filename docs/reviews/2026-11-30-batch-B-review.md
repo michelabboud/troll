@@ -10,6 +10,7 @@
 - **Luna scoreboard:** medium runs: 3 findings, 2 confirmed (`container` dropped; config table gap), 1 half-refuted (`used_by`); max runs: 1 finding, confirmed (guide versus skill on hand edits); the max serve run missed the config-table gap the medium run found. Instrument failures: 2 (effort below the roster).
 - **Same-family limits:** all four reviewers are one model family (Ari). Links of the form `tree/...` refer to each reviewer's snapshot of `dd088d7`.
 - **Security:** no realistic finding at mvp; one hardening entry, S-013.
+- **Outcome:** ruled by the maintainer on 2026-11-30 at `aa2dbab` (`checkpoint/0.0.41`), after seven fix rounds; see "Ruling" below.
 
 ## Coordinator rulings (2026-11-30, validated against source at `dd088d7`)
 
@@ -155,6 +156,12 @@ The review confirms the round-6 blocker closed (the headless handoff works). Its
 | Minor: a fenced bullet with an out-of-range standalone number (`65536`) gets its own entry, which the guide wording leaves unclear | Confirmed; wording fixed. |
 
 With no blocking finding left on either side, the coordinator recommends ruling batch B, with the informational items in `BACKLOG.md`. The wording fixes land as their own small commit, without a further deep review, because minors do not gate.
+
+The wording fixes landed in `aa2dbab` (`checkpoint/0.0.41`); host `just ci` green, 401 tests.
+
+## Ruling
+
+**Batch B ruled by the maintainer on 2026-11-30**, at `aa2dbab` (`checkpoint/0.0.41`), on the coordinator's recommendation: no blocking finding left on either side after seven fix rounds; the open informational items stay in `BACKLOG.md`.
 
 ## The reviews, verbatim
 
