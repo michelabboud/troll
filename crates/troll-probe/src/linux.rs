@@ -70,6 +70,25 @@ impl LinuxProbe {
             .map_err(|err| read_error(&path, err))
     }
 
+    fn evaluate_liveness(&self, pid: u32) -> Result<bool, ProbeError> {
+        let process = self.proc_root.join(pid.to_string());
+        let stat = process.join("stat");
+        match read_leader_state(|| read_process_state(&stat))? {
+            Some(b'Z' | b'X') => group_is_alive(&process),
+            Some(_) => Ok(true),
+            None => match self.hides_pids() {
+                PidVisibility::Unfiltered => Ok(false),
+                PidVisibility::Filtered => Err(ProbeError::new(format!(
+                    "process not visible under hidepid (PID {pid})"
+                ))),
+                PidVisibility::Unknown => Err(ProbeError::new(format!(
+                    "cannot establish visibility of PID {pid} from {}",
+                    self.proc_root.join("self/mountinfo").display()
+                ))),
+            },
+        }
+    }
+
     fn scan_tables(&self, mut visit: impl FnMut(Listener)) -> Result<ScanDiagnostics, ProbeError> {
         let mut diagnostics = ScanDiagnostics::default();
         for (table, family) in [("net/tcp", Family::V4), ("net/tcp6", Family::V6)] {
@@ -272,23 +291,19 @@ impl ListenerCheck for LinuxProbe {
 
 impl ProcessCheck for LinuxProbe {
     fn is_alive(&self, pid: u32) -> Result<bool, ProbeError> {
-        let process = self.proc_root.join(pid.to_string());
-        let stat = process.join("stat");
-        match read_leader_state(|| read_process_state(&stat))? {
-            Some(b'Z' | b'X') => group_is_alive(&process),
-            Some(_) => Ok(true),
-            None => match self.hides_pids() {
-                PidVisibility::Unfiltered => Ok(false),
-                PidVisibility::Filtered => Err(ProbeError::new(format!(
-                    "process not visible under hidepid (PID {pid})"
-                ))),
-                PidVisibility::Unknown => Err(ProbeError::new(format!(
-                    "cannot establish visibility of PID {pid} from {}",
-                    self.proc_root.join("self/mountinfo").display()
-                ))),
-            },
-        }
+        recheck_if_dead(|| self.evaluate_liveness(pid))
     }
+}
+
+fn recheck_if_dead(
+    mut evaluate: impl FnMut() -> Result<bool, ProbeError>,
+) -> Result<bool, ProbeError> {
+    if evaluate()? {
+        return Ok(true);
+    }
+    // A worker's execve can take over the PID during a stat lookup. Run the
+    // full check again so a false death would require a second interleaving.
+    evaluate()
 }
 
 fn read_leader_state(
@@ -571,6 +586,48 @@ mod test_support;
 mod tests {
     use super::*;
     use test_support::Fixture;
+
+    fn confirm_missing_pid(second_stat: Option<&str>) -> Result<bool, ProbeError> {
+        let fixture = Fixture::new();
+        let probe = LinuxProbe::with_proc_root(fixture.path());
+        let mount_point = mountinfo_path(&fixture.path().canonicalize().unwrap());
+        let mountinfo = [
+            b"25 20 0:23 / ".as_slice(),
+            &mount_point,
+            b" rw - proc proc rw\n",
+        ]
+        .concat();
+        fs::create_dir(fixture.path().join("self")).unwrap();
+        fs::write(fixture.path().join("self/mountinfo"), mountinfo).unwrap();
+        let process = fixture.path().join("7");
+        fs::create_dir(&process).unwrap();
+
+        let mut samples = [None, second_stat].into_iter();
+        let result = recheck_if_dead(|| {
+            if let Some(stat) = samples.next().expect("unexpected liveness evaluation") {
+                fs::write(process.join("stat"), stat).unwrap();
+            }
+            probe.evaluate_liveness(7)
+        });
+        assert_eq!(samples.len(), 0, "expected two liveness evaluations");
+        result
+    }
+
+    #[test]
+    fn dead_then_running_reports_alive() {
+        assert!(confirm_missing_pid(Some("7 (worker) R 1 0\n")).unwrap());
+    }
+
+    #[test]
+    fn dead_then_error_reports_error() {
+        let error = confirm_missing_pid(Some("malformed stat")).unwrap_err();
+        assert!(error.to_string().contains("malformed process state"));
+    }
+
+    #[test]
+    fn dead_then_dead_reports_dead() {
+        assert!(!confirm_missing_pid(None).unwrap());
+    }
 
     #[test]
     fn exited_leader_state_is_resampled_once() {

@@ -304,15 +304,13 @@ impl Store {
 }
 
 fn registry_body(text: &str) -> &str {
-    let mut lines = text.split_inclusive('\n').peekable();
     let mut offset = 0;
-    while let Some(line) = lines.next_if(|line| line.trim_ascii_start().starts_with('#')) {
-        offset += line.len();
-    }
-    if offset != 0 {
-        while let Some(line) = lines.next_if(|line| line.trim_ascii().is_empty()) {
-            offset += line.len();
+    for line in text.split_inclusive('\n') {
+        let content = line.trim_ascii_start();
+        if !content.is_empty() && !content.starts_with('#') {
+            break;
         }
+        offset += line.len();
     }
     &text[offset..]
 }
