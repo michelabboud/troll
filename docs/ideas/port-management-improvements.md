@@ -29,7 +29,16 @@ For `troll serve` (the HTTP API and dashboard), consider using 7201 as the prefe
 
 Persist the actual selected port in `config.toml` and in Troll's permanent registry claim. On later starts, use that saved port so the address stays stable. If that saved port is occupied, fail clearly and explain how to resolve it rather than silently moving the service. Clarify how an explicit `--port` override interacts with the saved setting. Keep the current stdio MCP transport for clients that launch Troll as a subprocess; it needs no TCP port. If HTTP MCP is added, prefer mounting its endpoint (for example, `/mcp`) on the same `troll serve` listener as the dashboard and API, provided the existing loopback binding, Host/Origin validation and authentication protections apply to that route too. This keeps one configured port for all local HTTP surfaces.
 
-## 4. Local claim history
+## 4. Named service-family pools
+
+Consider optional, user-configurable port pools for groups of similar services, so parallel worktrees can get nearby, predictable ports without hard-coding a catalog of every application and version.
+
+- Define named ranges inside Troll's configured lease range (for example, a Redis pool and a PostgreSQL pool; exact ranges are user choices).
+- Allocate each lease uniquely from its selected pool, while preserving normal lease expiry, ownership and release rules.
+- Keep ephemeral port 0 as the simplest choice when a test can discover the assigned port dynamically.
+- Treat a pool or port label as allocation metadata, never as proof of which program is listening; the live probe remains authoritative for observed listeners.
+
+## 5. Local claim history
 
 Consider a `troll history` view for recent claims, renewals, releases and sweep decisions. This could make port conflicts easier to diagnose after the current registry state has changed.
 
