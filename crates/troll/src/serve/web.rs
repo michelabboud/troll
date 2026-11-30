@@ -115,6 +115,17 @@ mod tests {
         }
 
         let html = INDEX.to_ascii_lowercase();
+        let icons: Vec<_> = html.split("<link rel=\"icon\"").skip(1).collect();
+        assert!(!icons.is_empty(), "missing favicon link");
+        for icon in icons {
+            let (attributes, _) = icon.split_once('>').expect("unterminated icon link");
+            assert!(
+                attributes
+                    .split_whitespace()
+                    .any(|attr| attr.starts_with("href=\"data:")),
+                "favicon must use a data URL"
+            );
+        }
         assert!(!html.contains("<style"));
         for (index, _) in html.match_indices("style") {
             let (before, after) = html.split_at(index);

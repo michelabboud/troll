@@ -170,7 +170,7 @@ function render() {
     if (!rows.length) {
       const filtered = kindFilter !== "all" || driftFilter;
       const cell = element("td", filtered ? "No matching ports." : "No ports.", "empty");
-      cell.colSpan = tier === "lease" ? 7 : 6;
+      cell.colSpan = tier === "lease" ? 8 : 7;
       const row = element("tr");
       row.append(cell);
       rows.push(row);
@@ -199,6 +199,7 @@ function portRow(tier, entry, listeners, kinds, now) {
   row.append(
     port,
     status,
+    claimCell(tier, entry),
     ownerCell(listeners),
     element("td", kinds.join(", ")),
     element("td", tier),
@@ -215,6 +216,19 @@ function portRow(tier, entry, listeners, kinds, now) {
     row.append(action);
   }
   return row;
+}
+
+function claimCell(tier, entry) {
+  const cell = element("td");
+  if (tier === "unregistered") {
+    cell.textContent = "—";
+    return cell;
+  }
+  const description = tier === "lease" ? entry.purpose : entry.service;
+  const secondary = tier === "lease" ? entry.holder : entry.container;
+  cell.append(element("bdi", `${entry.project} · ${description}`));
+  if (secondary) cell.append(element("span", secondary, "bind"));
+  return cell;
 }
 
 function ownerCell(listeners) {
