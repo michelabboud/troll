@@ -27,7 +27,7 @@ The design should make the maximum lifetime visible and define what happens when
 
 For `troll serve` (the HTTP API and dashboard), consider using 7201 as the preferred port because `TROL` maps to `7201` in leetspeak. IANA has assigned 7201 to DLIP, so this would be a local, loopback-only preference rather than a claim that Troll owns the global assignment. Check the host before claiming it; if it is unavailable, choose another free port and tell the user.
 
-Persist the actual selected port in `config.toml` and in Troll's permanent registry claim. On later starts, use that saved port so the address stays stable. If that saved port is occupied, fail clearly and explain how to resolve it rather than silently moving the service. Clarify how an explicit `--port` override interacts with the saved setting. The current MCP server uses standard input/output and does not need a TCP port; this proposal applies to `troll serve` and any future network service.
+Persist the actual selected port in `config.toml` and in Troll's permanent registry claim. On later starts, use that saved port so the address stays stable. If that saved port is occupied, fail clearly and explain how to resolve it rather than silently moving the service. Clarify how an explicit `--port` override interacts with the saved setting. Keep the current stdio MCP transport for clients that launch Troll as a subprocess; it needs no TCP port. If HTTP MCP is added, prefer mounting its endpoint (for example, `/mcp`) on the same `troll serve` listener as the dashboard and API, provided the existing loopback binding, Host/Origin validation and authentication protections apply to that route too. This keeps one configured port for all local HTTP surfaces.
 
 ## 4. Local claim history
 
