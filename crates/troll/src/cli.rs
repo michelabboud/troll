@@ -105,11 +105,15 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Inspect legacy port claim files
+    /// Preview or apply an import of legacy port claims
     ImportLegacy {
         dir: PathBuf,
-        #[arg(long)]
+        /// Preview the import (default)
+        #[arg(long, conflicts_with = "apply")]
         dry_run: bool,
+        /// Register unconflicted permanent candidates in one update
+        #[arg(long)]
+        apply: bool,
     },
     /// Serve the local HTTP API and run automatic sweeps
     Serve {

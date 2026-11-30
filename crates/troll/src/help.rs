@@ -31,9 +31,7 @@ const BUILT: &[(&str, &str)] = &[
         "setup",
         "Prepare agent plugins or write the Linux user service unit.",
     ),
-];
-const COMING: &[(&str, &str)] = &[
-    ("import-legacy", "Inspect old claims (coming in task 4.1)."),
+    ("import-legacy", "Preview or import legacy port claims."),
     (
         "mcp",
         "Model Context Protocol server over standard input and output.",
@@ -98,7 +96,7 @@ pub fn print(full: bool, color: bool) -> io::Result<()> {
 }
 
 fn render(out: &mut dyn Write, full: bool, color: bool) -> io::Result<()> {
-    let sections = [AGENT, BUILT, COMING, OPTIONS, EXIT, FILES];
+    let sections = [AGENT, BUILT, OPTIONS, EXIT, FILES];
     let width = sections
         .iter()
         .flat_map(|rows| rows.iter())
@@ -115,7 +113,6 @@ fn render(out: &mut dyn Write, full: bool, color: bool) -> io::Result<()> {
     if full {
         for (title, rows) in [
             ("COMMANDS:", BUILT),
-            ("COMING LATER:", COMING),
             ("GLOBAL OPTIONS:", OPTIONS),
             ("EXIT CODES:", EXIT),
             ("FILES:", FILES),
@@ -176,7 +173,7 @@ mod tests {
         for command in Cli::command().get_subcommands() {
             let name = command.get_name();
             assert!(
-                BUILT.iter().chain(COMING).any(|(entry, _)| *entry == name),
+                BUILT.iter().any(|(entry, _)| *entry == name),
                 "missing help for {name}"
             );
             assert!(

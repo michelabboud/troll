@@ -1,0 +1,37 @@
+[[port]]
+port = 8123
+service = "viewer (tools/example serve)"
+bind = "127.0.0.1"
+claimed = "2026-06-13"
+
+[[port]]
+port = 8124
+project = "example-cache"
+service = "Cache daemon"
+bind = "::1"
+claimed = 2026-06-14
+path = "/example/cache"
+notes = "Shared service for the example apps"
+
+[[port]]
+port = 8125
+service = "Preview container"
+bind = "0.0.0.0"
+runtime = "container"
+note = "Local development"
+protocol = "tcp"
+run = "example serve"
+status = "active"
+
+[[port]]
+port = 8126
+service = "Old viewer"
+status = "ReLeAsEd; owned daemon and fixture terminal"
+
+[[port]]
+port = "format drift"
+service = "Broken row"
+
+[[port]]
+port = 32767
+service = "Last permanent port"

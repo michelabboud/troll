@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.32 — 2026-11-30
+
+- Task 4.1: `troll import-legacy <dir>`, for moving from a folder of
+  hand-written per-project claim files to the registry.
+  - Reads every legacy shape the old convention drifted into: `[[port]]` and
+    `[[ports]]` arrays, flat keys, a table per service, Markdown bullets,
+    harness-written JSON leases, and run-scoped files. The folder's
+    `README.md` is skipped.
+  - Sorts every row into permanent candidates, dead claims (marked released,
+    port 32768 or above, or a recorded process that is gone, judged by
+    process start time so a reused PID is not mistaken for the original),
+    unparseable files, conflicts (two files for one port, or a port the
+    registry already gives to someone else) and already registered. Every
+    row keeps its source file and position.
+  - A dry run is the default and writes nothing. `--apply` prints the same
+    report, then writes the candidates in one locked update: one refusal
+    leaves the whole batch unwritten. Legacy dates are kept. The legacy
+    folder is never modified.
+- Core: a batch claim operation (`claim_batch`) beside `claim`, sharing its
+  validation and port check.
+- Every command is now built: the "coming later" help section and the
+  `NotBuilt` error kind are gone. `mcp` was still listed as coming later;
+  it now sits under COMMANDS.
+
 ## 0.0.31 — 2026-11-30
 
 - Task 4.2: plugins for Claude Code and Codex.

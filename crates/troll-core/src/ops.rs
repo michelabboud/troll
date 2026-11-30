@@ -3,7 +3,7 @@ use std::{
     net::IpAddr,
 };
 
-use time::{OffsetDateTime, UtcOffset};
+use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::{
     Clock, DEFAULT_BIND, Entry, Lease, OperationError, Permanent, Refused, Registry, Role, Store,
@@ -28,12 +28,43 @@ pub fn claim(
     clock: &dyn Clock,
     request: ClaimRequest,
 ) -> Result<Permanent, UpdateError<OperationError>> {
-    let port = request.port;
+    validate_claim(&request).map_err(UpdateError::Operation)?;
+    store.update(|registry| {
+        insert_claim(registry, request, || {
+            clock
+                .now()
+                .checked_to_offset(UtcOffset::UTC)
+                .map(OffsetDateTime::date)
+                .ok_or(OperationError::TimestampOutOfRange)
+        })
+    })
+}
+
+/// Register dated permanent claims in one update. A refusal leaves the entire batch unwritten.
+pub fn claim_batch(
+    store: &Store,
+    requests: Vec<(ClaimRequest, Date)>,
+) -> Result<Vec<Permanent>, UpdateError<OperationError>> {
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    store.update(|registry| {
+        requests
+            .into_iter()
+            .map(|(request, date)| {
+                validate_claim(&request)?;
+                insert_claim(registry, request, || Ok(date))
+            })
+            .collect()
+    })
+}
+
+fn validate_claim(request: &ClaimRequest) -> Result<(), OperationError> {
     validate_permanent_fields(
         Entry {
             tier: Tier::Permanent,
             index: 0,
-            port: port.into(),
+            port: request.port.into(),
         },
         &request.project,
         &request.service,
@@ -42,35 +73,35 @@ pub fn claim(
         request.container.as_deref(),
         request.used_by.as_deref(),
     )
-    .map_err(UpdateError::invalid_request)?;
+    .map_err(|error| OperationError::InvalidRequest(format!("{error:#}")))
+}
 
-    store.update(|registry| {
-        if let Some((_, project)) = registry.allocations().find(|&(number, _)| number == port) {
-            return Err(Refused::PortTaken {
-                port,
-                by: project.to_owned(),
-            }
-            .into());
-        }
-
-        let now = clock
-            .now()
-            .checked_to_offset(UtcOffset::UTC)
-            .ok_or(OperationError::TimestampOutOfRange)?;
-        let permanent = Permanent {
+fn insert_claim(
+    registry: &mut Registry,
+    request: ClaimRequest,
+    claimed: impl FnOnce() -> Result<Date, OperationError>,
+) -> Result<Permanent, OperationError> {
+    let port = request.port;
+    if let Some((_, project)) = registry.allocations().find(|&(number, _)| number == port) {
+        return Err(Refused::PortTaken {
             port,
-            bind: request.bind.unwrap_or(DEFAULT_BIND),
-            project: request.project,
-            service: request.service,
-            claimed: now.date(),
-            claimed_by: request.claimed_by,
-            role: request.role,
-            container: request.container,
-            used_by: request.used_by,
-        };
-        registry.permanent.push(permanent.clone());
-        Ok(permanent)
-    })
+            by: project.to_owned(),
+        }
+        .into());
+    }
+    let permanent = Permanent {
+        port,
+        bind: request.bind.unwrap_or(DEFAULT_BIND),
+        project: request.project,
+        service: request.service,
+        claimed: claimed()?,
+        claimed_by: request.claimed_by,
+        role: request.role,
+        container: request.container,
+        used_by: request.used_by,
+    };
+    registry.permanent.push(permanent.clone());
+    Ok(permanent)
 }
 
 /// Return the sorted port numbers held by more than one registry entry.

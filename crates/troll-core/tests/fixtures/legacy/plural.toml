@@ -1,0 +1,29 @@
+[server]
+port = 8130
+bind = "127.0.0.1"
+
+[[ports]]
+port = 8130
+project = "example-build"
+name = "Build worker"
+purpose = "Local task queue"
+bind = "127.0.0.2"
+claimed_by = "example-owner"
+claimed_on = 2026-07-01
+repo = "/example/build"
+machine = "example-host"
+owner = "example-owner"
+container = "example-worker"
+status = "active"
+pid = 123
+teardown = "retired by operator"
+
+[[ports]]
+port = 8131
+purpose = "Previous build worker"
+pid = 456
+
+[[ports]]
+port = 8132
+purpose = "Worker with restricted visibility"
+pid = 789

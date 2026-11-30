@@ -36,10 +36,6 @@ pub enum CliError {
     Json(serde_json::Error),
     Output(io::Error),
     Timestamp(time::error::Format),
-    NotBuilt {
-        command: &'static str,
-        task: &'static str,
-    },
 }
 
 impl fmt::Display for CliError {
@@ -116,10 +112,6 @@ impl fmt::Display for CliError {
             Self::Json(error) => write!(f, "could not encode JSON output: {error}"),
             Self::Output(error) => write!(f, "could not write output: {error}"),
             Self::Timestamp(error) => write!(f, "could not format timestamp: {error}"),
-            Self::NotBuilt { command, task } => write!(
-                f,
-                "`troll {command}` is not built yet; it arrives in plan task {task}."
-            ),
         }
     }
 }
@@ -245,7 +237,6 @@ impl CliError {
             Self::Json(_) => ("Json", 1),
             Self::Output(_) => ("Output", 1),
             Self::Timestamp(_) => ("Timestamp", 1),
-            Self::NotBuilt { .. } => ("NotBuilt", 1),
         }
     }
 
@@ -483,13 +474,6 @@ mod tests {
                         .unwrap_err(),
                 ),
                 ("Timestamp", 1),
-            ),
-            (
-                CliError::NotBuilt {
-                    command: "test",
-                    task: "test",
-                },
-                ("NotBuilt", 1),
             ),
         ];
         for (error, expected) in other_errors {

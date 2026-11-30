@@ -1074,31 +1074,6 @@ fn missing_config_and_home_environment_variables_are_reported() {
 }
 
 #[test]
-fn pending_commands_name_their_plan_tasks() {
-    {
-        let (args, command, task) = (
-            &["import-legacy", "legacy", "--dry-run"][..],
-            "import-legacy",
-            "4.1",
-        );
-        let fixture = Fixture::new();
-        let expected =
-            format!("`troll {command}` is not built yet; it arrives in plan task {task}.");
-        let out = fixture.run(args);
-        assert_status(&out, 1);
-        assert!(out.stdout.is_empty());
-        assert_eq!(
-            String::from_utf8(out.stderr).unwrap(),
-            format!("{expected}\n")
-        );
-        let json_args = [&["--json"][..], args].concat();
-        let reply = failure(fixture.run(&json_args), 1, "NotBuilt");
-        assert_eq!(reply["error"]["message"], expected);
-        assert!(!fixture.registry_home().exists());
-    }
-}
-
-#[test]
 fn color_is_accepted_in_either_position() {
     let fixture = Fixture::new();
     for args in [

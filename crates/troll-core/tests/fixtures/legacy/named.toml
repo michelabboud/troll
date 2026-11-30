@@ -1,0 +1,14 @@
+[example-daemon]
+port = 8134
+bind = "127.0.0.1"
+purpose = "Daemon"
+notes = "Used by the example app"
+
+[example-console]
+port = 8135
+bind = "127.0.0.1"
+purpose = "Console"
+
+[example-listener]
+port = 8137
+purpose = "Listener"

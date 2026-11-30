@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod doctor;
+mod import;
 pub(crate) mod inspect;
 pub(crate) mod list;
 pub(crate) mod registry;
@@ -120,7 +121,9 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
                 json,
             );
         }
-        Command::ImportLegacy { .. } => not_built("import-legacy", "4.1"),
+        Command::ImportLegacy { dir, apply, .. } => {
+            return import::run(&Context::load()?, &dir, apply, json);
+        }
         Command::Serve { port, bind } => serve::run(port, bind, json),
         Command::Mcp => mcp::run(),
         Command::List {
@@ -155,8 +158,4 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
         Command::Sweep { dry_run } => registry::sweep(&Context::load()?, dry_run, json),
     }?;
     Ok(0)
-}
-
-fn not_built(command: &'static str, task: &'static str) -> Result<(), CliError> {
-    Err(CliError::NotBuilt { command, task })
 }

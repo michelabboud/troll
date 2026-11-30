@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "project": "example-harness",
+  "purpose": "Harness preview",
+  "host": "127.0.0.2",
+  "port": 8140,
+  "appPath": "/example/harness",
+  "claimedAt": "2026-06-13T23:30:00-04:00",
+  "instanceId": "example-instance",
+  "claimId": "example-claim",
+  "state": "active",
+  "pid": 123,
+  "processStartTicks": "501",
+  "executablePath": "/example/harness/bin/preview"
+}
