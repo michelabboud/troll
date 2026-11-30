@@ -93,9 +93,13 @@ impl Fixture {
         let start_time = probe.process_start_time(pid).unwrap().unwrap();
         let boot_id = probe.boot_id().unwrap();
         let status: Value = serde_json::from_slice(&fs::read(self.status_path()).unwrap()).unwrap();
+        let registry = self.0.path().join("registry");
+        let registry_home = registry
+            .canonicalize()
+            .unwrap_or_else(|_| self.0.path().canonicalize().unwrap().join("registry"));
         assert_eq!(
             status,
-            json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": address.port(), "registry_home": self.0.path().canonicalize().unwrap().join("registry")})
+            json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": address.port(), "registry_home": registry_home})
         );
         let token = fs::read_to_string(self.token_path()).unwrap();
         assert_eq!(token.len(), 64);
