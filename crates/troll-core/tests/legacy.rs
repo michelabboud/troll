@@ -10,6 +10,8 @@ use troll_core::{
 mod common;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/legacy");
+const FENCE_REVIEW_REASON: &str =
+    "Markdown file contains a code fence; claims are not imported automatically, review the file";
 
 struct ScriptedProcesses;
 
@@ -41,6 +43,9 @@ fn input() -> Input {
         .collect();
     paths.sort();
     for path in paths {
+        if path.is_dir() {
+            continue;
+        }
         let file = path.file_name().unwrap().to_str().unwrap();
         if file == "README.md" {
             input.skip(file, "legacy convention document");
@@ -343,172 +348,119 @@ fn assert_mixed_toml(text: &str, sections: [Option<&str>; 2]) {
 }
 
 #[test]
-fn ignores_example_claims_inside_markdown_fences() {
-    for (open, short, other, close) in [
-        ("````markdown", "```", "~~~~", "`````"),
-        ("~~~~text", "~~~", "````", "~~~~"),
-    ] {
-        let mut input = Input::default();
-        input.parse_markdown(
-            "example.md",
-            &format!(
-                "{open}\n  {short}\n  {other}\n  {close} not a closing fence\n\
-                 - **8123** — `example-ui` Sample claim.\n  {close}\n\
-                 - **8124** — `real-ui` Real claim.\n"
-            ),
-        );
-        let registry = Registry::default();
-        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
-        let [row] = report.permanent_candidates.as_slice() else {
-            panic!("expected only the real bullet, got {report:?}");
-        };
-        assert_eq!(row.port, 8124);
-        assert_eq!(row.source.line, Some(7));
-        assert!(report.unparseable.is_empty());
-    }
-}
+fn markdown_without_fence_markers_only_imports_column_zero_claims() {
+    let mut input = Input::default();
+    input.parse_markdown(
+        "ports.md",
+        concat!(
+            "Documentation mentions ``` and ~~~ inline.\n",
+            "- ```markdown\n",
+            "  ``\n",
+            "\t~~\n",
+            "- **8123** — `admin-ui` Admin UI.\n",
+            "  - **8124** — `example-ui` Sample claim.\n",
+            "- **8125** — `preview-ui` Preview UI.\n",
+        ),
+    );
 
-#[test]
-fn lightly_indented_top_level_fences_hide_column_zero_examples() {
-    let candidates = ["  ```", "```"].map(|closer| {
-        let mut input = Input::default();
-        input.parse_markdown(
-            "ports.md",
-            &format!(
-                "  ```markdown\n- **8123** — `example-ui` Sample claim.\n{closer}\n\
-                 - **8124** — `real-ui` Real claim.\n"
-            ),
-        );
-        let registry = Registry::default();
-        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
-        assert!(report.unparseable.is_empty());
+    let registry = Registry::default();
+    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    assert_eq!(
         report
             .permanent_candidates
             .iter()
             .map(|row| (row.port, row.source.line))
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(candidates, [vec![(8124, Some(4))], vec![(8124, Some(4))]]);
+            .collect::<Vec<_>>(),
+        [(8123, Some(5)), (8125, Some(7))]
+    );
+    assert!(report.unparseable.is_empty());
 }
 
 #[test]
-fn markdown_fence_indentation_controls_where_it_ends() {
-    for (text, line) in [
-        ("    ~~~\n- **8124** — `real-ui` Real claim.\n", 2),
-        (
-            concat!(
-                "```markdown\n",
-                "    ```\n",
-                "- **8123** — `example-ui` Sample claim.\n",
-                "```\n\n",
-                "- **8124** — `real-ui` Real claim.\n",
-            ),
-            6,
-        ),
-        (
-            concat!(
-                "   ```markdown\n",
-                "    ```\n",
-                "- **8123** — `example-ui` Sample claim.\n",
-                "```\n\n",
-                "- **8124** — `real-ui` Real claim.\n",
-            ),
-            6,
-        ),
-        (
-            concat!(
-                "    ```markdown\n",
-                "       ```\n",
-                "```markdown\n",
-                "- **8123** — `example-ui` Sample claim.\n",
-                "```\n",
-                "- **8124** — `real-ui` Real claim.\n",
-            ),
-            6,
-        ),
-    ] {
+fn markdown_with_fence_markers_and_no_readable_port_gets_one_file_diagnostic() {
+    for marker in ["```", " \t~~~~text"] {
         let mut input = Input::default();
-        input.parse_markdown("example.md", text);
+        input.parse_markdown("example.md", &format!("{marker}\n- **mistyped**\n"));
+
         let registry = Registry::default();
         let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
-        let [row] = report.permanent_candidates.as_slice() else {
-            panic!("expected only the real bullet, got {report:?}");
+        assert!(report.permanent_candidates.is_empty());
+        let [diagnostic] = report.unparseable.as_slice() else {
+            panic!("expected one file diagnostic for {marker:?}, got {report:?}");
         };
-        assert_eq!((row.port, row.source.line), (8124, Some(line)));
-        assert!(report.unparseable.is_empty());
+        assert_eq!(diagnostic.source.file, "example.md");
+        assert_eq!(diagnostic.source.line, None);
+        assert_eq!(diagnostic.reason, FENCE_REVIEW_REASON);
     }
 }
 
 #[test]
-fn markdown_list_context_sets_the_fence_dedent_boundary() {
-    for (context, real_line) in [
-        ("- Documentation\n\n## Example\n  ```markdown\n", 7),
-        ("10. Documentation\n    ~~~markdown\n  ```markdown\n", 6),
-    ] {
-        let mut input = Input::default();
-        input.parse_markdown(
-            "ports.md",
-            &format!(
-                "{context}- **8123** — `example-ui` Sample claim.\n  ```\n\
-                 - **8124** — `real-ui` Real claim.\n"
-            ),
-        );
-        let registry = Registry::default();
-        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
-        let [row] = report.permanent_candidates.as_slice() else {
-            panic!("expected only the real bullet after {context:?}, got {report:?}");
-        };
-        assert_eq!((row.port, row.source.line), (8124, Some(real_line)));
-        assert!(report.unparseable.is_empty());
-    }
-}
-
-#[test]
-fn a_column_zero_closer_ends_an_indented_or_list_marker_fence() {
-    for (opener, too_deep) in [
-        ("    ```markdown", "        ```"),
-        ("- ```markdown", "    ```"),
-        ("  + ```markdown", "      ```"),
-        ("1. ```markdown", "    ```"),
-    ] {
-        let mut input = Input::default();
-        input.parse_markdown(
-            "example.md",
-            &format!(
-                "{opener}\n\n  - **8123** — `example-ui` Sample claim.\n{too_deep}\n```\n\
-                 - **8124** — `real-ui` Real claim.\n"
-            ),
-        );
-        let registry = Registry::default();
-        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
-        let [row] = report.permanent_candidates.as_slice() else {
-            panic!("expected only the real bullet after {opener:?}, got {report:?}");
-        };
-        assert_eq!((row.port, row.source.line), (8124, Some(6)));
-        assert!(report.unparseable.is_empty());
-    }
-}
-
-#[test]
-fn an_unclosed_markdown_fence_ends_with_its_list_item() {
+fn fenced_markdown_only_disputes_readable_unreleased_permanent_ports() {
     let mut input = Input::default();
     input.parse_markdown(
         "example.md",
         concat!(
-            "- Documentation for the example:\n",
-            "    ```markdown\n",
-            "\n",
-            "    - **8123** — `example-ui` Sample claim.\n",
-            "- **8124** — `real-ui` Real claim.\n",
+            "\t~~~text\n",
+            "- **0** — Zero.\n",
+            "\t- **1 — Missing the closing bold marker.\n",
+            "  - **+32767** — Missing the service name.\n",
+            "- **32768** — Ephemeral.\n",
+            "- **65536** — Outside the port range.\n",
+            "- **8123** — ReLeAsEd; retired preview.\n",
+            "- **8124 — RELEASED; retired admin UI.\n",
+            "- **8125oops** — Unreadable port.\n",
         ),
     );
+    input.parse_toml(
+        "valid.toml",
+        concat!(
+            "[[port]]\nport = 1\nservice = 'One'\n",
+            "[[port]]\nport = 32767\nservice = 'High port'\n",
+            "[[port]]\nport = 8123\nservice = 'Preview UI'\n",
+            "[[port]]\nport = 8124\nservice = 'Admin UI'\n",
+            "[[port]]\nport = 8125\nservice = 'Other UI'\n",
+        ),
+    );
+
     let registry = Registry::default();
     let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
-    let [row] = report.permanent_candidates.as_slice() else {
-        panic!("expected only the real bullet, got {report:?}");
-    };
-    assert_eq!((row.port, row.source.line), (8124, Some(5)));
-    assert!(report.unparseable.is_empty());
+    assert_eq!(
+        report
+            .permanent_candidates
+            .iter()
+            .map(|row| row.port)
+            .collect::<Vec<_>>(),
+        [8123, 8124, 8125]
+    );
+    assert_eq!(
+        report
+            .unparseable
+            .iter()
+            .map(|row| (
+                row.source.file.as_str(),
+                row.source.line,
+                row.reason.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        (2..=8)
+            .map(|line| ("example.md", Some(line), FENCE_REVIEW_REASON))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        report
+            .conflicts
+            .iter()
+            .map(|group| (
+                group.port,
+                group
+                    .invalid_claimants
+                    .iter()
+                    .map(|row| row.source.line)
+                    .collect::<Vec<_>>()
+            ))
+            .collect::<Vec<_>>(),
+        [(1, vec![Some(3)]), (32767, vec![Some(4)])]
+    );
 }
 
 #[test]

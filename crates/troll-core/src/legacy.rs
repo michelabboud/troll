@@ -35,8 +35,8 @@ const OTHER_RECORD_FIELDS: &[&str] = &[
     "processStartTicks",
 ];
 const REGISTRY_YEARS: std::ops::RangeInclusive<i32> = 0..=9999;
-const MARKDOWN_TAB_WIDTH: usize = 4;
-const MAX_FENCE_INDENT: usize = 3;
+const MARKDOWN_FENCE_REVIEW: &str =
+    "Markdown file contains a code fence; claims are not imported automatically, review the file";
 
 /// Where a row came from. Line and entry numbers are one-based.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -405,43 +405,17 @@ impl Input {
     }
 
     pub fn parse_markdown(&mut self, file: &str, text: &str) {
+        if text.lines().any(|line| {
+            let content = line.trim_start_matches([' ', '\t']);
+            content.starts_with("```") || content.starts_with("~~~")
+        }) {
+            self.report_fenced_markdown(file, text);
+            return;
+        }
+
         let mut lines = text.lines().enumerate().peekable();
         let mut found = false;
-        let mut block: Option<MarkdownBlock> = None;
-        let mut list_indent = None;
-        let mut after_blank = false;
         while let Some((index, line)) = lines.next() {
-            let (indent, content) = markdown_indent(line, 0);
-            if content.trim_end().is_empty() {
-                after_blank = true;
-                continue;
-            }
-            let follows_blank = std::mem::take(&mut after_blank);
-            if let Some(open) = block {
-                if open.closes(content, indent) {
-                    block = None;
-                    if indent == 0 && follows_blank {
-                        list_indent = None;
-                    }
-                    continue;
-                }
-                if open.contains(indent) {
-                    continue;
-                }
-                // Process the first line outside the block normally.
-            }
-            let list_marker = markdown_list_content(content, indent);
-            if indent == 0 && (list_marker.is_some() || follows_blank) {
-                list_indent = list_marker.map(|(content_indent, _)| content_indent);
-            }
-            let (fence_list_indent, fence_content) = match list_marker {
-                Some((content_indent, item_content)) => (Some(content_indent), item_content),
-                None => (list_indent.filter(|&start| indent >= start), content),
-            };
-            block = MarkdownBlock::open(fence_content, indent, fence_list_indent);
-            if block.is_some() {
-                continue;
-            }
             let Some(bullet) = line.strip_prefix("- **") else {
                 continue;
             };
@@ -487,6 +461,44 @@ impl Input {
         }
         if !found {
             self.file_error(file, "no legacy port bullets found in Markdown");
+        }
+    }
+
+    fn report_fenced_markdown(&mut self, file: &str, text: &str) {
+        let mut found = false;
+        for (index, line) in text.lines().enumerate() {
+            let Some(bullet) = line.trim_start_matches([' ', '\t']).strip_prefix("- **") else {
+                continue;
+            };
+            let bullet = bullet.trim_start();
+            let number = bullet.strip_prefix('+').unwrap_or(bullet);
+            let digits = number.bytes().take_while(u8::is_ascii_digit).count();
+            let (port, tail) = number.split_at(digits);
+            // Recover a standalone number even when the bold marker or dash is missing.
+            if port.is_empty()
+                || tail.starts_with(|ch: char| {
+                    !ch.is_whitespace() && !matches!(ch, '*' | '—' | '–' | '-')
+                })
+            {
+                continue;
+            }
+            found = true;
+            let source = Source::line(file, index + 1);
+            let Ok(port) = port.parse() else {
+                self.record_error(source, MARKDOWN_FENCE_REVIEW);
+                continue;
+            };
+            let tail = tail.trim_start();
+            let tail = tail.strip_prefix("**").unwrap_or(tail);
+            let description = markdown_description(tail).unwrap_or(tail);
+            self.invalid_claim(
+                source,
+                MARKDOWN_FENCE_REVIEW,
+                ClaimIdentity::recovered_from_port(port, [description]),
+            );
+        }
+        if !found {
+            self.file_error(file, MARKDOWN_FENCE_REVIEW);
         }
     }
 
@@ -878,105 +890,6 @@ impl ProcessIdentity {
         }
         Ok((!processes.is_alive(pid)?).then(|| format!("PID {pid} is no longer live")))
     }
-}
-
-#[derive(Clone, Copy)]
-enum MarkdownBlockKind {
-    TopLevelFence,
-    ListFence { content_indent: usize },
-    IndentedCode,
-}
-
-#[derive(Clone, Copy)]
-struct MarkdownBlock {
-    marker: u8,
-    length: usize,
-    max_closer_indent: usize,
-    kind: MarkdownBlockKind,
-}
-
-impl MarkdownBlock {
-    fn open(line: &str, indent: usize, list_indent: Option<usize>) -> Option<Self> {
-        let (marker, length) = markdown_fence_marker(line)?;
-        let (kind, max_closer_indent) = match list_indent {
-            Some(content_indent) => (
-                MarkdownBlockKind::ListFence { content_indent },
-                indent + MAX_FENCE_INDENT,
-            ),
-            None if indent <= MAX_FENCE_INDENT => {
-                (MarkdownBlockKind::TopLevelFence, MAX_FENCE_INDENT)
-            }
-            // Preserve marker handling for legacy examples inside indented code.
-            None => (MarkdownBlockKind::IndentedCode, indent + MAX_FENCE_INDENT),
-        };
-        Some(Self {
-            marker,
-            length,
-            max_closer_indent,
-            kind,
-        })
-    }
-
-    fn closes(self, line: &str, indent: usize) -> bool {
-        indent <= self.max_closer_indent
-            && markdown_fence_marker(line).is_some_and(|(marker, length)| {
-                marker == self.marker && length >= self.length && line[length..].trim().is_empty()
-            })
-    }
-
-    fn contains(self, indent: usize) -> bool {
-        match self.kind {
-            MarkdownBlockKind::TopLevelFence => true,
-            MarkdownBlockKind::ListFence { content_indent } => indent >= content_indent,
-            MarkdownBlockKind::IndentedCode => indent > MAX_FENCE_INDENT,
-        }
-    }
-}
-
-fn markdown_fence_marker(line: &str) -> Option<(u8, usize)> {
-    const MIN_MARKER_LENGTH: usize = 3;
-
-    let marker = *line.as_bytes().first()?;
-    if !matches!(marker, b'`' | b'~') {
-        return None;
-    }
-    let length = line.bytes().take_while(|&byte| byte == marker).count();
-    (length >= MIN_MARKER_LENGTH).then_some((marker, length))
-}
-
-fn markdown_indent(line: &str, start: usize) -> (usize, &str) {
-    let content = line.trim_start_matches([' ', '\t']);
-    let indent = line[..line.len() - content.len()]
-        .bytes()
-        .fold(start, |indent, byte| {
-            if byte == b'\t' {
-                indent + MARKDOWN_TAB_WIDTH - indent % MARKDOWN_TAB_WIDTH
-            } else {
-                indent + 1
-            }
-        });
-    (indent, content)
-}
-
-fn markdown_list_content(line: &str, indent: usize) -> Option<(usize, &str)> {
-    const MAX_ORDERED_MARKER_DIGITS: usize = 9;
-
-    let marker_len = match *line.as_bytes().first()? {
-        b'-' | b'+' | b'*' => 1,
-        b'0'..=b'9' => {
-            let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-            if digits > MAX_ORDERED_MARKER_DIGITS
-                || !matches!(line.as_bytes().get(digits), Some(b'.' | b')'))
-            {
-                return None;
-            }
-            digits + 1
-        }
-        _ => return None,
-    };
-    let marker_end = indent + marker_len;
-    let (content_indent, content) = markdown_indent(&line[marker_len..], marker_end);
-    (content_indent > marker_end).then_some((content_indent, content))
 }
 
 fn unclosed_markdown_port(bullet: &str) -> Option<(u16, &str)> {
