@@ -161,6 +161,11 @@ listener, `check` reports `Probe` and exits 1.
 - `unregistered` contains listener objects for sockets that overlap no
   registry entry. Every socket in this section is listening.
 
+`skipped_rows` counts TCP table rows that could not be fully parsed, before
+any filters are applied. `complete` is `true` when `skipped_rows` is zero.
+With `complete: false`, `unregistered` can omit listening sockets. Human
+output warns before printing the grouped sections.
+
 An entry has `status` set to `listening` when a parsed listener overlaps its
 bind on the same port. With no overlap, `status` is `unknown` if any skipped
 row has an unreadable port or TCP state, or if a skipped LISTEN row names the
@@ -182,7 +187,7 @@ and the entries they overlap. `--role app|service` keeps only permanent entries
 of that role. Filters can be combined.
 
 ```json
-{"schema":1,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","status":"listening","listeners":[{"port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
+{"schema":1,"complete":true,"skipped_rows":0,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","status":"listening","listeners":[{"port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
 ```
 
 ### `list --drift`

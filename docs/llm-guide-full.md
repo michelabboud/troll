@@ -40,7 +40,11 @@ A release failure prints the original lease's port, bind, holder, holder PID and
 
 ## list
 
-`troll list [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table, and JSON contains the grouped rows and listeners. Kind filters listeners and matching entries, and role filters permanent entries. A row's bind status is `unknown` when no parsed listener overlaps it and the scan has unreadable rows or a partial listener on its port. A lease whose required port check fails has state `unknown`. `--drift` shows unclaimed listeners, silent claims and leases whose expiry falls within the next two hours. It warns on an incomplete scan and reports `complete` and `skipped_rows` in JSON. Its kind filter applies to unclaimed listeners, and its role filter applies to silent permanent entries. Leases remain visible under either filter. Counts describe the filtered lists.
+`troll list [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table, and JSON contains the grouped rows and listeners. Kind filters listeners and matching entries, and role filters permanent entries. A row's bind status is `unknown` when no parsed listener overlaps it and the scan has unreadable rows or a partial listener on its port. A lease whose required port check fails has state `unknown`.
+
+`--drift` shows unclaimed listeners, silent claims and leases whose expiry falls within the next two hours. Its kind filter applies to unclaimed listeners, and its role filter applies to silent permanent entries. Leases remain visible under either filter. Counts describe the filtered lists.
+
+Both forms warn on an incomplete scan and report `complete` and `skipped_rows` in JSON. `skipped_rows` counts malformed TCP table rows before filters. When it is nonzero, `complete` is `false` and the listener lists can omit sockets.
 
 ## sweep
 
