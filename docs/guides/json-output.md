@@ -33,10 +33,13 @@ Init refuses a lease range containing a running service port verified by
 `serve.status` and listener ownership, even if the registry has no claim.
 Confirming reuse of the listening port requires troll's permanent service
 claim and a matching canonical `registry_home` in the status file. If the
-field is absent, interactive init keeps the configured service port and any
-existing service claim. It prints `systemctl --user restart troll.service`
-and asks you to rerun `troll init` to verify the startup registry. If the
 recorded registry differs, init refuses the listening port with `PortTaken`.
+If the field is absent and the listener is on a candidate service port,
+interactive init and `init --yes` exit 3 with `ServiceIdentityUnknown` before
+writing configuration, claims or a unit, or activating the service. The error
+identifies the port and PID and tells you to stop the old service, relaunch it
+with the upgraded `troll serve`, or restart its installed unit before rerunning
+`troll init`.
 
 ### `setup claude` and `setup codex`
 
@@ -52,9 +55,10 @@ The service result is at the top level when running
 `troll setup service --json` and nested under `service` in an init result.
 Its `status` is `written`, `unchanged`, or `updated`. Setup and init report
 `unchanged` for a unit that matches the current template. They report `updated`
-if a differing unit exactly matches what 0.0.33 would render for the same
-executable and current environment. The earlier template emitted `Environment=`
-only for XDG overrides set to absolute paths. Other differences return
+if a differing regular unit file exactly matches a 0.0.33 rendering for the
+same executable. Either, both or neither of the two XDG assignments may appear
+in the earlier unit. The bases that appear must match the currently resolved
+absolute bases. Other differences return
 `UnitExists` (exit 3) and require `troll setup service --force` to replace the unit.
 `InvalidExecutablePath` (exit 3) means systemd cannot load the executable
 path. Install troll under a plain absolute UTF-8 path without quotes,
@@ -645,7 +649,7 @@ its report on check failure or lock timeout.
 | 0 | Success | Successful reply with `schema`. |
 | 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `MissingDataHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `SetupIo`, `Unsupported`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
-| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`, `ConfigChanged`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`, `ConfigChanged`, `ServiceIdentityUnknown`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
 A `CommittedNotDurable` error means the registry update took effect before

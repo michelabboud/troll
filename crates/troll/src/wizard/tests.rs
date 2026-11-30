@@ -574,73 +574,75 @@ fn init_refuses_listeners_without_a_matching_status_owner_and_claim() {
 }
 
 #[test]
-fn init_keeps_the_port_and_claim_when_an_old_service_has_no_registry_identity() {
-    for (copied, answer) in [(false, Default), (false, Text("8123")), (true, Default)] {
-        let f = Fixture::new();
-        let claim = f.claim(8123, "troll", "troll serve", Role::Service);
-        f.listeners(&[8123]);
-        f.listener_owner("troll", None);
-        f.service_status_for(8123, 42, 1, BOOT_ID, None);
+fn init_refuses_an_old_service_at_the_configured_port_or_service_claim() {
+    for (config, has_service_claim) in [
+        ("service_port = 8234\n", false),
+        ("service_port = 8123\n", true),
+    ] {
+        for yes in [false, true] {
+            let f = Fixture::new();
+            f.write_config(config);
+            if has_service_claim {
+                f.claim(8234, "troll", "troll serve", Role::Service);
+            } else {
+                f.claim(8124, "demo", "web", Role::App);
+            }
+            f.listeners(&[8234]);
+            f.listener_owner("troll", None);
+            f.service_status_for(8234, 42, 1, BOOT_ID, None);
+            let registry = f.home().join("registry.toml");
+            let before = fs::read(&registry).unwrap();
+            let unit = Unit::for_homes(&f.home(), &f.state()).unwrap();
+            unit.install(false).unwrap();
+            let unit_before = fs::read(f.unit()).unwrap();
 
-        let source = f.home().join("registry.toml");
-        let before = fs::read(&source).unwrap();
-        let mut config = String::from("service_port = 8123\n");
-        let destination = f.home().join("copy/registry.toml");
-        if copied {
-            fs::create_dir(destination.parent().unwrap()).unwrap();
-            fs::copy(&source, &destination).unwrap();
-            config.push_str("registry_home = 'copy'\n");
-        }
-        f.write_config(&config);
+            let mut init = f.init();
+            init.yes = yes;
+            init.service = yes;
+            let mut script = Script::new([
+                ("Registry home", Yes),
+                ("Lease range", Text("21000-24999")),
+                ("Service port", Default),
+                ("Background service", Yes),
+                ("Enable the service now", Yes),
+                ("Replace existing config.toml", Yes),
+                ("Summary", Yes),
+            ]);
+            let mut runner = Runner::default();
+            let error = init.run(&mut script, &mut runner).err().unwrap();
 
-        let mut script = Script::new([
-            ("Registry home", Yes),
-            ("Lease range", Default),
-            ("Service port", answer),
-            ("Background service", No),
-            ("Summary", Yes),
-        ]);
-        let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
-        assert!(!result.cancelled);
-        assert_eq!(result.config.status, "kept");
-        let retained = result.claim.unwrap();
-        assert_eq!(retained.entry, claim);
-        assert!(!retained.running);
-        let summary = script.detail("Summary");
-        assert!(
-            script
-                .detail("Service port")
-                .contains("unknown startup registry")
-        );
-        assert!(summary.contains("Service port: 8123 (configured port and claim kept)"));
-        assert!(summary.contains("unknown startup registry"));
-        assert!(summary.contains("systemctl --user restart troll.service"));
-        assert!(summary.contains("rerun `troll init`"));
-        assert_eq!(fs::read_to_string(f.config()).unwrap(), config);
-        assert_eq!(fs::read(&source).unwrap(), before);
-        if copied {
-            assert_eq!(fs::read(&destination).unwrap(), before);
+            assert_unknown_service(error, 8234);
+            assert_eq!(fs::read(f.config()).unwrap(), config.as_bytes());
+            assert_eq!(fs::read(&registry).unwrap(), before);
+            assert_eq!(fs::read(f.unit()).unwrap(), unit_before);
+            assert!(runner.calls.is_empty());
         }
     }
 }
 
 #[test]
-fn init_does_not_change_the_service_port_if_an_unknown_registry_is_detected() {
-    for appears_at_summary in [false, true] {
+fn init_refuses_an_old_service_detected_at_port_selection_or_apply() {
+    for (running_port, appears_at_summary) in [(8234, false), (8234, true), (8123, true)] {
         let f = Fixture::new();
         let config = "service_port = 8123\n";
         f.write_config(config);
         f.claim(8123, "troll", "troll serve", Role::Service);
         let registry = f.home().join("registry.toml");
         let before = fs::read(&registry).unwrap();
-        f.listeners(&[8123]);
-        f.listener_owner("troll", None);
-        let publish_status = || f.service_status_for(8123, 42, 1, BOOT_ID, None);
+        let unit = Unit::for_homes(&f.home(), &f.state()).unwrap();
+        unit.install(false).unwrap();
+        let unit_before = fs::read(f.unit()).unwrap();
+        let publish_status = || {
+            f.listeners(&[running_port]);
+            f.listener_owner("troll", None);
+            f.service_status_for(running_port, 42, 1, BOOT_ID, None);
+        };
         let mut script = Script::new([
             ("Registry home", Yes),
             ("Lease range", Default),
-            ("Service port", Text("8124")),
-            ("Background service", No),
+            ("Service port", Text("8234")),
+            ("Background service", Yes),
+            ("Enable the service now", Yes),
             ("Replace existing config.toml", Yes),
             ("Summary", Yes),
         ]);
@@ -650,51 +652,63 @@ fn init_does_not_change_the_service_port_if_an_unknown_registry_is_detected() {
             publish_status();
         }
 
-        let error = f
-            .init()
-            .run(&mut script, &mut Runner::default())
-            .err()
-            .unwrap();
-        assert_eq!(error.kind_and_code(), ("InvalidRequest", 2));
-        assert!(error.to_string().contains("unknown startup registry"));
-        assert!(
-            error
-                .to_string()
-                .contains("systemctl --user restart troll.service")
-        );
-        assert_eq!(script.seen.len(), if appears_at_summary { 6 } else { 3 });
-        assert_eq!(fs::read_to_string(f.config()).unwrap(), config);
+        let mut runner = Runner::default();
+        let error = f.init().run(&mut script, &mut runner).err().unwrap();
+
+        assert_unknown_service(error, running_port);
+        assert_eq!(script.seen.len(), if appears_at_summary { 7 } else { 3 });
+        assert_eq!(fs::read(f.config()).unwrap(), config.as_bytes());
         assert_eq!(fs::read(&registry).unwrap(), before);
+        assert_eq!(fs::read(f.unit()).unwrap(), unit_before);
+        assert!(runner.calls.is_empty());
     }
 }
 
 #[test]
-fn init_leaves_an_unset_service_port_and_absent_claim_when_startup_registry_is_unknown() {
-    let f = Fixture::new();
-    f.write_config("lease_default = '2h'\n");
-    f.listeners(&[8123]);
-    f.listener_owner("troll", None);
-    f.service_status_for(8123, 42, 1, BOOT_ID, None);
-    let mut script = Script::new([
-        ("Registry home", Yes),
-        ("Lease range", Text("21000-24999")),
-        ("Background service", No),
-        ("Replace existing config.toml", Yes),
-        ("Summary", Yes),
-    ]);
+fn init_refuses_an_old_service_when_no_port_or_claim_is_set() {
+    for yes in [false, true] {
+        let f = Fixture::new();
+        let config = "lease_default = '2h'\n";
+        f.write_config(config);
+        f.listeners(&[8234]);
+        f.listener_owner("troll", None);
+        f.service_status_for(8234, 42, 1, BOOT_ID, None);
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Text("21000-24999")),
+            ("Service port", Default),
+            ("Background service", Yes),
+            ("Enable the service now", Yes),
+            ("Replace existing config.toml", Yes),
+            ("Summary", Yes),
+        ]);
 
-    let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
-    assert!(result.claim.is_none());
-    assert!(
-        script
-            .detail("Summary")
-            .contains("Service port: unset (kept)")
+        let mut init = f.init();
+        init.yes = yes;
+        init.service = yes;
+        let mut runner = Runner::default();
+        let error = init.run(&mut script, &mut runner).err().unwrap();
+
+        assert_unknown_service(error, 8234);
+        assert_eq!(fs::read(f.config()).unwrap(), config.as_bytes());
+        assert!(!f.home().join("registry.toml").exists());
+        assert!(!f.unit().exists());
+        assert!(runner.calls.is_empty());
+    }
+}
+
+fn assert_unknown_service(error: CliError, port: u16) {
+    assert_eq!(
+        error.kind_and_code(),
+        ("ServiceIdentityUnknown", 3),
+        "{error}"
     );
-    let config = fs::read_to_string(f.config()).unwrap();
-    let config = Config::parse(&f.home(), &config, None).unwrap();
-    assert_eq!(config.service_port, None);
-    assert_eq!(config.policy.lease_range, 21000..=24999);
-    assert!(!f.home().join("registry.toml").exists());
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "a troll service started by an earlier version is running on port {port} (pid 42); stop it, or relaunch it with the upgraded troll (`troll serve`, or restart the unit if you installed one), then rerun `troll init`"
+        )
+    );
 }
 
 #[test]

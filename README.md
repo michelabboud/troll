@@ -62,17 +62,19 @@ These commands are available today on Linux.
 
 ```sh
 troll claim 8123 --project demo --service web  # Claim a permanent port
-troll lease --project demo --purpose preview  # Lease a port
+troll lease --project demo --purpose preview --json  # Lease a port and get its leased_at
 troll with -- sh -c 'python3 -m http.server "$PORT"'  # Run a command with a leased port
 troll check 20017  # Check a port
 troll list  # List ports and their owners
-troll renew 20017  # Extend a lease
+troll renew 20017 --leased-at "$LEASED_AT"  # Extend your lease
 troll release 20017 --leased-at "$LEASED_AT"  # Release a lease using its original leased_at
 troll release 8123  # Release a permanent claim without --leased-at
 troll sweep --dry-run  # Preview reclaimable leases
 troll doctor  # Diagnose configuration, registry and probe problems
 troll --llm-guide  # Print the guide for AI agents
 ```
+
+Set `LEASED_AT` to the `leased_at` value from your own `troll lease --json` reply.
 
 Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
