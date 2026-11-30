@@ -118,6 +118,41 @@ fn create_private_file(path: &Path) -> io::Result<File> {
 
 pub fn write_private_state_file(dir: &Path, name: &str, contents: &[u8]) -> io::Result<()> {
     private_state_dir(dir)?;
+    publish_private_file(dir, name, contents, true)
+}
+
+/// Create missing user configuration directories privately, leaving existing
+/// directory modes alone. Hold the directory lock across read and install.
+pub fn lock_setup_dir(dir: &Path) -> io::Result<File> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        let directory = File::open(dir)?;
+        directory.lock()?;
+        Ok(directory)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = dir;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "setup directory locking is unsupported on this platform",
+        ))
+    }
+}
+
+/// Use the same private staging as state files. A first install publishes
+/// without replacing any destination that appeared since the caller's check.
+pub fn write_setup_file(dir: &Path, name: &str, contents: &[u8], replace: bool) -> io::Result<()> {
+    publish_private_file(dir, name, contents, replace)
+}
+
+fn publish_private_file(dir: &Path, name: &str, contents: &[u8], replace: bool) -> io::Result<()> {
     let (temp, mut file) = loop {
         let sequence = NEXT_STATE_TEMP.fetch_add(1, Ordering::Relaxed);
         let temp = dir.join(format!(".{name}-{}-{sequence}", process::id()));
@@ -136,9 +171,14 @@ pub fn write_private_state_file(dir: &Path, name: &str, contents: &[u8]) -> io::
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, dir.join(name))
+        let destination = dir.join(name);
+        if replace {
+            fs::rename(&temp, destination)
+        } else {
+            fs::hard_link(&temp, destination)
+        }
     })();
-    if result.is_err() {
+    if !replace || result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
@@ -240,12 +280,25 @@ pub fn require_listener_probe(probe: &LinuxProbe) -> Result<(), ProbeError> {
     Ok(())
 }
 
+pub fn setup_ephemeral_range() -> Result<Option<std::ops::RangeInclusive<u16>>, ProbeError> {
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    if let Some(probe) = fixture_probe() {
+        return probe.ephemeral_range();
+    }
+    troll_probe::ephemeral_range()
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+fn fixture_probe() -> Option<LinuxProbe> {
+    env::var_os("TROLL_TEST_PROC_ROOT").map(|path| LinuxProbe::with_proc_root(PathBuf::from(path)))
+}
+
 pub fn proc_probe() -> LinuxProbe {
     // CLI integration tests use an isolated procfs fixture. Release builds
     // always read the real kernel tables and ephemeral port range.
     #[cfg(all(target_os = "linux", debug_assertions))]
-    if let Some(path) = env::var_os("TROLL_TEST_PROC_ROOT") {
-        return LinuxProbe::with_proc_root(PathBuf::from(path));
+    if let Some(probe) = fixture_probe() {
+        return probe;
     }
     LinuxProbe::new()
 }

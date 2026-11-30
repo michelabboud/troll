@@ -3,7 +3,11 @@ use std::{fs, io, path::Path};
 use troll_core::{Config, ProbeError, Store};
 use troll_probe::{ClassifierConfig, LinuxProbe};
 
-use crate::{cli::Command, error::CliError, platform, serve};
+use crate::{
+    cli::{Color, Command, Integration},
+    error::CliError,
+    platform, serve, setup, wizard,
+};
 
 mod doctor;
 pub(crate) mod inspect;
@@ -32,13 +36,21 @@ impl Context {
         };
         let config = Config::parse(config_home, &text, range)
             .map_err(|error| CliError::Config(path, error))?;
+        Ok(Self::from_config(config, probe, range_error))
+    }
+
+    pub(crate) fn from_config(
+        config: Config,
+        probe: LinuxProbe,
+        range_error: Option<ProbeError>,
+    ) -> Self {
         let store = Store::new(&config.registry_home);
-        Ok(Self {
+        Self {
             config,
             store,
             probe,
             range_error,
-        })
+        }
     }
 
     fn load_for_allocation() -> Result<Self, CliError> {
@@ -85,10 +97,14 @@ fn read_config(path: &Path) -> Result<String, CliError> {
     result.map_err(|error| CliError::ReadConfig(path.to_owned(), error))
 }
 
-pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
+pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> {
     match command {
-        Command::Init => not_built("init", "3.4"),
-        Command::Setup { .. } => not_built("setup", "3.4"),
+        Command::Init { yes, service } => wizard::run(yes, service, json, color),
+        Command::Setup { integration } => match integration {
+            Integration::Claude => not_built("setup claude", "4.2"),
+            Integration::Codex => not_built("setup codex", "4.2"),
+            Integration::Service { force } => setup::run(force, json),
+        },
         Command::Doctor => return doctor::run(json),
         Command::With {
             project,

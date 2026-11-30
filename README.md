@@ -7,7 +7,8 @@ The port manager that guards the bridge: nothing crosses without paying the toll
 > **Status** — The Linux command line supports `claim`, `lease`, `check`,
 > `list`, `renew`, `release`, `sweep`, `with`, `doctor`, `serve` and `--llm-guide`.
 > `troll serve` serves the local HTTP API and browser dashboard.
-> `mcp`, `import-legacy`, `init` and `setup` are planned. See the
+> `troll init` configures the registry and `troll setup service` writes a user unit.
+> `mcp`, `import-legacy`, `setup claude` and `setup codex` are planned. See the
 > [plan](docs/plans/2026-11-29-troll-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
@@ -74,10 +75,10 @@ troll --llm-guide  # Print the guide for AI agents
 Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
 
-Run `troll serve --port N` and open the loopback address printed on standard
-error to view the dashboard. The Model Context Protocol server (`mcp`), legacy
-import (`import-legacy`), setup wizard (`init`) and integration setup (`setup`)
-are planned.
+Run `troll init` to configure a lease range and claim the dashboard's service
+port. Use `troll init --yes` for defaults in scripts. Run `troll serve` and open
+the loopback address printed on standard error. To run the dashboard as a user
+service on Linux, use `troll setup service` and follow the printed commands.
 
 ## Chapter 4 · A lease's little life
 

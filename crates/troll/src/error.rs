@@ -23,6 +23,14 @@ pub enum CliError {
     EphemeralRange(ProbeError),
     WithSetup(&'static str, io::Error),
     Serve(&'static str, io::Error),
+    InitRequiresTerminal,
+    InvalidInit(String),
+    InitConfigChanged(PathBuf),
+    ServicePortListening(u16),
+    NoServicePort(u16),
+    SetupIo(&'static str, PathBuf, io::Error),
+    UnitExists(PathBuf),
+    Unsupported(&'static str),
     Json(serde_json::Error),
     Output(io::Error),
     Timestamp(time::error::Format),
@@ -73,6 +81,29 @@ impl fmt::Display for CliError {
             Self::WithSetup(operation, error) | Self::Serve(operation, error) => {
                 write!(f, "could not {operation}: {error}")
             }
+            Self::InitRequiresTerminal => {
+                f.write_str("`troll init` requires a terminal; use `troll init --yes` for defaults")
+            }
+            Self::InvalidInit(message) => f.write_str(message),
+            Self::InitConfigChanged(path) => write!(
+                f,
+                "configuration {:?} changed during init; review it and rerun `troll init`",
+                path
+            ),
+            Self::ServicePortListening(port) => write!(f, "port {port} is already listening"),
+            Self::NoServicePort(first) => write!(
+                f,
+                "no free service port from {first} through {} outside the lease and ephemeral ranges",
+                u16::MAX
+            ),
+            Self::SetupIo(operation, path, error) => {
+                write!(f, "could not {operation} {path:?}: {error}")
+            }
+            Self::UnitExists(path) => write!(
+                f,
+                "systemd user unit {path:?} already exists with different content; use `troll setup service --force` to replace it"
+            ),
+            Self::Unsupported(message) => f.write_str(message),
             Self::Json(error) => write!(f, "could not encode JSON output: {error}"),
             Self::Output(error) => write!(f, "could not write output: {error}"),
             Self::Timestamp(error) => write!(f, "could not format timestamp: {error}"),
@@ -192,6 +223,14 @@ impl CliError {
             Self::EphemeralRange(_) => ("EphemeralRange", 1),
             Self::WithSetup(..) => ("WithSetup", 1),
             Self::Serve(..) => ("Serve", 1),
+            Self::InitRequiresTerminal => ("Usage", 2),
+            Self::InvalidInit(..) => ("InvalidRequest", 2),
+            Self::InitConfigChanged(..) => ("ConfigChanged", 3),
+            Self::ServicePortListening(..) => ("PortTaken", 3),
+            Self::NoServicePort(..) => ("NoServicePort", 3),
+            Self::SetupIo(..) => ("SetupIo", 1),
+            Self::UnitExists(..) => ("UnitExists", 3),
+            Self::Unsupported(..) => ("Unsupported", 1),
             Self::Json(_) => ("Json", 1),
             Self::Output(_) => ("Output", 1),
             Self::Timestamp(_) => ("Timestamp", 1),

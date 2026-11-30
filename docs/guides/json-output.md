@@ -8,6 +8,46 @@ Ports and process IDs are integers. A `bind` is an IPv4 or IPv6 address as a
 string. Lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
 set is an array with no elements. Help and version flags print plain text.
 
+## First-run setup
+
+### `init`
+
+`troll init --yes --json` takes the defaults on a fresh installation and
+returns the configuration path, the permanent claim and any service unit
+it installed. `config.status` is `written`, `kept`, or `skipped`. `claim`
+is `null` or includes `status` (`created` or `reused`) and the permanent
+`entry`. `service` is `null` unless unit installation was selected.
+Declining to continue interactively returns `cancelled: true` and exits 0.
+
+```json
+{"schema":1,"cancelled":false,"config":{"path":"/home/demo/.config/troll/config.toml","status":"written"},"claim":{"status":"created","entry":{"port":8123,"bind":"127.0.0.1","project":"troll","service":"troll serve","claimed":"2026-11-30","claimed_by":"demo","role":"service"}},"service":null}
+```
+
+Existing configuration is kept when `--yes` is used. In that case
+`claim` is `null`. Add `--service` to install the unit without activating
+it. With terminal input, `--json` alone leaves prompts on standard error.
+Without terminal input, it returns `Usage` and exits 2 unless `--yes` is
+also present.
+
+### `setup service`
+
+The service result is at the top level when running
+`troll setup service --json` and nested under `service` in an init result.
+Its `status` is `written` or `unchanged`. `UnitExists` (exit 3) indicates
+that an existing unit differs and can be replaced with `--force`. An
+unsupported operating system returns `Unsupported` (exit 1).
+
+```json
+{"schema":1,"path":"/home/demo/.config/systemd/user/troll.service","status":"written","next_commands":["systemctl --user daemon-reload","systemctl --user enable --now troll.service"],"activation":[]}
+```
+
+When the user explicitly enables the service in interactive init,
+`activation` lists the attempted commands in order, with `command`,
+`success`, `exit_code` and a human-readable `status` for each. `exit_code`
+is `null` if a command cannot start or terminates by signal.
+`next_commands` is empty after successful activation. An activation
+failure appears in the result and init exits 0 once its files are installed.
+
 ## Permanent entries
 
 | Field | Meaning |
@@ -388,9 +428,9 @@ its report on check failure or lock timeout.
 | Code | Meaning | Error kinds |
 |---|---|---|
 | 0 | Success | Successful reply with `schema`. |
-| 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `NotBuilt`. |
+| 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `SetupIo`, `Unsupported`, `NotBuilt`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
-| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`, `ConfigChanged`, `NoServicePort`, `UnitExists`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
 A `CommittedNotDurable` error means the registry update took effect before
@@ -402,21 +442,21 @@ to your operation and check for any replacement. The visible result may not
 survive a crash or power loss.
 
 `claim`, `renew` and `release` can operate without a listener probe.
-`check`, `list`, `lease`, `sweep` and `with` require Linux in this version.
+`check`, `list`, `lease`, `sweep`, `with`, `init` and `setup service` require Linux in this version.
 
 ### Commands scheduled for later tasks
 
 These invocations reply with `NotBuilt` and exit 1. For example,
-`troll init --json` emits this object.
+`troll setup claude --json` emits this object.
 
 ```json
-{"schema":1,"error":{"kind":"NotBuilt","message":"`troll init` is not built yet; it arrives in plan task 3.4.","exit_code":1}}
+{"schema":1,"error":{"kind":"NotBuilt","message":"`troll setup claude` is not built yet; it arrives in plan task 4.2.","exit_code":1}}
 ```
 
 | Example invocation | Plan task |
 |---|---|
-| `troll init --json` | 3.4 |
-| `troll setup claude --json` | 3.4 |
+| `troll setup claude --json` | 4.2 |
+| `troll setup codex --json` | 4.2 |
 | `troll import-legacy ./old-claims --dry-run --json` | 4.1 |
 | `troll mcp --json` | 3.3 |
 

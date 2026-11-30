@@ -14,7 +14,8 @@
 | batch A fixes | six rounds after the batch A review | done 2026-11-30, batch A ruled | `checkpoint/0.0.19`–`0.0.26` |
 | 3 service, page, MCP | 3.1 `troll serve` | done 2026-11-30, deep review ruled | `checkpoint/0.0.27` |
 | 3 service, page, MCP | 3.2 the web page | done 2026-11-30, deep review ruled | `checkpoint/0.0.28` |
-| 3 service, page, MCP | 3.3 and 3.4 | next | |
+| 3 service, page, MCP | 3.4 `troll init` and `troll setup service` | done 2026-11-30, batch B review pending | `checkpoint/0.0.29` |
+| 3 service, page, MCP | 3.3 `troll mcp` | in review | |
 | 4 skills, migration, rules | 4.1 to 4.5 | | |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |

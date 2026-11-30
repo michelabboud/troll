@@ -26,10 +26,17 @@ const BUILT: &[(&str, &str)] = &[
     ("list", "List entries and listeners."),
     ("sweep", "Remove reclaimable leases."),
     ("serve", "Run the local HTTP API and automatic sweep."),
+    ("init", "Configure troll and claim its service port."),
+    (
+        "setup",
+        "Write the Linux systemd user unit with setup service.",
+    ),
 ];
 const COMING: &[(&str, &str)] = &[
-    ("init", "Setup wizard (coming in task 3.4)."),
-    ("setup", "Install an integration (coming in task 3.4)."),
+    (
+        "setup claude|codex",
+        "Install agent integrations (coming in task 4.2).",
+    ),
     ("import-legacy", "Inspect old claims (coming in task 4.1)."),
     ("mcp", "Model Context Protocol server (coming in task 3.3)."),
 ];

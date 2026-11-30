@@ -1,0 +1,537 @@
+use std::{
+    collections::VecDeque,
+    fs,
+    os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+    process::ExitStatus,
+};
+
+use troll_core::{ClaimRequest, DEFAULT_BIND, DEFAULT_LEASE_RANGE, Role, SystemClock, claim};
+
+use crate::test_support::TempDir;
+
+use super::*;
+
+const TCP_HEADER: &str =
+    "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
+
+struct Fixture {
+    dir: TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let fixture = Self {
+            dir: TempDir::new(),
+        };
+        fs::create_dir_all(fixture.dir.path().join("proc/net")).unwrap();
+        fixture.listeners(&[]);
+        fixture
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("config/troll")
+    }
+
+    fn config(&self) -> PathBuf {
+        self.home().join("config.toml")
+    }
+
+    fn unit(&self) -> PathBuf {
+        self.dir.path().join("config/systemd/user/troll.service")
+    }
+
+    fn state(&self) -> PathBuf {
+        self.dir.path().join("state/troll")
+    }
+
+    fn init(&self) -> Init<'static> {
+        Init {
+            config_home: self.home(),
+            state_home: self.state(),
+            probe: LinuxProbe::with_proc_root(self.dir.path().join("proc")),
+            read_range: &|| Ok(Some(32768..=60999)),
+            yes: false,
+            service: false,
+        }
+    }
+
+    fn write_config(&self, text: &str) {
+        fs::create_dir_all(self.home()).unwrap();
+        fs::write(self.config(), text).unwrap();
+    }
+
+    fn claim(&self, port: u16, project: &str, service: &str, role: Role) -> Permanent {
+        fs::create_dir_all(self.home()).unwrap();
+        claim(
+            &Store::new(self.home()),
+            &SystemClock,
+            ClaimRequest {
+                port,
+                bind: None,
+                project: project.into(),
+                service: service.into(),
+                claimed_by: "fixture".into(),
+                role,
+                container: None,
+                used_by: None,
+            },
+        )
+        .unwrap()
+    }
+
+    fn listeners(&self, ports: &[u16]) {
+        let mut tcp = TCP_HEADER.to_owned();
+        for (i, port) in ports.iter().enumerate() {
+            tcp.push_str(&format!(
+                " {i}: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 12345\n"
+            ));
+        }
+        fs::write(self.dir.path().join("proc/net/tcp"), tcp).unwrap();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Answer {
+    Yes,
+    No,
+    Default,
+    Text(&'static str),
+}
+
+use Answer::{Default, No, Text, Yes};
+
+struct Script<'a> {
+    answers: VecDeque<(&'static str, Answer)>,
+    seen: Vec<(String, String)>,
+    on_summary: Option<Box<dyn FnOnce() + 'a>>,
+}
+
+impl Script<'_> {
+    fn new(answers: impl IntoIterator<Item = (&'static str, Answer)>) -> Self {
+        Self {
+            answers: answers.into_iter().collect(),
+            seen: Vec::new(),
+            on_summary: None,
+        }
+    }
+
+    fn answer(&mut self, title: &str, detail: &str) -> Answer {
+        let (expected, answer) = self.answers.pop_front().expect("unexpected prompt");
+        assert_eq!(title, expected);
+        self.seen.push((title.to_owned(), detail.to_owned()));
+        if title == "Summary"
+            && let Some(action) = self.on_summary.take()
+        {
+            action();
+        }
+        answer
+    }
+
+    fn detail(&self, title: &str) -> &str {
+        self.seen
+            .iter()
+            .find(|(step, _)| step == title)
+            .unwrap()
+            .1
+            .as_str()
+    }
+}
+
+impl Prompter for Script<'_> {
+    fn ask_text(&mut self, title: &str, detail: &str, default: &str) -> io::Result<Option<String>> {
+        match self.answer(title, detail) {
+            Default => Ok(Some(default.to_owned())),
+            Text(text) => Ok(Some(text.into())),
+            _ => panic!("expected a text prompt"),
+        }
+    }
+
+    fn confirm(&mut self, title: &str, detail: &str) -> io::Result<bool> {
+        match self.answer(title, detail) {
+            Yes => Ok(true),
+            No => Ok(false),
+            _ => panic!("expected a confirmation"),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Runner {
+    calls: Vec<Vec<String>>,
+    statuses: VecDeque<io::Result<ExitStatus>>,
+}
+
+impl Systemctl for Runner {
+    fn run(&mut self, args: &[&str]) -> io::Result<ExitStatus> {
+        self.calls
+            .push(args.iter().map(|arg| (*arg).to_owned()).collect());
+        self.statuses
+            .pop_front()
+            .expect("unexpected systemctl invocation")
+    }
+}
+
+#[test]
+fn init_writes_private_config_and_first_service_claim() {
+    let f = Fixture::new();
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    let mut runner = Runner::default();
+    let result = f.init().run(&mut script, &mut runner).unwrap();
+    assert!(script.answers.is_empty());
+    assert!(
+        script
+            .detail("Registry home")
+            .contains(f.state().to_str().unwrap())
+    );
+    assert_eq!(result.config.status, "written");
+    assert!(!result.cancelled);
+    let config = Config::parse(&f.home(), &fs::read_to_string(f.config()).unwrap(), None).unwrap();
+    assert_eq!(config.policy.lease_range, DEFAULT_LEASE_RANGE);
+    let port = config.service_port.unwrap();
+    let claim = result.claim.unwrap();
+    assert_eq!(claim.status, "created");
+    assert_eq!((claim.entry.port, claim.entry.bind), (port, DEFAULT_BIND));
+    assert_eq!(
+        (claim.entry.project.as_str(), claim.entry.service.as_str()),
+        ("troll", "troll serve")
+    );
+    assert_eq!(claim.entry.role, Role::Service);
+    let registry = Store::new(f.home()).load().unwrap();
+    assert_eq!(registry.permanent, [claim.entry]);
+    assert!(registry.lease.is_empty());
+    assert_eq!(
+        fs::metadata(f.config()).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!f.unit().exists());
+    assert!(runner.calls.is_empty());
+}
+
+#[test]
+fn cancelling_summary_leaves_a_missing_home_absent() {
+    let f = Fixture::new();
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Background service", Yes),
+        ("Enable the service now", Yes),
+        ("Summary", No),
+    ]);
+    let mut runner = Runner::default();
+    let result = f.init().run(&mut script, &mut runner).unwrap();
+    assert!(result.cancelled);
+    assert!(script.answers.is_empty());
+    assert!(!f.home().parent().unwrap().exists());
+    assert!(!f.state().exists());
+    assert!(!f.unit().exists());
+    assert!(runner.calls.is_empty());
+}
+
+#[test]
+fn init_refuses_invalid_or_ephemeral_lease_ranges_before_writing() {
+    for (range, diagnostic) in [
+        ("", "FIRST-LAST"),
+        ("9000-", "FIRST-LAST"),
+        ("9001-9000", "at least one port"),
+        ("1023-9000", "1024"),
+        ("32000-32768", "ephemeral range"),
+    ] {
+        let f = Fixture::new();
+        let mut script = Script::new([("Registry home", Yes), ("Lease range", Text(range))]);
+        let error = f
+            .init()
+            .run(&mut script, &mut Runner::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.kind_and_code(), ("InvalidRequest", 2), "{range}");
+        assert!(error.to_string().contains(diagnostic), "{error}");
+        assert!(!f.home().exists());
+    }
+}
+
+#[test]
+fn init_refuses_unreadable_ephemeral_range_as_lease_does() {
+    let f = Fixture::new();
+    let mut init = f.init();
+    init.read_range = &|| Err(ProbeError::new("fixture range unreadable"));
+    let mut script = Script::new([("Registry home", Yes)]);
+    let error = init.run(&mut script, &mut Runner::default()).err().unwrap();
+    assert_eq!(error.kind_and_code(), ("EphemeralRange", 1));
+    assert!(error.to_string().contains("fixture range unreadable"));
+    assert!(!f.home().exists());
+}
+
+#[test]
+fn init_skips_claimed_and_listening_ports_in_its_proposal() {
+    let f = Fixture::new();
+    let existing = f.claim(8123, "other", "monitor", Role::App);
+    f.listeners(&[8124]);
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Text("8125-8126")),
+        ("Service port", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    let mut init = f.init();
+    init.read_range = &|| Ok(Some(8127..=8128));
+    let result = init.run(&mut script, &mut Runner::default()).unwrap();
+    assert_eq!(result.claim.unwrap().entry.port, 8129);
+    assert_eq!(Store::new(f.home()).load().unwrap().permanent[0], existing);
+}
+
+#[test]
+fn init_refuses_an_explicit_taken_or_out_of_range_service_port() {
+    let f = Fixture::new();
+    let existing = f.claim(8124, "other", "monitor", Role::App);
+    f.listeners(&[8125]);
+    for (port, kind, code) in [
+        ("8124", "PortTaken", 3),
+        ("8125", "PortTaken", 3),
+        ("20000", "InvalidRequest", 2),
+        ("32768", "InvalidRequest", 2),
+        ("0", "InvalidRequest", 2),
+    ] {
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Text(port)),
+        ]);
+        let error = f
+            .init()
+            .run(&mut script, &mut Runner::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.kind_and_code(), (kind, code), "{port}");
+        assert!(!f.config().exists());
+    }
+    assert_eq!(Store::new(f.home()).load().unwrap().permanent, [existing]);
+}
+
+#[test]
+fn init_yes_keeps_existing_config_without_a_probe_or_claim() {
+    let f = Fixture::new();
+    let text = "# deliberately unreadable by this troll\nfuture_option = true\n";
+    f.write_config(text);
+    let mut init = f.init();
+    init.yes = true;
+    init.read_range = &|| panic!("existing config must not require a probe");
+    let result = init
+        .run(&mut Script::new([]), &mut Runner::default())
+        .unwrap();
+    assert_eq!(result.config.status, "kept");
+    assert!(!result.cancelled);
+    assert!(result.claim.is_none());
+    assert_eq!(fs::read_to_string(f.config()).unwrap(), text);
+    assert!(!f.home().join("registry.lock").exists());
+}
+
+#[test]
+fn interactive_config_replacement_shows_changes_and_preserves_other_settings() {
+    let f = Fixture::new();
+    let text = "\
+# Local settings
+registry_home = 'separate'
+lease_range = [22000, 22499]
+lease_default = '15m'
+lease_max = '1d'
+sweep_interval = '10m'
+project_roots = ['../my projects', '/opt/work']
+third_party = [\"docker-\\\"x\\u007F\"]
+service_port = 8123
+";
+    f.write_config(text);
+    let mut runner = Runner::default();
+    for confirmation in [No, Yes] {
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Text("23000-24000")),
+            ("Service port", Text("8150")),
+            ("Background service", No),
+            ("Replace existing config.toml", confirmation),
+        ]);
+        if matches!(confirmation, Yes) {
+            script.answers.push_back(("Summary", Yes));
+        }
+        let result = f.init().run(&mut script, &mut runner).unwrap();
+        let diff = script.detail("Replace existing config.toml");
+        assert!(diff.contains("- lease_range = [22000, 22499]"));
+        assert!(diff.contains("+ lease_range = [23000, 24000]"));
+        assert!(diff.contains("- service_port = 8123"));
+        assert!(diff.contains("+ service_port = 8150"));
+        if matches!(confirmation, No) {
+            assert!(result.cancelled);
+            assert_eq!(result.config.status, "kept");
+            assert_eq!(fs::read_to_string(f.config()).unwrap(), text);
+            assert!(!f.home().join("separate").exists());
+        } else {
+            let updated = fs::read_to_string(f.config()).unwrap();
+            let before = Config::parse(&f.home(), text, None).unwrap();
+            let after = Config::parse(&f.home(), &updated, None).unwrap();
+            assert_eq!(after.service_port, Some(8150));
+            assert_eq!(after.policy.lease_range, 23000..=24000);
+            assert_eq!(after.policy.lease_default, before.policy.lease_default);
+            assert_eq!(after.policy.lease_max, before.policy.lease_max);
+            assert_eq!(after.sweep_interval, before.sweep_interval);
+            assert_eq!(after.registry_home, before.registry_home);
+            assert_eq!(after.third_party, before.third_party);
+            assert_eq!(after.project_roots, before.project_roots);
+            assert_eq!(
+                Store::new(after.registry_home)
+                    .load()
+                    .unwrap()
+                    .permanent
+                    .len(),
+                1
+            );
+        }
+    }
+    assert!(runner.calls.is_empty());
+}
+
+#[test]
+fn init_reuses_its_own_service_claim_on_retry() {
+    let f = Fixture::new();
+    let claim = f.claim(9001, "troll", "troll serve", Role::Service);
+    let registry_path = f.home().join("registry.toml");
+    let before = fs::read(&registry_path).unwrap();
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+    let reused = result.claim.unwrap();
+    assert_eq!(reused.entry, claim);
+    assert_eq!(reused.status, "reused");
+    assert_eq!(fs::read(registry_path).unwrap(), before);
+    assert!(!f.home().join("registry.toml.bak").exists());
+}
+
+#[test]
+fn init_rechecks_registry_and_listeners_after_confirmation() {
+    for competing_claim in [true, false] {
+        let f = Fixture::new();
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Text("8199")),
+            ("Background service", No),
+            ("Summary", Yes),
+        ]);
+        script.on_summary = Some(Box::new(|| {
+            assert!(!f.home().exists());
+            if competing_claim {
+                f.claim(8199, "other", "monitor", Role::App);
+            } else {
+                f.listeners(&[8199]);
+            }
+        }));
+        let error = f
+            .init()
+            .run(&mut script, &mut Runner::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.kind_and_code(), ("PortTaken", 3));
+        assert!(!f.config().exists());
+        let registry = Store::new(f.home()).load().unwrap();
+        assert_eq!(registry.permanent.len(), usize::from(competing_claim));
+        assert!(
+            registry
+                .permanent
+                .iter()
+                .all(|entry| entry.project == "other")
+        );
+    }
+}
+
+#[test]
+fn init_preserves_config_changed_after_preview() {
+    let f = Fixture::new();
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    let edited = "service_port = 8899\n";
+    script.on_summary = Some(Box::new(|| f.write_config(edited)));
+    let error = f
+        .init()
+        .run(&mut script, &mut Runner::default())
+        .err()
+        .unwrap();
+    assert_eq!(error.kind_and_code(), ("ConfigChanged", 3));
+    assert_eq!(fs::read_to_string(f.config()).unwrap(), edited);
+    assert!(!f.home().join("registry.toml").exists());
+}
+
+#[test]
+fn init_installs_and_only_activates_on_its_separate_yes() {
+    for enable in [No, Yes] {
+        let f = Fixture::new();
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Default),
+            ("Background service", Yes),
+            ("Enable the service now", enable),
+            ("Summary", Yes),
+        ]);
+        script.on_summary = Some(Box::new(|| {
+            assert!(!f.unit().exists() && !f.config().exists())
+        }));
+        let mut runner = Runner::default();
+        if matches!(enable, Yes) {
+            runner.statuses = [Ok(ExitStatus::from_raw(0)), Ok(ExitStatus::from_raw(0))].into();
+        }
+        let result = f.init().run(&mut script, &mut runner).unwrap();
+        assert!(f.unit().exists() && f.config().exists());
+        assert_eq!(result.service.unwrap().status, "written");
+        if matches!(enable, Yes) {
+            assert_eq!(
+                runner.calls,
+                [
+                    vec!["--user", "daemon-reload"],
+                    vec!["--user", "enable", "--now", "troll.service"],
+                ]
+            );
+        } else {
+            assert!(runner.calls.is_empty());
+        }
+    }
+}
+
+#[test]
+fn init_reports_activation_failure_without_failing_written_config() {
+    let f = Fixture::new();
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Background service", Yes),
+        ("Enable the service now", Yes),
+        ("Summary", Yes),
+    ]);
+    let mut runner = Runner {
+        statuses: [Ok(ExitStatus::from_raw(5 << 8))].into(),
+        ..Runner::default()
+    };
+    let result = f.init().run(&mut script, &mut runner).unwrap();
+    assert_eq!(runner.calls, [vec!["--user", "daemon-reload"]]);
+    let service = serde_json::to_value(result.service).unwrap();
+    assert_eq!(service["activation"][0]["exit_code"], 5);
+    assert_eq!(service["activation"][0]["success"], false);
+    assert_eq!(service["next_commands"].as_array().unwrap().len(), 2);
+    assert!(f.config().exists() && f.unit().exists());
+}

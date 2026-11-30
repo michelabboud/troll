@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.29 — 2026-11-30
+
+- Task 3.4: `troll init` and `troll setup service`.
+  - `troll init` is a setup wizard: it shows where troll keeps its files,
+    proposes the lease range (20000–24999, checked against the kernel's
+    ephemeral range), picks a free port for `troll serve` and claims it as
+    the first permanent entry, and offers a systemd user unit for the
+    service. Nothing is written until the summary is confirmed; an existing
+    `config.toml` is never replaced silently. Off a terminal it stops and
+    suggests `troll init --yes`, which takes every default.
+  - `troll setup service` writes the systemd user unit and prints the two
+    `systemctl` commands to enable it; it never enables anything itself, and
+    a changed unit is only replaced with `--force`. Linux only for now.
+  - The wizard's card renderer is copied from the maintainer's setup wizard
+    library (tag `v0.1.4`) under the grant in ADR 0003; `PROVENANCE.md` lists
+    exactly what was taken. No wizard dependency.
+  - `troll setup claude` and `troll setup codex` arrive with task 4.2.
+
 ## 0.0.28 — 2026-11-30
 
 - Task 3.2: the web page. `troll serve` now serves a dashboard at `/`.

@@ -36,6 +36,26 @@
   inherited standard streams, and releases that lease after waiting for it.
   A later task adds the rmcp server.
 
+## First-run setup
+
+`crates/troll/src/wizard` drives init through a `Prompter` trait. The vendored
+[setup wizard renderer](crates/troll/vendor/setup-wizard/PROVENANCE.md)
+formats cards. Troll owns input, validation and colour selection, and sends
+interactive prompts to standard error so standard output can carry JSON.
+Preview reads the registry and live TCP tables. Only an existing registry
+home can acquire a coordination file during preview. Once the user confirms,
+init locks its configuration directory, rechecks the ranges and the chosen
+port, and makes the permanent claim through the normal locked registry update.
+It publishes mode 0600 configuration after the claim. A retry can reuse a
+matching claim if publication was interrupted.
+
+`crates/troll/src/setup` renders and installs a Linux systemd user unit. The
+installer shares the platform's private staging writer with state files.
+Configuration and unit writes publish atomically. A first install refuses
+to replace a file that appeared during the operation. The separate activation
+confirmation in interactive init is the only path to the systemctl runner,
+which is injected in tests.
+
 ## HTTP service
 
 `crates/troll/src/serve` runs the Axum HTTP/1.1 API on IPv4 loopback. Its

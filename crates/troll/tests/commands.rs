@@ -1076,10 +1076,8 @@ fn missing_config_and_home_environment_variables_are_reported() {
 #[test]
 fn pending_commands_name_their_plan_tasks() {
     for (args, command, task) in [
-        (&["init"][..], "init", "3.4"),
-        (&["setup", "claude"], "setup", "3.4"),
-        (&["setup", "codex"], "setup", "3.4"),
-        (&["setup", "service"], "setup", "3.4"),
+        (&["setup", "claude"][..], "setup claude", "4.2"),
+        (&["setup", "codex"], "setup codex", "4.2"),
         (
             &["import-legacy", "legacy", "--dry-run"],
             "import-legacy",
