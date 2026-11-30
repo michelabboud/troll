@@ -102,8 +102,8 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
     match command {
         Command::Init { yes, service } => wizard::run(yes, service, json, color),
         Command::Setup { integration } => match integration {
-            Integration::Claude => not_built("setup claude", "4.2"),
-            Integration::Codex => not_built("setup codex", "4.2"),
+            Integration::Claude { force } => setup::plugins::run("claude", force, json),
+            Integration::Codex { force } => setup::plugins::run("codex", force, json),
             Integration::Service { force } => setup::run(force, json),
         },
         Command::Doctor => return doctor::run(json),

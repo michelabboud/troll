@@ -9,6 +9,8 @@ use std::{
 
 use serde::Serialize;
 
+pub(crate) mod plugins;
+
 use crate::{error::CliError, output, platform};
 
 const UNIT_FILE: &str = "troll.service";

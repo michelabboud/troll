@@ -60,7 +60,7 @@ Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` 
 
 `troll setup service [--force] [--json]` writes `$XDG_CONFIG_HOME/systemd/user/troll.service` on Linux, using `$HOME/.config` when `XDG_CONFIG_HOME` is unset or relative. The unit runs the current executable with `serve` and restarts it on failure. Identical content is kept. A differing unit exits 3 unless `--force` is given. The command prints the two manual activation commands, `systemctl --user daemon-reload` and `systemctl --user enable --now troll.service`. If you set a custom configuration home in your shell, make the same path available to the systemd user manager before starting the unit.
 
-`troll setup claude` and `troll setup codex` return `NotBuilt` until task 4.2.
+`troll setup claude [--force] [--json]` and `troll setup codex [--force] [--json]` write self-contained marketplaces under `$XDG_DATA_HOME/troll/plugins/<host>`, or `$HOME/.local/share/troll/plugins/<host>` when the XDG path is unset or relative. Identical files are unchanged; a differing file exits 3 unless `--force` is supplied. Setup prints the marketplace and plugin installation commands; it does not run either host or edit its configuration. Install `troll` on the host PATH and start a fresh session after running those commands.
 
 ## doctor
 

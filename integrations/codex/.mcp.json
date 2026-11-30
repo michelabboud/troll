@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "troll": {
+      "command": "troll",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

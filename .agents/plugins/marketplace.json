@@ -1,0 +1,20 @@
+{
+  "name": "troll-local",
+  "interface": {
+    "displayName": "troll local plugins"
+  },
+  "plugins": [
+    {
+      "name": "troll",
+      "source": {
+        "source": "local",
+        "path": "./integrations/codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

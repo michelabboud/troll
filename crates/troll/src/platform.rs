@@ -46,6 +46,15 @@ pub fn config_home() -> Result<PathBuf, CliError> {
     .ok_or(CliError::MissingConfigHome)
 }
 
+pub fn data_home() -> Result<PathBuf, CliError> {
+    troll_home(
+        env::var_os("XDG_DATA_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+        ".local/share",
+    )
+    .ok_or(CliError::MissingDataHome)
+}
+
 pub fn state_home() -> Result<PathBuf, CliError> {
     troll_home(
         env::var_os("XDG_STATE_HOME").as_deref(),
@@ -124,7 +133,7 @@ pub fn write_private_state_file(dir: &Path, name: &str, contents: &[u8]) -> io::
 /// Create missing user configuration directories privately, leaving existing
 /// directory modes alone. Hold the directory lock across read and install.
 pub fn lock_setup_dir(dir: &Path) -> io::Result<File> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
 
@@ -136,7 +145,7 @@ pub fn lock_setup_dir(dir: &Path) -> io::Result<File> {
         directory.lock()?;
         Ok(directory)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = dir;
         Err(io::Error::new(
