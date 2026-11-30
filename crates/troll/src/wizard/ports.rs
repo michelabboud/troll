@@ -50,7 +50,13 @@ pub(super) struct Ports<'a> {
     lease: &'a RangeInclusive<u16>,
     ephemeral: Option<&'a RangeInclusive<u16>>,
     report: ProbeReport,
-    pub(super) running_port: Option<u16>,
+    running_service: Option<RunningService>,
+}
+
+#[derive(Clone, Copy)]
+struct RunningService {
+    port: u16,
+    matches_registry: bool,
 }
 
 pub(super) enum AvailablePort<'a> {
@@ -64,6 +70,7 @@ impl<'a> Ports<'a> {
         lease: &'a RangeInclusive<u16>,
         ephemeral: Option<&'a RangeInclusive<u16>>,
         state_home: &Path,
+        registry_home: &Path,
         probe: &LinuxProbe,
     ) -> Result<Self, CliError> {
         let mut ports = Self {
@@ -71,10 +78,10 @@ impl<'a> Ports<'a> {
             lease,
             ephemeral,
             report: probe.report()?,
-            running_port: None,
+            running_service: None,
         };
-        ports.running_port = ports.running_service(state_home, probe);
-        if let Some(port) = ports.running_port
+        ports.running_service = ports.detect_running_service(state_home, registry_home, probe);
+        if let Some(port) = ports.running_port()
             && lease.contains(&port)
         {
             return Err(CliError::InvalidInit(format!(
@@ -84,13 +91,27 @@ impl<'a> Ports<'a> {
         Ok(ports)
     }
 
-    fn running_service(&self, state_home: &Path, probe: &LinuxProbe) -> Option<u16> {
-        // A missing, stale or unreadable status cannot identify a listener as ours.
+    pub(super) fn running_port(&self) -> Option<u16> {
+        self.running_service.map(|service| service.port)
+    }
+
+    pub(super) fn other_registry_port(&self) -> Option<u16> {
+        self.running_service
+            .filter(|service| !service.matches_registry)
+            .map(|service| service.port)
+    }
+
+    fn detect_running_service(
+        &self,
+        state_home: &Path,
+        registry_home: &Path,
+        probe: &LinuxProbe,
+    ) -> Option<RunningService> {
+        // Verify the listener independently of the registry and its claims.
         let status = ServiceStatus::read(&state_home.join(FILE_NAME))
             .ok()
             .flatten()?;
         let port = status.live_port(probe).ok().flatten()?;
-        self.service_claim(port).ok().flatten()?;
         if self.report.unparsed_listening_ports.contains(&port) {
             return None;
         }
@@ -105,7 +126,10 @@ impl<'a> Ports<'a> {
                 !socket.owners.is_empty()
                     && socket.owners.iter().all(|owner| owner.pid == status.pid())
             }))
-        .then_some(port)
+        .then(|| RunningService {
+            port,
+            matches_registry: status.matches_registry(registry_home),
+        })
     }
 
     fn reserved(&self, port: u16) -> bool {
@@ -114,10 +138,10 @@ impl<'a> Ports<'a> {
 
     pub(super) fn suggest(&self, configured: Option<u16>) -> Result<u16, CliError> {
         if configured.is_none() {
-            if let Some(port) = self.running_port
+            if let Some(port) = self.running_port()
                 && !self.reserved(port)
+                && self.can_suggest(port)?
             {
-                self.check(port)?;
                 return Ok(port);
             }
             // Reuse a claim left by an interrupted init, including a port the
@@ -151,6 +175,7 @@ impl<'a> Ports<'a> {
             Ok(_) => Ok(true),
             Err(
                 CliError::ServicePortListening(_)
+                | CliError::OtherRegistryServicePort(_)
                 | CliError::Operation(OperationError::Refused(
                     Refused::PortTaken { .. } | Refused::Ambiguous { .. },
                 )),
@@ -166,8 +191,11 @@ impl<'a> Ports<'a> {
             )));
         }
 
+        if self.other_registry_port() == Some(port) {
+            return Err(CliError::OtherRegistryServicePort(port));
+        }
         let claim = self.service_claim(port)?;
-        let running = self.running_port == Some(port);
+        let running = self.running_port() == Some(port) && claim.is_some();
         if !running
             && (self.report.unparsed_listening_ports.contains(&port)
                 || self

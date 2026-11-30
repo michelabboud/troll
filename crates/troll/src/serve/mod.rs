@@ -114,7 +114,7 @@ async fn listen(
         .map_err(|error| CliError::Serve("open the service log writer", error))?;
     let (log, logs) = Logger::start(writer)
         .map_err(|error| CliError::Serve("start the service logger", error))?;
-    let _status = PublishedStatus::write(state_dir, addr.port())
+    let _status = PublishedStatus::write(state_dir, addr.port(), &context.config.registry_home)
         .map_err(|error| CliError::Serve("store the service status", error))?;
 
     let app = api::router(context.clone(), addr.port(), token, log.clone());

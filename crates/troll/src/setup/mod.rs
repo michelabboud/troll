@@ -25,6 +25,7 @@ enum UnitChange {
     Unchanged,
     Create,
     Replace,
+    Upgrade,
 }
 
 fn require_linux() -> Result<(), CliError> {
@@ -40,6 +41,7 @@ fn require_linux() -> Result<(), CliError> {
 pub(crate) struct Unit {
     pub(crate) path: PathBuf,
     contents: String,
+    legacy_contents: String,
     note: Option<&'static str>,
 }
 
@@ -58,10 +60,15 @@ impl Unit {
         let command = executable_word(&executable)?;
         let contents = unit_contents(&command, config_base, state_base)
             .map_err(|error| CliError::SetupIo("render the unit", path.clone(), error))?;
+        // Keep the 0.0.33 template with both XDG overrides unset byte-for-byte.
+        let legacy_contents = format!(
+            "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={command} serve\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
+        );
         let note = env::var_os("XDG_CONFIG_HOME").map(|_| CONFIG_HOME_NOTE);
         Ok(Self {
             path,
             contents,
+            legacy_contents,
             note,
         })
     }
@@ -81,7 +88,7 @@ impl Unit {
         let status = match self.change(force)? {
             UnitChange::Unchanged => "unchanged",
             change => {
-                let replace = matches!(change, UnitChange::Replace);
+                let replace = !matches!(change, UnitChange::Create);
                 platform::write_setup_file(dir, UNIT_FILE, self.contents.as_bytes(), replace)
                     .map_err(|error| {
                         if error.kind() == io::ErrorKind::AlreadyExists && !replace {
@@ -90,7 +97,11 @@ impl Unit {
                             CliError::SetupIo("write the unit", self.path.clone(), error)
                         }
                     })?;
-                "written"
+                if matches!(change, UnitChange::Upgrade) {
+                    "updated"
+                } else {
+                    "written"
+                }
             }
         };
         Ok(ServiceResult {
@@ -120,13 +131,18 @@ impl Unit {
         } else {
             entry.is_file()
         };
-        if is_file
-            && fs::read(&self.path)
-                .map_err(|error| CliError::SetupIo("read the unit", self.path.clone(), error))?
-                == self.contents.as_bytes()
-        {
-            Ok(UnitChange::Unchanged)
-        } else if force {
+        if is_file {
+            let existing = fs::read(&self.path)
+                .map_err(|error| CliError::SetupIo("read the unit", self.path.clone(), error))?;
+            if existing == self.contents.as_bytes() {
+                return Ok(UnitChange::Unchanged);
+            }
+            // Automatic upgrades replace units troll could have installed itself.
+            if entry.is_file() && existing == self.legacy_contents.as_bytes() {
+                return Ok(UnitChange::Upgrade);
+            }
+        }
+        if force {
             Ok(UnitChange::Replace)
         } else {
             Err(CliError::UnitExists(self.path.clone()))

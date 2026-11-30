@@ -233,7 +233,9 @@ impl TrollServer {
     }
 
     #[tool(
-        description = "Lease the lowest free port in the configured range. Release when done. \
+        description = "Lease the lowest free port in the configured range. Keep the leased_at from \
+                       your own lease reply to renew or release. If you no longer have it, let the \
+                       lease expire. \
                        Durations above the maximum are refused. A sweep reclaims a silent port \
                        after expiry, or earlier if the supplied pid has exited. Tests bind port 0 \
                        and never lease. If a lease reply was lost, do not renew or release any lease \
@@ -257,9 +259,8 @@ impl TrollServer {
     #[tool(
         description = "Set expiry to now plus the duration (configured default if omitted, capped \
                        at the configured maximum). A shorter duration can shorten the lease. \
-                       Pass the known lease's original leased_at. If you only know its port, use \
-                       troll_check or troll_list before the first attempt. Tests bind port 0 and \
-                       never lease. After cancellation, timeout \
+                       Pass the leased_at from your own lease reply. If you no longer have it, \
+                       let the lease expire. Tests bind port 0 and never lease. After cancellation, timeout \
                        or failure, wait for the lock timeout (10 seconds by default), then use \
                        troll_check or troll_list. A negative snapshot may precede the call reaching \
                        the lock. Check again later. Retry only with the same leased_at. A different \
@@ -283,10 +284,9 @@ impl TrollServer {
     }
 
     #[tool(
-        description = "Release a lease when done. Pass the known lease's original leased_at. If you \
-                       only know its port, use troll_check or troll_list before the first attempt. \
-                       Release permanent claims from the \
-                       command line. After cancellation, timeout or failure, wait for the lock \
+        description = "Release a lease when done. Pass the leased_at from your own lease reply. \
+                       If you no longer have it, let the lease expire. Release permanent claims from \
+                       the command line. After cancellation, timeout or failure, wait for the lock \
                        timeout (10 seconds by default), then use troll_check or troll_list. A negative \
                        snapshot may precede the call reaching the lock. Check again later. \
                        Retry only with the same leased_at. A different leased_at identifies a \
@@ -309,8 +309,10 @@ impl TrollServer {
                        bind port 0 and never lease. After cancellation, \
                        timeout or failure, wait for the lock timeout (10 seconds by default), then \
                        use troll_check. A negative snapshot may precede the call reaching the lock. \
-                       Check again later. If a lease reply was lost, do not renew or release any \
-                       lease you find. Take a new lease if needed and let the unknown one expire. \
+                       Check again later. Renew or release only with the leased_at from your own \
+                       lease reply. If you no longer have it, let the lease expire. If a lease reply \
+                       was lost, do not renew or release any lease you find. Take a new lease if needed \
+                       and let the unknown one expire. \
                        Run troll sweep to reclaim silent expired leases."
     )]
     async fn troll_claim(

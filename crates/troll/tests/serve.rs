@@ -658,6 +658,28 @@ fn live_serve_refuses_a_second_listener_without_replacing_the_token() {
 }
 
 #[test]
+fn live_serve_status_records_the_canonical_registry_home_from_startup() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new("");
+    let root = fixture.0.path();
+    let actual_home = root.join("actual-registry");
+    fs::create_dir(&actual_home).unwrap();
+    symlink(&actual_home, root.join("registry")).unwrap();
+    let server = fixture.start(false);
+    let config = root.join("config/troll/config.toml");
+    fs::write(config, "registry_home = '../../other-registry'\n").unwrap();
+    let status: Value = serde_json::from_slice(&fs::read(fixture.status_path()).unwrap()).unwrap();
+    assert_eq!(status["schema"], 1);
+    assert_eq!(status["port"], server.address.port());
+    assert_eq!(
+        status["registry_home"],
+        json!(actual_home.canonicalize().unwrap())
+    );
+    server.stop();
+}
+
+#[test]
 fn live_serve_exits_when_a_stalled_request_reaches_the_drain_deadline() {
     let fixture = Fixture::new("");
     let server = fixture.start(false);
