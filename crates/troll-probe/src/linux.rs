@@ -74,6 +74,13 @@ impl LinuxProbe {
             .map_err(|err| read_error(&path, err))
     }
 
+    /// Read the kernel's boot ID from this procfs root, trimming whitespace.
+    pub fn boot_id(&self) -> Result<String, ProbeError> {
+        let path = self.proc_root.join("sys/kernel/random/boot_id");
+        let text = fs::read_to_string(&path).map_err(|err| read_error(&path, err))?;
+        Ok(text.trim().to_owned())
+    }
+
     /// Read this process's start time in ticks since boot from `self/stat`.
     pub fn current_process_start_time(&self) -> Result<u64, ProbeError> {
         let stat = self.proc_root.join("self/stat");

@@ -23,6 +23,13 @@ impl LinuxProbe {
         Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
 
+    /// This probe cannot read the boot ID on this platform.
+    pub fn boot_id(&self) -> Result<String, ProbeError> {
+        Err(ProbeError::new(
+            "reading the boot ID is not supported on this platform yet",
+        ))
+    }
+
     /// This probe cannot read the current process start time on this platform.
     pub fn current_process_start_time(&self) -> Result<u64, ProbeError> {
         Err(ProbeError::new(PROCESS_UNSUPPORTED))

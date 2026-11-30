@@ -89,11 +89,13 @@ impl Fixture {
         assert_eq!(address.ip(), Ipv4Addr::LOCALHOST);
         assert_ne!(address.port(), 0);
         let pid = process.child.id();
-        let start_time = LinuxProbe::new().process_start_time(pid).unwrap().unwrap();
+        let probe = LinuxProbe::new();
+        let start_time = probe.process_start_time(pid).unwrap().unwrap();
+        let boot_id = probe.boot_id().unwrap();
         let status: Value = serde_json::from_slice(&fs::read(self.status_path()).unwrap()).unwrap();
         assert_eq!(
             status,
-            json!({"schema": 1, "pid": pid, "start_time": start_time, "port": address.port()})
+            json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": address.port()})
         );
         let token = fs::read_to_string(self.token_path()).unwrap();
         assert_eq!(token.len(), 64);

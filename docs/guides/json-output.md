@@ -231,10 +231,12 @@ registry lock through the read timeout, doctor returns the full report with
 `counts: null` and exits 4. An immediately busy lock during the capability
 self-test produces a warning. The service row reads `serve.status` in the
 [service state directory](#service). It reports `running on port P` when
-`/proc` shows a live PID with the recorded process start time. It reports
-`not running` when the file is absent and `not running (stale status file)`
-when the PID is dead or the start time differs. An unreadable or malformed
-file or a process probe error produces a warning naming `serve.status`.
+`/proc` shows a live PID with the recorded start time and the current boot ID
+matches. It reports `not running` when the file is absent and
+`not running (stale status file)` when the boot ID differs, the PID is dead,
+or the start time differs. A malformed or unreadable status file, an
+unreadable boot ID, or a process probe error produces a warning naming
+`serve.status`.
 Doctor leaves `serve.lock` untouched. Use `GET /healthz` to check the listener.
 
 ```json
@@ -277,14 +279,17 @@ an exclusive `serve.lock` in that state directory until it exits. A second
 instance using the same directory retries for up to one second and exits 1
 before binding or publishing a token if the lock stays busy. After acquiring
 the lock and binding, startup atomically replaces both `serve.token` and
-`serve.status` with mode 0600. The status file contains `schema`, `pid`,
-`start_time` (Linux `/proc` clock ticks since boot), and the actual bound `port`.
+`serve.status` with mode 0600. The status file is a JSON object containing
+`schema`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id`
+(the trimmed string from `/proc/sys/kernel/random/boot_id`), and the actual
+bound `port`. A status file from an older binary without `boot_id` produces
+a warning until the service publishes a new status file.
 The state directory is created with mode 0700. An existing state directory
 must exclude group and other access. On graceful shutdown the service attempts
 to remove `serve.status`. The token and lock files remain.
 
 ```json
-{"schema":1,"pid":12345,"start_time":987654,"port":8123}
+{"schema":1,"pid":12345,"start_time":987654,"boot_id":"bc1e97f4-08a6-451a-b68f-2c428cdbfb80","port":8123}
 ```
 
 Send an object with `Content-Type: application/json` on every `POST`.

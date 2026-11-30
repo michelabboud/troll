@@ -18,6 +18,7 @@ pub(crate) struct ServiceStatus {
     schema: u32,
     pid: u32,
     start_time: u64,
+    boot_id: String,
     port: u16,
 }
 
@@ -40,6 +41,15 @@ impl ServiceStatus {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
+        let value: serde_json::Value =
+            serde_json::from_slice(&contents).map_err(io::Error::other)?;
+        if !value.is_object() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "expected a JSON object",
+            ));
+        }
+        // Decode the original bytes so Serde can still reject duplicate fields.
         let status: Self = serde_json::from_slice(&contents).map_err(io::Error::other)?;
         if status.schema != SCHEMA || status.pid == 0 || status.port == 0 {
             return Err(io::Error::new(
@@ -51,7 +61,8 @@ impl ServiceStatus {
     }
 
     pub(crate) fn live_port(&self, probe: &LinuxProbe) -> Result<Option<u16>, ProbeError> {
-        let matches = probe.process_start_time(self.pid)? == Some(self.start_time);
+        let matches = probe.boot_id()? == self.boot_id
+            && probe.process_start_time(self.pid)? == Some(self.start_time);
         Ok(matches.then_some(self.port))
     }
 }
@@ -62,13 +73,16 @@ impl PublishedStatus {
     /// Publish while holding the service lock and keep the guard until the listener stops.
     pub(super) fn write(dir: &Path, port: u16) -> io::Result<Self> {
         let pid = process::id();
-        let start_time = LinuxProbe::new()
+        let probe = LinuxProbe::new();
+        let start_time = probe
             .current_process_start_time()
             .map_err(io::Error::other)?;
+        let boot_id = probe.boot_id().map_err(io::Error::other)?;
         let status = ServiceStatus {
             schema: SCHEMA,
             pid,
             start_time,
+            boot_id,
             port,
         };
         let contents = serde_json::to_vec(&status).map_err(io::Error::other)?;
@@ -103,11 +117,13 @@ mod tests {
 
         let guard = PublishedStatus::write(&dir, 8123).unwrap();
         let pid = process::id();
-        let start_time = LinuxProbe::new().process_start_time(pid).unwrap().unwrap();
+        let probe = LinuxProbe::new();
+        let start_time = probe.process_start_time(pid).unwrap().unwrap();
+        let boot_id = probe.boot_id().unwrap();
         let current: Value = serde_json::from_reader(fs::File::open(&path).unwrap()).unwrap();
         assert_eq!(
             current,
-            json!({"schema": 1, "pid": pid, "start_time": start_time, "port": 8123})
+            json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": 8123})
         );
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,

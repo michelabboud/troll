@@ -451,6 +451,27 @@ fn process_start_time_excludes_dead_process_groups() {
     assert_eq!(probe.process_start_time(7).unwrap(), Some(500));
 }
 
+#[test]
+fn reads_and_trims_boot_id_from_proc_root() {
+    let (fixture, probe) = proc_fixture();
+    let path = fixture.path().join("sys/kernel/random/boot_id");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let id = "bc1e97f4-08a6-451a-b68f-2c428cdbfb80";
+    fs::write(path, format!(" \t{id}\n")).unwrap();
+
+    assert_eq!(probe.boot_id().unwrap(), id);
+}
+
+#[test]
+fn boot_id_read_failure_names_proc_path() {
+    let (fixture, probe) = proc_fixture();
+    let path = fixture.path().join("sys/kernel/random/boot_id");
+    fs::create_dir_all(&path).unwrap();
+
+    let error = probe.boot_id().unwrap_err().to_string();
+    assert!(error.contains(path.to_str().unwrap()), "{error}");
+}
+
 fn write_task_stat(fixture: &Fixture, tid: u32, state: char) {
     let task = fixture.path().join("7/task").join(tid.to_string());
     fs::create_dir_all(&task).unwrap();

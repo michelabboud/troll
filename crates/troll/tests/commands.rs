@@ -27,6 +27,10 @@ const TEST_PROC_ROOT: &str = "TROLL_TEST_PROC_ROOT";
 #[cfg(all(target_os = "linux", debug_assertions))]
 const EPHEMERAL_RANGE_FILE: &str = "sys/net/ipv4/ip_local_port_range";
 #[cfg(all(target_os = "linux", debug_assertions))]
+const BOOT_ID_FILE: &str = "sys/kernel/random/boot_id";
+#[cfg(all(target_os = "linux", debug_assertions))]
+const FIXTURE_BOOT_ID: &str = "bc1e97f4-08a6-451a-b68f-2c428cdbfb80";
+#[cfg(all(target_os = "linux", debug_assertions))]
 const TCP_HEADER: &str =
     "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
 
@@ -59,8 +63,8 @@ impl Fixture {
     }
 
     #[cfg(target_os = "linux")]
-    fn write_service_status(&self, pid: u32, start_time: u64, port: u16) {
-        let status = json!({"schema": 1, "pid": pid, "start_time": start_time, "port": port});
+    fn write_service_status(&self, pid: u32, start_time: u64, boot_id: &str, port: u16) {
+        let status = json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": port});
         let home = self.state_home();
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("serve.status"), status.to_string()).unwrap();
@@ -1305,12 +1309,14 @@ fn doctor_healthy_missing_home_and_recovery() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn doctor_reports_the_bound_port_when_service_pid_and_start_time_match() {
+fn doctor_reports_the_bound_port_when_service_pid_start_time_and_boot_id_match() {
     let fixture = Fixture::new();
     fixture.config("service_port = 8123");
     let pid = process::id();
-    let start_time = LinuxProbe::new().process_start_time(pid).unwrap().unwrap();
-    fixture.write_service_status(pid, start_time, 8910);
+    let probe = LinuxProbe::new();
+    let start_time = probe.process_start_time(pid).unwrap().unwrap();
+    let boot_id = probe.boot_id().unwrap();
+    fixture.write_service_status(pid, start_time, &boot_id, 8910);
 
     let report = success(fixture.run(&["doctor", "--json"]));
     let row = doctor_check(&report, "service");
@@ -1323,8 +1329,9 @@ fn doctor_reports_the_bound_port_when_service_pid_and_start_time_match() {
 fn doctor_reports_a_dead_service_pid_as_stale() {
     let fixture = Fixture::new();
     let pid = i32::MAX as u32;
-    assert_eq!(LinuxProbe::new().process_start_time(pid).unwrap(), None);
-    fixture.write_service_status(pid, 1, 8123);
+    let probe = LinuxProbe::new();
+    assert_eq!(probe.process_start_time(pid).unwrap(), None);
+    fixture.write_service_status(pid, 1, &probe.boot_id().unwrap(), 8123);
 
     let report = success(fixture.run(&["doctor", "--json"]));
     let row = doctor_check(&report, "service");
@@ -1337,8 +1344,26 @@ fn doctor_reports_a_dead_service_pid_as_stale() {
 fn doctor_reports_a_service_start_time_mismatch_as_stale() {
     let fixture = Fixture::new();
     let pid = process::id();
-    let start_time = LinuxProbe::new().process_start_time(pid).unwrap().unwrap();
-    fixture.write_service_status(pid, start_time + 1, 8123);
+    let probe = LinuxProbe::new();
+    let start_time = probe.process_start_time(pid).unwrap().unwrap();
+    fixture.write_service_status(pid, start_time + 1, &probe.boot_id().unwrap(), 8123);
+
+    let report = success(fixture.run(&["doctor", "--json"]));
+    let row = doctor_check(&report, "service");
+    assert_eq!(row["status"], "ok");
+    assert_eq!(row["detail"], "not running (stale status file)");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_reports_a_service_boot_id_mismatch_as_stale() {
+    let fixture = Fixture::new();
+    let pid = process::id();
+    let probe = LinuxProbe::new();
+    let start_time = probe.process_start_time(pid).unwrap().unwrap();
+    let other_boot = "00000000-0000-0000-0000-000000000000";
+    assert_ne!(probe.boot_id().unwrap(), other_boot);
+    fixture.write_service_status(pid, start_time, other_boot, 8123);
 
     let report = success(fixture.run(&["doctor", "--json"]));
     let row = doctor_check(&report, "service");
@@ -1369,7 +1394,12 @@ fn doctor_warns_and_names_a_malformed_service_status_file() {
     let home = fixture.state_home();
     fs::create_dir_all(&home).unwrap();
     let path = home.join("serve.status");
-    for contents in ["{", r#"{"schema":2,"pid":7,"start_time":1,"port":8123}"#] {
+    for contents in [
+        "{",
+        r#"{"schema":2,"pid":7,"start_time":1,"boot_id":"bc1e97f4-08a6-451a-b68f-2c428cdbfb80","port":8123}"#,
+        r#"{"schema":1,"pid":7,"start_time":1,"port":8123}"#,
+        r#"{"schema":1,"pid":7,"pid":8,"start_time":1,"boot_id":"bc1e97f4-08a6-451a-b68f-2c428cdbfb80","port":8123}"#,
+    ] {
         fs::write(&path, contents).unwrap();
 
         let report = success(fixture.run(&["doctor", "--json"]));
@@ -1378,6 +1408,31 @@ fn doctor_warns_and_names_a_malformed_service_status_file() {
         let detail = row["detail"].as_str().unwrap();
         assert!(detail.contains(path.to_str().unwrap()), "{detail}");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_rejects_a_service_status_array_when_process_identity_matches() {
+    let fixture = Fixture::new();
+    let pid = process::id();
+    let probe = LinuxProbe::new();
+    let start_time = probe.process_start_time(pid).unwrap().unwrap();
+    let boot_id = probe.boot_id().unwrap();
+    let home = fixture.state_home();
+    fs::create_dir_all(&home).unwrap();
+    let path = home.join("serve.status");
+    fs::write(
+        &path,
+        json!([1, pid, start_time, boot_id, 8910]).to_string(),
+    )
+    .unwrap();
+
+    let report = success(fixture.run(&["doctor", "--json"]));
+    let row = doctor_check(&report, "service");
+    assert_eq!(row["status"], "warning");
+    let detail = row["detail"].as_str().unwrap();
+    assert!(detail.contains(path.to_str().unwrap()), "{detail}");
+    assert!(detail.contains("expected a JSON object"), "{detail}");
 }
 
 #[cfg(target_os = "linux")]
@@ -1400,7 +1455,10 @@ fn doctor_warns_when_service_process_identity_cannot_be_read() {
     let pid = 7;
     let stat = fixture.proc_root().join("7/stat");
     fs::create_dir_all(&stat).unwrap();
-    fixture.write_service_status(pid, 1, 8123);
+    let boot_id_path = fixture.proc_root().join(BOOT_ID_FILE);
+    fs::create_dir_all(boot_id_path.parent().unwrap()).unwrap();
+    fs::write(boot_id_path, FIXTURE_BOOT_ID).unwrap();
+    fixture.write_service_status(pid, 1, FIXTURE_BOOT_ID, 8123);
 
     let report = success(fixture.run(&["doctor", "--json"]));
     let row = doctor_check(&report, "service");
@@ -1409,6 +1467,37 @@ fn doctor_warns_when_service_process_identity_cannot_be_read() {
     let path = fixture.state_home().join("serve.status");
     assert!(detail.contains(path.to_str().unwrap()), "{detail}");
     assert!(detail.contains(stat.to_str().unwrap()), "{detail}");
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn doctor_warns_when_service_boot_id_cannot_be_read() {
+    let fixture = Fixture::with_tcp_rows("");
+    let root = fixture.proc_root();
+    let stat = root.join("7/stat");
+    fs::create_dir_all(stat.parent().unwrap()).unwrap();
+    fs::write(
+        &stat,
+        "7 (troll) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 500 23\n",
+    )
+    .unwrap();
+    assert_eq!(
+        LinuxProbe::with_proc_root(&root)
+            .process_start_time(7)
+            .unwrap(),
+        Some(500)
+    );
+    let boot_id_path = root.join(BOOT_ID_FILE);
+    fs::create_dir_all(&boot_id_path).unwrap();
+    fixture.write_service_status(7, 500, FIXTURE_BOOT_ID, 8123);
+
+    let report = success(fixture.run(&["doctor", "--json"]));
+    let row = doctor_check(&report, "service");
+    assert_eq!(row["status"], "warning");
+    let detail = row["detail"].as_str().unwrap();
+    let path = fixture.state_home().join("serve.status");
+    assert!(detail.contains(path.to_str().unwrap()), "{detail}");
+    assert!(detail.contains(boot_id_path.to_str().unwrap()), "{detail}");
 }
 
 #[cfg(unix)]
