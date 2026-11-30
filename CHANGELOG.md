@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.39 — 2026-11-30
+
+Batch B fix round 6, after the focused review of 0.0.38.
+
+- `import-legacy`: Markdown lines sent to review (in a fenced file, or a
+  bullet missing its closing bold marker) always dispute their readable port;
+  a description such as `ReleasedBuilds dashboard` no longer reads as a
+  release. A `status` counts as released only when it is the whole word
+  `released` (`released 2026-11-01` yes, `releasedBuilds` no). The full agent
+  guide states the Markdown rules.
+- `troll init`: the `ServiceIdentityUnknown` refusal now gives one sequence
+  that always works: stop the reported process, rerun `troll init`, then
+  start the dashboard again. The guides say init changes no configuration,
+  claim or unit on this refusal (it may create the empty registry lock).
+
 ## 0.0.38 — 2026-11-30
 
 Batch B fix round 5, after the focused review of 0.0.37. Both fixes replace

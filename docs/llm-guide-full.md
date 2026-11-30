@@ -98,6 +98,11 @@ directly in the folder and supports TOML claim arrays, flat records, named
 tables, Markdown port bullets and JSON harness records. It skips `README.md`
 and reports unreadable files and malformed rows with their source locations.
 
+In fence-free Markdown, claims are column-0 `- **PORT** — …` bullets.
+Indented bullets are ignored. A code-fence marker excludes the whole file from
+automatic import. Claim-looking lines appear as unparseable for review, and
+their readable ports in 1–32767 still dispute other claims for those ports.
+
 A port in 1–32767 can be a permanent candidate. The report lists released
 claims, ports at or above 32768 and claims with a dead or reused recorded
 process ID as dead. If the process probe cannot establish liveness, the

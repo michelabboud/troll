@@ -408,6 +408,43 @@ fn fenced_markdown_disputes_a_valid_claim_from_another_file_under_apply() {
 }
 
 #[test]
+fn fenced_markdown_with_a_release_prefixed_description_disputes_under_apply() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.legacy.join("ports.md"),
+        r#"- **8123** — ReleasedBuilds dashboard (`build-ui`) owns this port.
+
+```sh
+printf '%s\n' sample
+```
+"#,
+    )
+    .unwrap();
+    fs::write(
+        fixture.legacy.join("other.toml"),
+        "port = 8123\nservice = 'Admin UI'\n",
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert_eq!(ports(&report["conflicts"]), [8123]);
+    let conflict = &report["conflicts"][0];
+    assert_eq!(ports(&conflict["candidates"]), [8123]);
+    assert_eq!(conflict["candidates"][0]["source"]["file"], "other.toml");
+    let invalid = json!({
+        "source": {"file": "ports.md", "line": 1},
+        "reason": FENCE_REVIEW_REASON,
+    });
+    assert_eq!(conflict["invalid_claimants"], json!([invalid]));
+    assert_eq!(report["unparseable"], json!([invalid]));
+    assert_eq!(report["permanent_candidates"], json!([]));
+    assert_eq!(json_reply(&out.stderr)["written"], json!([]));
+    assert!(!fixture.registry.exists());
+}
+
+#[test]
 fn apply_imports_a_complete_toml_table_named_like_a_flat_field() {
     let fixture = Fixture::new();
     fs::write(
@@ -456,6 +493,15 @@ fn markdown_without_a_closing_bold_marker_disputes_the_port_under_apply() {
 }
 
 #[test]
+fn markdown_without_a_closing_bold_marker_and_a_release_description_disputes_under_apply() {
+    assert_malformed_claim_disputes_port(
+        "ports.md",
+        "- **8123 — Released artifacts mirror",
+        "missing closing bold marker",
+    );
+}
+
+#[test]
 fn json_with_a_duplicate_pid_disputes_its_unique_port_under_apply() {
     assert_malformed_claim_disputes_port(
         "admin.json",
@@ -465,10 +511,18 @@ fn json_with_a_duplicate_pid_disputes_its_unique_port_under_apply() {
 }
 
 #[test]
-fn released_or_ambiguous_malformed_claims_do_not_dispute_a_port_under_apply() {
+fn malformed_json_with_a_release_prefixed_status_disputes_under_apply() {
+    assert_malformed_claim_disputes_port(
+        "admin.json",
+        r#"{"port":8123,"status":"releasedBuilds","pid":"unknown","pid":"unknown","service":"Admin UI"}"#,
+        "duplicate field `pid`",
+    );
+}
+
+#[test]
+fn released_or_ambiguous_malformed_json_does_not_dispute_a_port_under_apply() {
     let fixture = Fixture::new();
     for (file, contents) in [
-        ("released.md", "- **8123 — RELEASED; retired preview."),
         (
             "released.json",
             r#"{"port":8123,"status":"ReLeAsEd","status":"active","pid":"unknown"}"#,
@@ -492,7 +546,7 @@ fn released_or_ambiguous_malformed_claims_do_not_dispute_a_port_under_apply() {
     let report = json_reply(&out.stdout);
     assert_eq!(ports(&report["permanent_candidates"]), [8123]);
     assert_eq!(report["conflicts"], json!([]));
-    assert_eq!(report["summary"]["unparseable"], 4);
+    assert_eq!(report["summary"]["unparseable"], 3);
     assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8123]);
 }
 
