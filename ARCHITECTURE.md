@@ -1,6 +1,6 @@
 # Architecture
 
-*Implementation snapshot: 0.0.38 (30 November 2026). The Linux implementation is described below; platform status is noted where relevant.*
+*This document describes the Linux implementation on `main`; platform status is noted where relevant.*
 
 ## One core, four surfaces
 

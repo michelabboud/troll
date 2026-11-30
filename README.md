@@ -136,7 +136,7 @@ The page shows registered ports and observed listeners with their owner, kind an
 
 <p align="center"><img src="docs/assets/readme/oath.webp" alt="Troll hugs a locked registry book while his club rests beside it with a flower" width="260"></p>
 
-These are promises for the planned tool:
+These are troll's promises:
 
 - **Never swing the club.** Troll never kills, stops or signals arbitrary processes. A sweep removes only a reclaimable lease from the registry; it never signals the listener. The documented exception is `troll with`, which forwards a stop signal it received unchanged to its own child, without escalation.
 - **Never lose the ledger.** Each registry write uses a lock, a temporary file, fsync and rename, keeping the previous file as a backup.
@@ -161,12 +161,13 @@ Linux is the supported runtime today. From a Troll checkout, install the binary 
 ```sh
 cargo install --path crates/troll --locked
 troll init
-troll claim 8123 --project demo --service web
+troll check 8200
+troll claim 8200 --project demo --service web
 troll list
-troll release 8123
+troll release 8200
 ```
 
-Choose a port that is free on your machine; `claim` refuses a port that is already in use. `troll init` configures the local registry and claims a free port for the dashboard. On other operating systems, listener probing is not supported yet.
+Check the port first: `claim` refuses a port that is already registered, and `troll check` also shows whether something is listening there. `troll init` configures the local registry and claims a free port for the dashboard, using 7201 when it is free. On other operating systems, listener probing is not supported yet.
 
 ## Build from source
 
