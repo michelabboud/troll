@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.37 — 2026-11-30
+
+Batch B fix round 4, after the focused review of 0.0.36.
+
+- `troll with`: when its own release fails, it prints `troll release <port>
+  --leased-at <time>` for the exact lease, or says to let the lease expire.
+  The README shows the guarded release for leases.
+- `troll init` with a service started by troll 0.0.35 or earlier (whose
+  status does not record its registry) keeps the configured port and claim,
+  prints the restart command and asks to rerun init, instead of moving to a
+  new port.
+- A `troll.service` unit written by 0.0.33 and never edited upgrades
+  without `--force`, whichever XDG overrides were set.
+- `import-legacy`: a top-level Markdown code fence indented up to three
+  spaces ends only at its closing marker; only a fence inside a list item
+  ends when the indentation drops. The JSON guide states the Markdown and
+  TOML claim rules.
+
 ## 0.0.36 — 2026-11-30
 
 Batch B fix round 3, after the final focused review of 0.0.35.

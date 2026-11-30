@@ -369,12 +369,45 @@ fn ignores_example_claims_inside_markdown_fences() {
 }
 
 #[test]
+fn lightly_indented_top_level_fences_hide_column_zero_examples() {
+    let candidates = ["  ```", "```"].map(|closer| {
+        let mut input = Input::default();
+        input.parse_markdown(
+            "ports.md",
+            &format!(
+                "  ```markdown\n- **8123** — `example-ui` Sample claim.\n{closer}\n\
+                 - **8124** — `real-ui` Real claim.\n"
+            ),
+        );
+        let registry = Registry::default();
+        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+        assert!(report.unparseable.is_empty());
+        report
+            .permanent_candidates
+            .iter()
+            .map(|row| (row.port, row.source.line))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(candidates, [vec![(8124, Some(4))], vec![(8124, Some(4))]]);
+}
+
+#[test]
 fn markdown_fence_indentation_controls_where_it_ends() {
     for (text, line) in [
         ("    ~~~\n- **8124** — `real-ui` Real claim.\n", 2),
         (
             concat!(
                 "```markdown\n",
+                "    ```\n",
+                "- **8123** — `example-ui` Sample claim.\n",
+                "```\n\n",
+                "- **8124** — `real-ui` Real claim.\n",
+            ),
+            6,
+        ),
+        (
+            concat!(
+                "   ```markdown\n",
                 "    ```\n",
                 "- **8123** — `example-ui` Sample claim.\n",
                 "```\n\n",
@@ -402,6 +435,30 @@ fn markdown_fence_indentation_controls_where_it_ends() {
             panic!("expected only the real bullet, got {report:?}");
         };
         assert_eq!((row.port, row.source.line), (8124, Some(line)));
+        assert!(report.unparseable.is_empty());
+    }
+}
+
+#[test]
+fn markdown_list_context_sets_the_fence_dedent_boundary() {
+    for (context, real_line) in [
+        ("- Documentation\n\n## Example\n  ```markdown\n", 7),
+        ("10. Documentation\n    ~~~markdown\n  ```markdown\n", 6),
+    ] {
+        let mut input = Input::default();
+        input.parse_markdown(
+            "ports.md",
+            &format!(
+                "{context}- **8123** — `example-ui` Sample claim.\n  ```\n\
+                 - **8124** — `real-ui` Real claim.\n"
+            ),
+        );
+        let registry = Registry::default();
+        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+        let [row] = report.permanent_candidates.as_slice() else {
+            panic!("expected only the real bullet after {context:?}, got {report:?}");
+        };
+        assert_eq!((row.port, row.source.line), (8124, Some(real_line)));
         assert!(report.unparseable.is_empty());
     }
 }
