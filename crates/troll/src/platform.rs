@@ -1,6 +1,7 @@
 use std::{
     env,
     ffi::OsStr,
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, IsTerminal},
     path::{Path, PathBuf},
     process::Child,
@@ -10,6 +11,8 @@ use troll_core::ProbeError;
 use troll_probe::LinuxProbe;
 
 use crate::{cli::Color, error::CliError};
+
+const SERVICE_LOCK_FILE: &str = "serve.lock";
 
 pub fn use_color(choice: Color) -> bool {
     color_decision(
@@ -103,6 +106,61 @@ pub fn create_private_file(path: &Path) -> io::Result<std::fs::File> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "private file creation is unsupported on this platform",
+        ))
+    }
+}
+
+/// Keep the returned file open to hold the service lock.
+pub fn acquire_service_lock(state_dir: &Path) -> io::Result<Option<File>> {
+    private_state_dir(state_dir)?;
+    let path = state_dir.join(SERVICE_LOCK_FILE);
+    let file = match create_private_file(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => open_service_lock(&path)?,
+        Err(error) => return Err(error),
+    };
+    try_service_lock(file)
+}
+
+pub fn service_is_running(state_dir: &Path) -> io::Result<bool> {
+    match open_service_lock(&state_dir.join(SERVICE_LOCK_FILE)) {
+        Ok(file) => Ok(try_service_lock(file)?.is_none()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn open_service_lock(path: &Path) -> io::Result<File> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "serve.lock is not a regular file",
+        ));
+    }
+    OpenOptions::new().read(true).write(true).open(path)
+}
+
+fn try_service_lock(file: File) -> io::Result<Option<File>> {
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+pub fn service_log_writer() -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+
+        // Keep the writer off the process-wide Stderr mutex, even during a stalled write.
+        io::stderr().as_fd().try_clone_to_owned().map(File::from)
+    }
+    #[cfg(not(unix))]
+    {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "service logging is unsupported on this platform",
         ))
     }
 }

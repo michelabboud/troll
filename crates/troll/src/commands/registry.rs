@@ -1,6 +1,6 @@
 use std::{env, io::Write};
 
-use time::SignedDuration;
+use time::{OffsetDateTime, SignedDuration};
 use troll_core::{ClaimRequest, Lease, LeaseRequest, Released, SystemClock};
 
 use crate::{
@@ -91,6 +91,7 @@ pub(crate) fn build_renew(
     context: &Context,
     port: u16,
     duration: Option<SignedDuration>,
+    expected_leased_at: Option<OffsetDateTime>,
 ) -> Result<RenewOutput, CliError> {
     context.ensure_registry_home()?;
     let entry = troll_core::renew(
@@ -100,6 +101,7 @@ pub(crate) fn build_renew(
         port,
         None,
         duration,
+        expected_leased_at,
     )?;
     Ok(RenewOutput {
         schema: SCHEMA,
@@ -113,7 +115,7 @@ pub(super) fn renew(
     duration: Option<SignedDuration>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = build_renew(context, port, duration)?;
+    let result = build_renew(context, port, duration, None)?;
     output::write(json, &result, |out| {
         let expiry = output::timestamp(result.entry.expires_at)?;
         writeln!(out, "Renewed lease on port {port} until {expiry}.")?;
@@ -137,9 +139,13 @@ fn build_release(
     })
 }
 
-pub(crate) fn build_release_lease(context: &Context, port: u16) -> Result<ReleaseOutput, CliError> {
+pub(crate) fn build_release_lease(
+    context: &Context,
+    port: u16,
+    expected_leased_at: Option<OffsetDateTime>,
+) -> Result<ReleaseOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry = troll_core::release_lease(&context.store, port, None)?;
+    let entry = troll_core::release_lease(&context.store, port, None, expected_leased_at)?;
     Ok(ReleaseOutput {
         schema: SCHEMA,
         entry: ReleasedEntry::Lease(entry),

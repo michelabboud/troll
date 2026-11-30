@@ -6,7 +6,7 @@ use crate::{
     Clock, DEFAULT_BIND, Entry, Lease, ListenerCheck, OperationError, ProcessCheck, Refused, Store,
     Tier, UpdateError,
     model::utc_timestamp::in_utc,
-    ops::{check_holder, only_match},
+    ops::{check_holder, check_lease_identity, only_match},
     validate::validate_lease_fields,
 };
 
@@ -158,7 +158,7 @@ pub fn lease(
 }
 
 /// Reset a lease's expiry from the current time, capping the duration at the policy maximum.
-/// Multiple leases on the same port make renewal ambiguous.
+/// Check any supplied start time before renewing. Multiple leases on the same port are ambiguous.
 pub fn renew(
     store: &Store,
     policy: &Policy,
@@ -166,12 +166,14 @@ pub fn renew(
     port: u16,
     holder: Option<&str>,
     duration: Option<SignedDuration>,
+    expected_leased_at: Option<OffsetDateTime>,
 ) -> Result<Lease, UpdateError<OperationError>> {
     store.update(|registry| {
         let lease = only_match(
             port,
             registry.lease.iter_mut().filter(|lease| lease.port == port),
         )?;
+        check_lease_identity(lease, expected_leased_at)?;
         check_holder(lease, holder)?;
         let duration = requested_duration(policy, duration)?.min(policy.lease_max);
         let (_, expires_at) = lease_times(clock, duration)?;

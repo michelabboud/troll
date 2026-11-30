@@ -229,8 +229,9 @@ registry home and registry file absent.
 Warnings alone exit 0. Failed checks exit 1. If another process holds the
 registry lock through the read timeout, doctor returns the full report with
 `counts: null` and exits 4. An immediately busy lock during the capability
-self-test produces a warning. The service row is a placeholder. Use the HTTP service health endpoint to
-check the listener.
+self-test produces a warning. The service row reports `running` while a
+process holds `serve.lock` and `not running` otherwise. It includes the
+configured `service_port` when present. Use `GET /healthz` to check the listener.
 
 ```json
 {"schema":1,"checks":[{"name":"config","status":"ok","detail":"configuration and policy valid"}],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
@@ -262,16 +263,22 @@ address. With `--json`, the announcement is a JSON event.
 ```
 
 Every request requires an exact `Host` of `127.0.0.1:<port>` or
-`localhost:<port>`, using the actual bound port. Every `POST` and `DELETE`
-requires the session token in `X-Troll-Token`. Read the 64-character token
+`localhost:<port>`, using the actual bound port. On port 80, `127.0.0.1`
+and `localhost` are also allowed. An absolute request target's authority
+must be on the same allowlist. Every `POST` and `DELETE` requires exactly
+one `X-Troll-Token` header with the session token. Read the 64-character token
 from `$XDG_STATE_HOME/troll/serve.token` if `XDG_STATE_HOME` is absolute,
-or from `$HOME/.local/state/troll/serve.token` otherwise. Each startup
-atomically replaces this file, which is created with mode 0600. The state
-directory is created with mode 0700. An existing state directory must
-exclude group and other access. The file remains after shutdown.
+or from `$HOME/.local/state/troll/serve.token` otherwise. The service holds
+an exclusive `serve.lock` in that state directory until it exits. A second
+instance using the same directory exits 1 before binding or publishing a
+token. Startup atomically replaces the token file, which is created with
+mode 0600. The state directory is created with mode 0700. An existing state
+directory must exclude group and other access. The files remain after shutdown.
 
-Send an object with `Content-Type: application/json` on every `POST`. For
-default renew or sweep behavior, send `{}`. Unknown body fields are
+Send an object with `Content-Type: application/json` on every `POST`.
+Parameters such as `charset=utf-8` are allowed. Media types ending in
+`+json`, including `application/problem+json`, return 415. For default
+renew or sweep behavior, send `{}`. Unknown body fields are
 rejected. Durations are strings such as `"30m"` or `"1h"`. Replies are
 always JSON with `schema: 1`. The service sends no cross-origin resource
 sharing (CORS) headers.
@@ -283,34 +290,43 @@ sharing (CORS) headers.
 | `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object |
 | `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
 | `POST /api/v1/leases` | String `project` and `purpose`, optional string `duration`, positive integer `pid`, and IP address string `bind` | 201, the [lease](#lease) object |
-| `POST /api/v1/leases/{port}/renew` | Optional string `duration` | 200, the [renew](#renew) object |
-| `DELETE /api/v1/leases/{port}` | — | 200, the [release](#release) object with `tier: "lease"` |
+| `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at` | 200, the [renew](#renew) object |
+| `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter | 200, the [release](#release) object with `tier: "lease"` |
 | `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`) | 200, the [sweep](#sweep) object |
 
 Lease creation uses the service process's `TROLL_HOLDER`, then `USER`,
 then `unknown`. It returns `EphemeralRange` if the Linux ephemeral range
 could not be read at startup. Lease deletion can remove a lease held by any
 holder and leaves permanent claims intact.
+To act on a specific lease, send the `leased_at` timestamp from its response.
+Renew takes it as an RFC 3339 string in the JSON body. Delete takes it in
+the query string, with `+` in a numeric offset encoded as `%2B`. Omit
+`leased_at` to act on the current lease on that port. A malformed timestamp
+returns 400. A timestamp that differs from the current lease's `leased_at`
+returns 409 `Changed` and leaves the lease untouched.
 
 HTTP errors use the same [error envelope](#errors-and-exit-codes) and exit
 codes as the CLI where applicable.
 
 | Status | Meaning |
 |---|---|
-| 400 | Usage or `InvalidRequest`, including malformed JSON, unknown fields, invalid ports and invalid list filters |
-| 401 | `Unauthorized` because the mutation token is missing or incorrect, with exit code 3 |
-| 403 | `Forbidden` because `Host` is missing or disallowed, with exit code 3 |
+| 400 | Usage or `InvalidRequest`, including malformed JSON, unknown fields, invalid ports, invalid list filters and invalid `leased_at` values |
+| 401 | `Unauthorized` because the mutation token is missing, repeated or incorrect, with exit code 3 |
+| 403 | `Forbidden` because `Host` is missing or disallowed, or the request target carries a disallowed authority, with exit code 3 |
 | 404 | `NotFound` for a missing lease or an unlisted route |
 | 405 | `MethodNotAllowed` for `OPTIONS`, with exit code 2 |
-| 409 | Refused mutation, including `PortTaken`, `RangeExhausted`, `NotHolder`, `Ambiguous` or `DurationTooLong` |
+| 409 | Refused mutation, including `PortTaken`, `RangeExhausted`, `NotHolder`, `Changed`, `Ambiguous` or `DurationTooLong` |
 | 415 | `UnsupportedMediaType` for a missing or invalid JSON content type, with exit code 2 |
 | 500 | Probe, registry or other operational failure |
 | 503 | Registry lock timeout, with `Retry-After: 1` |
 
 An automatic sweep first runs after one `sweep_interval`, which defaults to one
-hour. Request logs contain method, path, status and elapsed milliseconds.
-SIGINT or SIGTERM stops acceptance of new connections and lets active
-requests and any sweep in progress finish before exit 0.
+hour and can be at most seven days. Request logs contain method, path, status
+and elapsed milliseconds. The service drops ordinary log lines when its queue
+fills and reports their count when standard error resumes. SIGINT or SIGTERM
+stops acceptance of new connections and gives active requests and any sweep
+in progress up to 10 seconds to finish. The service logs a drain timeout and
+exits 0 if the deadline is reached.
 
 ## Errors and exit codes
 
@@ -329,7 +345,7 @@ its report on check failure or lock timeout.
 | 0 | Success | Successful reply with `schema`. |
 | 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `NotBuilt`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
-| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `DurationTooLong`, `Ambiguous`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
 A `CommittedNotDurable` error means the registry update took effect before

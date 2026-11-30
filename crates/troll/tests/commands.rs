@@ -53,6 +53,11 @@ impl Fixture {
         self.dir.path().join("xdg/troll")
     }
 
+    #[cfg(target_os = "linux")]
+    fn state_home(&self) -> PathBuf {
+        self.dir.path().join("state/troll")
+    }
+
     fn config(&self, text: &str) {
         fs::create_dir_all(self.registry_home()).unwrap();
         fs::write(self.registry_home().join("config.toml"), text).unwrap();
@@ -81,6 +86,7 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_troll"));
         command
             .env("XDG_CONFIG_HOME", self.dir.path().join("xdg"))
+            .env("XDG_STATE_HOME", self.dir.path().join("state"))
             .env("HOME", self.home())
             .env("TROLL_HOLDER", "test-holder");
         #[cfg(all(target_os = "linux", debug_assertions))]
@@ -1252,6 +1258,10 @@ fn doctor_healthy_missing_home_and_recovery() {
     assert!(!fixture.registry_home().exists());
     assert_eq!(reply["checks"][3]["status"], "warning");
     assert_eq!(reply["checks"][4]["status"], "warning");
+    let service = doctor_check(&reply, "service");
+    assert_eq!(service["status"], "ok");
+    assert_eq!(service["detail"], "not running");
+    assert!(!fixture.state_home().exists());
 
     fixture.config("");
     let reply = success(fixture.run(&["doctor", "--json"]));
@@ -1283,6 +1293,29 @@ fn doctor_healthy_missing_home_and_recovery() {
     assert!(reply["counts"].is_null());
     assert_eq!(fs::read(backup).unwrap(), backup_bytes);
     assert!(!fixture.registry_home().join("registry.toml").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_reports_a_held_service_lock_and_the_configured_port() {
+    let fixture = Fixture::new();
+    fixture.config("service_port = 8123");
+    let home = fixture.state_home();
+    fs::create_dir_all(&home).unwrap();
+    let service_lock = File::create_new(home.join("serve.lock")).unwrap();
+    service_lock.try_lock().unwrap();
+
+    let report = success(fixture.run(&["doctor", "--json"]));
+    let row = doctor_check(&report, "service");
+    assert_eq!(row["status"], "ok");
+    assert_eq!(row["detail"], "running (configured port 8123)");
+
+    service_lock.unlock().unwrap();
+    let report = success(fixture.run(&["doctor", "--json"]));
+    let row = doctor_check(&report, "service");
+    assert_eq!(row["status"], "ok");
+    assert_eq!(row["detail"], "not running (configured port 8123)");
+    service_lock.try_lock().unwrap();
 }
 
 #[cfg(unix)]

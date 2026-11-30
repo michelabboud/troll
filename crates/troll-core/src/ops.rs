@@ -3,7 +3,7 @@ use std::{
     net::IpAddr,
 };
 
-use time::UtcOffset;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::{
     Clock, DEFAULT_BIND, Entry, Lease, OperationError, Permanent, Refused, Registry, Role, Store,
@@ -138,12 +138,13 @@ pub fn release(
     })
 }
 
-/// Release the sole lease on a port after checking any supplied holder.
+/// Release the sole lease on a port after checking any supplied holder and start time.
 /// Permanent claims are excluded from the match.
 pub fn release_lease(
     store: &Store,
     port: u16,
     holder: Option<&str>,
+    expected_leased_at: Option<OffsetDateTime>,
 ) -> Result<Lease, UpdateError<OperationError>> {
     store.update(|registry| {
         let index = only_match(
@@ -155,6 +156,7 @@ pub fn release_lease(
                 .filter(|(_, lease)| lease.port == port)
                 .map(|(index, _)| index),
         )?;
+        check_lease_identity(&registry.lease[index], expected_leased_at)?;
         check_holder(&registry.lease[index], holder)?;
         Ok(registry.lease.remove(index))
     })
@@ -176,6 +178,16 @@ pub(crate) fn check_holder(lease: &Lease, holder: Option<&str>) -> Result<(), Re
             port: lease.port,
             holder: holder.to_owned(),
         });
+    }
+    Ok(())
+}
+
+pub(crate) fn check_lease_identity(
+    lease: &Lease,
+    expected_leased_at: Option<OffsetDateTime>,
+) -> Result<(), Refused> {
+    if expected_leased_at.is_some_and(|expected| expected != lease.leased_at) {
+        return Err(Refused::Changed { port: lease.port });
     }
     Ok(())
 }

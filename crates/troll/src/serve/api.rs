@@ -16,7 +16,7 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{MapAccess, Visitor, value::MapAccessDeserializer},
 };
-use time::SignedDuration;
+use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc3339};
 use tokio::task::spawn_blocking;
 use troll_core::parse_duration;
 
@@ -27,12 +27,14 @@ use crate::{
     output::SCHEMA,
 };
 
-use super::{SessionToken, log};
+use super::{SessionToken, log::Logger};
 
 const TOKEN_HEADER: &str = "x-troll-token";
 const JSON_TYPE: &str = "application/json";
+const DEFAULT_HTTP_PORT: u16 = 80;
+const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 
-pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken) -> Router {
+pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log: Logger) -> Router {
     Router::new()
         .route("/healthz", get(health))
         .route("/api/v1/ports", get(ports))
@@ -54,36 +56,50 @@ pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken) -> R
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
         .layer(middleware::from_fn_with_state(
-            Arc::new(Access::new(port, token)),
+            Arc::new((Access::new(port, token), log)),
             guard_request,
         ))
         .with_state(context)
 }
 
 struct Access {
-    hosts: [String; 2],
+    hosts: Vec<String>,
     token: SessionToken,
 }
 
 impl Access {
     fn new(port: u16, token: SessionToken) -> Self {
-        Self {
-            hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
-            token,
+        let mut hosts = Vec::from(LOOPBACK_HOSTS.map(|host| format!("{host}:{port}")));
+        if port == DEFAULT_HTTP_PORT {
+            hosts.extend(LOOPBACK_HOSTS.map(str::to_owned));
         }
+        Self { hosts, token }
+    }
+
+    fn allows_host(&self, host: &[u8]) -> bool {
+        self.hosts.iter().any(|allowed| host == allowed.as_bytes())
     }
 
     fn check(&self, request: &Request) -> Result<(), ApiError> {
-        let allowed_host = single_header(request.headers(), header::HOST).is_some_and(|host| {
-            self.hosts
-                .iter()
-                .any(|allowed| host.as_bytes() == allowed.as_bytes())
-        });
+        let allowed_host = single_header(request.headers(), header::HOST)
+            .is_some_and(|host| self.allows_host(host.as_bytes()));
         if !allowed_host {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "Forbidden",
                 "Host is not allowed",
+                3,
+            ));
+        }
+        if request
+            .uri()
+            .authority()
+            .is_some_and(|authority| !self.allows_host(authority.as_str().as_bytes()))
+        {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                "request target authority is not allowed",
                 3,
             ));
         }
@@ -113,10 +129,11 @@ fn single_header(
 }
 
 async fn guard_request(
-    State(access): State<Arc<Access>>,
+    State(service): State<Arc<(Access, Logger)>>,
     request: Request,
     next: Next,
 ) -> Response {
+    let (access, log) = service.as_ref();
     let started = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
@@ -133,7 +150,7 @@ async fn guard_request(
         Ok(()) if method == Method::HEAD => not_found().await.into_response(),
         Ok(()) => next.run(request).await,
     };
-    log(format_args!(
+    log.line(format_args!(
         "troll serve {} {} {} {}ms",
         access.token.redact(method.as_str()),
         access.token.redact(&path),
@@ -227,6 +244,16 @@ async fn lease(
 #[serde(deny_unknown_fields)]
 struct RenewBody {
     duration: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_leased_at")]
+    leased_at: Option<OffsetDateTime>,
+}
+
+fn deserialize_leased_at<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<OffsetDateTime>, D::Error> {
+    OffsetDateTime::parse(&String::deserialize(deserializer)?, &Rfc3339)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
 }
 
 async fn renew(
@@ -238,7 +265,7 @@ async fn renew(
     let body = json_body(body)?;
     let duration = duration(body.duration.as_deref())?;
     let result = blocking(context, move |context| {
-        registry::build_renew(context, port, duration)
+        registry::build_renew(context, port, duration, body.leased_at)
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -247,13 +274,34 @@ async fn renew(
 async fn release(
     State(context): State<Arc<Context>>,
     port: Result<Path<u16>, PathRejection>,
+    uri: Uri,
 ) -> Result<Response, ApiError> {
     let port = path_port(port)?;
+    let leased_at = release_leased_at(uri.query())?;
     let result = blocking(context, move |context| {
-        registry::build_release_lease(context, port)
+        registry::build_release_lease(context, port, leased_at)
     })
     .await?;
     reply(StatusCode::OK, result)
+}
+
+fn release_leased_at(query: Option<&str>) -> Result<Option<OffsetDateTime>, ApiError> {
+    let mut fields = query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|field| !field.is_empty());
+    let Some(field) = fields.next() else {
+        return Ok(None);
+    };
+    let (name, value) = field.split_once('=').unwrap_or((field, ""));
+    if decode_query(name)? != "leased_at" || fields.next().is_some() {
+        return Err(ApiError::bad_request(
+            "unknown or repeated release query field",
+        ));
+    }
+    OffsetDateTime::parse(&decode_query(value)?, &Rfc3339)
+        .map(Some)
+        .map_err(|_| ApiError::bad_request("leased_at must be an RFC 3339 timestamp"))
 }
 
 #[derive(Deserialize)]
@@ -518,6 +566,48 @@ mod tests {
     }
 
     #[test]
+    fn port_80_accepts_loopback_hosts_without_a_port() {
+        let access = Access::new(80, SessionToken::generate().unwrap());
+        for host in ["127.0.0.1", "localhost", "127.0.0.1:80", "localhost:80"] {
+            let request = Request::builder()
+                .header(header::HOST, host)
+                .body(Body::empty())
+                .unwrap();
+            assert!(access.check(&request).is_ok(), "{host}");
+        }
+    }
+
+    #[test]
+    fn absolute_form_request_authority_must_be_an_allowed_host() {
+        let access = Access::new(8123, SessionToken::generate().unwrap());
+        for (target, allowed) in [
+            ("http://127.0.0.1:8123/healthz", true),
+            ("http://localhost:8123/healthz", true),
+            ("http://localhost:8124/healthz", false),
+            ("http://localhost/healthz", false),
+            ("http://unlisted.invalid:8123/healthz", false),
+        ] {
+            let request = Request::builder()
+                .uri(target)
+                .header(header::HOST, "localhost:8123")
+                .body(Body::empty())
+                .unwrap();
+            let status = access
+                .check(&request)
+                .map_or_else(|error| error.status, |_| StatusCode::OK);
+            assert_eq!(
+                status,
+                if allowed {
+                    StatusCode::OK
+                } else {
+                    StatusCode::FORBIDDEN
+                },
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
     fn maps_cli_errors_to_http_status_and_preserves_the_envelope() {
         let refusal = |reason| CliError::Operation(OperationError::Refused(reason));
         let cases = [
@@ -555,6 +645,10 @@ mod tests {
             ),
             (
                 refusal(Refused::Ambiguous { port: 8123 }),
+                StatusCode::CONFLICT,
+            ),
+            (
+                refusal(Refused::Changed { port: 8123 }),
                 StatusCode::CONFLICT,
             ),
             (
@@ -639,6 +733,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn lease_identity_is_optional_but_each_supplied_value_must_be_rfc3339() {
+        let expected = OffsetDateTime::parse("2026-11-30T02:00:00Z", &Rfc3339).unwrap();
+        assert_eq!(release_leased_at(None).unwrap(), None);
+        assert_eq!(
+            release_leased_at(Some("leased_at=2026-11-30T03%3A00%3A00%2B01%3A00")).unwrap(),
+            Some(expected)
+        );
+        for query in [
+            "leased_at=wrong",
+            "leased_at",
+            "leased_at=%",
+            "leased_at=2026-11-30T02:00:00Z&leased_at=2026-11-30T02:00:00Z",
+            "lease_at=2026-11-30T02:00:00Z",
+        ] {
+            assert_eq!(
+                release_leased_at(Some(query)).unwrap_err().status,
+                StatusCode::BAD_REQUEST
+            );
+        }
+
+        for (body, leased_at) in [
+            (r#"{}"#, None),
+            (r#"{"leased_at":"2026-11-30T02:00:00Z"}"#, Some(expected)),
+        ] {
+            let parsed = json_body(Json::<JsonObject<RenewBody>>::from_bytes(body.as_bytes()));
+            assert_eq!(parsed.unwrap().leased_at, leased_at);
+        }
+        for body in [
+            r#"{"leased_at":""}"#,
+            r#"{"leased_at":null}"#,
+            r#"{"leased_at":1}"#,
+            r#"{"leased_at":"2026-11-30T02:00:00Z","leased_at":"2026-11-30T02:00:00Z"}"#,
+        ] {
+            let parsed = json_body(Json::<JsonObject<RenewBody>>::from_bytes(body.as_bytes()));
+            assert_eq!(parsed.err().unwrap().status, StatusCode::BAD_REQUEST);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn router_applies_guards_to_handlers_and_fallbacks_without_sockets() {
@@ -675,7 +808,8 @@ mod tests {
         let state = fixture.path().join("state");
         token.write(&state).unwrap();
         let credential = fs::read_to_string(state.join("serve.token")).unwrap();
-        let app = router(Arc::new(context), 8123, token);
+        let (log, _logs) = Logger::start(io::sink()).unwrap();
+        let app = router(Arc::new(context), 8123, token, log);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -703,6 +837,18 @@ mod tests {
         ));
         assert_eq!(status, StatusCode::UNAUTHORIZED);
 
+        let (status, rejection) = runtime.block_on(dispatch(
+            app.clone(),
+            post()
+                .header(TOKEN_HEADER, &credential)
+                .header(TOKEN_HEADER, &credential)
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(Body::from(body))
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(rejection["error"]["kind"], "Unauthorized");
+
         let (status, _) = runtime.block_on(dispatch(
             app.clone(),
             post()
@@ -711,6 +857,17 @@ mod tests {
                 .unwrap(),
         ));
         assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let (status, rejection) = runtime.block_on(dispatch(
+            app.clone(),
+            post()
+                .header(TOKEN_HEADER, &credential)
+                .header(header::CONTENT_TYPE, "application/problem+json")
+                .body(Body::from(body))
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(rejection["error"]["kind"], "UnsupportedMediaType");
 
         let (status, body) = runtime.block_on(dispatch(
             app.clone(),

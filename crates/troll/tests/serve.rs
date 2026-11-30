@@ -356,7 +356,32 @@ fn live_serve_guards_requests_and_manages_only_leases() {
             "POST",
             LEASES,
             Some(&host),
+            &[
+                ("X-Troll-Token", &server.token),
+                ("X-Troll-Token", &server.token),
+                ("Content-Type", "application/json"),
+            ],
+            body,
+        )
+        .error(401, "Unauthorized", 3);
+    server
+        .request(
+            "POST",
+            LEASES,
+            Some(&host),
             &[("X-Troll-Token", &server.token)],
+            body,
+        )
+        .error(415, "UnsupportedMediaType", 2);
+    server
+        .request(
+            "POST",
+            LEASES,
+            Some(&host),
+            &[
+                ("X-Troll-Token", &server.token),
+                ("Content-Type", "application/problem+json"),
+            ],
             body,
         )
         .error(415, "UnsupportedMediaType", 2);
@@ -436,6 +461,108 @@ fn live_serve_guards_requests_and_manages_only_leases() {
     );
     assert!(!stderr.contains("private-query"));
     assert!(fixture.token_path().is_file());
+}
+
+#[test]
+fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
+    let fixture = Fixture::new("");
+    let server = fixture.start(false);
+    let mut lease = server
+        .mutate(
+            "POST",
+            LEASES,
+            r#"{"project":"demo","purpose":"lease identity"}"#,
+        )
+        .success(201);
+    lease.as_object_mut().unwrap().remove("schema");
+    let port = lease["port"].as_u64().unwrap();
+    let release = format!("{LEASES}/{port}");
+    let renew = format!("{release}/renew");
+    let stale = "2000-01-01T00:00:00Z";
+
+    server
+        .mutate(
+            "POST",
+            &renew,
+            &json!({"leased_at": stale, "duration": "30m"}).to_string(),
+        )
+        .error(409, "Changed", 3);
+    server
+        .mutate("DELETE", &format!("{release}?leased_at={stale}"), "")
+        .error(409, "Changed", 3);
+    server
+        .mutate("POST", &renew, r#"{"leased_at":null}"#)
+        .error(400, "InvalidRequest", 2);
+    server
+        .mutate("DELETE", &format!("{release}?leased_at=wrong"), "")
+        .error(400, "InvalidRequest", 2);
+    assert_eq!(
+        server.get(&format!("{PORTS}/{port}")).success(200)["lease"],
+        json!([lease])
+    );
+
+    let leased_at = lease["leased_at"].as_str().unwrap();
+    let renewed = server
+        .mutate(
+            "POST",
+            &renew,
+            &json!({"leased_at": leased_at, "duration": "30m"}).to_string(),
+        )
+        .success(200);
+    assert_eq!(renewed["leased_at"], leased_at);
+    assert_ne!(renewed["expires_at"], lease["expires_at"]);
+    server
+        .mutate("DELETE", &format!("{release}?leased_at={leased_at}"), "")
+        .success(200);
+    server.stop();
+}
+
+#[test]
+fn live_serve_refuses_a_second_listener_without_replacing_the_token() {
+    let fixture = Fixture::new("");
+    let server = fixture.start(false);
+    let mut command = fixture.command();
+    command.args(["serve", "--port", "0"]);
+    let (exit, stderr) = Running::start(command).finish();
+    assert_eq!(exit.code(), Some(1));
+    assert!(stderr.contains("another troll serve is already running"));
+    assert!(!stderr.contains("listening on"));
+
+    let persisted = fs::read_to_string(fixture.token_path()).unwrap();
+    assert!(persisted == server.token, "the session token was replaced");
+    server
+        .mutate("POST", "/api/v1/sweep", r#"{"dry_run":true}"#)
+        .success(200);
+    server.stop();
+}
+
+#[test]
+fn live_serve_exits_when_a_stalled_request_reaches_the_drain_deadline() {
+    let fixture = Fixture::new("");
+    let server = fixture.start(false);
+    let stream = TcpStream::connect_timeout(&server.address, WAIT).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_write_timeout(Some(WAIT)).unwrap();
+    let mut stream = BufReader::new(stream);
+    write!(
+        stream.get_mut(),
+        "POST {LEASES} HTTP/1.1\r\nHost: {}\r\nX-Troll-Token: {}\r\n\
+         Content-Type: application/json\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n",
+        server.address,
+        server.token
+    )
+    .unwrap();
+    // The interim response confirms the handler is waiting for the body.
+    let mut line = String::new();
+    stream.read_line(&mut line).unwrap();
+    assert_eq!(line.trim_end(), "HTTP/1.1 100 Continue");
+    let stderr = server.stop();
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line == "troll serve drain deadline reached after 10s")
+    );
+    drop(stream);
 }
 
 #[test]

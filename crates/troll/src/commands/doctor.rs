@@ -172,7 +172,9 @@ fn build_report() -> (DoctorOutput, i32) {
         ),
         Err(e) => Row::new("probe", "failed", e.to_string()),
     });
-    checks.push(Row::new("service", "ok", "not built yet (task 3.1)"));
+    checks.push(service_row(
+        config.as_ref().ok().and_then(|c| c.service_port),
+    ));
     let counts = match (&registry, &scan) {
         (Some(r), Ok(scan)) => {
             let pairs: Vec<_> = scan.listeners.iter().map(|s| (s.port, s.addr)).collect();
@@ -221,6 +223,22 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
         Ok(())
     })?;
     Ok(exit_code)
+}
+
+fn service_row(configured_port: Option<u16>) -> Row {
+    let running = platform::state_home().and_then(|state_dir| {
+        platform::service_is_running(&state_dir)
+            .map_err(|error| CliError::Serve("check the service lock", error))
+    });
+    let (status, mut detail) = match running {
+        Ok(true) => ("ok", String::from("running")),
+        Ok(false) => ("ok", String::from("not running")),
+        Err(error) => ("warning", error.to_string()),
+    };
+    if let Some(port) = configured_port {
+        detail.push_str(&format!(" (configured port {port})"));
+    }
+    Row::new("service", status, detail)
 }
 
 fn locking(home: &Path) -> Result<bool, String> {

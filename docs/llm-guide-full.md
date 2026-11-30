@@ -60,7 +60,7 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## doctor
 
-`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe and drift counts. It warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the capability self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report.
+`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service state and drift counts. The service row reports whether a process holds `serve.lock` and includes the configured `service_port` when present. It warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the capability self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report.
 
 ## import-legacy
 
@@ -68,7 +68,9 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## serve
 
-`troll serve [--port N] [--bind 127.0.0.1] [--json]` starts the local HTTP API and sweeps reclaimable leases every `sweep_interval` (default one hour). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. Mutations require the session token in `X-Troll-Token` from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. See the [service API reference](guides/json-output.md#service).
+`troll serve [--port N] [--bind 127.0.0.1] [--json]` starts the local HTTP API and sweeps reclaimable leases every `sweep_interval` (default one hour, maximum seven days). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. Only one service can run per state directory. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. When standard error stalls and the log queue fills, the service drops ordinary log lines and reports how many when output resumes. SIGINT and SIGTERM allow up to 10 seconds for graceful shutdown.
+
+Mutations require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. Send POST bodies as `application/json`. Media types ending in `+json` return 415. For a release confirmed against a specific lease, send its RFC 3339 `leased_at` as a DELETE query parameter. Send it in the JSON body for a guarded renew. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
 
 ## mcp
 

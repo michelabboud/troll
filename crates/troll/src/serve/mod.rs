@@ -1,8 +1,10 @@
 use std::{
-    fmt,
-    io::{self, Write},
+    future::IntoFuture,
+    io,
     net::{IpAddr, Ipv4Addr, SocketAddrV4},
+    path::Path,
     sync::Arc,
+    time::Duration,
 };
 
 use clap::error::ErrorKind;
@@ -11,31 +13,54 @@ use tokio::{
     net::TcpListener,
     sync::oneshot,
     task::spawn_blocking,
-    time::{MissedTickBehavior, interval},
+    time::{Instant, MissedTickBehavior, interval, timeout_at},
 };
 
 use crate::{
     commands::{Context, registry::build_sweep},
     error::CliError,
-    output::{SCHEMA, stderr_json},
+    output::SCHEMA,
     platform,
 };
 
 mod api;
+mod log;
 mod token;
 
+use log::{LogDrain, Logger};
 use token::SessionToken;
+
+const DRAIN_DEADLINE: Duration = Duration::from_secs(10);
 
 pub(crate) fn run(port: Option<u16>, bind: IpAddr, json: bool) -> Result<(), CliError> {
     let bind = validate_bind(bind)?;
     let context = Context::load()?;
     let port = resolve_port(port, context.config.service_port)?;
     let addr = SocketAddrV4::new(bind, port);
+    let state_dir = platform::state_home()?;
+    let _service_lock = platform::acquire_service_lock(&state_dir)
+        .map_err(|error| CliError::Serve("acquire the service lock", error))?
+        .ok_or_else(|| {
+            CliError::Serve(
+                "acquire the service lock",
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    format!(
+                        "another troll serve is already running for state directory '{}'",
+                        state_dir.display()
+                    ),
+                ),
+            )
+        })?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| CliError::Serve("start the service runtime", error))?;
-    runtime.block_on(listen(addr, Arc::new(context), json))
+    let stopped = runtime.block_on(listen(addr, Arc::new(context), &state_dir, json))?;
+    // Tokio's default shutdown waits indefinitely for any remaining blocking jobs.
+    runtime.shutdown_timeout(stopped.deadline.saturating_duration_since(Instant::now()));
+    stopped.logs.wait();
+    stopped.result
 }
 
 fn validate_bind(bind: IpAddr) -> Result<Ipv4Addr, CliError> {
@@ -57,8 +82,18 @@ fn resolve_port(flag: Option<u16>, config: Option<u16>) -> Result<u16, CliError>
     })
 }
 
-async fn listen(addr: SocketAddrV4, context: Arc<Context>, json: bool) -> Result<(), CliError> {
-    let state_dir = platform::state_home()?;
+struct Stopped {
+    deadline: Instant,
+    logs: LogDrain,
+    result: Result<(), CliError>,
+}
+
+async fn listen(
+    addr: SocketAddrV4,
+    context: Arc<Context>,
+    state_dir: &Path,
+    json: bool,
+) -> Result<Stopped, CliError> {
     // Install both receivers before announcing readiness.
     let shutdown = platform::service_shutdown()
         .map_err(|error| CliError::Serve("install service shutdown handlers", error))?;
@@ -70,12 +105,16 @@ async fn listen(addr: SocketAddrV4, context: Arc<Context>, json: bool) -> Result
         .map_err(|error| CliError::Serve("read the bound address", error))?;
     let token = SessionToken::generate()?;
     token
-        .write(&state_dir)
+        .write(state_dir)
         .map_err(|error| CliError::Serve("store the session token", error))?;
+    let writer = platform::service_log_writer()
+        .map_err(|error| CliError::Serve("open the service log writer", error))?;
+    let (log, logs) = Logger::start(writer)
+        .map_err(|error| CliError::Serve("start the service logger", error))?;
 
-    let app = api::router(context.clone(), addr.port(), token);
+    let app = api::router(context.clone(), addr.port(), token, log.clone());
     let (stop_sweeping, sweep_shutdown) = oneshot::channel();
-    let sweep_task = tokio::spawn(periodic_sweep(context, sweep_shutdown));
+    let sweep_task = tokio::spawn(periodic_sweep(context, sweep_shutdown, log.clone()));
     if json {
         #[derive(Serialize)]
         struct Listening {
@@ -83,30 +122,65 @@ async fn listen(addr: SocketAddrV4, context: Arc<Context>, json: bool) -> Result
             event: &'static str,
             addr: std::net::SocketAddr,
         }
-        stderr_json(&Listening {
+        let line = serde_json::to_string(&Listening {
             schema: SCHEMA,
             event: "listening",
             addr,
-        });
+        })
+        .map_err(CliError::Json)?;
+        log.line(format_args!("{line}"));
     } else {
-        log(format_args!("troll serve listening on {addr}"));
+        log.line(format_args!("troll serve listening on {addr}"));
     }
 
-    let result = axum::serve(listener, app)
+    let (stop_accepting, start_draining) = oneshot::channel::<()>();
+    let server = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            shutdown.await;
-            drop(stop_sweeping);
+            let _ = start_draining.await;
         })
-        .await;
-    sweep_task.await.map_err(|error| {
-        CliError::Serve("join the periodic sweep task", io::Error::other(error))
-    })?;
-    result.map_err(|error| CliError::Serve("run the HTTP service", error))?;
-    log(format_args!("troll serve stopped"));
-    Ok(())
+        .into_future();
+    tokio::pin!(server);
+    let completed = tokio::select! {
+        result = &mut server => Some(result),
+        _ = shutdown => None,
+    };
+
+    let deadline = Instant::now() + DRAIN_DEADLINE;
+    drop(stop_accepting);
+    drop(stop_sweeping);
+    let drain = async move {
+        let result = match completed {
+            Some(result) => result,
+            None => server.await,
+        };
+        sweep_task.await.map_err(|error| {
+            CliError::Serve("join the periodic sweep task", io::Error::other(error))
+        })?;
+        result.map_err(|error| CliError::Serve("run the HTTP service", error))
+    };
+    let result = match timeout_at(deadline, drain).await {
+        Ok(result) => {
+            if result.is_ok() {
+                logs.set_closing(format_args!("troll serve stopped"));
+            }
+            result
+        }
+        Err(_) => {
+            logs.set_closing(format_args!(
+                "troll serve drain deadline reached after {}s\ntroll serve stopped",
+                DRAIN_DEADLINE.as_secs()
+            ));
+            Ok(())
+        }
+    };
+    Ok(Stopped {
+        deadline,
+        logs,
+        result,
+    })
 }
 
-async fn periodic_sweep(context: Arc<Context>, mut shutdown: oneshot::Receiver<()>) {
+async fn periodic_sweep(context: Arc<Context>, mut shutdown: oneshot::Receiver<()>, log: Logger) {
     let mut ticks = interval(context.config.sweep_interval);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     ticks.tick().await; // The first real sweep waits for a full interval.
@@ -118,23 +192,19 @@ async fn periodic_sweep(context: Arc<Context>, mut shutdown: oneshot::Receiver<(
         }
         let context = context.clone();
         match spawn_blocking(move || build_sweep(&context, false)).await {
-            Ok(Ok(result)) => log(format_args!(
+            Ok(Ok(result)) => log.line(format_args!(
                 "troll serve sweep removed={} kept_overdue={} kept_unknown={}",
                 result.removed.len(),
                 result.kept_overdue.len(),
                 result.kept_unknown.len()
             )),
-            Ok(Err(error)) => log(format_args!(
+            Ok(Err(error)) => log.line(format_args!(
                 "troll serve sweep failed ({})",
                 error.kind_and_code().0
             )),
-            Err(_) => log(format_args!("troll serve sweep worker failed")),
+            Err(_) => log.line(format_args!("troll serve sweep worker failed")),
         }
     }
-}
-
-fn log(args: fmt::Arguments<'_>) {
-    let _ = writeln!(io::stderr().lock(), "{args}");
 }
 
 #[cfg(test)]

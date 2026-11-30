@@ -176,6 +176,7 @@ impl CliError {
                         Refused::NotHolder { .. } => "NotHolder",
                         Refused::SharedService { .. } => "SharedService",
                         Refused::NotFound { .. } => "NotFound",
+                        Refused::Changed { .. } => "Changed",
                         Refused::DurationTooLong { .. } => "DurationTooLong",
                         Refused::Ambiguous { .. } => "Ambiguous",
                     };
@@ -274,6 +275,7 @@ mod tests {
                 "SharedService",
             ),
             (Refused::NotFound { port }, "NotFound"),
+            (Refused::Changed { port }, "Changed"),
             (
                 Refused::DurationTooLong {
                     max: SignedDuration::hours(1),
