@@ -131,7 +131,19 @@ Both reviews confirm the round-4 failures are gone. Each found one narrow remain
 | Setup test gap: the state-only legacy unit candidate is not pinned | Test added. |
 | Informational | Backlog: an empty config directory when a service appears concurrently at final confirmation; the non-UTF-8 registry path (already listed). |
 
-Round 6: both fixes dispatched.
+Fixed in round 6 (`d55493e`, `checkpoint/0.0.39`); host `just ci` green, 401 tests.
+
+### Review of fix round 6 (`d55493e`): import **Holds**; setup Does not hold
+
+| Finding | Ruling |
+|---|---|
+| Import: B1 closed on every Markdown path; no ordinary TOML or JSON outcome changed | **Holds.** |
+| Import minor: the full guide promises an entry for every claim-looking fenced line, but a bullet with an unreadable port token gets none | Confirmed; guide wording qualified in round 7. |
+| Import informational: `status = "released2026-11-01"` (date glued to the word) now reads as active | Backlog: outside the documented boundary and the legacy conventions. |
+| Setup: the recovery needs interactive init; an agent without a terminal that stops the process first can leave the dashboard down (`init` needs a terminal, `init --yes` keeps a config without `service_port`) | Confirmed (validated in source). Text only: the steps are for a terminal; without one, leave the process running and report to the user. |
+| Setup informational | Unchanged backlog items (concurrent service at confirmation; non-UTF-8 registry path). |
+
+Round 7: the setup text fix dispatched.
 
 ## The reviews, verbatim
 
@@ -1017,3 +1029,81 @@ For an unconfigured foreground service, tell the operator to stop the reported p
 `git apply --reverse --check --verbose` accepted every supplied hunk against `tree/`. Nine touched files match their diff postimage hash prefixes. The integrated JSON guide differs outside the reviewed hunks. This extracted directory has no Git history for independent commit ancestry verification. The cold read predates inspection of `tree/`, and the supplied round-4 report was the only prior review consulted. [Cold read](cold-read.md)
 
 The coordinator reports green host `just ci` at `b091735` with 396 tests, including the socket and terminal tests. This review used source inspection and ran zero builds, tests or services. Source inspection found no route from the plan's hostile web page into the changed init or setup paths. [Threat sketch](tree/docs/plans/2026-11-29-troll-plan.md#L22)
+
+### Fix round 6, import (Sol, deep)
+
+Holds
+
+#### Batch B import-legacy round 6 re-review
+
+Target `ce89056` against `b091735`, reviewed in the `d55493e` extract (`checkpoint/0.0.39`). Minimum viable product (MVP) severity. No blocking or hardening findings. The round-5 blocker is closed. One guide sentence overstates which fenced bullets are listed individually.
+
+##### B1 and structured release behavior
+
+- **B1 confirmed closed.** In a fenced file, every recovered Markdown port gets a port-only identity. Fence-free recovery does the same both for a missing bold closer and for a readable, closed port whose description fails parsing. A complete Markdown record stores the inline name and prose in `name` and `notes`. Its optional `Claimed:` continuation sets only the date. Release classification reads `status` and `state`, both absent from Markdown records and their recovered identities. If a parsed record then fails validation, its permanent-range port goes directly into the invalid-claim index. [Markdown recovery](tree/crates/troll-core/src/legacy.rs#L407) · [Markdown record](tree/crates/troll-core/src/legacy.rs#L908) · [Release inputs](tree/crates/troll-core/src/legacy.rs#L679) · [Validation error grouping](tree/crates/troll-core/src/legacy.rs#L540)
+- The round-5 reproduction now puts the `ReleasedBuilds` bullet in `unparseable` and in the 8123 conflict alongside the competing TOML claim. The same result follows for prose beginning with the standalone word `Released`. The identity can dispute a port in 1–32767, and grouping keeps that port out of the candidates sent to apply. [Disputed port](tree/crates/troll-core/src/legacy.rs#L806) · [Grouping](tree/crates/troll-core/src/legacy.rs#L573) · [Apply input](tree/crates/troll/src/commands/import.rs#L81)
+- **TOML and JSON.** Complete records use the same status check for both fields. Recoverable TOML and JSON decode errors pass `status` and `state` to the same check through `ClaimIdentity`. The JSON duplicate-field fallback also checks every textual status or state and requires an unambiguous port. The new matcher accepts a subset of what the old prefix check accepted. The only removals are instances of `released` immediately followed by an alphanumeric character. The shipped `released`, `ReLeAsEd; …`, and `active` fixture values retain their outcomes, as does the dated release form. I found no evidence of a supported ordinary release status becoming eligible for a wrong write. [TOML recovery](tree/crates/troll-core/src/legacy.rs#L383) · [JSON dispatch and fallback](tree/crates/troll/src/commands/import.rs#L168) · [Identity classification](tree/crates/troll-core/src/legacy.rs#L806) · [Matcher](tree/crates/troll-core/src/legacy.rs#L858) · [TOML fixtures](tree/crates/troll-core/tests/fixtures/legacy/documented.toml#L24) · [JSON fixture](tree/crates/troll-core/tests/fixtures/legacy/legacy-harness.json#L11)
+- The importer is reached through the local CLI. The HTTP routes expose no legacy import entry point for the threat model's hostile web page. [CLI dispatch](tree/crates/troll/src/commands/mod.rs#L124) · [HTTP routes](tree/crates/troll/src/serve/api.rs#L43) · [Threat model](tree/docs/plans/2026-11-29-troll-plan.md#L22)
+
+##### Guides
+
+- **Minor.** The full guide says claim-looking lines in a fenced file appear as unparseable for review. In the mixed fixture, `- **8125oops** — Unreadable port.` looks like a claim but gets no diagnostic of its own. The scanner rejects that number token before setting `found`, and other readable rows prevent the file-level fallback. An agent checking preview line numbers against the guide would expect an entry for line 11. The file is still excluded from import, and the guide directs the agent to review it, so the wording does not lead to a wrong registry action. Qualify the promise as line diagnostics for bullets with a readable decimal token, with a file-level fallback when none is found. [Full guide](tree/docs/llm-guide-full.md#L101) · [Scanner](tree/crates/troll-core/src/legacy.rs#L462) · [Fixture and expected lines](tree/crates/troll-core/tests/legacy.rs#L398)
+- The JSON guide gives the exact marker rule, the column-zero rule in fence-free files, and the defined release boundary for structured claims. Its permanent range, conflict grouping, and report/apply streams agree with the implementation. The full guide now covers the column-zero restriction and whole-file exclusion and retains the instruction to preview before apply. [JSON Markdown and release rules](tree/docs/guides/json-output.md#L361) · [JSON conflicts and streams](tree/docs/guides/json-output.md#L437) · [Full guide](tree/docs/llm-guide-full.md#L101) · [Report and apply](tree/crates/troll/src/commands/import.rs#L81)
+
+##### Test sensitivity
+
+These are predictions from the fixtures and assertions.
+
+| Changed test | Failure the assertions would expose |
+| --- | --- |
+| [Release matcher unit test](tree/crates/troll-core/src/legacy.rs#L976) | Restoring prefix matching accepts `releasedBuilds`, `released2`, and `releasedé`. Requiring exact equality rejects the dated and punctuation forms. The positive cases also expose lost case folding and leading-whitespace handling. |
+| [Every readable fenced permanent port disputes](tree/crates/troll-core/tests/legacy.rs#L398) | Dropping column-zero disputes loses 8123, 8124, and 8126 from the exact conflict list. Treating prose as status still loses 8123 and 8124 with the new release matcher because the token ends at punctuation. Losing 1 or 32767 changes the exact list. Admitting 0 or 32768 to the final dispute index creates an unexpected two-invalid-row conflict even without a valid candidate at the boundary. The exact diagnostics also catch omission of the overflow row or inclusion of the unreadable mixed token. |
+| [TOML word boundary](tree/crates/troll-core/tests/legacy.rs#L478) | Restoring prefix matching makes 8123 dead. Rejecting the whitespace-separated date makes 8124 eligible. Exact candidate and dead-claim counts, ports, and release reason cover both outcomes. |
+| [Fenced CLI round-5 reproduction](tree/crates/troll/tests/import.rs#L411) | Against round 5, there is no conflict and `other.toml` writes 8123. The assertions require the exact Markdown diagnostic in both report locations, no permanent candidates, an empty apply result, and an absent registry. Retaining the new matcher while restoring only fenced prose-to-status handling would pass this `ReleasedBuilds` case. The fenced core test's `Released; …` rows would catch that regression. |
+| [Fence-free unclosed bold with release prose](tree/crates/troll/tests/import.rs#L496) | Passing the description to release detection again suppresses the dispute even with the new matcher because `Released` ends at whitespace. The helper requires the conflict, matching invalid claimant, empty apply result, and absent registry. [Shared assertions](tree/crates/troll/tests/import.rs#L562) |
+| [Malformed JSON with release prefix](tree/crates/troll/tests/import.rs#L514) | A duplicate `pid` forces visitor recovery. Accepting `releasedBuilds` suppresses the dispute and allows the competing TOML write. The shared assertions catch both. A visitor that discarded all status text would still pass this negative case, but would fail the retained affirmative JSON test. |
+| [Released or ambiguous malformed JSON](tree/crates/troll/tests/import.rs#L523) | Losing the first `ReLeAsEd` in the duplicate-status fixture would block the valid 8123 write. Using the last duplicated port in `ambiguous.json` would also block it. A decoder choosing the first duplicate port would pass because that port is 8124 and no second claimant competes there. This coverage gap predates round 6. |
+
+##### Informational backlog
+
+- A hand-edited structured row with `status = "released2026-11-01"` can now become a candidate if otherwise valid, even if the writer meant it to be retired. That requires a date glued to the release token, a form outside the documented boundary and the supplied legacy conventions. [Release matcher](tree/crates/troll-core/src/legacy.rs#L858)
+
+##### Evidence
+
+The cold read was written from the brief, `prior-review.md`, and `change.diff` before opening `tree/`. The three changed Rust files match the target blob prefixes in the diff. Both integrated guide files have differing blob IDs and contain the supplied hunks. The patch passed a reverse-apply check without changing the extract, which records version `0.0.39`. Commit ancestry is unverified because the extract has no usable Git object database. The coordinator reports green host `just ci` at `d55493e`, with 401 tests including every socket and terminal test. This lane used source inspection and read-only patch checks. No build or test ran here. HEXE identifies `gpt-6.2-sol` as the dispatched model. Provider runtime identity and reasoning effort are unverified.
+
+### Fix round 6, init and setup (Sol, deep)
+
+Does not hold
+
+Focused static re-review of `b091735..e3a5509` in the integrated `d55493e` snapshot, in MVP mode. The new order works with a completed interactive init in the ordinary setups below. It can leave a dashboard stopped when an agent follows the retry from a session without terminal input.
+
+##### Blocking
+
+**Confirmed · The retry can fail after the agent has stopped the dashboard.** Use default homes, an existing `config.toml` containing only `lease_default = '2h'`, and an older dashboard started with `troll serve --port 8123`. An agent with no terminal on standard input runs `troll init --yes --json`. The kept-config guard sees the verified old listener and returns `ServiceIdentityUnknown` because `service_port` is absent. The agent stops the reported process and runs the prescribed `troll init`. The terminal gate returns `Usage` with exit 2. Its diagnostic points to `--yes`, but repeating `troll init --yes --json` after the listener is gone returns success with `config.status: "kept"` and `claim: null`. The port remains unset. A subsequent `troll serve` without a flag returns `Usage`, leaving the dashboard down. This is the ordinary lease-settings-only configuration already covered by a refusal fixture. The terminal and keep rules are unchanged. Round 6 makes completion of that retry a prerequisite for bringing the dashboard back. [Recovery diagnostic](tree/crates/troll/src/error.rs#L102) · [Terminal gate](tree/crates/troll/src/wizard/mod.rs#L37) · [Kept config](tree/crates/troll/src/wizard/mod.rs#L81) · [Refusal guard](tree/crates/troll/src/wizard/mod.rs#L201) · [Port resolution](tree/crates/troll/src/serve/mod.rs#L79) · [Refusal fixture](tree/crates/troll/src/wizard/tests.rs#L668)
+
+Keep the stop–init–start sequence. Put the terminal and interactive confirmation requirement before the stop instruction in the diagnostic and all three guides. An agent that cannot complete the wizard should hand off the recovery while the dashboard is still running. Start after init applies the configuration if the wizard has not already started the service. The JSON and full guides already document the terminal and `--yes` keep rules elsewhere. [Short guide](tree/docs/llm-guide.md#L32) · [Full guide](tree/docs/llm-guide-full.md#L71) · [JSON guide](tree/docs/guides/json-output.md#L26) · [Optional activation](tree/crates/troll/src/wizard/mod.rs#L138)
+
+##### Recovery checks
+
+| Ordinary setup | Result after the reported process stops and interactive init applies the configuration |
+| --- | --- |
+| Foreground with `--port 8123`, no configured port | With the old socket free, init can select 8123, claim it and write `service_port`. Bare `troll serve` then uses that port. [Port selection](tree/crates/troll/src/wizard/ports.rs#L164) · [Config publication](tree/crates/troll/src/wizard/mod.rs#L318) · [Port resolution](tree/crates/troll/src/serve/mod.rs#L79) |
+| Foreground with a configured port | Init searches from that port and retains it when available. A matching service claim is reused. `troll serve` reads the configured port on startup. [Suggestion](tree/crates/troll/src/wizard/ports.rs#L188) · [Claim reuse](tree/crates/troll/src/wizard/mod.rs#L318) · [Serve startup](tree/crates/troll/src/serve/mod.rs#L38) |
+| Installed unit active | The conditional stop targets the unit that owns the process. With an in-place binary upgrade and the same homes, the unit's `ExecStart` uses the upgraded binary on its next start. If the operator chooses activation during init, init reloads systemd and starts the unit after applying the configuration. [Unit command](tree/crates/troll/src/setup/mod.rs#L210) · [Activation order](tree/crates/troll/src/wizard/mod.rs#L183) · [Activation commands](tree/crates/troll/src/setup/mod.rs#L317) |
+| Unit installed but inactive, dashboard running in the foreground | The ownership condition directs the operator to stop the foreground process. The operator can skip the optional unit prompt and use `troll serve` after applying the configuration. That ordering releases the old instance's state-directory lock before the next launch. [Unit prompt](tree/crates/troll/src/wizard/mod.rs#L269) · [Service lock](tree/crates/troll/src/serve/mod.rs#L38) |
+
+The diagnostic and all three guides agree on the stop–init–start order. The guides' revised refusal guarantee matches the code. Init checks the listener before changing the configuration, claims, unit or activation. A read of an existing registry home may create `registry.lock`, through the interactive preview or the kept-config claim check. [Interactive preview](tree/crates/troll/src/wizard/mod.rs#L123) · [Apply-time check](tree/crates/troll/src/wizard/mod.rs#L314) · [Kept-config claim check](tree/crates/troll/src/wizard/mod.rs#L215) · [Lock creation](tree/crates/troll-core/src/store.rs#L141)
+
+##### Test sensitivity
+
+The new row would fail for both entry points if `(None, Some(state_base))` were removed. It seeds a legacy unit containing only `XDG_STATE_HOME=$HOME/.local/state` and explicitly removes both overrides from the child process. The literal candidate therefore has zero assignments. The other resolved candidates have zero assignments, config only, or both. The current renderer also writes both. With full-byte comparison, removing the resolved state-only candidate produces `UnitExists` and exit 3, so the test's first expected exit 0 fails before the `updated` assertion. The diagnostic tests assert the wording and do not execute the recovery. [New row](tree/crates/troll/tests/setup.rs#L271) · [Child environment and success assertion](tree/crates/troll/tests/setup.rs#L299) · [Candidate generation](tree/crates/troll/src/setup/mod.rs#L61) · [Byte comparison](tree/crates/troll/src/setup/mod.rs#L147) · [Diagnostic assertion](tree/crates/troll/src/wizard/tests.rs#L700)
+
+##### Informational backlog
+
+- A listener that appears during final confirmation can leave an empty config directory after refusal. This requires the service to change concurrently with init. [Directory lock](tree/crates/troll/src/wizard/mod.rs#L287)
+- A service on a non-UTF-8 canonical registry path can still omit `registry_home` after upgrade. This requires a filesystem path the status JSON cannot represent. [Status publication](tree/crates/troll/src/serve/status.rs#L124)
+
+##### Evidence
+
+`git apply --reverse --check --verbose` accepted every supplied hunk. Four of the six touched files match their diff postimage hash prefixes. The full and JSON guides differ outside the supplied hunks. Commit ancestry is unverified because the extract has no Git history. The cold read was written before source inspection. A subsequent source search surfaced archived review excerpts. The blocker and the test sensitivity were checked against the source cited above. The coordinator reports green host `just ci` at `d55493e` with 401 tests, including the socket and terminal tests. This lane used static inspection and ran zero builds, tests or services. [Cold read](cold-read.md)
