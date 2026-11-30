@@ -250,6 +250,253 @@ fn unreadable_and_shapeless_files_are_reported() {
 }
 
 #[test]
+fn invalid_project_disputes_a_port_under_apply() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.legacy.join("valid.toml"),
+        "port = 8123\nproject = 'example-ui'\nservice = 'Example UI'",
+    )
+    .unwrap();
+    fs::write(
+        fixture.legacy.join("invalid.toml"),
+        "port = 8123\nproject = 'Example-admin'\nservice = 'Admin UI'",
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert!(ports(&report["permanent_candidates"]).is_empty());
+    assert_eq!(ports(&report["conflicts"]), [8123]);
+    let conflict = &report["conflicts"][0];
+    assert_eq!(conflict["candidates"][0]["project"], "example-ui");
+    let invalid = &report["unparseable"][0];
+    assert_eq!(invalid["source"]["file"], "invalid.toml");
+    assert!(invalid["reason"].as_str().unwrap().contains("project"));
+    assert_eq!(conflict["invalid_claimants"], json!([invalid]));
+    assert_eq!(json_reply(&out.stderr)["written"], json!([]));
+    assert!(!fixture.registry.exists());
+
+    let human = fixture.run(&[]);
+    assert_status(&human, 0);
+    let human = String::from_utf8(human.stdout).unwrap();
+    let (_, conflicts) = human.split_once("Conflicts (1)").unwrap();
+    assert!(conflicts.contains("invalid.toml") && conflicts.contains("project"));
+}
+
+#[test]
+fn malformed_structured_rows_dispute_only_ports_they_might_hold() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.legacy.join("valid.toml"),
+        r#"
+        [[port]]
+        port = 8123
+        service = "Build UI"
+        [[port]]
+        port = 8124
+        service = "Admin UI"
+        [[port]]
+        port = 8125
+        service = "Preview UI"
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        fixture.legacy.join("broken.toml"),
+        "port = 8123\nproject = 17\nservice = 'Old UI'",
+    )
+    .unwrap();
+    fs::write(
+        fixture.legacy.join("broken.json"),
+        r#"{"port":8124,"service":false}"#,
+    )
+    .unwrap();
+    fs::write(
+        fixture.legacy.join("released.json"),
+        r#"{"port":8125,"service":false,"status":false,"state":"released","pid":"unknown"}"#,
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert_eq!(ports(&report["permanent_candidates"]), [8125]);
+    assert_eq!(ports(&report["conflicts"]), [8123, 8124]);
+    for (index, file) in ["broken.toml", "broken.json"].into_iter().enumerate() {
+        let diagnostic = &report["conflicts"][index]["invalid_claimants"][0];
+        assert_eq!(diagnostic["source"]["file"], file);
+        assert!(
+            report["unparseable"]
+                .as_array()
+                .unwrap()
+                .contains(diagnostic)
+        );
+    }
+    assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8125]);
+}
+
+#[test]
+fn oversized_file_is_reported_and_other_files_are_read() {
+    const CAP: usize = 1024 * 1024;
+    let fixture = Fixture::new();
+    let large_file = |name: &str, port, size| {
+        let mut bytes = format!("port = {port}\nservice = 'Example UI'\n# ").into_bytes();
+        bytes.resize(size, b'x');
+        fs::write(fixture.legacy.join(name), bytes).unwrap();
+    };
+    large_file("oversized.toml", 8123, CAP + 1);
+    large_file("at-limit.toml", 8124, CAP);
+    fixture.copy("flat.toml");
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert_eq!(ports(&report["permanent_candidates"]), [8124, 8133]);
+    let [diagnostic] = report["unparseable"].as_array().unwrap().as_slice() else {
+        panic!("expected one file diagnostic, got {report}");
+    };
+    assert_eq!(diagnostic["source"]["file"], "oversized.toml");
+    assert!(
+        diagnostic["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("file larger than")
+    );
+    assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8124, 8133]);
+}
+
+#[test]
+fn out_of_range_claim_years_are_row_diagnostics_under_apply() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.legacy.join("dates.toml"),
+        r#"
+        [[port]]
+        port = 8123
+        service = "Old UI"
+        claimed = "-000001-01-01T00:00:00"
+        [[port]]
+        port = 8124
+        service = "Future UI"
+        claimed = "10000-01-01T00:00:00"
+        [[port]]
+        port = 8125
+        service = "Current UI"
+        claimed = "2026-06-13"
+        "#,
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert_eq!(ports(&report["permanent_candidates"]), [8125]);
+    let [negative, five_digit] = report["unparseable"].as_array().unwrap().as_slice() else {
+        panic!("expected two row diagnostics, got {report}");
+    };
+    assert_eq!(negative["source"]["entry"], 1);
+    assert!(negative["reason"].as_str().unwrap().contains("-000001"));
+    assert_eq!(five_digit["source"]["entry"], 2);
+    assert!(five_digit["reason"].as_str().unwrap().contains("10000"));
+    assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8125]);
+}
+
+#[test]
+fn apply_persists_service_containers_and_reports_app_containers() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.legacy.join("containers.toml"),
+        r#"
+        [[port]]
+        port = 8123
+        service = "Shared cache"
+        role = "service"
+        container = "example-cache"
+        [[port]]
+        port = 8124
+        service = "Example UI"
+        role = "app"
+        container = "example-web"
+        [[port]]
+        port = 8125
+        service = "Shared broker"
+        role = "service"
+        container = "invalid/name"
+        "#,
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    let rows = &report["permanent_candidates"];
+    assert_eq!(ports(rows), [8123, 8124]);
+    assert_eq!(rows[0]["container"], "example-cache");
+    assert_eq!(rows[1]["container"], "example-web");
+    assert_eq!(report["unparseable"][0]["source"]["entry"], 3);
+    assert!(
+        report["unparseable"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("container")
+    );
+    let registry = Store::new(&fixture.registry).load().unwrap();
+    let [service, app] = registry.permanent.as_slice() else {
+        panic!("expected two applied rows, got {registry:?}");
+    };
+    assert_eq!(service.container.as_deref(), Some("example-cache"));
+    assert!(app.container.is_none());
+}
+
+#[test]
+fn apply_maps_project_paths_and_rejects_slash_only() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.legacy.join("paths.toml"),
+        r#"
+        [[port]]
+        port = 8123
+        service = "Example UI"
+        project = "/srv/work/example-app"
+        [[port]]
+        port = 8124
+        service = "Example tool"
+        project = "/srv/work/example-tool//"
+        [[port]]
+        port = 8125
+        service = "Missing project"
+        project = "/"
+        "#,
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    let rows = &report["permanent_candidates"];
+    assert_eq!(ports(rows), [8123, 8124]);
+    assert_eq!(rows[0]["project"], "example-app");
+    assert!(
+        rows[0]["source_text"]
+            .as_str()
+            .unwrap()
+            .contains("/srv/work/example-app")
+    );
+    assert_eq!(rows[1]["project"], "example-tool");
+    assert_eq!(report["unparseable"][0]["source"]["entry"], 3);
+    assert!(
+        report["unparseable"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("project")
+    );
+    let applied = json_reply(&out.stderr);
+    assert_eq!(applied["written"][0]["project"], "example-app");
+    assert_eq!(applied["written"][1]["project"], "example-tool");
+}
+
+#[test]
 fn apply_writes_only_candidates_and_repeat_apply_is_a_noop() {
     let fixture = Fixture::new();
     fixture.catalogue();

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.0.33 — 2026-11-30
+
+Batch B review fixes (tasks 3.4, 4.1, 4.2).
+
+- `import-legacy`:
+  - A row that names a live port but cannot be imported (a bad project
+    name, no service) still disputes that port: every candidate for it
+    becomes a conflict and nothing is written for it.
+  - Files that mix shapes (an array with a flat claim or named tables)
+    no longer drop the extra claims; a named table with a port and no
+    description is listed as skipped.
+  - Example bullets inside Markdown code fences are ignored.
+  - A claimed year outside 0000–9999 is a row diagnostic instead of a
+    failed batch; files over 1 MiB are reported and not read.
+  - A non-numeric `pid` no longer hides a released or high-port claim.
+  - A shared service's `container` is carried into the claim.
+  - A `project` given as a directory path maps to its last component.
+- `troll init` keeps the port of its own running service instead of
+  moving to a new one, and the port search no longer dead-ends at 65535.
+- `troll setup service` pins `XDG_CONFIG_HOME` and `XDG_STATE_HOME` in the
+  unit when they were set, so the service uses the same homes as setup, and
+  refuses an executable path systemd cannot load (`InvalidExecutablePath`,
+  exit 3).
+- Plugin skills and MCP tool descriptions: retry a renew or release only
+  with the lease's original `leased_at`, never act on a replacement lease,
+  and bind port 0 for any throwaway server that can report its port.
+- `AGENTS.md` gives the full plugin install sequence; the full guide
+  documents `service_port` and `sweep_interval`; the vendored wizard's
+  provenance lists every deleted line.
+
 ## 0.0.32 — 2026-11-30
 
 - Task 4.1: `troll import-legacy <dir>`, for moving from a folder of

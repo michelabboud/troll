@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, net::IpAddr, path::Path, str::FromStr};
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::IgnoredAny};
 use time::{
     Date, OffsetDateTime, PrimitiveDateTime,
     format_description::well_known::{Iso8601, Rfc3339},
@@ -16,6 +16,8 @@ use crate::{
 
 const EPHEMERAL_START: u16 = 32768;
 const RELEASED: &str = "released";
+const DESCRIPTION_FIELDS: [&str; 5] = ["service", "name", "purpose", "note", "notes"];
+const REGISTRY_YEARS: std::ops::RangeInclusive<i32> = 0..=9999;
 
 /// Where a row came from. Line and entry numbers are one-based.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -77,40 +79,89 @@ pub struct Record {
     status: Option<String>,
     state: Option<String>,
     #[serde(default, deserialize_with = "optional_decimal")]
-    pid: Option<u32>,
+    pid: Decimal<u32>,
     #[serde(
         rename = "processStartTicks",
         default,
         deserialize_with = "optional_decimal"
     )]
-    process_start_ticks: Option<u64>,
+    start_ticks: Decimal<u64>,
+}
+
+#[derive(Debug, Default)]
+enum Decimal<T> {
+    #[default]
+    Absent,
+    Valid(T),
+    Invalid,
+}
+
+impl<T: Copy> Decimal<T> {
+    fn value(&self) -> Option<T> {
+        match self {
+            Self::Valid(number) => Some(*number),
+            _ => None,
+        }
+    }
 }
 
 // Harnesses can preserve process identifiers as decimal strings.
-fn optional_decimal<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+fn optional_decimal<'de, D, T>(deserializer: D) -> Result<Decimal<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de> + FromStr,
 {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum Decimal<T> {
+    enum Value<T> {
         Integer(T),
         Text(String),
+        Invalid(IgnoredAny),
     }
 
-    Option::<Decimal<T>>::deserialize(deserializer)?
-        .map(|value| match value {
-            Decimal::Integer(number) => Ok(number),
-            Decimal::Text(text) => text
-                .trim()
-                .parse()
-                .map_err(|_| de::Error::custom("expected a decimal integer within range")),
-        })
-        .transpose()
+    Ok(match Option::<Value<T>>::deserialize(deserializer)? {
+        None => Decimal::Absent,
+        Some(Value::Integer(number)) => Decimal::Valid(number),
+        Some(Value::Text(text)) => text.trim().parse().map_or(Decimal::Invalid, Decimal::Valid),
+        Some(Value::Invalid(_)) => Decimal::Invalid,
+    })
 }
 
-#[derive(Debug, Serialize)]
+/// Fields that can establish whether a row might still claim a port, even if
+/// the full claim failed to decode.
+#[derive(Default, Deserialize)]
+pub struct ClaimIdentity {
+    #[serde(default, deserialize_with = "optional_decimal")]
+    port: Decimal<u16>,
+    status: Option<IdentityStatus>,
+    state: Option<IdentityStatus>,
+    #[serde(default, deserialize_with = "optional_decimal")]
+    pid: Decimal<u32>,
+    #[serde(
+        rename = "processStartTicks",
+        default,
+        deserialize_with = "optional_decimal"
+    )]
+    start_ticks: Decimal<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IdentityStatus {
+    Text(String),
+    Invalid(IgnoredAny),
+}
+
+impl IdentityStatus {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Invalid(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct Diagnostic {
     pub source: Source,
     pub reason: String,
@@ -131,6 +182,8 @@ pub struct Candidate {
     pub service: String,
     pub bind: IpAddr,
     pub role: Role,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
     #[serde(serialize_with = "serialize_date")]
     pub claimed: Option<Date>,
     pub source_text: String,
@@ -164,6 +217,8 @@ pub struct Conflict<'a> {
     pub port: u16,
     pub reason: &'static str,
     pub candidates: Vec<Candidate>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub invalid_claimants: Vec<Diagnostic>,
     pub registry: Vec<Registered<'a>>,
 }
 
@@ -181,6 +236,7 @@ pub struct Report<'a> {
 #[derive(Default)]
 pub struct Input {
     records: Vec<(Source, Record)>,
+    invalid_claims: Vec<(Diagnostic, ClaimIdentity)>,
     unparseable: Vec<Diagnostic>,
     skipped: Vec<Diagnostic>,
 }
@@ -199,6 +255,19 @@ impl Input {
 
     pub fn json_record(&mut self, file: &str, record: Record) {
         self.records.push((Source::entry(file, None, 1), record));
+    }
+
+    pub fn json_record_error(
+        &mut self,
+        file: &str,
+        reason: String,
+        identity: Option<ClaimIdentity>,
+    ) {
+        if let Some(identity) = identity.filter(|identity| identity.port.value().is_some()) {
+            self.invalid_claim(Source::entry(file, None, 1), reason, identity);
+        } else {
+            self.file_error(file, reason);
+        }
     }
 
     pub fn parse_toml(&mut self, file: &str, text: &str) {
@@ -221,15 +290,12 @@ impl Input {
             }
         };
 
-        let has_array = ["port", "ports"]
-            .into_iter()
-            .any(|key| table.get(key).is_some_and(Value::is_array));
-        if has_array {
-            // The arrays describe claims. Sibling tables can be server metadata.
-            for (key, value) in table {
-                if let Value::Array(entries) = value
-                    && matches!(key.as_str(), "port" | "ports")
-                {
+        let mut flat = Table::new();
+        let mut found = false;
+        for (key, value) in table {
+            match value {
+                Value::Array(entries) if matches!(key.as_str(), "port" | "ports") => {
+                    found = true;
                     if entries.is_empty() {
                         self.file_error(file, format!("{key} contains no claims"));
                     }
@@ -242,25 +308,29 @@ impl Input {
                         }
                     }
                 }
+                Value::Table(table) if table.contains_key("port") => {
+                    found = true;
+                    let source = Source::entry(file, Some(&key), 1);
+                    if DESCRIPTION_FIELDS
+                        .iter()
+                        .any(|field| table.contains_key(*field))
+                    {
+                        self.toml_record(source, table);
+                    } else {
+                        self.skipped.push(Diagnostic {
+                            source,
+                            reason: format!("table {key:?} has a port but no service, name, purpose, note, or notes"),
+                        });
+                    }
+                }
+                value => {
+                    flat.insert(key, value);
+                }
             }
-            return;
         }
-
-        if table.get("port").is_some_and(|port| !port.is_table()) {
-            self.toml_record(Source::entry(file, None, 1), table);
-            return;
-        }
-
-        let mut found = false;
-        for (key, value) in table {
-            if let Value::Table(table) = value
-                && table.contains_key("port")
-            {
-                found = true;
-                self.toml_record(Source::entry(file, Some(&key), 1), table);
-            }
-        }
-        if !found {
+        if flat.get("port").is_some_and(|port| !port.is_table()) {
+            self.toml_record(Source::entry(file, None, 1), flat);
+        } else if !found {
             self.file_error(file, "no legacy claims found in TOML");
         }
     }
@@ -273,10 +343,15 @@ impl Input {
                 *value = Value::String(datetime.to_string());
             }
         }
-        match Value::Table(table).try_into() {
+        let row = Value::Table(table);
+        match row.clone().try_into() {
             Ok(record) => self.records.push((source, record)),
             Err(error) => {
-                self.record_error(source, format!("invalid claim: {}", error.message()));
+                let reason = format!("invalid claim: {}", error.message());
+                match row.try_into() {
+                    Ok(identity) => self.invalid_claim(source, reason, identity),
+                    Err(_) => self.record_error(source, reason),
+                }
             }
         }
     }
@@ -284,13 +359,46 @@ impl Input {
     pub fn parse_markdown(&mut self, file: &str, text: &str) {
         let mut lines = text.lines().enumerate().peekable();
         let mut found = false;
+        let mut fence = None;
         while let Some((index, line)) = lines.next() {
-            let Some(bullet) = line.trim_start().strip_prefix("- **") else {
+            let line = line.trim_start();
+            if let Some(marker) = line
+                .as_bytes()
+                .first()
+                .copied()
+                .filter(|byte| matches!(byte, b'`' | b'~'))
+            {
+                let length = line.bytes().take_while(|&byte| byte == marker).count();
+                match fence {
+                    Some((open_marker, open_length))
+                        if marker == open_marker
+                            && length >= open_length
+                            && line[length..].trim().is_empty() =>
+                    {
+                        fence = None;
+                    }
+                    None if length >= 3 => fence = Some((marker, length)),
+                    _ => {}
+                }
+                continue;
+            }
+            if fence.is_some() {
+                continue;
+            }
+            let Some(bullet) = line.strip_prefix("- **") else {
                 continue;
             };
             found = true;
             let source = Source::line(file, index + 1);
-            match markdown_record(bullet) {
+            let Some((port, tail)) = bullet.split_once("**") else {
+                self.record_error(source, "missing closing bold marker on port");
+                continue;
+            };
+            let Ok(port) = port.trim().parse() else {
+                self.record_error(source, "invalid port number");
+                continue;
+            };
+            match markdown_record(port, tail) {
                 Ok(mut record) => {
                     if let Some(claimed) = lines
                         .peek()
@@ -301,12 +409,34 @@ impl Input {
                     }
                     self.records.push((source, record));
                 }
-                Err(reason) => self.record_error(source, reason),
+                Err(reason) => self.invalid_claim(
+                    source,
+                    reason,
+                    ClaimIdentity {
+                        port: Decimal::Valid(port),
+                        ..ClaimIdentity::default()
+                    },
+                ),
             }
         }
         if !found {
             self.file_error(file, "no legacy port bullets found in Markdown");
         }
+    }
+
+    fn invalid_claim(
+        &mut self,
+        source: Source,
+        reason: impl Into<String>,
+        identity: ClaimIdentity,
+    ) {
+        self.invalid_claims.push((
+            Diagnostic {
+                source,
+                reason: reason.into(),
+            },
+            identity,
+        ));
     }
 
     fn record_error(&mut self, source: Source, reason: impl Into<String>) {
@@ -330,7 +460,15 @@ impl Input {
             ..Report::default()
         };
         let mut candidates: BTreeMap<u16, Vec<Candidate>> = BTreeMap::new();
+        let mut invalid_by_port: BTreeMap<u16, Vec<Diagnostic>> = BTreeMap::new();
+        let mut report_invalid = |error: Diagnostic, port: Option<u16>| {
+            if let Some(port) = port {
+                invalid_by_port.entry(port).or_default().push(error.clone());
+            }
+            report.unparseable.push(error);
+        };
         for (source, record) in self.records {
+            let port = record.port;
             match record.classify(source, processes, &start_ticks) {
                 Ok(Classified::Candidate(candidate)) => {
                     candidates
@@ -339,8 +477,13 @@ impl Input {
                         .push(candidate);
                 }
                 Ok(Classified::Dead(claim)) => report.dead_claims.push(claim),
-                Err(error) => report.unparseable.push(error),
+                Err(error) => {
+                    report_invalid(error, (1..EPHEMERAL_START).contains(&port).then_some(port))
+                }
             }
+        }
+        for (error, identity) in self.invalid_claims {
+            report_invalid(error, identity.disputed_port(processes, &start_ticks));
         }
         report.unparseable.sort_by(|a, b| {
             (
@@ -358,6 +501,7 @@ impl Input {
         });
 
         for (port, mut candidates) in candidates {
+            let invalid_claimants = invalid_by_port.remove(&port).unwrap_or_default();
             let registered: Vec<Registered<'_>> = registry
                 .permanent
                 .iter()
@@ -380,13 +524,20 @@ impl Input {
                 )
                 .collect();
             let candidate = &candidates[0];
-            let reason = match (candidates.len(), registered.as_slice()) {
-                (2.., _) => "multiple legacy candidates claim the same port number",
-                (_, []) => {
+            let reason = match (
+                invalid_claimants.is_empty(),
+                candidates.len(),
+                registered.as_slice(),
+            ) {
+                (false, _, _) => {
+                    "multiple legacy claims for the same port number include an invalid claimant"
+                }
+                (_, 2.., _) => "multiple legacy candidates claim the same port number",
+                (_, _, []) => {
                     report.permanent_candidates.append(&mut candidates);
                     continue;
                 }
-                (_, [entry])
+                (_, _, [entry])
                     if entry.project == candidate.project
                         && entry.service == Some(candidate.service.as_str()) =>
                 {
@@ -399,6 +550,7 @@ impl Input {
                 port,
                 reason,
                 candidates,
+                invalid_claimants,
                 registry: registered,
             });
         }
@@ -419,19 +571,22 @@ impl Record {
         processes: &dyn ProcessCheck,
         start_ticks: &impl Fn(u32) -> Result<Option<u64>, ProbeError>,
     ) -> Result<Classified, Diagnostic> {
+        let legacy_project = self.project.unwrap_or_else(|| {
+            Path::new(&source.file)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or(&source.file)
+                .to_owned()
+        });
+        let project_path = legacy_project
+            .contains('/')
+            .then_some(legacy_project.as_str());
         let classify = || -> Result<Classified, String> {
             let port = self.port;
             if port == 0 {
                 return Err("port must be in 1–65535".into());
             }
-            let project = self.project.clone().unwrap_or_else(|| {
-                Path::new(&source.file)
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or(&source.file)
-                    .to_owned()
-            });
-            let source_text = [
+            let mut source_text = [
                 &self.service,
                 &self.name,
                 &self.purpose,
@@ -445,35 +600,42 @@ impl Record {
             .filter_map(Option::as_deref)
             .collect::<Vec<_>>()
             .join(" ");
-            let process = self.pid.map(|pid| ProcessIdentity {
-                pid,
-                start_ticks: self.process_start_ticks,
-            });
-            let mut process_check_error = None;
-            let mut dead_reason = self.dead_without_probe();
-            if dead_reason.is_none() && self.process_start_ticks.is_some() && self.pid.is_none() {
+            let process = ProcessIdentity::from_fields(&self.pid, &self.start_ticks);
+            let mut process_check_error = process_field_note(&self.pid, &self.start_ticks);
+            match dead_reason(
+                port,
+                [self.status.as_deref(), self.state.as_deref()],
+                process,
+                processes,
+                start_ticks,
+            ) {
+                Ok(Some(mut reason)) => {
+                    if let Some(note) = process_check_error {
+                        reason = format!("{reason} · {note}");
+                    }
+                    return Ok(Classified::Dead(DeadClaim {
+                        source: source.clone(),
+                        port,
+                        project: legacy_project.clone(),
+                        source_text,
+                        process,
+                        reason,
+                    }));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let note = match process_check_error {
+                        Some(note) => format!("{note} · {error}"),
+                        None => error.to_string(),
+                    };
+                    process_check_error = Some(note);
+                }
+            }
+            if matches!(self.pid, Decimal::Absent) && self.start_ticks.value().is_some() {
                 return Err("process start ticks require a PID".into());
             }
-            if dead_reason.is_none()
-                && let Some(identity) = process
-            {
-                if identity.pid == 0 {
-                    return Err("PID must be positive".into());
-                }
-                match identity.dead_reason(processes, start_ticks) {
-                    Ok(reason) => dead_reason = reason,
-                    Err(error) => process_check_error = Some(error.to_string()),
-                }
-            }
-            if let Some(reason) = dead_reason {
-                return Ok(Classified::Dead(DeadClaim {
-                    source: source.clone(),
-                    port,
-                    project,
-                    source_text,
-                    process,
-                    reason,
-                }));
+            if process.is_some_and(|identity| identity.pid == 0) {
+                return Err("PID must be positive".into());
             }
 
             let role = match self.role.as_deref() {
@@ -481,6 +643,17 @@ impl Record {
                 Some(role) if role.eq_ignore_ascii_case("service") => Role::Service,
                 _ if explicitly_shared(&source_text) => Role::Service,
                 _ => Role::App,
+            };
+            let project = if let Some(path) = project_path {
+                if !source_text.is_empty() {
+                    source_text.push(' ');
+                }
+                source_text.push_str(&format!("project = {path:?}"));
+                path.rsplit('/')
+                    .find(|part| !part.is_empty())
+                    .unwrap_or_default()
+            } else {
+                &legacy_project
             };
             let service = [self.service, self.name, self.purpose, self.note, self.notes]
                 .into_iter()
@@ -493,11 +666,11 @@ impl Record {
                     index: 0,
                     port: port.into(),
                 },
-                &project,
+                project,
                 &service,
                 "legacy import",
                 role,
-                None,
+                self.container.as_deref().filter(|_| role == Role::Service),
                 None,
             )
             .map_err(|error| format!("{error:#}"))?;
@@ -519,40 +692,97 @@ impl Record {
             Ok(Classified::Candidate(Candidate {
                 source: source.clone(),
                 port,
-                project,
+                project: project.to_owned(),
                 service,
                 bind,
                 role,
+                container: self.container,
                 claimed,
                 source_text,
                 process,
                 process_check_error,
             }))
         };
-        classify().map_err(|reason| Diagnostic { source, reason })
+        classify().map_err(|reason| Diagnostic {
+            source,
+            reason: match project_path {
+                Some(path) => format!("{reason} (legacy project {path:?})"),
+                None => reason,
+            },
+        })
     }
+}
 
-    fn dead_without_probe(&self) -> Option<String> {
-        if let Some(status) = [self.status.as_deref(), self.state.as_deref()]
-            .into_iter()
-            .flatten()
-            .map(str::trim_start)
-            .find(|status| {
-                status
-                    .get(..RELEASED.len())
-                    .is_some_and(|word| word.eq_ignore_ascii_case(RELEASED))
-            })
-        {
-            Some(format!("marked released ({status})"))
-        } else if self.port >= EPHEMERAL_START {
-            Some(format!("port is at or above {EPHEMERAL_START}"))
-        } else {
-            None
+impl ClaimIdentity {
+    fn disputed_port(
+        &self,
+        processes: &dyn ProcessCheck,
+        start_ticks: &impl Fn(u32) -> Result<Option<u64>, ProbeError>,
+    ) -> Option<u16> {
+        let port = self
+            .port
+            .value()
+            .filter(|port| (1..EPHEMERAL_START).contains(port))?;
+        let status = [self.status.as_ref(), self.state.as_ref()]
+            .map(|field| field.and_then(IdentityStatus::text));
+        let process = ProcessIdentity::from_fields(&self.pid, &self.start_ticks);
+        match dead_reason(port, status, process, processes, start_ticks) {
+            Ok(Some(_)) => None,
+            Ok(None) | Err(_) => Some(port),
         }
     }
 }
 
+fn process_field_note(pid: &Decimal<u32>, start_ticks: &Decimal<u64>) -> Option<String> {
+    let fields = match (
+        matches!(pid, Decimal::Invalid),
+        matches!(start_ticks, Decimal::Invalid),
+    ) {
+        (false, false) => return None,
+        (true, false) => "pid",
+        (false, true) => "processStartTicks",
+        (true, true) => "pid and processStartTicks",
+    };
+    Some(format!(
+        "ignored {fields} (expected a decimal integer within range)"
+    ))
+}
+
+fn dead_reason(
+    port: u16,
+    status: [Option<&str>; 2],
+    process: Option<ProcessIdentity>,
+    processes: &dyn ProcessCheck,
+    start_ticks: &impl Fn(u32) -> Result<Option<u64>, ProbeError>,
+) -> Result<Option<String>, ProbeError> {
+    if let Some(status) = status
+        .into_iter()
+        .flatten()
+        .map(str::trim_start)
+        .find(|status| {
+            status
+                .get(..RELEASED.len())
+                .is_some_and(|word| word.eq_ignore_ascii_case(RELEASED))
+        })
+    {
+        Ok(Some(format!("marked released ({status})")))
+    } else if port >= EPHEMERAL_START {
+        Ok(Some(format!("port is at or above {EPHEMERAL_START}")))
+    } else if let Some(identity) = process.filter(|identity| identity.pid != 0) {
+        identity.dead_reason(processes, start_ticks)
+    } else {
+        Ok(None)
+    }
+}
+
 impl ProcessIdentity {
+    fn from_fields(pid: &Decimal<u32>, start_ticks: &Decimal<u64>) -> Option<Self> {
+        pid.value().map(|pid| Self {
+            pid,
+            start_ticks: start_ticks.value(),
+        })
+    }
+
     fn dead_reason(
         self,
         processes: &dyn ProcessCheck,
@@ -572,11 +802,7 @@ impl ProcessIdentity {
     }
 }
 
-fn markdown_record(bullet: &str) -> Result<Record, &'static str> {
-    let (port, tail) = bullet
-        .split_once("**")
-        .ok_or("missing closing bold marker on port")?;
-    let port = port.trim().parse().map_err(|_| "invalid port number")?;
+fn markdown_record(port: u16, tail: &str) -> Result<Record, &'static str> {
     let description = tail
         .trim_start()
         .strip_prefix(['—', '–', '-'])
@@ -635,6 +861,7 @@ fn parse_date(value: &str) -> Result<Date, String> {
                 .ok()
                 .map(PrimitiveDateTime::date)
         })
+        .filter(|date| REGISTRY_YEARS.contains(&date.year()))
         .ok_or_else(|| format!("invalid claimed date {value:?}"))
 }
 

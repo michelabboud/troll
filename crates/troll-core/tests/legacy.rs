@@ -206,9 +206,12 @@ fn classifies_anonymised_legacy_shapes_and_preserves_locations() {
     assert_eq!(failures[3].source.file, "shapeless.md");
     assert!(failures[3].reason.contains("no legacy port bullets"));
 
-    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped.len(), 2);
     assert_eq!(report.skipped[0].source.file, "README.md");
     assert_eq!(report.skipped[0].reason, "legacy convention document");
+    assert_eq!(report.skipped[1].source.file, "plural.toml");
+    assert_eq!(report.skipped[1].source.section.as_deref(), Some("server"));
+    assert!(report.skipped[1].reason.contains("server"));
 
     let [already]: &[Candidate] = report.already_registered.as_slice() else {
         panic!("expected one already registered claim");
@@ -232,6 +235,182 @@ fn classifies_anonymised_legacy_shapes_and_preserves_locations() {
     assert_eq!(conflicts[1].registry[0].project, "other-project");
     assert_eq!(conflicts[1].candidates[0].bind, DEFAULT_BIND);
     assert_eq!(conflicts[2].registry[0].service, None);
+}
+
+#[test]
+fn imports_flat_claim_alongside_port_array() {
+    assert_mixed_toml(
+        r#"
+        port = 8123
+        service = "Admin UI"
+        [[ports]]
+        port = 8124
+        note = "Build worker"
+        "#,
+        [None, Some("ports")],
+    );
+}
+
+#[test]
+fn imports_named_claim_alongside_port_array() {
+    assert_mixed_toml(
+        r#"
+        [[port]]
+        port = 8123
+        name = "Admin UI"
+        [worker]
+        port = 8124
+        purpose = "Build worker"
+        "#,
+        [Some("port"), Some("worker")],
+    );
+}
+
+#[test]
+fn imports_named_claim_alongside_flat_claim() {
+    assert_mixed_toml(
+        r#"
+        port = 8123
+        service = "Admin UI"
+        [worker]
+        port = 8124
+        notes = "Build worker"
+        "#,
+        [None, Some("worker")],
+    );
+}
+
+fn assert_mixed_toml(text: &str, sections: [Option<&str>; 2]) {
+    let mut input = Input::default();
+    input.parse_toml("mixed.toml", text);
+    let registry = Registry::default();
+    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    assert!(report.unparseable.is_empty());
+    assert!(report.skipped.is_empty());
+    assert_eq!(
+        report
+            .permanent_candidates
+            .iter()
+            .map(|row| (
+                row.port,
+                row.service.as_str(),
+                row.source.section.as_deref()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (8123, "Admin UI", sections[0]),
+            (8124, "Build worker", sections[1])
+        ]
+    );
+}
+
+#[test]
+fn ignores_example_claims_inside_markdown_fences() {
+    for (open, short, other, close) in [
+        ("````markdown", "```", "~~~~", "`````"),
+        ("~~~~text", "~~~", "````", "~~~~"),
+    ] {
+        let mut input = Input::default();
+        input.parse_markdown(
+            "example.md",
+            &format!(
+                "  {open}\n  {short}\n  {other}\n  {close} not a closing fence\n\
+                 - **8123** — `example-ui` Sample claim.\n  {close}\n\
+                 - **8124** — `real-ui` Real claim.\n"
+            ),
+        );
+        let registry = Registry::default();
+        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+        let [row] = report.permanent_candidates.as_slice() else {
+            panic!("expected only the real bullet, got {report:?}");
+        };
+        assert_eq!(row.port, 8124);
+        assert_eq!(row.source.line, Some(7));
+        assert!(report.unparseable.is_empty());
+    }
+}
+
+#[test]
+fn malformed_markdown_with_a_readable_port_disputes_it() {
+    let mut input = Input::default();
+    input.parse_markdown("example.md", "- **8123** — Missing a service name.");
+    input.parse_toml("example.toml", "port = 8123\nservice = 'Example UI'");
+    let registry = Registry::default();
+    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    assert!(report.permanent_candidates.is_empty());
+    assert_eq!(report.conflicts[0].port, 8123);
+    assert_eq!(
+        report.unparseable[0].reason,
+        "missing service name in backticks"
+    );
+}
+
+#[test]
+fn malformed_process_fields_leave_claims_classifiable() {
+    let mut input = Input::default();
+    input.parse_toml(
+        "processes.toml",
+        r#"
+        [[port]]
+        port = 8123
+        service = "Retired UI"
+        status = "released"
+        pid = "unknown"
+        [[port]]
+        port = 40031
+        service = "Temporary UI"
+        pid = "unknown"
+        [[port]]
+        port = 8124
+        service = "Running UI"
+        pid = 123
+        processStartTicks = false
+        [[port]]
+        port = 8125
+        service = "Unverified UI"
+        pid = "unknown"
+        processStartTicks = 501
+        [[port]]
+        port = 8126
+        service = "Stopped UI"
+        pid = 456
+        processStartTicks = "n/a"
+        "#,
+    );
+    let registry = Registry::default();
+    let report = input.classify(&registry, &ScriptedProcesses, |_| {
+        panic!("no row has both a readable PID and readable start ticks")
+    });
+
+    assert!(report.unparseable.is_empty(), "{report:?}");
+    let [released, ephemeral, stopped] = report.dead_claims.as_slice() else {
+        panic!("expected three dead claims, got {report:?}");
+    };
+    assert!(released.reason.contains("marked released") && released.reason.contains("pid"));
+    assert!(ephemeral.reason.contains("32768") && ephemeral.reason.contains("pid"));
+    assert!(
+        stopped.reason.contains("no longer live") && stopped.reason.contains("processStartTicks")
+    );
+    let [running, unverified] = report.permanent_candidates.as_slice() else {
+        panic!("expected two candidates, got {report:?}");
+    };
+    assert_eq!(running.process.unwrap().pid, 123);
+    assert_eq!(running.process.unwrap().start_ticks, None);
+    assert!(
+        running
+            .process_check_error
+            .as_deref()
+            .unwrap()
+            .contains("processStartTicks")
+    );
+    assert!(unverified.process.is_none());
+    assert!(
+        unverified
+            .process_check_error
+            .as_deref()
+            .unwrap()
+            .contains("pid")
+    );
 }
 
 #[test]
