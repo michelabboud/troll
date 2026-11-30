@@ -29,6 +29,12 @@ it. With terminal input, `--json` alone leaves prompts on standard error.
 Without terminal input, it returns `Usage` and exits 2 unless `--yes` is
 also present.
 
+Init refuses a lease range containing a running service port verified by
+`serve.status` and listener ownership, even if the registry has no claim.
+Reusing the listening port requires troll's permanent service claim and
+a matching canonical `registry_home` in the status file. Init reports an
+unknown or different startup registry as a service for another registry.
+
 ### `setup claude` and `setup codex`
 
 The result has `directory`, a `files` array of objects with absolute `path` and `status` (`written` or `unchanged`), and `next_commands`, the two commands to run manually. A differing file returns `PluginExists` (exit 3); `--force` replaces it. Example (file list abbreviated):
@@ -41,8 +47,10 @@ The result has `directory`, a `files` array of objects with absolute `path` and 
 
 The service result is at the top level when running
 `troll setup service --json` and nested under `service` in an init result.
-Its `status` is `written` or `unchanged`. `UnitExists` (exit 3) indicates
-that an existing unit differs and can be replaced with `--force`.
+Its `status` is `written`, `unchanged`, or `updated`. Setup and init report
+`updated` when upgrading an untouched 0.0.33 unit file for the same executable
+with no `Environment=` lines. Other differences return `UnitExists` (exit 3)
+and require `troll setup service --force` to replace the unit.
 `InvalidExecutablePath` (exit 3) means systemd cannot load the executable
 path. Install troll under a plain absolute UTF-8 path without quotes,
 backslashes, control characters or the glob characters `*`, `?` and `[`.
@@ -108,6 +116,11 @@ person or agent. An empty variable is treated as unset.
 Returns the new lease at the top level. In human mode the output is the port
 and a newline, suitable for command substitution.
 
+Keep the `leased_at` from your own `troll lease --json` or MCP lease reply.
+A port lookup shows the current lease, which may belong to someone else.
+If you no longer have the timestamp, let the lease expire without renewing
+or releasing it.
+
 ```json
 {"schema":1,"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}
 ```
@@ -117,6 +130,12 @@ and a newline, suitable for command substitution.
 Returns the updated lease at the top level. `leased_at` records the original
 creation time. `expires_at` is reset from the current time, with the requested
 duration capped at `lease_max`.
+
+Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
+to renew only that lease. The timestamp uses the same [format](#json-endpoints)
+as the HTTP and MCP APIs. A different start time returns `Changed` (exit 3).
+A malformed value returns `Usage` (exit 2). Omitting the flag renews the
+current lease on that port.
 
 ```json
 {"schema":1,"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T15:00:00Z"}
@@ -128,10 +147,15 @@ Returns the removed entry at the top level. `tier` is `permanent` or `lease`
 and identifies the entry fields. A service with dependents requires
 `--force-shared`.
 
+Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
+to release only that lease. It has the same format and refusal behavior as
+[`renew`](#renew). Use `release` without the flag for permanent claims.
+
 Registries written by troll 0.0.16 or earlier can hold the same port on
 distinct binds. An operation returns `Ambiguous` when more than one entry
-matches in the tiers it searches. `release` searches permanent claims and
-leases. `renew` and lease-only release search leases.
+matches in the tiers it searches. Without `--leased-at`, CLI `release`
+searches permanent claims and leases. Guarded CLI release, lease-only API
+release and `renew` search only leases.
 
 ```json
 {"schema":1,"tier":"permanent","port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"]}
@@ -153,9 +177,8 @@ error can appear alongside troll's diagnostics.
   `exit_code` is troll's exit code, which is the child's code or 128 plus
   its signal. `release.result` is `released`, `already_absent` if the
   original lease is gone, or `failed` with a `message` and the original
-  `lease` object. Before releasing anything, use `troll check <port> --json`
-  to compare the port, bind, holder, holder PID and `leased_at` against the
-  current lease. A release failure changes exit 0 to exit 1.
+  `lease` object. Run `troll release <port> --leased-at <the leased_at troll with reported>`
+  or let the lease expire. A release failure changes exit 0 to exit 1.
 - Spawn failure emits `finished` with `status: null`, an `error` message,
   the release result and exit 127. A wait failure also uses `status: null`
   and an `error` message, with exit 1.
@@ -282,9 +305,10 @@ Returns `checks`, an ordered array of objects with `name`, `status` (`ok`,
 unfiltered drift count names as `list --drift`. Counts are `null` if the
 registry or probe could not be read. If the listener scan skips rows, the
 drift-count check warns and reports how many rows were skipped. If the
-registry holds the same port more than once, a warning names the port and
-asks you to stop other troll writers before editing the registry by hand.
-Repairing a duplicate port is the only exception to the hand-editing rule.
+registry holds the same port more than once, a warning names the port.
+Troll refuses to choose. The maintainer decides which entry moves and
+repairs the registry file with other troll writers stopped. Agents report
+the duplicate and stop.
 A dangling registry-home link fails the registry check. Doctor leaves an absent
 registry home and registry file absent.
 
@@ -427,9 +451,12 @@ before binding or publishing a token if the lock stays busy. After acquiring
 the lock and binding, startup atomically replaces both `serve.token` and
 `serve.status` with mode 0600. The status file is a JSON object containing
 `schema`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id`
-(the trimmed string from `/proc/sys/kernel/random/boot_id`), and the actual
-bound `port`. A status file from an older binary without `boot_id` produces
-a warning until the service publishes a new status file.
+(the trimmed string from `/proc/sys/kernel/random/boot_id`), the actual bound
+`port`, and the canonical `registry_home` selected at startup, when it can be
+resolved and represented in JSON. A missing `registry_home`, including in an
+older status file, leaves the startup registry unknown.
+A status file from an older binary without `boot_id` produces a warning
+until the service publishes a new status file.
 The state directory is created with mode 0700. An existing state directory
 must exclude group and other access. On graceful shutdown the service attempts
 to remove `serve.status`. The token and lock files remain.
@@ -486,7 +513,9 @@ Lease creation uses the service process's `TROLL_HOLDER`, then `USER`,
 then `unknown`. It returns `EphemeralRange` if the Linux ephemeral range
 could not be read at startup. Lease deletion can remove a lease held by any
 holder and leaves permanent claims intact.
-To act on a specific lease, send the `leased_at` timestamp from its response.
+To act on a specific lease, send the `leased_at` timestamp from your own
+lease reply. If you no longer have it, let the lease expire without renewing
+or releasing it.
 Renew takes an RFC 3339 string in the JSON body. Delete takes it in
 the query string, with `+` in a numeric offset encoded as `%2B`. The
 timestamp may have a fractional second with 1–9 digits. Seconds must be
@@ -554,8 +583,9 @@ Use `ours`, `system` or `third-party` for `kind` and `app` or `service` for
 `role`. The claim role defaults to `app`. Set the boolean `drift` to `true`
 for the drift report. `duration` is a positive integer followed by `s`, `m`,
 `h` or `d`, and `used_by` is an array of project names. Renew and release
-require a known lease's original `leased_at`. `troll_check` and `troll_list`
-expose it. A stale timestamp returns `Changed`.
+require the `leased_at` from your own lease reply. If you no longer have it,
+let the lease expire without renewing or releasing it. A stale timestamp
+returns `Changed`.
 Use the command line to release a permanent claim.
 [Timestamp format](#json-endpoints)
 
@@ -609,11 +639,12 @@ its report on check failure or lock timeout.
 
 A `CommittedNotDurable` error means the registry update took effect before
 the final directory sync failed. The registry may already contain a newly
-created lease or show that a release removed one. Before retrying, read the
-current registry using `troll check <port> --json` for a known port or
-`troll list --json` to locate an allocated lease. Match the entry's identity
-to your operation and check for any replacement. The visible result may not
-survive a crash or power loss.
+created lease or show that a release removed one. Before retrying a claim,
+renew or release, read the current registry using `troll check <port> --json`.
+For a lease mutation, compare the current entry to the `leased_at` you already
+have. If allocation failed before you received your lease reply, let the
+unknown lease expire and take a new one if needed. The visible result may
+not survive a crash or power loss.
 
 `claim`, `renew` and `release` can operate without a listener probe.
 `check`, `list`, `lease`, `sweep`, `with`, `init` and `setup service` require Linux in this version.

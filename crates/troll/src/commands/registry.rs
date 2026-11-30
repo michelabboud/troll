@@ -113,9 +113,10 @@ pub(super) fn renew(
     context: &Context,
     port: u16,
     duration: Option<SignedDuration>,
+    expected_leased_at: Option<OffsetDateTime>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = build_renew(context, port, duration, None)?;
+    let result = build_renew(context, port, duration, expected_leased_at)?;
     output::write(json, &result, |out| {
         let expiry = output::timestamp(result.entry.expires_at)?;
         writeln!(out, "Renewed lease on port {port} until {expiry}.")?;
@@ -156,9 +157,14 @@ pub(super) fn release(
     context: &Context,
     port: u16,
     force_shared: bool,
+    expected_leased_at: Option<OffsetDateTime>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = build_release(context, port, force_shared)?;
+    let result = if let Some(leased_at) = expected_leased_at {
+        build_release_lease(context, port, Some(leased_at))?
+    } else {
+        build_release(context, port, force_shared)?
+    };
     output::write(json, &result, |out| {
         match &result.entry {
             ReleasedEntry::Permanent(entry) => writeln!(

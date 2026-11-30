@@ -199,6 +199,79 @@ fn init_yes_service_writes_the_unit_without_activation() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn init_and_setup_upgrade_an_untouched_unit_from_0_0_33() {
+    for (args, init) in [
+        (&["init", "--yes", "--service", "--json"][..], true),
+        (&["setup", "service", "--json"][..], false),
+    ] {
+        let f = Fixture::new();
+        let run = || {
+            f.command(args)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_STATE_HOME")
+                .output()
+                .unwrap()
+        };
+        let config = f.home().join(".config");
+        let unit = config.join("systemd/user/troll.service");
+        let executable = Path::new(env!("CARGO_BIN_EXE_troll"))
+            .canonicalize()
+            .unwrap();
+        let executable = executable.to_str().unwrap().replace('%', "%%");
+        let executable = if executable.contains('$') {
+            format!(":{executable}")
+        } else {
+            executable
+        };
+        let executable = if executable.contains(char::is_whitespace) {
+            format!("\"{executable}\"")
+        } else {
+            executable
+        };
+        let legacy = format!(
+            "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={executable} serve\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
+        );
+        if init {
+            json(
+                f.command(&["init", "--yes", "--json"])
+                    .env_remove("XDG_CONFIG_HOME")
+                    .env_remove("XDG_STATE_HOME")
+                    .output()
+                    .unwrap(),
+                0,
+            );
+        }
+        fs::create_dir_all(unit.parent().unwrap()).unwrap();
+        fs::write(&unit, &legacy).unwrap();
+
+        let reply = json(run(), 0);
+        let service = if init {
+            assert_eq!(reply["config"]["status"], "kept");
+            &reply["service"]
+        } else {
+            &reply
+        };
+        assert_eq!(service["status"], "updated");
+        assert_eq!(service["activation"], serde_json::json!([]));
+        let upgraded = fs::read_to_string(&unit).unwrap();
+        assert!(upgraded.contains(&format!(
+            "Environment=\"XDG_CONFIG_HOME={}\"\n",
+            config.display()
+        )));
+        assert!(upgraded.contains(&format!(
+            "Environment=\"XDG_STATE_HOME={}/.local/state\"\n",
+            f.home().display()
+        )));
+
+        let edited = legacy.replace("Restart=on-failure", "Restart=always");
+        fs::write(&unit, &edited).unwrap();
+        assert_eq!(json(run(), 3)["error"]["kind"], "UnitExists");
+        assert_eq!(fs::read_to_string(&unit).unwrap(), edited);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn setup_service_writes_the_running_binary_path_and_requires_force_to_replace() {
     let f = Fixture::new();
     let unit = f.unit();
@@ -412,12 +485,15 @@ fn setup_service_refuses_an_unloadable_executable_path_before_writing() {
             .unwrap();
         let result = json(output, 3);
         assert_eq!(result["error"]["kind"], "InvalidExecutablePath");
-        assert!(
-            result["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("install troll under a plain path")
-        );
+        let hint = result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .split_once("install troll under a plain path")
+            .unwrap()
+            .1;
+        for rejected in ["quotes", "backslash", "control characters", "*", "?", "["] {
+            assert!(hint.contains(rejected), "{hint}");
+        }
         assert!(!f.unit().exists());
     }
 }

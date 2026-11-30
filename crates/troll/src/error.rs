@@ -28,6 +28,7 @@ pub enum CliError {
     InvalidInit(String),
     InitConfigChanged(PathBuf),
     ServicePortListening(u16),
+    OtherRegistryServicePort(u16),
     NoServicePort(u16),
     SetupIo(&'static str, PathBuf, io::Error),
     UnitExists(PathBuf),
@@ -93,6 +94,10 @@ impl fmt::Display for CliError {
                 path
             ),
             Self::ServicePortListening(port) => write!(f, "port {port} is already listening"),
+            Self::OtherRegistryServicePort(port) => write!(
+                f,
+                "a troll service for another registry is running on this port ({port})"
+            ),
             Self::NoServicePort(first) => write!(
                 f,
                 "no free service port from {first} through {} outside the lease and ephemeral ranges",
@@ -107,7 +112,7 @@ impl fmt::Display for CliError {
             ),
             Self::InvalidExecutablePath(path) => write!(
                 f,
-                "systemd cannot load the executable path {path:?}. Please install troll under a plain path (absolute UTF-8 without quotes, backslashes or control characters)."
+                "systemd cannot load the executable path {path:?}. Please install troll under a plain path (absolute UTF-8 without quotes, backslashes, control characters or the glob characters '*', '?' and '[')."
             ),
             Self::PluginExists(path, host) => write!(
                 f,
@@ -233,7 +238,7 @@ impl CliError {
             Self::InitRequiresTerminal => ("Usage", 2),
             Self::InvalidInit(..) => ("InvalidRequest", 2),
             Self::InitConfigChanged(..) => ("ConfigChanged", 3),
-            Self::ServicePortListening(..) => ("PortTaken", 3),
+            Self::ServicePortListening(..) | Self::OtherRegistryServicePort(..) => ("PortTaken", 3),
             Self::NoServicePort(..) => ("NoServicePort", 3),
             Self::SetupIo(..) => ("SetupIo", 1),
             Self::UnitExists(..) => ("UnitExists", 3),

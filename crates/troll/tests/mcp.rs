@@ -223,7 +223,7 @@ fn entry_with_schema(mut entry: Value) -> Value {
 }
 
 #[test]
-fn mutation_tool_descriptions_forbid_adopting_a_lease_after_a_lost_reply() {
+fn mutation_tool_descriptions_require_an_identity_from_your_own_lease_reply() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);
     let reply = client.request("tools/list", json!({}));
@@ -238,10 +238,14 @@ fn mutation_tool_descriptions_forbid_adopting_a_lease_after_a_lost_reply() {
         );
         assert!(description.contains("Take a new lease if needed and let the unknown one expire."));
         assert!(description.contains("troll sweep"));
+        assert!(description.contains("leased_at from your own lease reply"));
         assert!(
             !description.contains("project and purpose"),
             "{name}: {description}"
         );
+        for obsolete in ["only know its port", "before the first attempt"] {
+            assert!(!description.contains(obsolete), "{name}: {description}");
+        }
         if name != "troll_lease" {
             assert!(
                 description.contains("lock timeout"),
@@ -253,6 +257,7 @@ fn mutation_tool_descriptions_forbid_adopting_a_lease_after_a_lost_reply() {
             );
         }
         if matches!(name, "troll_renew" | "troll_release") {
+            assert!(description.contains("If you no longer have it, let the lease expire"));
             assert!(description.contains("Retry only with the same leased_at"));
             assert!(description.contains("A different leased_at identifies a replacement"));
         }

@@ -1,9 +1,11 @@
 use std::{ffi::OsString, net::IpAddr, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand, ValueEnum, value_parser};
-use time::SignedDuration;
+use time::{OffsetDateTime, SignedDuration};
 use troll_core::{Role, parse_duration};
 use troll_probe::Kind;
+
+use crate::commands::timestamp::parse_leased_at;
 
 #[derive(Parser)]
 #[command(
@@ -66,6 +68,9 @@ pub enum Command {
         port: u16,
         #[arg(long = "for", value_parser = parse_duration, value_name = "DURATION")]
         duration: Option<SignedDuration>,
+        /// Renew only the lease with this start time from your own lease reply
+        #[arg(long, value_parser = parse_leased_at, value_name = "RFC 3339")]
+        leased_at: Option<OffsetDateTime>,
     },
     /// Remove a permanent claim or a lease
     Release {
@@ -74,6 +79,9 @@ pub enum Command {
         /// Release a service even if other projects depend on it
         #[arg(long)]
         force_shared: bool,
+        /// Release only the lease with this start time from your own lease reply
+        #[arg(long, value_parser = parse_leased_at, value_name = "RFC 3339")]
+        leased_at: Option<OffsetDateTime>,
     },
     /// Run a command with a leased port
     With {

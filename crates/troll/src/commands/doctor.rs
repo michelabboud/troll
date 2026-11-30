@@ -158,7 +158,7 @@ fn build_report() -> (DoctorOutput, i32) {
                 "duplicate ports",
                 "warning",
                 format!(
-                    "port {port} is held by more than one entry. Stop other troll writers before editing the registry by hand. Duplicate-port repair is the only exception to the hand-editing rule."
+                    "port {port} is held by more than one entry, and troll refuses to choose. The maintainer decides which entry moves and repairs the registry with other troll writers stopped. Agents report the duplicate and stop."
                 ),
             ));
         }

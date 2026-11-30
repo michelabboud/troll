@@ -132,7 +132,11 @@ impl Init<'_> {
             ),
             Err(error) => return Err(error),
         };
-        let Some(port) = prompter.ask_text("Service port", port_detail, &default_port)? else {
+        let mut port_detail = port_detail.to_owned();
+        if let Some(port) = choices.other_registry_port() {
+            port_detail.push_str(&format!(" {}.", CliError::OtherRegistryServicePort(port)));
+        }
+        let Some(port) = prompter.ask_text("Service port", &port_detail, &default_port)? else {
             return Ok(result.cancelled());
         };
         let port = port.parse::<u16>().map_err(|_| {
@@ -183,7 +187,7 @@ impl Init<'_> {
             if enable { "yes" } else { "no" },
         );
         if updated.is_some()
-            && let Some(running) = choices.running_port
+            && let Some(running) = choices.running_port()
         {
             summary.push_str(&format!(
                 "The running service on port {running} keeps its startup settings until it is restarted.\n"
@@ -228,6 +232,7 @@ impl Init<'_> {
             &config.policy.lease_range,
             ephemeral,
             &self.state_home,
+            &config.registry_home,
             &self.probe,
         )
     }

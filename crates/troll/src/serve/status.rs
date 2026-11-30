@@ -1,6 +1,6 @@
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process,
 };
 
@@ -20,6 +20,8 @@ pub(crate) struct ServiceStatus {
     start_time: u64,
     boot_id: String,
     port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registry_home: Option<PathBuf>,
 }
 
 impl ServiceStatus {
@@ -69,13 +71,49 @@ impl ServiceStatus {
     pub(crate) fn pid(&self) -> u32 {
         self.pid
     }
+
+    pub(crate) fn matches_registry(&self, home: &Path) -> bool {
+        self.registry_home
+            .as_ref()
+            .is_some_and(|recorded| canonical_registry_home(home).as_ref() == Some(recorded))
+    }
+}
+
+fn canonical_registry_home(home: &Path) -> Option<PathBuf> {
+    // A fresh service can start before the registry directory is created.
+    // Resolve existing ancestors and append only ordinary missing components.
+    for ancestor in home.ancestors() {
+        let mut resolved = match ancestor.canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // A dangling symlink does not tell us the canonical directory.
+                if ancestor
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+                {
+                    continue;
+                }
+                return None;
+            }
+            Err(_) => return None,
+        };
+        let suffix = home.strip_prefix(ancestor).expect("ancestor is a prefix");
+        for part in suffix.components() {
+            let Component::Normal(name) = part else {
+                return None;
+            };
+            resolved.push(name);
+        }
+        return Some(resolved);
+    }
+    None
 }
 
 pub(super) struct PublishedStatus(PathBuf);
 
 impl PublishedStatus {
     /// Publish while holding the service lock and keep the guard until the listener stops.
-    pub(super) fn write(dir: &Path, port: u16) -> io::Result<Self> {
+    pub(super) fn write(dir: &Path, port: u16, registry_home: &Path) -> io::Result<Self> {
         let pid = process::id();
         let probe = LinuxProbe::new();
         let start_time = probe
@@ -88,6 +126,9 @@ impl PublishedStatus {
             start_time,
             boot_id,
             port,
+            // JSON paths need UTF-8. An unrepresentable path leaves the registry unknown.
+            registry_home: canonical_registry_home(registry_home)
+                .filter(|path| path.to_str().is_some()),
         };
         let contents = serde_json::to_vec(&status).map_err(io::Error::other)?;
         platform::write_private_state_file(dir, FILE_NAME, &contents)?;
@@ -119,7 +160,8 @@ mod tests {
         fs::write(&path, b"stale file").unwrap();
         let previous = fs::File::open(&path).unwrap();
 
-        let guard = PublishedStatus::write(&dir, 8123).unwrap();
+        let registry_home = fixture.path().join("missing/registry");
+        let guard = PublishedStatus::write(&dir, 8123, &registry_home).unwrap();
         let pid = process::id();
         let probe = LinuxProbe::new();
         let start_time = probe.process_start_time(pid).unwrap().unwrap();
@@ -127,8 +169,10 @@ mod tests {
         let current: Value = serde_json::from_reader(fs::File::open(&path).unwrap()).unwrap();
         assert_eq!(
             current,
-            json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": 8123})
+            json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": 8123,
+                "registry_home": fixture.path().canonicalize().unwrap().join("missing/registry")})
         );
+        assert!(!registry_home.exists());
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600

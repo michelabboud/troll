@@ -8,7 +8,7 @@ troll manages permanent TCP port claims and expiring leases for one machine and 
 
 If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 
-Use troll commands to change the registry. If you are an agent and find a port held by two or more entries, report the duplicate to the maintainer and stop. Agents never edit the registry by hand. The maintainer can repair a duplicate by hand after stopping other registry writers. Permanent apps and shared services use the same registry. Set `--role service` and `--used-by` for shared services, and use `--force-shared` only when deliberately releasing one with dependents.
+Use troll commands to change the registry. If you are an agent and find a port held by two or more entries, report the duplicate to the maintainer and stop. Troll refuses to choose which entry moves. The maintainer makes that decision and repairs the file with other troll writers stopped. Permanent apps and shared services use the same registry. Set `--role service` and `--used-by` for shared services, and use `--force-shared` only when deliberately releasing one with dependents.
 
 ## Global options
 
@@ -24,13 +24,17 @@ Registry and inspection commands with `--json` return one JSON object with `sche
 
 `troll lease --project P --purpose S [--for DURATION] [--pid N] [--bind ADDRESS] [--json]` reserves an available port. Human output is only the port and newline; JSON returns the lease. Bind defaults to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. The optional PID informs lease state; it is not signalled.
 
+Keep the `leased_at` from your own `troll lease --json` or MCP lease reply for renew or release. A port lookup shows the current lease, which may belong to someone else. If you no longer have your lease's timestamp, let it expire without renewing or releasing it.
+
 ## renew
 
-`troll renew <port> [--for DURATION] [--json]` resets a lease's expiry from now. Human output confirms its new expiry; JSON returns the updated lease.
+`troll renew <port> [--for DURATION] [--leased-at <RFC 3339>] [--json]` resets a lease's expiry from now. Human output confirms its new expiry; JSON returns the updated lease.
 
 ## release
 
-`troll release <port> [--force-shared] [--json]` removes a claim or lease. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. A port with multiple entries is ambiguous and refused.
+`troll release <port> [--force-shared] [--leased-at <RFC 3339>] [--json]` removes a claim or lease. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
+
+For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease, and release searches claims and leases.
 
 ## with
 
@@ -40,7 +44,7 @@ The project defaults to the nearest Git marker or to the current folder if none 
 
 On Unix, a SIGINT, SIGTERM or SIGHUP that troll sees at its final startup check cancels startup. On cancellation, troll releases any lease it acquired and exits with 128 plus the received signal number. A signal arriving around spawn can leave the child running under troll's supervision. Press Ctrl-C again if needed. Once started, troll waits for the child and releases its lease after exit. It forwards SIGTERM to the child. It also forwards SIGINT and SIGHUP when outside the terminal's foreground group. With terminal input in the foreground, Ctrl-C reaches the child through the terminal. The command exits with the child's exit code or 128 plus its terminating signal. A lease refusal exits 3 before spawn. A spawn error releases the lease and exits 127.
 
-A release failure prints the original lease's port, bind, holder, holder PID and lease time. The JSON `finished` event includes the original lease in `release.lease` when `release.result` is `failed`. Check with `troll check <port> --json` that the lease identity still matches before releasing it. A release failure changes a successful child exit to exit 1 and preserves any nonzero exit.
+A release failure prints the original lease's port, bind, holder, holder PID and lease time. The JSON `finished` event includes the original lease in `release.lease` when `release.result` is `failed`. Run `troll release <port> --leased-at <the leased_at troll with reported>` or let the lease expire. A release failure changes a successful child exit to exit 1 and preserves any nonzero exit.
 
 ## check
 
@@ -62,7 +66,7 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 `troll init [--yes [--service]] [--json]` confirms the configuration, registry and state locations, proposes an inclusive lease range of 20000–24999 on a fresh install, and claims the dashboard port as a permanent service entry for project `troll` and service `troll serve`. It looks for an unclaimed, silent service port starting at 8123 on a fresh registry and skips the lease and kernel ephemeral ranges. If searching from the configured port reaches 65535 without a candidate, the search continues from 8123 through the lower ports it has yet to check. If the search finds no candidate, interactive init prompts for a manual port and a fresh `--yes` init returns `NoServicePort`.
 
-Init recognises its running service when `serve.status` in the selected state home matches the current boot, process start time, listener PID and port, and the selected registry has troll's permanent service claim for that port. Init refuses a lease range containing that running port. If you change the configured lease range or service port, the running service keeps its startup settings until it is restarted. The wizard writes the configuration after the final confirmation and asks separately before replacing an existing configuration. It shows the file changes and retains the values of other supported settings.
+Init detects a running service when `serve.status` in the selected state home matches the current boot, process start time, listener PID and port. It refuses to include that port in a lease range even when the port has no claim. Reusing the listening port requires both troll's permanent service claim and a recorded `registry_home` that matches the canonical path of the selected registry. An absent or different `registry_home` is reported as a service for another registry, and its listening port is refused. When init writes new settings, the running service keeps its startup settings until it is restarted. The wizard writes the configuration after the final confirmation and asks separately before replacing an existing configuration. It shows the file changes and retains the values of other supported settings.
 
 Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` byte for byte and skips registry changes. Adding `--service` also installs the user unit. Interactive init can offer to install the unit and asks separately before enabling and starting it. A failure from systemctl is reported with its status and the installed configuration is usable. Interactive prompts go to standard error. `--json` alone still requires terminal input.
 
@@ -72,7 +76,7 @@ Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` 
 
 The unit installed by setup or init pins the resolved absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME` bases with `Environment=` lines. When the corresponding variable is unset or relative, the assignment uses `$HOME/.config` or `$HOME/.local/state`. The unit C-escapes control characters, quotes and backslashes and doubles percent signs. A value with a NUL or UTF-8 that systemd rejects, including Unicode noncharacters, returns `SetupIo` (exit 1). When `XDG_CONFIG_HOME` is set, setup includes a `note` in the human and JSON results. The systemd user manager reads units from its own config home, so it may need the unit under `~/.config/systemd/user`.
 
-Identical content is kept. A differing unit exits 3 unless `--force` is given. The command prints the two manual activation commands, `systemctl --user daemon-reload` and `systemctl --user enable --now troll.service`.
+Identical content is kept. Setup and init report `updated` when upgrading an untouched 0.0.33 unit for the same executable with no `Environment=` lines. Other differences require `troll setup service --force` or produce `UnitExists` (exit 3). The command prints the two manual activation commands, `systemctl --user daemon-reload` and `systemctl --user enable --now troll.service`.
 
 `troll setup claude [--force] [--json]` and `troll setup codex [--force] [--json]` write self-contained marketplaces under `$XDG_DATA_HOME/troll/plugins/<host>`, or `$HOME/.local/share/troll/plugins/<host>` when the XDG path is unset or relative. Identical files are unchanged; a differing file exits 3 unless `--force` is supplied. Setup prints the marketplace and plugin installation commands; it does not run either host or edit its configuration. Install `troll` on the host PATH and start a fresh session after running those commands.
 
@@ -95,11 +99,14 @@ claims, ports at or above 32768 and claims with a dead or reused recorded
 process ID as dead. If the process probe cannot establish liveness, the
 candidate carries the probe error for review. Duplicate candidates for one
 port form a conflict. An invalid row with a readable port for a live claim
-withholds the port and appears under the conflict's `invalid_claimants`,
-even when a matching registry entry exists. With a single valid candidate
-and no invalid claimant, an existing permanent entry with the same project
-and service is reported as already registered. Other allocations on that
-port are conflicts.
+appears under `invalid_claimants` and withholds the port when there is at
+least one valid candidate on the port or there are at least two invalid
+claimants. A single invalid row without a valid legacy candidate is listed
+only as unparseable, even if the port has an existing registry entry, and
+apply writes nothing for that row. With a single valid candidate and no
+invalid claimant, an existing permanent entry with the same project and
+service is reported as already registered. Other allocations on that port
+are conflicts.
 
 Review the report before using `--apply`. It writes all eligible candidates in
 one locked update, preserving recorded calendar dates and using today's UTC
@@ -116,7 +123,7 @@ With `--json`, the report goes to stdout and the apply result goes to stderr.
 
 `troll serve [--port N] [--bind 127.0.0.1] [--json]` serves the browser dashboard at `GET /` and the local HTTP API, and sweeps reclaimable leases every `sweep_interval` (default one hour, maximum seven days). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. Only one service can run per state directory. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. When standard error stalls and the log queue fills, the service drops ordinary log lines and reports how many when output resumes. SIGINT and SIGTERM allow up to 10 seconds for graceful shutdown.
 
-After acquiring `serve.lock` and binding, the service atomically writes `serve.status` in `$XDG_STATE_HOME/troll` if `XDG_STATE_HOME` is absolute, or in `$HOME/.local/state/troll` otherwise. It writes mode 0600 JSON with `schema: 1`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id` (the trimmed string from `/proc/sys/kernel/random/boot_id`), and the actual bound `port`. A status file from an older binary without `boot_id` produces a warning until the service publishes a new status file. The service attempts to remove the file on graceful shutdown.
+After acquiring `serve.lock` and binding, the service atomically writes `serve.status` in `$XDG_STATE_HOME/troll` if `XDG_STATE_HOME` is absolute, or in `$HOME/.local/state/troll` otherwise. It writes mode 0600 JSON with `schema: 1`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id` (the trimmed string from `/proc/sys/kernel/random/boot_id`), the actual bound `port`, and the canonical `registry_home` selected at startup. Older status files can omit `registry_home`, in which case the startup registry is unknown. A status file from an older binary without `boot_id` produces a warning until the service publishes a new status file. The service attempts to remove the file on graceful shutdown.
 
 Mutations require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. Send POST bodies as `application/json`. Media types ending in `+json` return 415. For a release confirmed against a specific lease, send its RFC 3339 `leased_at` as a DELETE query parameter. Send it in the JSON body for a guarded renew. A fractional second, when present, has 1–9 digits. Seconds must be `00`–`59`, and the offset must be `Z`, `z`, or a numeric offset in `±hh:mm` form. In the DELETE query, encode `+` as `%2B`. Every `leased_at` emitted by troll qualifies. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
 
@@ -148,9 +155,10 @@ identity. Every request carries the version and client capabilities in
 - `troll_release` releases a lease when you finish. Use `troll release` on the command line for permanent claims.
 - `troll_claim` registers a fixed port for a project's long-lived service or app.
 
-Renew and release require a known lease's original `leased_at`. Read it from
-`troll_check` or `troll_list` before the first attempt if you only know its
-port. After a cancelled, timed-out or failed claim, renew or release call,
+Renew and release require the `leased_at` from your own lease reply. A port
+lookup shows the current lease, which may be a replacement. If you no longer
+have the timestamp, let the lease expire without renewing or releasing it.
+After a cancelled, timed-out or failed claim, renew or release call,
 wait for the registry lock timeout (10 seconds by default), then read the
 port with `troll_check` or use `troll_list` if the port is unknown. The
 original call may still be on its way to the lock and can commit after that

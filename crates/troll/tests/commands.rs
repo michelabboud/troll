@@ -178,6 +178,18 @@ fn failure(output: Output, code: i32, kind: &str) -> Value {
 fn claim_human_and_json_register_permanent_entries() {
     let fixture = Fixture::new();
     assert!(human(fixture.claim(8123)).contains("Claimed port 8123 (127.0.0.1) for test"));
+    let registry = fs::read_to_string(fixture.registry_home().join("registry.toml")).unwrap();
+    for guidance in [
+        "troll refuses to choose which entry moves",
+        "maintainer decides and repairs this file with other troll writers stopped",
+        "Agents report the duplicate and stop",
+    ] {
+        assert!(
+            registry
+                .lines()
+                .any(|line| line.starts_with('#') && line.contains(guidance))
+        );
+    }
     let reply = success(fixture.run(&[
         "--json",
         "claim",
@@ -415,6 +427,71 @@ fn release_human_and_json_cover_both_tiers() {
 }
 
 #[test]
+fn renew_and_release_require_the_matching_lease_when_given_its_start_time() {
+    let fixture = Fixture::new();
+    let original = "2000-01-01T00:00:00.123456788Z";
+    let replacement = "2000-01-01T00:00:00.123456789Z";
+    let expiry = "2000-01-02T00:00:00Z";
+    seed_lease(&fixture, 20000, replacement, expiry);
+    let registry = fixture.registry_home().join("registry.toml");
+    let before = fs::read(&registry).unwrap();
+    for command in ["renew", "release"] {
+        assert!(human(fixture.run(&[command, "--help"])).contains("--leased-at <RFC 3339>"));
+        failure(
+            fixture.run(&[command, "20000", "--leased-at", original, "--json"]),
+            3,
+            "Changed",
+        );
+        for malformed in ["yesterday", "2000-01-01T00:00:00.1234567890Z"] {
+            failure(
+                fixture.run(&[command, "20000", "--leased-at", malformed, "--json"]),
+                2,
+                "Usage",
+            );
+        }
+        assert_eq!(fs::read(&registry).unwrap(), before);
+    }
+
+    let renewed = success(fixture.run(&[
+        "renew",
+        "20000",
+        "--leased-at",
+        replacement,
+        "--for",
+        "1h",
+        "--json",
+    ]));
+    assert_eq!(renewed["leased_at"], replacement);
+    assert_ne!(renewed["expires_at"], expiry);
+    let released =
+        success(fixture.run(&["release", "20000", "--leased-at", replacement, "--json"]));
+    assert_eq!(released["tier"], "lease");
+    assert_eq!(released["leased_at"], replacement);
+    failure(fixture.run(&["renew", "20000", "--json"]), 3, "NotFound");
+}
+
+#[test]
+fn release_with_a_lease_identity_leaves_permanent_claims_alone() {
+    let fixture = Fixture::new();
+    assert_status(&fixture.claim(8123), 0);
+    let registry = fixture.registry_home().join("registry.toml");
+    let before = fs::read(&registry).unwrap();
+    failure(
+        fixture.run(&[
+            "release",
+            "8123",
+            "--leased-at",
+            "2000-01-01T00:00:00Z",
+            "--force-shared",
+            "--json",
+        ]),
+        3,
+        "NotFound",
+    );
+    assert_eq!(fs::read(&registry).unwrap(), before);
+}
+
+#[test]
 fn release_refuses_shared_services_unless_forced() {
     let fixture = Fixture::new();
     assert_status(
@@ -478,8 +555,16 @@ claimed_by = "test-holder"
         assert_eq!(row["status"], "warning");
         let detail = row["detail"].as_str().unwrap();
         assert!(detail.contains("port 8123 is held by more than one entry"));
-        assert!(detail.contains("Stop other troll writers before editing the registry by hand"));
-        assert!(detail.contains("Duplicate-port repair is the only exception"));
+        let human = human(fixture.run(&["doctor"]));
+        for message in [
+            "troll refuses to choose",
+            "maintainer decides which entry moves",
+            "repairs the registry with other troll writers stopped",
+            "Agents report the duplicate and stop",
+        ] {
+            assert!(detail.contains(message), "{detail}");
+            assert!(human.contains(message), "{human}");
+        }
     }
 }
 

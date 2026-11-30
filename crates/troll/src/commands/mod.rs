@@ -138,12 +138,16 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
         ),
         Command::Claim(args) => registry::claim(&Context::load()?, args, json),
         Command::Lease(args) => registry::lease(&Context::load()?, args, json),
-        Command::Renew { port, duration } => {
-            registry::renew(&Context::load()?, port, duration, json)
-        }
-        Command::Release { port, force_shared } => {
-            registry::release(&Context::load()?, port, force_shared, json)
-        }
+        Command::Renew {
+            port,
+            duration,
+            leased_at,
+        } => registry::renew(&Context::load()?, port, duration, leased_at, json),
+        Command::Release {
+            port,
+            force_shared,
+            leased_at,
+        } => registry::release(&Context::load()?, port, force_shared, leased_at, json),
         Command::Check { port } => inspect::check(&Context::load()?, port, json),
         Command::List {
             kind,

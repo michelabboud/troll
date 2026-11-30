@@ -18,7 +18,9 @@ const REGISTRY_FILE: &str = "registry.toml";
 const BACKUP_FILE: &str = "registry.toml.bak";
 const LOCK_FILE: &str = "registry.lock";
 const HEADER: &str = "# registry.toml — managed by troll. Use `troll` to make changes.\n\
-# The only exception is repairing a port number held twice. See `troll doctor`.\n\n";
+# If a port is held twice, troll refuses to choose which entry moves.\n\
+# The maintainer decides and repairs this file with other troll writers stopped.\n\
+# Agents report the duplicate and stop. See `troll doctor`.\n\n";
 static TEMP_FILE_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
 /// Reads and updates the registry at a caller-supplied directory.

@@ -117,18 +117,28 @@ impl Fixture {
     }
 
     fn service_status(&self, port: u16, pid: u32, start_time: u64, boot_id: &str) {
+        self.service_status_for(port, pid, start_time, boot_id, Some(&self.home()));
+    }
+
+    fn service_status_for(
+        &self,
+        port: u16,
+        pid: u32,
+        start_time: u64,
+        boot_id: &str,
+        registry_home: Option<&Path>,
+    ) {
         let kernel_random = self.dir.path().join("proc/sys/kernel/random");
         fs::create_dir_all(&kernel_random).unwrap();
         fs::write(kernel_random.join("boot_id"), BOOT_ID).unwrap();
         fs::create_dir_all(self.state()).unwrap();
-        fs::write(
-            self.state().join("serve.status"),
-            serde_json::json!({
-                "schema": 1, "port": port, "pid": pid, "start_time": start_time, "boot_id": boot_id,
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let mut status = serde_json::json!({
+            "schema": 1, "port": port, "pid": pid, "start_time": start_time, "boot_id": boot_id,
+        });
+        if let Some(home) = registry_home {
+            status["registry_home"] = serde_json::json!(home);
+        }
+        fs::write(self.state().join("serve.status"), status.to_string()).unwrap();
     }
 }
 
@@ -461,23 +471,34 @@ fn init_reuses_its_own_service_claim_on_retry() {
 
 #[test]
 fn init_keeps_the_port_of_its_running_service_with_matching_status() {
-    for (configured, owner, owner_exe) in [
-        (true, "troll", None),
+    for (configured, owner, owner_exe, aliased_home) in [
+        (true, "troll", None, false),
         (
             true,
             "troll-dev",
             Some(Path::new("/opt/troll-dev (deleted)")),
+            false,
         ),
-        (false, "troll", None),
+        (false, "troll", None, false),
+        (true, "troll", None, true),
     ] {
         let f = Fixture::new();
         let claim = f.claim(8234, "troll", "troll serve", Role::Service);
-        if configured {
+        if aliased_home {
+            symlink(f.home(), f.home().with_file_name("alias")).unwrap();
+            f.write_config("service_port = 8234\nregistry_home = '../alias'\n");
+        } else if configured {
             f.write_config("service_port = 8234\n");
         }
         f.listeners(&[8234]);
         f.listener_owner(owner, owner_exe);
-        f.service_status(8234, 42, 1, BOOT_ID);
+        f.service_status_for(
+            8234,
+            42,
+            1,
+            BOOT_ID,
+            Some(&f.home().canonicalize().unwrap()),
+        );
         let mut script = Script::new([
             ("Registry home", Yes),
             ("Lease range", Default),
@@ -550,6 +571,111 @@ fn init_refuses_listeners_without_a_matching_status_owner_and_claim() {
             Err(CliError::ServicePortListening(8234))
         ));
     }
+}
+
+#[test]
+fn init_refuses_to_reuse_the_running_port_after_copying_and_switching_registries() {
+    for known_startup_home in [false, true] {
+        let f = Fixture::new();
+        f.write_config("service_port = 8123\n");
+        f.claim(8123, "troll", "troll serve", Role::Service);
+        f.listeners(&[8123]);
+        f.listener_owner("troll", None);
+        let original = f.home().canonicalize().unwrap();
+        f.service_status_for(
+            8123,
+            42,
+            1,
+            BOOT_ID,
+            known_startup_home.then_some(&original),
+        );
+
+        let copy = f.home().join("copy");
+        fs::create_dir(&copy).unwrap();
+        let source = original.join("registry.toml");
+        let destination = copy.join("registry.toml");
+        fs::copy(&source, &destination).unwrap();
+        let before = fs::read(&source).unwrap();
+        let config = "service_port = 8123\nregistry_home = 'copy'\n";
+        f.write_config(config);
+
+        let note = "a troll service for another registry is running on this port";
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Text("8123")),
+            ("Background service", No),
+            ("Summary", Yes),
+        ]);
+        let error = f
+            .init()
+            .run(&mut script, &mut Runner::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.kind_and_code(), ("PortTaken", 3));
+        assert!(error.to_string().contains(note));
+        assert!(script.detail("Service port").contains(note));
+        assert_eq!(fs::read_to_string(f.config()).unwrap(), config);
+        assert_eq!(fs::read(&source).unwrap(), before);
+        assert_eq!(fs::read(&destination).unwrap(), before);
+
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Default),
+            ("Background service", No),
+            ("Replace existing config.toml", Yes),
+            ("Summary", Yes),
+        ]);
+        let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+        let claim = result.claim.unwrap();
+        assert_eq!(claim.status, "created");
+        assert_eq!(claim.entry.port, 8124);
+        assert_eq!(fs::read(&source).unwrap(), before);
+        assert!(
+            script
+                .detail("Summary")
+                .contains("keeps its startup settings")
+        );
+    }
+}
+
+#[test]
+fn init_checks_the_running_service_before_any_registry_claim_exists() {
+    let f = Fixture::new();
+    f.listeners(&[8123]);
+    f.listener_owner("troll", None);
+    let startup_home = f.dir.path().canonicalize().unwrap().join("config/troll");
+    f.service_status_for(8123, 42, 1, BOOT_ID, Some(&startup_home));
+
+    let answers = |range| {
+        Script::new([
+            ("Registry home", Yes),
+            ("Lease range", range),
+            ("Service port", Default),
+            ("Background service", No),
+            ("Summary", Yes),
+        ])
+    };
+    let mut script = answers(Text("8100-8123"));
+    let error = f
+        .init()
+        .run(&mut script, &mut Runner::default())
+        .err()
+        .unwrap();
+    assert!(matches!(error, CliError::InvalidInit(ref message)
+        if message.contains("running service port 8123") && message.contains("lease range")));
+    assert_eq!(script.seen.len(), 2);
+    assert!(!f.home().exists());
+
+    let mut script = answers(Default);
+    let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+    let claim = result.claim.unwrap();
+    assert_eq!(claim.status, "created");
+    assert_eq!(claim.entry.port, 8124);
+    assert!(script.detail("Summary").contains(
+        "The running service on port 8123 keeps its startup settings until it is restarted."
+    ));
 }
 
 #[test]
