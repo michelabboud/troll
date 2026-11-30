@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.25 — 2026-11-30
+
+- Fifth round of batch A fixes:
+  - an update that changes nothing leaves the registry and backup alone
+    whatever comments or blank lines open the file;
+  - troll treats a lease holder as dead only when two complete checks in a
+    row agree, so a momentary kernel handover cannot get a live holder's
+    lease reclaimed.
+
 ## 0.0.24 — 2026-11-30
 
 - Fourth round of batch A fixes:

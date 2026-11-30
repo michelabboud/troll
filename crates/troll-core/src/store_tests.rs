@@ -391,6 +391,18 @@ fn legacy_header_skips_no_op_rotation_and_is_replaced_on_change() {
 }
 
 #[test]
+fn no_op_preserves_registry_and_backup_with_mixed_header_trivia() {
+    for registry in ["# a\n\n# b\n\nschema = 1\n", "\n# a\nschema = 1\n"] {
+        let home = TestHome::new();
+        home.seed(registry.as_bytes());
+
+        home.store().update(no_change).unwrap();
+
+        home.assert_seed_intact(registry.as_bytes());
+    }
+}
+
+#[test]
 fn first_write_preserves_a_registry_that_appears_during_update() {
     for timing in [TestPoint::AfterChange, TestPoint::BeforeFirstInstall] {
         let home = TestHome::new();
