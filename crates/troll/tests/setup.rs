@@ -255,7 +255,12 @@ fn init_yes_refuses_an_old_service_before_upgrading_the_unit() {
     assert_eq!(reply["error"]["exit_code"], 3);
     let message = reply["error"]["message"].as_str().unwrap();
     assert!(message.contains(&format!("port {port} (pid {PID})")));
-    assert!(message.contains("rerun `troll init`, then start the dashboard"));
+    assert!(message.contains("in a terminal, stop that process"));
+    assert!(message.contains("run `troll init` and confirm the service port"));
+    assert!(
+        message
+            .contains("without a terminal, leave the process running and report this to the user")
+    );
     assert_eq!(fs::read(&config).unwrap(), config_before);
     assert_eq!(fs::read(&registry).unwrap(), registry_before);
     assert_eq!(fs::read_to_string(unit).unwrap(), unit_before);

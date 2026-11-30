@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.40 — 2026-11-30
+
+Batch B fix round 7, after the focused review of 0.0.39 (import held).
+
+- `troll init`: the `ServiceIdentityUnknown` refusal says its recovery (stop
+  the old process, run interactive `troll init`, start the dashboard again)
+  is for a terminal, and that an agent without one leaves the process running
+  and reports the refusal: `init` without a terminal exits, and `init --yes`
+  keeps an existing configuration without setting a missing `service_port`.
+- Guides: a fenced Markdown bullet with an unreadable port token gets no
+  entry of its own in the `import-legacy` report.
+
 ## 0.0.39 — 2026-11-30
 
 Batch B fix round 6, after the focused review of 0.0.38.
