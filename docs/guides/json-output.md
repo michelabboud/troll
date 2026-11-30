@@ -362,12 +362,14 @@ three backticks or tildes after leading spaces and tabs. The importer excludes
 the entire file from automatic import. It reports each `- **` bullet with a
 readable decimal port in `unparseable` with its line number, including indented
 bullets. If there are no such bullets, it reports the file once. Each reported
-row with a port in 1–32767 disputes other claims for that port unless marked
-released.
+row with a port in 1–32767 disputes other claims for that port.
 
 In files without a fence marker, claims are top-level bullets starting at
 column 0, such as `- **PORT** — …`. The importer ignores indented bullets in
-these files.
+these files. Markdown claims have no release marker. In TOML and JSON, a
+`status` or `state` value marks a claim as released when it starts with
+`released` (case-insensitive) after leading whitespace, followed by the end
+of the text or a non-alphanumeric character.
 
 ```json
 {
