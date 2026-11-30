@@ -246,6 +246,7 @@ fn init_writes_private_config_and_first_service_claim() {
     let config = Config::parse(&f.home(), &fs::read_to_string(f.config()).unwrap(), None).unwrap();
     assert_eq!(config.policy.lease_range, DEFAULT_LEASE_RANGE);
     let port = config.service_port.unwrap();
+    assert_eq!(port, 7201);
     let claim = result.claim.unwrap();
     assert_eq!(claim.status, "created");
     assert_eq!((claim.entry.port, claim.entry.bind), (port, DEFAULT_BIND));
@@ -321,21 +322,51 @@ fn init_refuses_unreadable_ephemeral_range_as_lease_does() {
 }
 
 #[test]
-fn init_skips_claimed_and_listening_ports_in_its_proposal() {
+fn init_skips_a_claimed_default_service_port() {
     let f = Fixture::new();
-    let existing = f.claim(8123, "other", "monitor", Role::App);
-    f.listeners(&[8124]);
+    f.claim(7201, "other", "monitor", Role::App);
     let mut script = Script::new([
         ("Registry home", Yes),
-        ("Lease range", Text("8125-8126")),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+    assert_eq!(result.claim.unwrap().entry.port, 7202);
+}
+
+#[test]
+fn init_skips_a_listening_default_service_port() {
+    let f = Fixture::new();
+    f.listeners(&[7201]);
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+    assert_eq!(result.claim.unwrap().entry.port, 7202);
+}
+
+#[test]
+fn init_skips_claimed_and_listening_ports_in_its_proposal() {
+    let f = Fixture::new();
+    let existing = f.claim(7201, "other", "monitor", Role::App);
+    f.listeners(&[7202]);
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Text("7203-7204")),
         ("Service port", Default),
         ("Background service", No),
         ("Summary", Yes),
     ]);
     let mut init = f.init();
-    init.read_range = &|| Ok(Some(8127..=8128));
+    init.read_range = &|| Ok(Some(7205..=7206));
     let result = init.run(&mut script, &mut Runner::default()).unwrap();
-    assert_eq!(result.claim.unwrap().entry.port, 8129);
+    assert_eq!(result.claim.unwrap().entry.port, 7207);
     assert_eq!(Store::new(f.home()).load().unwrap().permanent[0], existing);
 }
 
@@ -798,7 +829,7 @@ fn init_checks_the_running_service_before_any_registry_claim_exists() {
     let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
     let claim = result.claim.unwrap();
     assert_eq!(claim.status, "created");
-    assert_eq!(claim.entry.port, 8124);
+    assert_eq!(claim.entry.port, 7201);
     assert!(script.detail("Summary").contains(
         "The running service on port 8123 keeps its startup settings until it is restarted."
     ));
@@ -874,9 +905,9 @@ fn init_summary_warns_that_a_running_service_keeps_its_startup_settings() {
 #[test]
 fn init_wraps_from_unavailable_maximum_service_port_to_the_default_range() {
     let f = Fixture::new();
-    f.write_config("service_port = 65535\nlease_range = [8123, 8124]\n");
-    let existing = f.claim(8125, "other", "monitor", Role::App);
-    f.listeners(&[65535, 8126]);
+    f.write_config("service_port = 65535\nlease_range = [7201, 7202]\n");
+    let existing = f.claim(7203, "other", "monitor", Role::App);
+    f.listeners(&[65535, 7204]);
     let mut script = Script::new([
         ("Registry home", Yes),
         ("Lease range", Default),
@@ -886,26 +917,47 @@ fn init_wraps_from_unavailable_maximum_service_port_to_the_default_range() {
         ("Summary", Yes),
     ]);
     let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
-    assert_eq!(result.claim.unwrap().entry.port, 8127);
+    assert_eq!(result.claim.unwrap().entry.port, 7205);
     assert_eq!(Store::new(f.home()).load().unwrap().permanent[0], existing);
+}
+
+#[test]
+fn exhausted_service_port_search_reports_the_default_lower_bound() {
+    let f = Fixture::new();
+    let config = Config::parse(
+        &f.home(),
+        "service_port = 65535\nlease_range = [7201, 32767]\n",
+        None,
+    )
+    .unwrap();
+    let registry = Registry::default();
+    let ephemeral = 32768..=65535;
+    let init = f.init();
+    let ports = init
+        .service_ports(&config, &registry, Some(&ephemeral))
+        .unwrap();
+    assert!(matches!(
+        ports.suggest(config.service_port),
+        Err(CliError::NoServicePort(7201))
+    ));
 }
 
 #[test]
 fn init_accepts_manual_port_when_the_automatic_search_is_exhausted() {
     let f = Fixture::new();
-    f.write_config("service_port = 65535\nlease_range = [8123, 32767]\n");
+    f.write_config("service_port = 65535\nlease_range = [7201, 32767]\n");
     let mut init = f.init();
     init.read_range = &|| Ok(Some(32768..=65535));
     let mut script = Script::new([
         ("Registry home", Yes),
         ("Lease range", Default),
-        ("Service port", Text("8000")),
+        ("Service port", Text("7000")),
         ("Background service", No),
         ("Replace existing config.toml", Yes),
         ("Summary", Yes),
     ]);
     let result = init.run(&mut script, &mut Runner::default()).unwrap();
-    assert_eq!(result.claim.unwrap().entry.port, 8000);
+    assert_eq!(result.claim.unwrap().entry.port, 7000);
     assert!(
         script
             .detail("Service port")

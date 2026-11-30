@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.42 — 2026-11-30
+
+- `troll init` suggests **7201** for troll's own service port (`troll
+  serve`: HTTP API and dashboard) when it is free; 7201 reads like "TROL".
+  It is only a starting point: a claimed, listening or reserved 7201 is
+  skipped, `--port` and `service_port` still win, and an existing
+  configuration keeps its saved port (ADR 0009).
+
 ## 0.0.41 — 2026-11-30
 
 Wording fixes from the focused review of 0.0.40 (no blocking finding left).
