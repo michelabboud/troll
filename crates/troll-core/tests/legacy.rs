@@ -281,14 +281,24 @@ fn imports_named_claim_alongside_flat_claim() {
 }
 
 #[test]
+fn imports_complete_inline_claim_under_a_flat_process_field() {
+    assert_mixed_toml(
+        r#"
+        port = 8123
+        service = "Admin UI"
+        pid = { port = 8124, name = "Build worker" }
+        "#,
+        [None, Some("pid")],
+    );
+}
+
+#[test]
 fn table_valued_process_fields_are_invalid_in_a_flat_claim() {
     for field in ["pid", "processStartTicks"] {
         let mut input = Input::default();
         input.parse_toml(
             "flat.toml",
-            &format!(
-                "port = 8123\nservice = 'Admin UI'\n{field} = {{ port = 8124, name = 'Other UI' }}"
-            ),
+            &format!("port = 8123\nservice = 'Admin UI'\n{field} = {{ port = 8124 }}"),
         );
         input.parse_toml("valid.toml", "port = 8123\nservice = 'Example UI'");
         let registry = Registry::default();
@@ -342,7 +352,7 @@ fn ignores_example_claims_inside_markdown_fences() {
         input.parse_markdown(
             "example.md",
             &format!(
-                "  {open}\n  {short}\n  {other}\n  {close} not a closing fence\n\
+                "{open}\n  {short}\n  {other}\n  {close} not a closing fence\n\
                  - **8123** — `example-ui` Sample claim.\n  {close}\n\
                  - **8124** — `real-ui` Real claim.\n"
             ),
@@ -359,7 +369,7 @@ fn ignores_example_claims_inside_markdown_fences() {
 }
 
 #[test]
-fn four_space_markdown_markers_do_not_open_or_close_fences() {
+fn markdown_fence_indentation_controls_where_it_ends() {
     for (text, line) in [
         ("    ~~~\n- **8124** — `real-ui` Real claim.\n", 2),
         (
@@ -368,6 +378,17 @@ fn four_space_markdown_markers_do_not_open_or_close_fences() {
                 "    ```\n",
                 "- **8123** — `example-ui` Sample claim.\n",
                 "```\n\n",
+                "- **8124** — `real-ui` Real claim.\n",
+            ),
+            6,
+        ),
+        (
+            concat!(
+                "    ```markdown\n",
+                "       ```\n",
+                "```markdown\n",
+                "- **8123** — `example-ui` Sample claim.\n",
+                "```\n",
                 "- **8124** — `real-ui` Real claim.\n",
             ),
             6,
@@ -381,6 +402,32 @@ fn four_space_markdown_markers_do_not_open_or_close_fences() {
             panic!("expected only the real bullet, got {report:?}");
         };
         assert_eq!((row.port, row.source.line), (8124, Some(line)));
+        assert!(report.unparseable.is_empty());
+    }
+}
+
+#[test]
+fn a_column_zero_closer_ends_an_indented_or_list_marker_fence() {
+    for (opener, too_deep) in [
+        ("    ```markdown", "        ```"),
+        ("- ```markdown", "    ```"),
+        ("  + ```markdown", "      ```"),
+        ("1. ```markdown", "    ```"),
+    ] {
+        let mut input = Input::default();
+        input.parse_markdown(
+            "example.md",
+            &format!(
+                "{opener}\n\n  - **8123** — `example-ui` Sample claim.\n{too_deep}\n```\n\
+                 - **8124** — `real-ui` Real claim.\n"
+            ),
+        );
+        let registry = Registry::default();
+        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+        let [row] = report.permanent_candidates.as_slice() else {
+            panic!("expected only the real bullet after {opener:?}, got {report:?}");
+        };
+        assert_eq!((row.port, row.source.line), (8124, Some(6)));
         assert!(report.unparseable.is_empty());
     }
 }

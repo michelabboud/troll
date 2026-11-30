@@ -36,7 +36,7 @@ const OTHER_RECORD_FIELDS: &[&str] = &[
 ];
 const REGISTRY_YEARS: std::ops::RangeInclusive<i32> = 0..=9999;
 const MARKDOWN_TAB_WIDTH: usize = 4;
-const MAX_FENCE_INDENT: usize = MARKDOWN_TAB_WIDTH - 1;
+const MAX_FENCE_CLOSER_EXTRA_INDENT: usize = 3;
 
 /// Where a row came from. Line and entry numbers are one-based.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -330,18 +330,22 @@ impl Input {
                         }
                     }
                 }
-                Value::Table(table)
-                    if table.contains_key("port")
-                        && !(has_flat
-                            && (DESCRIPTION_FIELDS.contains(&key.as_str())
-                                || OTHER_RECORD_FIELDS.contains(&key.as_str()))) =>
-                {
+                Value::Table(table) if table.contains_key("port") => {
+                    let has_description = DESCRIPTION_FIELDS
+                        .iter()
+                        .any(|field| table.contains_key(*field));
+                    if !has_description
+                        && has_flat
+                        && (DESCRIPTION_FIELDS.contains(&key.as_str())
+                            || OTHER_RECORD_FIELDS.contains(&key.as_str()))
+                    {
+                        flat.insert(key, Value::Table(table));
+                        continue;
+                    }
+
                     found = true;
                     let source = Source::entry(file, Some(&key), 1);
-                    if DESCRIPTION_FIELDS
-                        .iter()
-                        .any(|field| table.contains_key(*field))
-                    {
+                    if has_description {
                         self.toml_record(source, table);
                     } else {
                         self.skipped.push(Diagnostic {
@@ -404,42 +408,26 @@ impl Input {
         let mut lines = text.lines().enumerate().peekable();
         let mut found = false;
         let mut fence: Option<MarkdownFence> = None;
-        let mut list_indents = Vec::new();
         while let Some((index, line)) = lines.next() {
-            let (indent, line) = markdown_indent(line, 0);
-            if line.is_empty() {
+            let (indent, content) = markdown_indent(line);
+            if content.trim_end().is_empty() {
                 continue;
             }
             if let Some(open) = fence {
-                if open.container_indent != 0 && indent < open.indent {
-                    // Reprocess the first line outside the fenced list item.
+                if open.closes(content, indent) {
                     fence = None;
-                } else {
-                    if indent - open.container_indent <= MAX_FENCE_INDENT && open.closes(line) {
-                        fence = None;
-                    }
                     continue;
                 }
-            }
-            while list_indents.last().is_some_and(|&item| indent < item) {
-                list_indents.pop();
-            }
-            let container_indent = list_indents.last().copied().unwrap_or(0);
-            if indent - container_indent <= MAX_FENCE_INDENT {
-                if let Some((marker, length)) = markdown_fence_marker(line) {
-                    fence = Some(MarkdownFence {
-                        marker,
-                        length,
-                        indent,
-                        container_indent,
-                    });
+                if !open.ends_at_dedent || indent > 0 {
                     continue;
                 }
-                if let Some(item_indent) = markdown_list_indent(line, indent) {
-                    list_indents.push(item_indent);
-                }
+                // A non-closing line at column zero starts outside the fence.
             }
-            let Some(bullet) = line.trim_start().strip_prefix("- **") else {
+            fence = MarkdownFence::open(content, indent);
+            if fence.is_some() {
+                continue;
+            }
+            let Some(bullet) = line.strip_prefix("- **") else {
                 continue;
             };
             found = true;
@@ -882,14 +870,26 @@ struct MarkdownFence {
     marker: u8,
     length: usize,
     indent: usize,
-    container_indent: usize,
+    ends_at_dedent: bool,
 }
 
 impl MarkdownFence {
-    fn closes(self, line: &str) -> bool {
-        markdown_fence_marker(line).is_some_and(|(marker, length)| {
-            marker == self.marker && length >= self.length && line[length..].trim().is_empty()
+    fn open(line: &str, indent: usize) -> Option<Self> {
+        let list_content = markdown_list_content(line);
+        let (marker, length) = markdown_fence_marker(list_content.unwrap_or(line))?;
+        Some(Self {
+            marker,
+            length,
+            indent,
+            ends_at_dedent: indent > 0 || list_content.is_some(),
         })
+    }
+
+    fn closes(self, line: &str, indent: usize) -> bool {
+        indent <= self.indent + MAX_FENCE_CLOSER_EXTRA_INDENT
+            && markdown_fence_marker(line).is_some_and(|(marker, length)| {
+                marker == self.marker && length >= self.length && line[length..].trim().is_empty()
+            })
     }
 }
 
@@ -904,11 +904,11 @@ fn markdown_fence_marker(line: &str) -> Option<(u8, usize)> {
     (length >= MIN_MARKER_LENGTH).then_some((marker, length))
 }
 
-fn markdown_indent(line: &str, start: usize) -> (usize, &str) {
+fn markdown_indent(line: &str) -> (usize, &str) {
     let content = line.trim_start_matches([' ', '\t']);
     let indent = line[..line.len() - content.len()]
         .bytes()
-        .fold(start, |indent, byte| {
+        .fold(0, |indent, byte| {
             if byte == b'\t' {
                 indent + MARKDOWN_TAB_WIDTH - indent % MARKDOWN_TAB_WIDTH
             } else {
@@ -918,21 +918,11 @@ fn markdown_indent(line: &str, start: usize) -> (usize, &str) {
     (indent, content)
 }
 
-fn markdown_list_indent(line: &str, indent: usize) -> Option<usize> {
+fn markdown_list_content(line: &str) -> Option<&str> {
     const MAX_ORDERED_MARKER_DIGITS: usize = 9;
 
     let marker_len = match *line.as_bytes().first()? {
-        marker @ (b'-' | b'+' | b'*') => {
-            let mut marks = line.bytes().filter(|&b| !matches!(b, b' ' | b'\t'));
-            if marker != b'+'
-                && (0..3).all(|_| marks.next() == Some(marker))
-                && marks.all(|b| b == marker)
-            {
-                // Leave thematic breaks outside the list stack.
-                return None;
-            }
-            1
-        }
+        b'-' | b'+' | b'*' => 1,
         b'0'..=b'9' => {
             let digits = line.bytes().take_while(u8::is_ascii_digit).count();
             if digits > MAX_ORDERED_MARKER_DIGITS
@@ -944,15 +934,9 @@ fn markdown_list_indent(line: &str, indent: usize) -> Option<usize> {
         }
         _ => return None,
     };
-    let marker_end = indent + marker_len;
     let tail = &line[marker_len..];
-    let (content_indent, _) = markdown_indent(tail, marker_end);
-    let padding = content_indent - marker_end;
-    match padding {
-        0 if !tail.is_empty() => None,
-        1..=MARKDOWN_TAB_WIDTH => Some(content_indent),
-        _ => Some(marker_end + 1),
-    }
+    let content = tail.trim_start_matches([' ', '\t']);
+    (content.len() < tail.len()).then_some(content)
 }
 
 fn unclosed_markdown_port(bullet: &str) -> Option<(u16, &str)> {
