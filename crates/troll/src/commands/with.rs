@@ -517,7 +517,7 @@ fn report_finished(
             );
             let _ = writeln!(
                 out,
-                "Check with `troll check {port} --json` that this lease is still yours before releasing it."
+                "Release it with `troll release {port} --leased-at {leased_at}` or let it expire."
             );
         }
     }

@@ -67,7 +67,8 @@ troll with -- sh -c 'python3 -m http.server "$PORT"'  # Run a command with a lea
 troll check 20017  # Check a port
 troll list  # List ports and their owners
 troll renew 20017  # Extend a lease
-troll release 20017  # Release a claim or lease
+troll release 20017 --leased-at "$LEASED_AT"  # Release a lease using its original leased_at
+troll release 8123  # Release a permanent claim without --leased-at
 troll sweep --dry-run  # Preview reclaimable leases
 troll doctor  # Diagnose configuration, registry and probe problems
 troll --llm-guide  # Print the guide for AI agents

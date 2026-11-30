@@ -29,4 +29,6 @@ troll serve --port 8123 --json
 
 Registry command exit codes are 0 for success, 1 for failure, 2 for usage errors, 3 for refusal, and 4 for a registry lock timeout. After spawning, `troll with` normally returns the child's code. Run `troll --llm-guide --full` for the manual and see `docs/guides/json-output.md` in the troll repository for every response field.
 
+If interactive `troll init` reports that a running service's startup registry is unknown, it keeps the configured service port and existing claim. Restart the service with `systemctl --user restart troll.service` and rerun `troll init` to verify its registry. Init refuses the listening port when the service reports a different registry.
+
 On Unix, SIGINT, SIGTERM or SIGHUP during startup after signal handlers are installed cancels `troll with` before spawn. It releases any lease it acquired and exits with 128 plus the signal number. If release fails, run `troll release <port> --leased-at <the leased_at troll with reported>` or let the lease expire.

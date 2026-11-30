@@ -31,9 +31,12 @@ also present.
 
 Init refuses a lease range containing a running service port verified by
 `serve.status` and listener ownership, even if the registry has no claim.
-Reusing the listening port requires troll's permanent service claim and
-a matching canonical `registry_home` in the status file. Init reports an
-unknown or different startup registry as a service for another registry.
+Confirming reuse of the listening port requires troll's permanent service
+claim and a matching canonical `registry_home` in the status file. If the
+field is absent, interactive init keeps the configured service port and any
+existing service claim. It prints `systemctl --user restart troll.service`
+and asks you to rerun `troll init` to verify the startup registry. If the
+recorded registry differs, init refuses the listening port with `PortTaken`.
 
 ### `setup claude` and `setup codex`
 
@@ -48,9 +51,11 @@ The result has `directory`, a `files` array of objects with absolute `path` and 
 The service result is at the top level when running
 `troll setup service --json` and nested under `service` in an init result.
 Its `status` is `written`, `unchanged`, or `updated`. Setup and init report
-`updated` when upgrading an untouched 0.0.33 unit file for the same executable
-with no `Environment=` lines. Other differences return `UnitExists` (exit 3)
-and require `troll setup service --force` to replace the unit.
+`unchanged` for a unit that matches the current template. They report `updated`
+if a differing unit exactly matches what 0.0.33 would render for the same
+executable and current environment. The earlier template emitted `Environment=`
+only for XDG overrides set to absolute paths. Other differences return
+`UnitExists` (exit 3) and require `troll setup service --force` to replace the unit.
 `InvalidExecutablePath` (exit 3) means systemd cannot load the executable
 path. Install troll under a plain absolute UTF-8 path without quotes,
 backslashes, control characters or the glob characters `*`, `?` and `[`.
