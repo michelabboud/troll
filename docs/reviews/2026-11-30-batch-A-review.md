@@ -704,3 +704,65 @@ A first worker exec can leave the initial leader sample at `Z`, then complete in
 - **Real TCP headers.** On Linux `6.18.58.1-microsoft-standard-WSL2`, both real procfs headers ended with LF and their field sequences matched the predicate exactly. IPv4 uses `rem_address` and pads the line to 150 bytes. IPv6 uses `remote_address` and the line is 145 bytes. Whitespace tokenization handles padding while ordered equality rejects missing, extra, reordered or wrong-family tokens. The inclusive split still delivers a final data row without LF and counts interior blank or malformed rows. A trailing LF alone adds no row. [Scan and predicate](tree/crates/troll-probe/src/linux.rs#L73) · [Linux IPv4 emitter](https://github.com/torvalds/linux/blob/v6.12/net/ipv4/tcp_ipv4.c#L2781-L2802) · [Linux IPv6 emitter](https://github.com/torvalds/linux/blob/v6.18/net/ipv6/tcp_ipv6.c#L2140-L2152)
 
 **Batch A disposition.** Yes, fix-now work remains open. The header-only backup loss still has a valid input, and the earlier holder-liveness guarantee still has a source-inferred, single-handoff false-death path. The exact TCP-header and empty-walk fixes hold. I found no additional open fix-now item in the earlier rulings and no separate JSON-contract regression in this diff. [Batch A rulings and stopping rule](tree/docs/reviews/2026-11-30-batch-A-review.md#L571)
+
+---
+
+# Focused deep re-review of the fifth fix round (target `7ac6798`, base `067343b`)
+
+- **Reviewer:** Ari Sol, deep-review profile, through hexe. **Verdict as returned: Does not hold.**
+- **Fixed as ruled:** the two-evaluation liveness rule (the reviewer traced the single-handoff lookup race and found no path that carries one false-dead sample into both evaluations). No other fix-now item from the batch record remains open.
+
+## Coordinator rulings (2026-11-30, validated against source at `7ac6798`)
+
+| Finding | Ruling | Fix |
+|---|---|---|
+| A UTF-8 byte order mark before the header defeats the body comparison | **Confirmed, fix now** (registry path; an editor can add one) | Skip a leading U+FEFF before the comment-and-blank scan. |
+| Informational: the liveness tests call the helper, not `is_alive` | **Fix now** | Add a public-entry test whose second evaluation sees a running holder, so reverting the call site fails. |
+
+## Fifth fix-round re-review (as returned)
+
+### Cold-read note
+
+### Cold read · Batch A fifth fix round
+
+Target `7ac6798` (`checkpoint/0.0.25`), base `067343b` (`checkpoint/0.0.24`). I read the recorded fourth-round rulings and stopping rule, the supplied diff, and the three changed files.
+
+- The registry scan now consumes the whole leading run of comment and blank lines. The trim is only a predicate. The returned slice begins at a boundary in the original string and keeps every subsequent byte. The first key or table declaration ends the scan, so a comment-like line within a multiline string is already past the boundary. The old scan leaves a comment in the first new fixture's comparison and the entire prefix in the second. Either mismatch would rotate the seeded backup. [Read and validation](tree/crates/troll-core/src/store.rs#L173) · [Comparison](tree/crates/troll-core/src/store.rs#L214) · [Prefix scan](tree/crates/troll-core/src/store.rs#L306) · [Fixture](tree/crates/troll-core/src/store_tests.rs#L393)
+- The public Linux process check wraps the full evaluator. The initial error or alive result returns immediately. After the initial dead result the helper returns the second result directly. The evaluator builds the paths again and rereads leader state, then takes whichever visibility or group path the fresh sample calls for. The new fixtures check the helper with real evaluator calls and verify both calls happen. A revert inside the helper and a bypass at the public call site are distinct test questions. [Evaluator](tree/crates/troll-probe/src/linux.rs#L73) · [Public check and helper](tree/crates/troll-probe/src/linux.rs#L292) · [Fixtures](tree/crates/troll-probe/src/linux.rs#L590)
+- For the final review, trace whether a single kernel handoff can leave stale evidence across both complete evaluations. The recorded two-handoff walk is already backlog. A newly established single-interleaving false death would still block. [Stopping rule](tree/docs/reviews/2026-11-30-batch-A-review.md#L584) · [Fourth-round rulings](tree/docs/reviews/2026-11-30-batch-A-review.md#L644)
+
+### Review
+
+Does not hold
+
+### Batch A fifth fix round · focused deep re-review
+
+Target `7ac6798` (`checkpoint/0.0.25`), base `067343b` (`checkpoint/0.0.24`). All three changed files match the target blob prefixes in the supplied diff, and the reverse patch check succeeded. The coordinator reported `just ci` green on the target with 242 tests. This lane ran no builds or tests. Test reversion results and kernel behavior are inferred from source. The initial heading lookup returned the appended fourth-round review along with the requested rulings before the cold-read note was written.
+
+**Batch A disposition.** Yes, one fix-now finding remains open. A registry with a byte order mark can still lose its previous backup on a no-op update. The two-evaluation liveness fix holds in production. I found no other open fix-now item in the batch record or new JSON-contract regression in this diff. [Batch A record](tree/docs/reviews/2026-11-30-batch-A-review.md) · [Stopping rule](tree/docs/reviews/2026-11-30-batch-A-review.md#L584)
+
+#### Ruled rows
+
+| Ruling | Disposition |
+| --- | --- |
+| Skip every leading comment or blank line in any order | **Partly.** Both new inputs work. Reverting the scan leaves `# b\n\nschema = 1\n` in the first comparison and the whole file in the second. Both would cause rotation and fail the fixture's byte checks. A parsed header beginning with a UTF-8 byte order mark still defeats the scan. [Scan](tree/crates/troll-core/src/store.rs#L306) · [Fixture](tree/crates/troll-core/src/store_tests.rs#L394) |
+| Require two complete, independent liveness evaluations before returning dead | **Fixed.** With the fixtures retained, reverting the helper to a single evaluation would fail the sample-count assertion in all three cases. Two evaluations with the first dead result incorrectly retained would fail the alive and error cases. Reverting only the public call site would bypass the safeguard and leave the new tests passing, as detailed below. [Production call](tree/crates/troll-probe/src/linux.rs#L292) · [Fixtures](tree/crates/troll-probe/src/linux.rs#L590) |
+| Two-handoff nonempty all-dead task walk | **Not fixed. Informational (backlog), as ruled.** That particular walk would have to occur in both evaluations, requiring four coordinated handoffs. Its disposition is unchanged. [Ruling](tree/docs/reviews/2026-11-30-batch-A-review.md#L650) |
+
+#### Findings
+
+##### Blocking · A UTF-8 byte order mark before the header can still cost the backup
+
+At `tree/crates/troll-core/src/store.rs:309`, `trim_ascii_start()` leaves the leading U+FEFF in place. The pinned TOML lexer consumes a UTF-8 byte order mark at offset zero before it lexes the first comment. Thus `"\u{FEFF}# a\n\n# b\n\nschema = 1\n"` parses and validates as an empty schema-1 registry, but `registry_body` stops at byte zero. The new serialized body is exactly `"schema = 1\n"`. The skipped-write comparison fails even though only the header and encoding signature differ. [Pinned parser version](tree/Cargo.lock#L336) · [Pinned lexer source](/home/michel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/toml_parser-1.1.7+spec-1.1.0/src/lexer/mod.rs:33) · [Read and validation](tree/crates/troll-core/src/store.rs#L173) · [Comparison](tree/crates/troll-core/src/store.rs#L225)
+
+For example, manually release a running `troll with` session's only lease, leaving the preceding snapshot with that lease in the backup. Save the empty primary with the header bytes above. When the child exits, cleanup finds the lease already absent and returns success from the update closure. The store then replaces the distinct backup with the empty primary and publishes the same empty body under the generated header. The preceding snapshot is lost. This is a deterministic registry backup loss under the stopping rule. [Cleanup](tree/crates/troll/src/commands/with.rs#L245) · [Backup replacement](tree/crates/troll-core/src/store.rs#L241)
+
+##### Informational · The new liveness tests can miss a revert at the public entry point
+
+At `tree/crates/troll-probe/src/linux.rs:606`, the test calls `recheck_if_dead` directly. If `is_alive` at line 294 were changed back to a direct `evaluate_liveness` call, all three new tests would still exercise the helper and pass by inspection. The stable public fixtures would still receive their expected answers. A transient missing `stat` followed by a running holder would then be reported dead in production, despite the dead-then-running test passing. This is a coverage gap. The current entry point invokes the helper. [Public call](tree/crates/troll-probe/src/linux.rs#L292) · [Test call](tree/crates/troll-probe/src/linux.rs#L605) · [Public absence fixture](tree/crates/troll-probe/tests/linux.rs#L572)
+
+#### Boundary checks
+
+- **Registry equality.** The scan returns a suffix of the original, already parsed and validated text. Its trim only classifies leading lines. The first key or table declaration ends the scan, preserving indentation on that line and all later bytes, including comment-like multiline string content. Comparison is byte-for-byte against the entire serialized body. An actual body change still backs up the full original text. The byte order mark causes a missed equality, so it cannot suppress a required write. [Prefix scan](tree/crates/troll-core/src/store.rs#L306) · [Comparison and backup](tree/crates/troll-core/src/store.rs#L214)
+- **Liveness control flow.** A first alive result or error returns immediately. The first dead result invokes the evaluator again. It rebuilds the paths, reopens `stat`, and obtains fresh visibility or task-group evidence on the relevant branch. No sample, mount result, or task iterator survives the first evaluation. Alive or error from the second evaluation wins. Two dead results are required on both the absence and group paths. The core keeps an unexpired lease with an unknown holder state. [Evaluator](tree/crates/troll-probe/src/linux.rs#L73) · [Helper](tree/crates/troll-probe/src/linux.rs#L298) · [Group check](tree/crates/troll-probe/src/linux.rs#L332) · [Lease decision](tree/crates/troll-core/src/lease.rs#L224)
+- **Single handoff.** In the recorded lookup race, the failure requires the outgoing leader's PID reference to be detached after the lookup has selected that task. The worker has already taken over the original PID at that point. The failed instantiation returns an error without installing a negative entry. A stale positive entry referring to a detached PID fails revalidation. The second open therefore has fresh access to the successor in this scenario. I found no path in the reviewed handoff code that carries that one false-dead sample into both evaluations. [PID handoff](https://github.com/torvalds/linux/blob/v6.12/fs/exec.c#L1035-L1069) · [PID list exchange](https://github.com/torvalds/linux/blob/v6.18/kernel/pid.c#L361-L380) · [Procfs lookup](https://github.com/torvalds/linux/blob/v6.18/fs/proc/base.c#L2536-L2581) · [Procfs revalidation](https://github.com/torvalds/linux/blob/v6.18/fs/proc/base.c#L1944-L1982)
