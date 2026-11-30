@@ -78,7 +78,19 @@ impl LinuxProbe {
     pub fn boot_id(&self) -> Result<String, ProbeError> {
         let path = self.proc_root.join("sys/kernel/random/boot_id");
         let text = fs::read_to_string(&path).map_err(|err| read_error(&path, err))?;
-        Ok(text.trim().to_owned())
+        let id = text.trim();
+        if id.len() != 36
+            || !id.bytes().enumerate().all(|(index, byte)| match index {
+                8 | 13 | 18 | 23 => byte == b'-',
+                _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
+            })
+        {
+            return Err(ProbeError::new(format!(
+                "invalid boot ID in {}",
+                path.display()
+            )));
+        }
+        Ok(id.to_owned())
     }
 
     /// Read this process's start time in ticks since boot from `self/stat`.

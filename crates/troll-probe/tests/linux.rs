@@ -472,6 +472,23 @@ fn boot_id_read_failure_names_proc_path() {
     assert!(error.contains(path.to_str().unwrap()), "{error}");
 }
 
+#[test]
+fn malformed_boot_ids_are_path_qualified_errors() {
+    let (fixture, probe) = proc_fixture();
+    let path = fixture.path().join("sys/kernel/random/boot_id");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for id in [
+        "",
+        "BC1E97F4-08A6-451A-B68F-2C428CDBFB80",
+        "bc1e97f-408a6-451a-b68f-2c428cdbfb80",
+        "bc1e97f4-08a6-451a-b68f-2c428cdbfb8g",
+    ] {
+        fs::write(&path, id).unwrap();
+        let error = probe.boot_id().unwrap_err().to_string();
+        assert!(error.contains(path.to_str().unwrap()), "{id:?}: {error}");
+    }
+}
+
 fn write_task_stat(fixture: &Fixture, tid: u32, state: char) {
     let task = fixture.path().join("7/task").join(tid.to_string());
     fs::create_dir_all(&task).unwrap();
