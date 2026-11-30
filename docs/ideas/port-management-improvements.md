@@ -38,15 +38,15 @@ Consider optional, user-configurable port pools for groups of similar services, 
 - Keep ephemeral port 0 as the simplest choice when a test can discover the assigned port dynamically.
 - Treat a pool or port label as allocation metadata, never as proof of which program is listening; the live probe remains authoritative for observed listeners.
 
-## 5. Labeled restricted ports and ranges
+## 5. Troll-only red zones
 
-Add a deny policy that is separate from permanent claims and reservations:
+A red zone is a Troll-owned deny policy: it tells Troll what port space not to allocate or claim. It does not change OS configuration, firewall rules or other programs' behavior.
 
-- A claim says Troll reserves a port for a named app or service; a restriction says Troll must not allocate or claim this port space because another system or local policy needs it.
-- Let users configure individual ports or ranges, each with a label and optional reason (for example, `legacy VPN` or `shared database cluster`).
-- Apply restrictions consistently to new permanent claims, leases, and Troll's own service-port selection. Explain the matching label in errors and diagnostics.
-- Keep showing listeners found inside a restricted range; the rule affects Troll's choices, not the OS, and must not hide observed activity.
-- Add platform-derived safeguards where the OS reports explicit excluded/reserved ranges. Continue checking the OS ephemeral range for lease-pool overlap. A Troll default deny rule for ports 0–1023 may be useful, but describe it as Troll policy: the IANA system-port range is not a guarantee that every OS has blocked every port in it.
+- Support multiple named zones. Each zone has a label, optional reason, and one or more individual ports or ranges.
+- Let users enable or disable each zone independently. While enabled, Troll must avoid the zone for permanent claims, leases, and its own service-port selection; disabling it only permits future Troll actions after the normal listener checks.
+- Do not release claims, stop listeners or hide observed activity when a zone is enabled or disabled. If a zone overlaps an existing Troll claim or lease, report the conflict and require the user to resolve it explicitly.
+- Show the matching zone label in allocation refusals and diagnostics, while continuing to show any listener found there.
+- A built-in Troll policy for ports 0–1023 can be considered as a default zone; it must be described as Troll policy, never as an OS restriction. Custom zones remain independently configurable.
 
 ## 6. Local claim history
 
