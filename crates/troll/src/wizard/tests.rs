@@ -16,6 +16,7 @@ use super::*;
 
 const TCP_HEADER: &str =
     "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
+const BOOT_ID: &str = "12345678-1234-4321-9876-123456789abc";
 
 struct Fixture {
     dir: TempDir,
@@ -93,20 +94,41 @@ impl Fixture {
         fs::write(self.dir.path().join("proc/net/tcp"), tcp).unwrap();
     }
 
-    fn listener_owner(&self, name: &str, exe: Option<&Path>) {
-        let process = self.dir.path().join("proc/42");
-        fs::create_dir_all(process.join("fd")).unwrap();
-        fs::write(process.join("comm"), format!("{name}\n")).unwrap();
+    fn process(&self, pid: u32, name: &str) -> PathBuf {
+        let process = self.dir.path().join("proc").join(pid.to_string());
+        fs::create_dir_all(&process).unwrap();
         // Include numeric fields 4 through 22, ending with the process start time.
         fs::write(
             process.join("stat"),
-            format!("42 ({name}) S {}1\n", "0 ".repeat(18)),
+            format!("{pid} ({name}) S {}1\n", "0 ".repeat(18)),
         )
         .unwrap();
+        process
+    }
+
+    fn listener_owner(&self, name: &str, exe: Option<&Path>) {
+        let process = self.process(42, name);
+        fs::create_dir_all(process.join("fd")).unwrap();
+        fs::write(process.join("comm"), format!("{name}\n")).unwrap();
         symlink("socket:[12345]", process.join("fd/3")).unwrap();
         if let Some(exe) = exe {
             symlink(exe, process.join("exe")).unwrap();
         }
+    }
+
+    fn service_status(&self, port: u16, pid: u32, start_time: u64, boot_id: &str) {
+        let kernel_random = self.dir.path().join("proc/sys/kernel/random");
+        fs::create_dir_all(&kernel_random).unwrap();
+        fs::write(kernel_random.join("boot_id"), BOOT_ID).unwrap();
+        fs::create_dir_all(self.state()).unwrap();
+        fs::write(
+            self.state().join("serve.status"),
+            serde_json::json!({
+                "schema": 1, "port": port, "pid": pid, "start_time": start_time, "boot_id": boot_id,
+            })
+            .to_string(),
+        )
+        .unwrap();
     }
 }
 
@@ -438,11 +460,14 @@ fn init_reuses_its_own_service_claim_on_retry() {
 }
 
 #[test]
-fn init_keeps_the_port_of_its_running_service() {
-    let exe = std::env::current_exe().unwrap();
+fn init_keeps_the_port_of_its_running_service_with_matching_status() {
     for (configured, owner, owner_exe) in [
         (true, "troll", None),
-        (true, "renamed-troll", Some(exe.as_path())),
+        (
+            true,
+            "troll-dev",
+            Some(Path::new("/opt/troll-dev (deleted)")),
+        ),
         (false, "troll", None),
     ] {
         let f = Fixture::new();
@@ -452,6 +477,7 @@ fn init_keeps_the_port_of_its_running_service() {
         }
         f.listeners(&[8234]);
         f.listener_owner(owner, owner_exe);
+        f.service_status(8234, 42, 1, BOOT_ID);
         let mut script = Script::new([
             ("Registry home", Yes),
             ("Lease range", Default),
@@ -488,11 +514,15 @@ fn init_keeps_the_port_of_its_running_service() {
 }
 
 #[test]
-fn init_refuses_listeners_without_a_matching_troll_owner_and_claim() {
-    for (claimed, owner, ports) in [
-        (true, "other", &[8234][..]),
-        (false, "troll", &[8234][..]),
-        (true, "troll", &[8234, 8234][..]),
+fn init_refuses_listeners_without_a_matching_status_owner_and_claim() {
+    for (claimed, ports, status) in [
+        (true, &[8234][..], None),
+        (true, &[8234][..], Some((8235, 42, 1, BOOT_ID))),
+        (true, &[8234][..], Some((8234, 43, 1, BOOT_ID))),
+        (true, &[8234][..], Some((8234, 42, 2, BOOT_ID))),
+        (true, &[8234][..], Some((8234, 42, 1, "other-boot"))),
+        (false, &[8234][..], Some((8234, 42, 1, BOOT_ID))),
+        (true, &[8234, 8234][..], Some((8234, 42, 1, BOOT_ID))),
     ] {
         let f = Fixture::new();
         f.write_config("service_port = 8234\n");
@@ -500,7 +530,16 @@ fn init_refuses_listeners_without_a_matching_troll_owner_and_claim() {
             f.claim(8234, "troll", "troll serve", Role::Service);
         }
         f.listeners(ports);
-        f.listener_owner(owner, None);
+        f.listener_owner("troll", None);
+        if let Some((port, pid, start_time, boot_id)) = status {
+            if pid != 42 {
+                f.process(pid, "troll");
+            }
+            if port != 8234 {
+                f.claim(port, "troll", "troll serve", Role::Service);
+            }
+            f.service_status(port, pid, start_time, boot_id);
+        }
         let mut script = Script::new([
             ("Registry home", Yes),
             ("Lease range", Default),
@@ -509,6 +548,73 @@ fn init_refuses_listeners_without_a_matching_troll_owner_and_claim() {
         assert!(matches!(
             f.init().run(&mut script, &mut Runner::default()),
             Err(CliError::ServicePortListening(8234))
+        ));
+    }
+}
+
+#[test]
+fn init_refuses_a_lease_range_containing_its_running_service_port() {
+    let f = Fixture::new();
+    let config = "service_port = 8234\n";
+    f.write_config(config);
+    let claim = f.claim(8234, "troll", "troll serve", Role::Service);
+    f.listeners(&[8234]);
+    f.listener_owner("troll", None);
+    f.service_status(8234, 42, 1, BOOT_ID);
+    let answers = || {
+        Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Text("8200-8250")),
+            ("Service port", Text("8199")),
+            ("Background service", No),
+            ("Replace existing config.toml", Yes),
+            ("Summary", Yes),
+        ])
+    };
+    let mut script = answers();
+    let error = f.init().run(&mut script, &mut Runner::default()).err();
+    assert!(matches!(error, Some(CliError::InvalidInit(ref message))
+        if message.contains("running service port 8234") && message.contains("lease range")));
+    assert_eq!(script.seen.len(), 2);
+
+    // The service can start while the user is reading the summary.
+    fs::rename(f.state().join("serve.status"), f.state().join("pending")).unwrap();
+    let mut script = answers();
+    script.on_summary = Some(Box::new(|| {
+        fs::rename(f.state().join("pending"), f.state().join("serve.status")).unwrap();
+    }));
+    let error = f.init().run(&mut script, &mut Runner::default()).err();
+    assert!(matches!(error, Some(CliError::InvalidInit(ref message))
+        if message.contains("running service port 8234") && message.contains("lease range")));
+    assert_eq!(fs::read_to_string(f.config()).unwrap(), config);
+    assert_eq!(Store::new(f.home()).load().unwrap().permanent, [claim]);
+}
+
+#[test]
+fn init_summary_warns_that_a_running_service_keeps_its_startup_settings() {
+    for (range, port) in [(Text("21000-24999"), Default), (Default, Text("8199"))] {
+        let f = Fixture::new();
+        f.write_config("service_port = 8234\n");
+        f.claim(8234, "troll", "troll serve", Role::Service);
+        f.listeners(&[8234]);
+        f.listener_owner("troll", None);
+        f.service_status(8234, 42, 1, BOOT_ID);
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", range),
+            ("Service port", port),
+            ("Background service", No),
+            ("Replace existing config.toml", Yes),
+            ("Summary", No),
+        ]);
+        assert!(
+            f.init()
+                .run(&mut script, &mut Runner::default())
+                .unwrap()
+                .cancelled
+        );
+        assert!(script.detail("Summary").contains(
+            "The running service on port 8234 keeps its startup settings until it is restarted."
         ));
     }
 }
@@ -530,6 +636,29 @@ fn init_wraps_from_unavailable_maximum_service_port_to_the_default_range() {
     let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
     assert_eq!(result.claim.unwrap().entry.port, 8127);
     assert_eq!(Store::new(f.home()).load().unwrap().permanent[0], existing);
+}
+
+#[test]
+fn init_accepts_manual_port_when_the_automatic_search_is_exhausted() {
+    let f = Fixture::new();
+    f.write_config("service_port = 65535\nlease_range = [8123, 32767]\n");
+    let mut init = f.init();
+    init.read_range = &|| Ok(Some(32768..=65535));
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Text("8000")),
+        ("Background service", No),
+        ("Replace existing config.toml", Yes),
+        ("Summary", Yes),
+    ]);
+    let result = init.run(&mut script, &mut Runner::default()).unwrap();
+    assert_eq!(result.claim.unwrap().entry.port, 8000);
+    assert!(
+        script
+            .detail("Service port")
+            .contains("No automatic suggestion")
+    );
 }
 
 #[test]

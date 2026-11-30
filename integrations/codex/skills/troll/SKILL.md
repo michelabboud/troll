@@ -12,10 +12,10 @@ Use troll when choosing, checking or managing a local port. Discover the host's 
 - **Permanent claims.** Make a claim as a project decision for a long-lived app or shared service. Use `troll_claim` with role `app` for an application or `service` for a shared service. A service may list `container` and `used_by`.
 - If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 - Before binding a fixed port, call `troll_check`. Use `troll_list` for the overview and drift.
-- Renewing or releasing a lease requires the original `leased_at` for the lease you intend to change. Keep it from the lease reply or look it up with `troll_check` or `troll_list` before the first attempt.
-- After a cancelled, timed-out or failed call, wait for the registry lock timeout (10 seconds by default), then use `troll_check` or `troll_list` before retrying. The snapshot may precede the call reaching the lock, so a negative result leaves the outcome uncertain. Check again later.
+- Renewing or releasing a known lease requires its original `leased_at`. Keep it from the lease reply or look it up with `troll_check` or `troll_list` before the first attempt.
+- After a cancelled, timed-out or failed claim, renew or release call, wait for the registry lock timeout (10 seconds by default), then use `troll_check` or `troll_list` before retrying. The snapshot may precede the call reaching the lock, so a negative result leaves the outcome uncertain. Check again later.
 - Retry a renew or release only with the `leased_at` you already had. A different `leased_at` on that port identifies a replacement. Leave it alone.
-- If a lease reply was lost, treat a lease found later as yours only if its project and purpose both match your request. Otherwise leave it alone and take a new lease.
+- If a lease reply was lost, do not renew or release any lease you find. Take a new lease if needed and let the unknown one expire. `troll sweep` reclaims expired leases whose ports are silent.
 - Never hand-write or edit a claim file or `registry.toml`; troll owns the registry.
 
 Without MCP, use `troll lease --json`, `troll check --json`, and `troll with -- <cmd>`; consult `troll --help` for arguments and other commands.

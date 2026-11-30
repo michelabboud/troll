@@ -36,15 +36,18 @@ impl<I: BufRead, O: Write> Terminal<I, O> {
 impl<I: BufRead, O: Write> Prompter for Terminal<I, O> {
     fn ask_text(&mut self, title: &str, detail: &str, default: &str) -> io::Result<Option<String>> {
         self.show(title, detail)?;
-        Ok(self
-            .read_line(&format!("{title} [{default}]: "))?
-            .map(|answer| {
-                if answer.is_empty() {
-                    default.to_owned()
-                } else {
-                    answer
-                }
-            }))
+        let prompt = if default.is_empty() {
+            format!("{title}: ")
+        } else {
+            format!("{title} [{default}]: ")
+        };
+        Ok(self.read_line(&prompt)?.map(|answer| {
+            if answer.is_empty() {
+                default.to_owned()
+            } else {
+                answer
+            }
+        }))
     }
 
     fn confirm(&mut self, title: &str, detail: &str) -> io::Result<bool> {

@@ -45,21 +45,23 @@ Its `status` is `written` or `unchanged`. `UnitExists` (exit 3) indicates
 that an existing unit differs and can be replaced with `--force`.
 `InvalidExecutablePath` (exit 3) means systemd cannot load the executable
 path. Install troll under a plain absolute UTF-8 path without quotes,
-backslashes or control characters. Spaces and literal percent signs are
-supported. An unsupported operating system returns `Unsupported` (exit 1).
+backslashes, control characters or the glob characters `*`, `?` and `[`.
+Spaces and literal percent signs are supported. An unsupported operating
+system returns `Unsupported` (exit 1).
 
 ```json
 {"schema":1,"path":"/home/demo/.config/systemd/user/troll.service","status":"written","next_commands":["systemctl --user daemon-reload","systemctl --user enable --now troll.service"],"activation":[]}
 ```
 
-The unit includes `Environment=` assignments for the absolute
-`XDG_CONFIG_HOME` and `XDG_STATE_HOME` values used during setup. Unset or
-relative values are omitted. An absolute value with invalid UTF-8,
-control characters or Unicode noncharacters returns `SetupIo` (exit 1)
-before installation. When
+The unit pins the resolved absolute `XDG_CONFIG_HOME` and `XDG_STATE_HOME`
+bases with `Environment=` lines. An unset or relative variable uses
+`$HOME/.config` or `$HOME/.local/state`, respectively. The unit C-escapes
+control characters, quotes and backslashes and doubles percent signs. A
+value with a NUL or UTF-8 that systemd rejects, including Unicode
+noncharacters, returns `SetupIo` (exit 1) before installation. When
 `XDG_CONFIG_HOME` is set, the result includes a `note` explaining that the
-systemd user manager reads units from its own config home and may need
-the unit under `~/.config/systemd/user`.
+systemd user manager reads units from its own config home and may need the
+unit under `~/.config/systemd/user`.
 
 When the user explicitly enables the service in interactive init,
 `activation` lists the attempted commands in order, with `command`,
@@ -546,8 +548,8 @@ Use `ours`, `system` or `third-party` for `kind` and `app` or `service` for
 `role`. The claim role defaults to `app`. Set the boolean `drift` to `true`
 for the drift report. `duration` is a positive integer followed by `s`, `m`,
 `h` or `d`, and `used_by` is an array of project names. Renew and release
-require the original `leased_at` for the lease you intend to change.
-`troll_check` and `troll_list` expose it. A stale timestamp returns `Changed`.
+require a known lease's original `leased_at`. `troll_check` and `troll_list`
+expose it. A stale timestamp returns `Changed`.
 Use the command line to release a permanent claim.
 [Timestamp format](#json-endpoints)
 
@@ -560,12 +562,16 @@ default. Renew resets expiry to now plus the duration. It uses the configured
 lease duration by default and caps the duration at the configured maximum.
 A shorter duration can shorten the lease.
 
-After a cancelled, timed-out or failed lease, claim, renew or release call,
-wait for the registry lock timeout (10 seconds by default), then read the port
-with `troll_check`, or use `troll_list` if the port is unknown. The read is a
-snapshot: the original call may still be on its way to the lock and can commit
-later, so a negative result leaves its outcome uncertain. Check again later;
-prefer renewing or releasing a lease the read shows over issuing a second lease.
+After a cancelled, timed-out or failed claim, renew or release call, wait for
+the registry lock timeout (10 seconds by default), then read the port with
+`troll_check` or use `troll_list` if the port is unknown. The original call may
+still be on its way to the lock and can commit after that read. Check again
+later if the outcome is uncertain. Retry renew or release only with the
+`leased_at` you already had.
+
+If a lease reply was lost, do not renew or release any lease you find. Take
+a new lease if needed and let the unknown one expire. `troll sweep` reclaims
+expired leases whose ports are silent.
 
 The tool result's `structuredContent` is the same JSON object as the command
 line's `--json` output. The result also carries that object as JSON text in

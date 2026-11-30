@@ -325,7 +325,7 @@ fn setup_service_pins_absolute_xdg_homes_and_explains_unit_discovery() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn setup_service_omits_environment_assignments_for_unset_xdg_homes() {
+fn setup_service_pins_fallback_environment_assignments_for_unset_xdg_homes() {
     let f = Fixture::new();
     let output = f
         .command(&["setup", "service", "--json"])
@@ -335,8 +335,38 @@ fn setup_service_omits_environment_assignments_for_unset_xdg_homes() {
         .unwrap();
     let result = json(output, 0);
     let unit = fs::read_to_string(f.home().join(".config/systemd/user/troll.service")).unwrap();
-    assert!(!unit.contains("Environment="));
+    let home = f.home();
+    let home = home.display();
+    assert!(unit.contains(&format!("Environment=\"XDG_CONFIG_HOME={home}/.config\"\n")));
+    assert!(unit.contains(&format!(
+        "Environment=\"XDG_STATE_HOME={home}/.local/state\"\n"
+    )));
     assert!(result.get("note").is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_service_escapes_controls_in_environment_assignments() {
+    let f = Fixture::new();
+    let state = f.root().join("state\twith\ncontrols\x1b\u{85}");
+    let output = f
+        .command(&["setup", "service", "--json"])
+        .env("XDG_STATE_HOME", &state)
+        .output()
+        .unwrap();
+    assert_eq!(json(output, 0)["status"], "written");
+    let unit = fs::read_to_string(f.unit()).unwrap();
+    assert_eq!(
+        unit.lines()
+            .find(|line| line.starts_with("Environment=\"XDG_STATE_HOME=")),
+        Some(
+            format!(
+                r#"Environment="XDG_STATE_HOME={}/state\twith\ncontrols\x1b\xc2\x85""#,
+                f.root().display()
+            )
+            .as_str()
+        ),
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -346,7 +376,6 @@ fn setup_service_refuses_unrepresentable_xdg_homes_before_writing() {
 
     let f = Fixture::new();
     for state in [
-        "state\nwith newline".as_ref(),
         "state-\u{fdd0}".as_ref(),
         std::ffi::OsStr::from_bytes(b"state-\xff"),
     ] {
@@ -371,23 +400,26 @@ fn setup_service_refuses_unrepresentable_xdg_homes_before_writing() {
 #[test]
 fn setup_service_refuses_an_unloadable_executable_path_before_writing() {
     let f = Fixture::new();
-    let binary = f.root().join("troll's bin");
-    fs::copy(env!("CARGO_BIN_EXE_troll"), &binary).unwrap();
-    let output = Command::new(binary)
-        .args(["setup", "service", "--json"])
-        .env("XDG_CONFIG_HOME", f.xdg_config())
-        .env_remove("XDG_STATE_HOME")
-        .output()
-        .unwrap();
-    let result = json(output, 3);
-    assert_eq!(result["error"]["kind"], "InvalidExecutablePath");
-    assert!(
-        result["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("install troll under a plain path")
-    );
-    assert!(!f.unit().exists());
+    for name in ["troll's bin", "troll*bin"] {
+        let binary = f.root().join(name);
+        fs::copy(env!("CARGO_BIN_EXE_troll"), &binary).unwrap();
+        let output = Command::new(binary)
+            .args(["setup", "service", "--json"])
+            .env("HOME", f.home())
+            .env("XDG_CONFIG_HOME", f.xdg_config())
+            .env_remove("XDG_STATE_HOME")
+            .output()
+            .unwrap();
+        let result = json(output, 3);
+        assert_eq!(result["error"]["kind"], "InvalidExecutablePath");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("install troll under a plain path")
+        );
+        assert!(!f.unit().exists());
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -420,19 +452,24 @@ fn setup_service_keeps_an_identical_link_and_force_replaces_only_the_link() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn setup_service_uses_home_when_xdg_config_home_is_relative() {
+fn setup_service_pins_fallback_environment_assignments_for_relative_xdg_homes() {
     let f = Fixture::new();
     let output = f
         .command(&["setup", "service", "--json"])
         .env("XDG_CONFIG_HOME", "relative")
+        .env("XDG_STATE_HOME", "relative")
         .output()
         .unwrap();
     let result = json(output, 0);
     let unit = f.home().join(".config/systemd/user/troll.service");
     assert_eq!(result["path"], unit.to_str().unwrap());
     let contents = fs::read_to_string(unit).unwrap();
-    assert!(!contents.contains("Environment=\"XDG_CONFIG_HOME="));
-    assert!(contents.contains("Environment=\"XDG_STATE_HOME="));
+    let home = f.home();
+    let home = home.display();
+    assert!(contents.contains(&format!("Environment=\"XDG_CONFIG_HOME={home}/.config\"\n")));
+    assert!(contents.contains(&format!(
+        "Environment=\"XDG_STATE_HOME={home}/.local/state\"\n"
+    )));
     assert!(
         result["note"]
             .as_str()

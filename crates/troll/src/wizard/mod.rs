@@ -15,7 +15,7 @@ use std::{
 };
 
 use serde::Serialize;
-use troll_core::{Config, Permanent, ProbeError, Store};
+use troll_core::{Config, Permanent, ProbeError, Registry, Store};
 use troll_probe::LinuxProbe;
 
 use crate::{
@@ -120,24 +120,25 @@ impl Init<'_> {
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
 
         let registry = Store::new(&config.registry_home).load()?;
-        let choices = Ports {
-            registry: &registry,
-            lease: &config.policy.lease_range,
-            ephemeral: ephemeral.as_ref(),
-            probe: &self.probe,
+        let choices = self.service_ports(&config, &registry, ephemeral.as_ref())?;
+        let (default_port, port_detail) = match choices.suggest(config.service_port) {
+            Ok(port) => (
+                port.to_string(),
+                "Enter a port for the permanent troll serve claim.",
+            ),
+            Err(CliError::NoServicePort(_)) if !self.yes => (
+                String::new(),
+                "No automatic suggestion. Enter a port for the permanent troll serve claim.",
+            ),
+            Err(error) => return Err(error),
         };
-        let proposed = choices.suggest(config.service_port)?;
-        let Some(port) = prompter.ask_text(
-            "Service port",
-            "Enter a port for the permanent troll serve claim.",
-            &proposed.to_string(),
-        )?
-        else {
+        let Some(port) = prompter.ask_text("Service port", port_detail, &default_port)? else {
             return Ok(result.cancelled());
         };
         let port = port.parse::<u16>().map_err(|_| {
             CliError::InvalidInit("enter a service port from 1 through 65535".into())
         })?;
+        let choices = self.service_ports(&config, &registry, ephemeral.as_ref())?;
         let port_action = match choices.check(port)? {
             AvailablePort::Claimed { running: true, .. } => {
                 "reuse claim, running service keeps serving this port"
@@ -171,8 +172,8 @@ impl Init<'_> {
             return Ok(result.cancelled());
         }
 
-        let summary = format!(
-            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({port_action})\nSystemd user unit: {}\nEnable the service now: {}\nApply these settings?",
+        let mut summary = format!(
+            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({port_action})\nSystemd user unit: {}\nEnable the service now: {}\n",
             if updated.is_some() { "write" } else { "keep" },
             path,
             config.policy.lease_range.start(),
@@ -181,6 +182,14 @@ impl Init<'_> {
                 .map_or_else(|| "skip".into(), |unit| format!("{:?}", unit.path)),
             if enable { "yes" } else { "no" },
         );
+        if updated.is_some()
+            && let Some(running) = choices.running_port
+        {
+            summary.push_str(&format!(
+                "The running service on port {running} keeps its startup settings until it is restarted.\n"
+            ));
+        }
+        summary.push_str("Apply these settings?");
         if !prompter.confirm("Summary", &summary)? {
             return Ok(result.cancelled());
         }
@@ -208,6 +217,21 @@ impl Init<'_> {
         (self.read_range)().map_err(CliError::EphemeralRange)
     }
 
+    fn service_ports<'a>(
+        &self,
+        config: &'a Config,
+        registry: &'a Registry,
+        ephemeral: Option<&'a RangeInclusive<u16>>,
+    ) -> Result<Ports<'a>, CliError> {
+        Ports::scan(
+            registry,
+            &config.policy.lease_range,
+            ephemeral,
+            &self.state_home,
+            &self.probe,
+        )
+    }
+
     fn choose_unit(&self, prompter: &mut dyn Prompter) -> Result<Option<Unit>, CliError> {
         let selected = if self.yes {
             self.service
@@ -221,7 +245,7 @@ impl Init<'_> {
         if !selected {
             return Ok(None);
         }
-        let unit = Unit::for_config_home(&self.config_home)?;
+        let unit = Unit::for_homes(&self.config_home, &self.state_home)?;
         unit.check()?;
         Ok(Some(unit))
     }
@@ -255,12 +279,7 @@ impl Init<'_> {
         let ephemeral = self.ephemeral_range()?;
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
         let registry = Store::new(&config.registry_home).load()?;
-        let ports = Ports {
-            registry: &registry,
-            lease: &config.policy.lease_range,
-            ephemeral: ephemeral.as_ref(),
-            probe: &self.probe,
-        };
+        let ports = self.service_ports(&config, &registry, ephemeral.as_ref())?;
         let claim = match ports.check(port)? {
             AvailablePort::Claimed { entry, running } => ClaimResult {
                 status: "reused",
