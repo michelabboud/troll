@@ -39,8 +39,11 @@ interactive init and `init --yes` exit 3 with `ServiceIdentityUnknown` without
 changing configuration, claims or a unit, or activating the service. It may
 create an empty registry lock file. The error identifies the port and PID. In a
 terminal, stop the reported process (with `systemctl --user stop troll.service`
-if it runs as the installed unit), run interactive `troll init` and confirm
-the service port, then start the dashboard again with the upgraded troll.
+if it runs as the installed unit), run interactive `troll init` and enter the
+reported port at the service port prompt to keep it, then start the dashboard
+again with the upgraded troll using its original command. If init refuses that
+port (for example because it is inside the lease range), restart the old dashboard
+with its original command and leave the port decision to the user.
 `init --yes` keeps an existing configuration and does not set a missing
 `service_port`. An agent without a terminal must leave the process running and
 report the refusal to the user.
@@ -363,12 +366,12 @@ stdout. Both preview modes and `--apply` use the same report fields.
 
 A Markdown claim file needs manual review if any line starts with at least
 three backticks or tildes after leading spaces and tabs. The importer excludes
-the entire file from automatic import. It reports each `- **` bullet with a
-readable decimal port in `unparseable` with its line number, including indented
-bullets. A bullet with an unreadable port token, such as `8125oops`, gets no
-entry of its own. If there are no readable bullets, it reports the file once as
-a whole. Each reported row with a port in 1–32767 disputes other claims for that
-port.
+the entire file from automatic import. It reports each `- **` bullet whose port
+token is a standalone decimal number in `unparseable` with its line number,
+including indented bullets and numbers that are not valid ports, such as `65536`.
+A token that is not a standalone number, such as `8125oops`, gets no entry of
+its own. If there are no such bullets, it reports the file once as a whole. Only
+ports in 1–32767 dispute other claims.
 
 In files without a fence marker, claims are top-level bullets starting at
 column 0, such as `- **PORT** — …`. The importer ignores indented bullets in
