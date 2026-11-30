@@ -13,8 +13,8 @@ use troll_probe::{LinuxProbe, ListenerProbe, Owner};
 mod support;
 use support::Fixture;
 
-const HEADER: &str =
-    "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
+const HEADER: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+const TCP6_HEADER: &str = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
 const IPV4_LISTENER: &str = if cfg!(target_endian = "big") {
     "0: 7F000001:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1001 0 4294967298 1 0"
 } else {
@@ -38,7 +38,8 @@ fn proc_fixture() -> (Fixture, LinuxProbe) {
 }
 
 fn write_tcp(fixture: &Fixture, table: &str, rows: &[&str]) {
-    let mut contents = String::from(HEADER);
+    let header = if table == "tcp6" { TCP6_HEADER } else { HEADER };
+    let mut contents = String::from(header);
     for row in rows {
         contents.push_str(row);
         contents.push('\n');
@@ -234,7 +235,7 @@ fn tcp6_read_errors_are_reported() {
 }
 
 #[test]
-fn header_only_tables_are_empty() {
+fn kernel_ipv4_and_ipv6_header_only_tables_are_empty() {
     let (fixture, probe) = proc_fixture();
     write_tcp(&fixture, "tcp", &[]);
     write_tcp(&fixture, "tcp6", &[]);
@@ -250,6 +251,18 @@ fn malformed_tcp_headers_are_errors_for_scans_and_port_checks() {
     for (table, contents) in [
         ("net/tcp", "".to_owned()),
         ("net/tcp", format!("{IPV4_LISTENER}\n")),
+        ("net/tcp", "  sl  local_address".to_owned()),
+        ("net/tcp", "  sl  local_address\n".to_owned()),
+        (
+            "net/tcp",
+            "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid\n"
+                .to_owned(),
+        ),
+        (
+            "net/tcp",
+            "  sl  rem_address local_address inode\n".to_owned(),
+        ),
+        ("net/tcp", "  sl  local_address inode timeout\n".to_owned()),
         ("net/tcp6", "  sl  local_addr".to_owned()),
     ] {
         if table == "net/tcp6" {
@@ -398,12 +411,11 @@ fn skips_socket_owners_with_invalid_or_missing_start_time() {
 }
 
 #[test]
-fn process_liveness_handles_running_dead_and_zombie_states() {
+fn process_liveness_handles_running_and_zombie_states() {
     let (fixture, probe) = proc_fixture();
     for (pid, stat) in [
         (7, b"7 (worker ) \xff name) S 1 0\n".as_slice()),
         (8, b"8 (zombie) Z 1 0\n"),
-        (9, b"9 (dead) X 1 0\n"),
     ] {
         let pid_path = fixture.path().join(pid.to_string());
         fs::create_dir(&pid_path).unwrap();
@@ -413,13 +425,33 @@ fn process_liveness_handles_running_dead_and_zombie_states() {
     fs::write(fixture.path().join("8/status"), "Threads:\t1\n").unwrap();
     let error = probe.is_alive(8).unwrap_err().to_string();
     assert!(error.contains("8/task"), "{error}");
-    assert!(!probe.is_alive(9).unwrap());
 }
 
 fn write_task_stat(fixture: &Fixture, tid: u32, state: char) {
     let task = fixture.path().join("7/task").join(tid.to_string());
     fs::create_dir_all(&task).unwrap();
     fs::write(task.join("stat"), format!("{tid} (worker) {state} 1 0\n")).unwrap();
+}
+
+#[test]
+fn exited_leader_with_one_thread_uses_task_state() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(b"7 (leader) X 1 0\n"));
+    write_task_stat(&fixture, 7, 'X');
+    fs::write(fixture.path().join("7/status"), "Threads:\t1\n").unwrap();
+
+    assert!(!probe.is_alive(7).unwrap());
+    write_task_stat(&fixture, 7, 'R');
+    assert!(probe.is_alive(7).unwrap());
+}
+
+#[test]
+fn exited_leader_with_two_threads_is_alive() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(b"7 (leader) X 1 0\n"));
+    fs::write(fixture.path().join("7/status"), "Threads:\t2\n").unwrap();
+
+    assert!(probe.is_alive(7).unwrap());
 }
 
 #[test]

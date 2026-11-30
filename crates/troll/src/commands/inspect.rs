@@ -122,6 +122,8 @@ pub(super) fn list(
 
     let mut result = ListOutput {
         schema: SCHEMA,
+        complete: scan.skipped_rows == 0,
+        skipped_rows: scan.skipped_rows,
         services: Vec::new(),
         apps: Vec::new(),
         leases: Vec::new(),
@@ -254,6 +256,7 @@ impl ListenerCheck for ListenersByPort {
 const HEADINGS: &str = "PORT   BIND             STATUS     PROJECT           KIND          OWNER";
 
 fn write_list(out: &mut dyn Write, result: &ListOutput) -> Result<(), CliError> {
+    output::write_listener_scan_warning(out, result.skipped_rows)?;
     for (title, rows) in [("Services", &result.services), ("Apps", &result.apps)] {
         writeln!(out, "{title}\n{HEADINGS}")?;
         for row in rows {

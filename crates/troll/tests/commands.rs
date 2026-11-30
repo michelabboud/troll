@@ -592,6 +592,34 @@ fn list_limits_partial_listen_evidence_to_its_port() {
 
 #[cfg(all(target_os = "linux", debug_assertions))]
 #[test]
+fn list_reports_scan_completeness_with_an_empty_registry() {
+    let fixture = Fixture::with_tcp_rows("0: 00000000:1FBB 0:0 0A\n");
+    let reply = success(fixture.run(&["list", "--json"]));
+    assert_eq!(reply["complete"], false);
+    assert_eq!(reply["skipped_rows"], 1);
+    assert_eq!(reply["unregistered"], json!([]));
+
+    let text = human(fixture.run(&["list"]));
+    let drift = human(fixture.run(&["list", "--drift"]));
+    let mut lines = text.lines();
+    let warning = lines.next().unwrap();
+    assert!(
+        warning.starts_with("Warning: listener scan skipped 1 "),
+        "{text}"
+    );
+    assert_eq!(Some(warning), drift.lines().next());
+    assert_eq!(lines.next(), Some("Services"));
+
+    let fixture = Fixture::with_tcp_rows("");
+    let reply = success(fixture.run(&["list", "--json"]));
+    assert_eq!(reply["complete"], true);
+    assert_eq!(reply["skipped_rows"], 0);
+    let text = human(fixture.run(&["list"]));
+    assert_eq!(text.lines().next(), Some("Services"));
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
 fn list_drift_reports_scan_completeness_and_warns_before_buckets() {
     let fixture = Fixture::with_tcp_rows("unreadable row\n0: 00000000:1FBB 0:0 0A\n");
     assert_status(&fixture.claim(8123), 0);

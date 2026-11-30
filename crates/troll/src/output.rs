@@ -60,6 +60,8 @@ pub struct CheckOutput {
 #[derive(Serialize)]
 pub struct ListOutput {
     pub schema: u32,
+    pub complete: bool,
+    pub skipped_rows: usize,
     pub services: Vec<PermanentRow>,
     pub apps: Vec<PermanentRow>,
     pub leases: Vec<LeaseRow>,
@@ -143,6 +145,16 @@ pub fn write<T: Serialize>(
         human(&mut out)?;
     }
     out.flush()?;
+    Ok(())
+}
+
+pub fn write_listener_scan_warning(out: &mut dyn Write, skipped_rows: usize) -> io::Result<()> {
+    if skipped_rows != 0 {
+        writeln!(
+            out,
+            "Warning: listener scan skipped {skipped_rows} malformed rows. Results are incomplete."
+        )?;
+    }
     Ok(())
 }
 

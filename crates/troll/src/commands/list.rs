@@ -56,13 +56,7 @@ pub(super) fn run(
         counts,
     };
     output::write(json, &result, |out| {
-        if !result.complete {
-            writeln!(
-                out,
-                "Warning: listener scan skipped {} malformed rows. Drift results are incomplete.",
-                result.skipped_rows
-            )?;
-        }
+        output::write_listener_scan_warning(out, result.skipped_rows)?;
         writeln!(out, "Listening but unclaimed")?;
         for s in &result.listening_unclaimed {
             writeln!(

@@ -332,11 +332,10 @@ fn writes_keep_the_previous_bytes_and_identical_updates_skip_rotation() {
         .unwrap();
 
     let first = fs::read_to_string(home.registry()).unwrap();
-    assert!(
-        first.starts_with(
-            "# registry.toml — managed by troll. Do not edit by hand; use `troll`.\n\n"
-        )
-    );
+    assert!(first.starts_with(
+        "# registry.toml — managed by troll. Use `troll` to make changes.\n\
+# The only exception is repairing a port number held twice. See `troll doctor`.\n\n"
+    ));
     assert!(!home.backup().exists());
     assert_eq!(store.load().unwrap(), registry);
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.23 — 2026-11-30
+
+- Third round of batch A fixes:
+  - a socket table whose header line is cut short is an error, not an empty
+    table;
+  - a process shown as fully dead (`X`) is checked again before its lease
+    can be reclaimed, since another thread may have just taken over its
+    process number;
+  - the registry file's header comment explains the one case for editing it
+    by hand;
+  - plain `list` also says when the socket scan was incomplete.
+
 ## 0.0.22 — 2026-11-30
 
 - Second round of batch A fixes, from the focused re-review:

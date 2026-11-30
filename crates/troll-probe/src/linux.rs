@@ -208,9 +208,11 @@ enum PidVisibility {
 
 fn is_tcp_header(line: &[u8]) -> bool {
     let mut fields = line
-        .split(|&byte| byte == b' ')
+        .split(u8::is_ascii_whitespace)
         .filter(|field| !field.is_empty());
-    fields.next() == Some(b"sl") && fields.any(|field| field == b"local_address")
+    fields.next() == Some(b"sl")
+        && fields.next() == Some(b"local_address")
+        && fields.next_back() == Some(b"inode")
 }
 
 impl ListenerProbe for LinuxProbe {
@@ -256,9 +258,9 @@ impl ListenerCheck for LinuxProbe {
 impl ProcessCheck for LinuxProbe {
     fn is_alive(&self, pid: u32) -> Result<bool, ProbeError> {
         let process = self.proc_root.join(pid.to_string());
-        match read_process_state(&process.join("stat"))? {
-            Some(b'Z') => zombie_group_is_alive(&process),
-            Some(b'X') => Ok(false),
+        let stat = process.join("stat");
+        match read_leader_state(|| read_process_state(&stat))? {
+            Some(b'Z' | b'X') => group_is_alive(&process),
             Some(_) => Ok(true),
             None => match self.hides_pids() {
                 PidVisibility::Unfiltered => Ok(false),
@@ -274,6 +276,18 @@ impl ProcessCheck for LinuxProbe {
     }
 }
 
+fn read_leader_state(
+    mut read_state: impl FnMut() -> Result<Option<u8>, ProbeError>,
+) -> Result<Option<u8>, ProbeError> {
+    let state = read_state()?;
+    // A worker's execve can take over the leader's PID while an in-flight
+    // stat read still renders X for the old task. Sample the PID once more.
+    if state == Some(b'X') {
+        return read_state();
+    }
+    Ok(state)
+}
+
 fn read_process_state(path: &Path) -> Result<Option<u8>, ProbeError> {
     let stat = match fs::read(path) {
         Ok(stat) => stat,
@@ -285,10 +299,10 @@ fn read_process_state(path: &Path) -> Result<Option<u8>, ProbeError> {
         .ok_or_else(|| ProbeError::new(format!("malformed process state in {}", path.display())))
 }
 
-fn zombie_group_is_alive(process: &Path) -> Result<bool, ProbeError> {
+fn group_is_alive(process: &Path) -> Result<bool, ProbeError> {
     let threads = read_thread_count(&process.join("status"));
-    // The kernel's get_nr_threads() counts the group until the zombie leader
-    // is released. A count above one means another thread is still alive.
+    // The kernel counts unreleased tasks. A count above one is enough to
+    // conservatively retain the group as alive.
     if matches!(threads, Ok(count) if count > 1) || has_live_task(&process.join("task"))? {
         return Ok(true);
     }
@@ -532,6 +546,16 @@ mod test_support;
 mod tests {
     use super::*;
     use test_support::Fixture;
+
+    #[test]
+    fn exited_leader_state_is_resampled_once() {
+        for second_state in [Some(b'R'), Some(b'Z'), Some(b'X'), None] {
+            let mut samples = [Some(b'X'), second_state].into_iter();
+            let state = read_leader_state(|| Ok(samples.next().expect("unexpected stat read")));
+            assert_eq!(state.unwrap(), second_state);
+            assert_eq!(samples.next(), None);
+        }
+    }
 
     #[test]
     fn decodes_ipv4_proc_words_in_both_byte_orders() {
