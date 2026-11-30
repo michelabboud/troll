@@ -143,7 +143,18 @@ Fixed in round 6 (`d55493e`, `checkpoint/0.0.39`); host `just ci` green, 401 tes
 | Setup: the recovery needs interactive init; an agent without a terminal that stops the process first can leave the dashboard down (`init` needs a terminal, `init --yes` keeps a config without `service_port`) | Confirmed (validated in source). Text only: the steps are for a terminal; without one, leave the process running and report to the user. |
 | Setup informational | Unchanged backlog items (concurrent service at confirmation; non-UTF-8 registry path). |
 
-Round 7: the setup text fix dispatched.
+Fixed in round 7 (`ecff2c1`, `checkpoint/0.0.40`); host `just ci` green, 401 tests.
+
+### Review of fix round 7 (`ecff2c1`): setup Does not hold → ruled **no blocker**
+
+The review confirms the round-6 blocker closed (the headless handoff works). Its hexe receipt recorded a run error at finalization; the review files were complete.
+
+| Finding | Ruling |
+|---|---|
+| "Blocking": after stopping an older dashboard on 8234 with no claim, accepting init's suggested 8123 moves the dashboard to 8123 | **Downgraded to minor** (validated in source). The wizard shows the suggestion as `Service port [8123]` and accepts another port; the user confirms what is written, the claim, config and dashboard agree, and the old port had no claim to lose. Under the stopping rule this is neither a wrong write nor a misreport. Wording fix: the advice says to enter the reported port to keep it, and to restart the old dashboard with its original command if init refuses that port. |
+| Minor: a fenced bullet with an out-of-range standalone number (`65536`) gets its own entry, which the guide wording leaves unclear | Confirmed; wording fixed. |
+
+With no blocking finding left on either side, the coordinator recommends ruling batch B, with the informational items in `BACKLOG.md`. The wording fixes land as their own small commit, without a further deep review, because minors do not gate.
 
 ## The reviews, verbatim
 
@@ -1107,3 +1118,29 @@ The new row would fail for both entry points if `(None, Some(state_base))` were 
 ##### Evidence
 
 `git apply --reverse --check --verbose` accepted every supplied hunk. Four of the six touched files match their diff postimage hash prefixes. The full and JSON guides differ outside the supplied hunks. Commit ancestry is unverified because the extract has no Git history. The cold read was written before source inspection. A subsequent source search surfaced archived review excerpts. The blocker and the test sensitivity were checked against the source cited above. The coordinator reports green host `just ci` at `d55493e` with 401 tests, including the socket and terminal tests. This lane used static inspection and ran zero builds, tests or services. [Cold read](cold-read.md)
+
+### Fix round 7, init and setup (Sol, deep)
+
+Does not hold
+
+Focused static re-review in MVP mode of `d55493e..8ad6352` in the supplied `ecff2c1` extract (`checkpoint/0.0.40`). The headless handoff closes the round-6 blocker. The terminal instructions can move a working dashboard to a different port and create a permanent claim for that port.
+
+##### Blocking
+
+**Confirmed · Confirming init’s suggestion can change the dashboard endpoint.** Use default homes and lease range, a config containing only `lease_default = '2h'`, and an older foreground dashboard started with `troll serve --port 8234`. Leave 8123 free and give the dashboard no existing claim. This is the no-port/no-claim refusal covered by the wizard fixture. A terminal-capable agent follows the new wording, stops the reported process, accepts the wizard’s displayed service port, and applies the settings. With the listener gone, init has neither its live port nor a configured port or claim to reuse. It suggests 8123, and Enter accepts that suggestion. Init then creates the permanent claim for 8123 and saves `service_port = 8123`. A restart with bare `troll serve` leaves the original URL on 8234 down. Repeating the original command brings back 8234 but leaves the permanent claim and saved default on 8123. [Diagnostic](tree/crates/troll/src/error.rs#L102) · [Refusal fixture](tree/crates/troll/src/wizard/tests.rs#L668) · [Port selection](tree/crates/troll/src/wizard/ports.rs#L164) · [Prompt default](tree/crates/troll/src/wizard/prompt.rs#L37) · [Claim and configuration writes](tree/crates/troll/src/wizard/mod.rs#L318) · [Restart port resolution](tree/crates/troll/src/serve/mod.rs#L79)
+
+Tell terminal users to keep the original launch details, enter the **reported port** explicitly if init can claim it, and complete the final apply before starting the upgraded dashboard through its prior launcher. If the port cannot be claimed, preserve or restore the prior launch and hand off the endpoint decision. The fallback matters with default settings too. A dashboard launched with `--port 22000` can listen there, and `init --yes` with the same lease-only config still refuses the older listener. After it stops, interactive init rejects 22000 because it is in the default lease range. A successful explicit-port serve and an eligible permanent init claim have different conditions. [Short guide](tree/docs/llm-guide.md#L32) · [Full guide](tree/docs/llm-guide-full.md#L71) · [JSON guide](tree/docs/guides/json-output.md#L41) · [Kept-config refusal](tree/crates/troll/src/wizard/mod.rs#L201) · [Default lease range](tree/docs/llm-guide-full.md#L67) · [Reserved-port check](tree/crates/troll/src/wizard/ports.rs#L212)
+
+##### Minor
+
+**Confirmed · Fenced-file fallback needs a distinction for decimal overflow.** A fenced file whose sole claim bullet is `- **65536**` gets a line-numbered `unparseable` diagnostic. The parser detects the standalone decimal token and marks a bullet found before trying to parse its value as a port. The guides’ “no readable bullets” wording leaves this case ambiguous because 65536 is readable as a decimal but outside the port type. Say that a standalone decimal token gets a line diagnostic even if its value cannot be represented as a port. A token such as `8125oops` does get skipped, and a file with only that malformed bullet gets the whole-file diagnostic. Only recovered ports in 1–32767 dispute other legacy claims. [Full guide](tree/docs/llm-guide-full.md#L103) · [JSON guide](tree/docs/guides/json-output.md#L366) · [Fenced parser and fallback](tree/crates/troll-core/src/legacy.rs#L462) · [Dispute range](tree/crates/troll-core/src/legacy.rs#L806) · [Fixture and asserted lines](tree/crates/troll-core/tests/legacy.rs#L398)
+
+##### Recovery checks
+
+- **Without a terminal.** The error and all three guides tell the agent to keep the listener running and report the refusal. Interactive init checks whether standard input is a terminal before opening the wizard. On the existing-config `--yes` path, the service guard runs before any optional unit install. Away from the refusal, that path returns the existing config as kept without setting `service_port`. [Terminal check](tree/crates/troll/src/wizard/mod.rs#L37) · [Keep path](tree/crates/troll/src/wizard/mod.rs#L81) · [Refusal guard](tree/crates/troll/src/wizard/mod.rs#L201)
+- **With a terminal and a claimable port.** The restart works at the default 8123 or a matching configured port once the wizard applies its settings. If the old unit runs the executable upgraded in place, its `ExecStart` reads the configuration on startup. Init can also install or update the unit and activate it after applying the settings. When activation succeeds, the dashboard is already running. [Port suggestion](tree/crates/troll/src/wizard/ports.rs#L188) · [Final confirmation and activation order](tree/crates/troll/src/wizard/mod.rs#L178) · [Unit command](tree/crates/troll/src/setup/mod.rs#L210) · [Activation](tree/crates/troll/src/setup/mod.rs#L317)
+- **Diagnostic coverage.** The wizard assertion checks the exact text. The setup integration assertion checks the terminal instruction, port confirmation, headless handoff, and preservation of the config, registry and unit. Both cover the refusal itself. The post-stop outcome above follows from the source. [Wizard assertion](tree/crates/troll/src/wizard/tests.rs#L700) · [Setup assertions](tree/crates/troll/tests/setup.rs#L253)
+
+##### Evidence
+
+The cold read was written from the brief, prior review and diff before source inspection. All six extracted files match the diff’s postimage blob hash prefixes, and `git apply --reverse --check --verbose` accepted every hunk. Commit ancestry is unverified because the extract lacks Git history. The coordinator reports green host `just ci` at `ecff2c1` with 401 tests, including the socket and terminal cases. This lane ran zero builds, tests or services and wrote only the two reports. [Cold read](cold-read.md)
