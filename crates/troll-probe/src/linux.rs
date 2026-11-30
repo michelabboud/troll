@@ -80,17 +80,15 @@ impl LinuxProbe {
                 Err(err) => return Err(read_error(&path, err)),
             };
 
-            // Strip line terminators individually to count bad rows without
-            // rejecting the rest of the table, even if a row is not UTF-8.
-            let contents = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
-            let mut lines = contents.split(|&byte| byte == b'\n');
-            if !lines.next().is_some_and(is_tcp_header) {
+            let mut lines = bytes.split_inclusive(|&byte| byte == b'\n');
+            if !lines.next().is_some_and(|line| is_tcp_header(line, family)) {
                 return Err(ProbeError::new(format!(
                     "missing or invalid TCP table header in {}",
                     path.display()
                 )));
             }
             for line in lines {
+                let line = line.strip_suffix(b"\n").unwrap_or(line);
                 match parse_row(line, family) {
                     Some((TCP_LISTEN, listener)) => visit(listener),
                     Some(_) => {}
@@ -206,13 +204,30 @@ enum PidVisibility {
     Unknown,
 }
 
-fn is_tcp_header(line: &[u8]) -> bool {
-    let mut fields = line
-        .split(u8::is_ascii_whitespace)
-        .filter(|field| !field.is_empty());
-    fields.next() == Some(b"sl")
-        && fields.next() == Some(b"local_address")
-        && fields.next_back() == Some(b"inode")
+fn is_tcp_header(line: &[u8], family: Family) -> bool {
+    let remote_address: &[u8] = match family {
+        Family::V4 => b"rem_address",
+        Family::V6 => b"remote_address",
+    };
+    let columns = [
+        b"sl".as_slice(),
+        b"local_address",
+        remote_address,
+        b"st",
+        b"tx_queue",
+        b"rx_queue",
+        b"tr",
+        b"tm->when",
+        b"retrnsmt",
+        b"uid",
+        b"timeout",
+        b"inode",
+    ];
+    line.ends_with(b"\n")
+        && line
+            .split(u8::is_ascii_whitespace)
+            .filter(|field| !field.is_empty())
+            .eq(columns)
 }
 
 impl ListenerProbe for LinuxProbe {
@@ -330,20 +345,30 @@ fn read_thread_count(path: &Path) -> Result<usize, ProbeError> {
 fn has_live_task(path: &Path) -> Result<bool, ProbeError> {
     let tasks = fs::read_dir(path).map_err(|err| read_error(path, err))?;
     let mut first_error = None;
+    let mut saw_dead_task = false;
     for task in tasks {
         let state = match task {
             Ok(task) => read_task_state(&task.path()),
             Err(err) => Err(read_error(path, err)),
         };
         match state {
-            Ok(b'Z' | b'X') => {}
+            Ok(b'Z' | b'X') => saw_dead_task = true,
             Ok(_) => return Ok(true),
             Err(err) => {
                 first_error.get_or_insert(err);
             }
         }
     }
-    first_error.map_or(Ok(false), Err)
+    if let Some(err) = first_error {
+        return Err(err);
+    }
+    if !saw_dead_task {
+        return Err(ProbeError::new(format!(
+            "no task states found in {}",
+            path.display()
+        )));
+    }
+    Ok(false)
 }
 
 fn read_task_state(path: &Path) -> Result<u8, ProbeError> {
