@@ -303,7 +303,10 @@ to remove `serve.status`. The token and lock files remain.
 The page's `<meta name="troll-token" content="…">` holds the startup session
 token. The browser sends it as `X-Troll-Token` when releasing a lease or
 requesting a sweep preview or run. All three routes use the same `Host`
-allowlist as the API. The service sends these headers on all responses.
+allowlist as the API. These headers apply to final responses produced by the
+router, including pages, API replies and errors, and the Host guard's 403.
+Responses emitted by the HTTP library before the router, such as a malformed
+request line's 400 or an interim `100 Continue`, do not necessarily carry them.
 
 | Header | Value |
 |---|---|

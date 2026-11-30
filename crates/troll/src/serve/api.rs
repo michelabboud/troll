@@ -948,8 +948,18 @@ mod tests {
                 assert!(!body.contains(&credential));
             }
 
-            let (status, body) = dispatch(app.clone(), request("unlisted.invalid:8123")).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+            let response = dispatch_response(app.clone(), request("unlisted.invalid:8123")).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+            for (name, value) in [
+                (header::CONTENT_SECURITY_POLICY, EXPECTED_CSP),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (header::REFERRER_POLICY, "no-referrer"),
+                (header::X_FRAME_OPTIONS, "DENY"),
+            ] {
+                assert_eq!(response.headers()[&name], value, "{path} {name}");
+            }
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(body["error"]["kind"], "Forbidden");
         }
     }

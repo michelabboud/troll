@@ -65,6 +65,11 @@ async function requestJson(path, options = {}, controller = new AbortController(
       signal: controller.signal,
     });
     if (!response.ok) {
+      if (response.status === 401 && ["POST", "DELETE"].includes(options.method)) {
+        const error = new Error("This page's access token is no longer valid (the service restarted). Reload the page and try again.");
+        error.status = response.status;
+        throw error;
+      }
       let problem;
       if (response.headers.get("content-type")?.startsWith("application/json")) {
         problem = (await response.json()).error;
@@ -105,7 +110,7 @@ async function refresh(manual = false) {
     const rows = skipped === 1 ? "row" : "rows";
     setBanner(scanWarning, ports.complete && drift.complete
       ? ""
-      : `Listener scan incomplete. Up to ${skipped} ${rows} skipped per scan.`);
+      : `Listener scan incomplete: up to ${skipped} ${rows} could not be read, so this view may be missing ports or owners.`);
     setBanner(fetchError, "");
     const now = new Date();
     lastRefresh.dateTime = now.toISOString();
@@ -169,7 +174,10 @@ function render() {
     }
     if (!rows.length) {
       const filtered = kindFilter !== "all" || driftFilter;
-      const cell = element("td", filtered ? "No matching ports." : "No ports.", "empty");
+      const incomplete = !snapshot.ports.complete || !snapshot.drift.complete;
+      const empty = filtered ? "No matching ports" : "No ports found";
+      const message = incomplete ? `${empty} — scan incomplete.` : (filtered ? "No matching ports." : "No ports.");
+      const cell = element("td", message, "empty");
       cell.colSpan = tier === "lease" ? 8 : 7;
       const row = element("tr");
       row.append(cell);
@@ -331,7 +339,9 @@ async function askToSweep() {
       return `${sweepCounts(result, "Removed")}.`;
     });
   } catch (error) {
-    if (confirmation === current) showResult(`Could not preview the sweep. ${error.message}`);
+    if (confirmation === current) {
+      showResult(error.status === 401 ? error.message : `Could not preview the sweep. ${error.message}`);
+    }
   } finally {
     current.preview = null;
   }

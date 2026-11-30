@@ -135,6 +135,22 @@ mod tests {
                 "found an inline style attribute"
             );
         }
+        for (index, _) in html.match_indices("on") {
+            let (before, after) = html.split_at(index);
+            let name_len = after
+                .find(|c: char| c.is_whitespace() || "=/>\"'<".contains(c))
+                .unwrap_or(after.len());
+            assert!(
+                !(before.ends_with(char::is_whitespace)
+                    && after[name_len..].trim_start().starts_with('=')),
+                "found an HTML event-handler attribute"
+            );
+        }
+        assert_eq!(
+            html.matches("<script").count(),
+            1,
+            "expected one script tag"
+        );
         for script in html.split("<script").skip(1) {
             let (attributes, rest) = script.split_once('>').unwrap();
             let (body, _) = rest.split_once("</script>").unwrap();
