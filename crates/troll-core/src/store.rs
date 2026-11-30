@@ -105,7 +105,7 @@ impl Store {
     /// The registry home must exist.
     ///
     /// A closure error or invalid registry leaves the registry and backup intact.
-    /// Identical serialized text leaves both files intact. The closure must not
+    /// An identical serialized body leaves both files intact. The closure must not
     /// re-enter the store for the same home. If the final directory sync fails,
     /// [`StoreError::CommittedNotDurable`] reports that the new registry is in
     /// place and its durability is uncertain.
@@ -222,11 +222,11 @@ impl Store {
             path: path.to_owned(),
             source,
         })?;
-        let text = format!("{HEADER}{body}");
-        if previous.is_some_and(|previous| previous.text == text) {
+        if previous.is_some_and(|previous| registry_body(&previous.text) == body) {
             return Ok(());
         }
 
+        let text = format!("{HEADER}{body}");
         check_update_state(path, backup, previous.is_some())?;
         let directory = File::open(&self.home)
             .map_err(|source| io_error(&self.home, "open registry home for sync", source))?;
@@ -301,6 +301,20 @@ impl Store {
         }
         directory.sync_all()
     }
+}
+
+fn registry_body(text: &str) -> &str {
+    let mut lines = text.split_inclusive('\n').peekable();
+    let mut offset = 0;
+    while let Some(line) = lines.next_if(|line| line.trim_ascii_start().starts_with('#')) {
+        offset += line.len();
+    }
+    if offset != 0 {
+        while let Some(line) = lines.next_if(|line| line.trim_ascii().is_empty()) {
+            offset += line.len();
+        }
+    }
+    &text[offset..]
 }
 
 fn check_update_state(path: &Path, backup: &Path, had_registry: bool) -> Result<(), StoreError> {

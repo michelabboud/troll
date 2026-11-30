@@ -361,6 +361,36 @@ fn writes_keep_the_previous_bytes_and_identical_updates_skip_rotation() {
 }
 
 #[test]
+fn legacy_header_skips_no_op_rotation_and_is_replaced_on_change() {
+    let home = TestHome::new();
+    let store = home.store();
+    let registry: Registry = toml::from_str(INITIAL_REGISTRY).unwrap();
+    let body = toml::to_string(&registry).unwrap();
+    let legacy =
+        format!("# registry.toml — managed by troll. Do not edit by hand; use `troll`.\n\n{body}");
+    home.seed(legacy.as_bytes());
+
+    store.update(no_change).unwrap();
+    home.assert_seed_intact(legacy.as_bytes());
+    home.assert_no_staging_files();
+
+    store
+        .update(|registry| {
+            registry.permanent[0].service = "updated service".into();
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(fs::read(home.backup()).unwrap(), legacy.as_bytes());
+    let updated = fs::read_to_string(home.registry()).unwrap();
+    assert!(updated.starts_with(HEADER));
+    assert_eq!(
+        store.load().unwrap().permanent[0].service,
+        "updated service"
+    );
+    home.assert_no_staging_files();
+}
+
+#[test]
 fn first_write_preserves_a_registry_that_appears_during_update() {
     for timing in [TestPoint::AfterChange, TestPoint::BeforeFirstInstall] {
         let home = TestHome::new();

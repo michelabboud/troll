@@ -5,7 +5,7 @@ members = ["crates/troll-core", "crates/troll-probe", "crates/troll"]
 [workspace.package]
 # The root VERSION file is the single source of truth; crates/troll/tests/version.rs
 # fails the build when this line and that file disagree.
-version = "0.0.23"
+version = "0.0.24"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"

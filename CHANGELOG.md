@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.24 — 2026-11-30
+
+- Fourth round of batch A fixes:
+  - an update that changes nothing leaves the registry and its backup
+    untouched, even when the file still carries an older header comment;
+  - a socket table header must match the kernel's columns exactly;
+  - an empty thread listing no longer counts as proof that a holder died.
+
 ## 0.0.23 — 2026-11-30
 
 - Third round of batch A fixes:

@@ -263,7 +263,12 @@ fn malformed_tcp_headers_are_errors_for_scans_and_port_checks() {
             "  sl  rem_address local_address inode\n".to_owned(),
         ),
         ("net/tcp", "  sl  local_address inode timeout\n".to_owned()),
+        ("net/tcp", HEADER.trim_end_matches('\n').to_owned()),
+        ("net/tcp", "sl local_address inode\n".to_owned()),
+        ("net/tcp", TCP6_HEADER.to_owned()),
         ("net/tcp6", "  sl  local_addr".to_owned()),
+        ("net/tcp6", TCP6_HEADER.trim_end_matches('\n').to_owned()),
+        ("net/tcp6", HEADER.to_owned()),
     ] {
         if table == "net/tcp6" {
             write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
@@ -462,6 +467,17 @@ fn zombie_leader_with_running_thread_is_alive() {
     write_task_stat(&fixture, 8, 'R');
 
     assert!(probe.is_alive(7).unwrap());
+}
+
+#[test]
+fn zombie_leader_with_one_thread_and_empty_task_directory_is_unknown() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
+    fs::write(fixture.path().join("7/status"), "Threads:\t1\n").unwrap();
+    fs::create_dir(fixture.path().join("7/task")).unwrap();
+
+    let error = probe.is_alive(7).unwrap_err().to_string();
+    assert!(error.contains("7/task"), "{error}");
 }
 
 #[test]
