@@ -110,7 +110,7 @@ async function refresh(manual = false) {
     const rows = skipped === 1 ? "row" : "rows";
     setBanner(scanWarning, ports.complete && drift.complete
       ? ""
-      : `Listener scan incomplete: up to ${skipped} ${rows} could not be read, so this view may be missing ports or owners.`);
+      : `Listener scan incomplete: up to ${skipped} ${rows} per scan could not be read, so this view may be missing ports or owners.`);
     setBanner(fetchError, "");
     const now = new Date();
     lastRefresh.dateTime = now.toISOString();
