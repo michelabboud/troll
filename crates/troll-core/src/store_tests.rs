@@ -403,6 +403,17 @@ fn no_op_preserves_registry_and_backup_with_mixed_header_trivia() {
 }
 
 #[test]
+fn no_op_preserves_registry_and_backup_with_leading_bom() {
+    let registry = "\u{FEFF}# a\n\n# b\n\nschema = 1\n";
+    let home = TestHome::new();
+    home.seed(registry.as_bytes());
+
+    home.store().update(no_change).unwrap();
+
+    home.assert_seed_intact(registry.as_bytes());
+}
+
+#[test]
 fn first_write_preserves_a_registry_that_appears_during_update() {
     for timing in [TestPoint::AfterChange, TestPoint::BeforeFirstInstall] {
         let home = TestHome::new();

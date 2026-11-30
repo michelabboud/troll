@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.26 — 2026-11-30
+
+- Sixth round of batch A fixes: a registry saved with a byte order mark (as
+  some editors do) keeps its backup when an update changes nothing; a test
+  now proves the public liveness check runs its confirming second check.
+
 ## 0.0.25 — 2026-11-30
 
 - Fifth round of batch A fixes:
