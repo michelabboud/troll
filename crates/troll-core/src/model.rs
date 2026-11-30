@@ -27,6 +27,19 @@ impl Default for Registry {
     }
 }
 
+impl Registry {
+    pub(crate) fn allocations(&self) -> impl Iterator<Item = (u16, &str)> {
+        self.permanent
+            .iter()
+            .map(|entry| (entry.port, entry.project.as_str()))
+            .chain(
+                self.lease
+                    .iter()
+                    .map(|entry| (entry.port, entry.project.as_str())),
+            )
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Permanent {

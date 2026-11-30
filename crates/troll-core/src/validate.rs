@@ -122,43 +122,67 @@ pub enum ValidationError {
 
 impl fmt::Display for ValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Alternate formatting gives field diagnostics for requests before an entry exists.
+        let include_entry = !f.alternate();
+        let prefix = |entry: &Entry| {
+            if include_entry {
+                format!("{entry}.")
+            } else {
+                String::new()
+            }
+        };
         match self {
             Self::Schema { found } => write!(f, "schema must be {SCHEMA_VERSION}, found {found}"),
             Self::NewerSchema { found } => write!(
                 f,
                 "schema {found} was written by a newer troll (this troll supports {SCHEMA_VERSION})"
             ),
-            Self::Port { entry } => write!(f, "{entry}.port must be {MIN_PORT}–{MAX_PORT}"),
+            Self::Port { entry } => {
+                write!(f, "{}port must be {MIN_PORT}–{MAX_PORT}", prefix(entry))
+            }
             Self::Project { entry } => write!(
                 f,
-                "{entry}.project must match [a-z0-9._-]{{{MIN_NAME_CHARS},{MAX_PROJECT_CHARS}}} and cannot be . or .."
+                "{}project must match [a-z0-9._-]{{{MIN_NAME_CHARS},{MAX_PROJECT_CHARS}}} and cannot be . or ..",
+                prefix(entry),
             ),
             Self::TextLength { entry, field } => write!(
                 f,
-                "{entry}.{field} must be {MIN_NAME_CHARS}–{} characters",
+                "{}{field} must be {MIN_NAME_CHARS}–{} characters",
+                prefix(entry),
                 field.max_chars()
             ),
             Self::TextControl { entry, field } => {
-                write!(f, "{entry}.{field} must contain no control characters")
+                write!(
+                    f,
+                    "{}{field} must contain no control characters",
+                    prefix(entry)
+                )
             }
             Self::Container { entry } => write!(
                 f,
-                "{entry}.container must be {MIN_NAME_CHARS}–{MAX_CONTAINER_CHARS} characters, start with an ASCII letter or digit, and use only ASCII letters, digits, _, . or -"
+                "{}container must be {MIN_NAME_CHARS}–{MAX_CONTAINER_CHARS} characters, start with an ASCII letter or digit, and use only ASCII letters, digits, _, . or -",
+                prefix(entry),
             ),
             Self::UsedByOnApp { entry } => {
-                write!(f, "{entry}.used_by requires role = \"service\"")
+                write!(f, "{}used_by requires role = \"service\"", prefix(entry))
             }
             Self::UsedByProject { entry, item } => write!(
                 f,
-                "{entry}.used_by[{item}] must match [a-z0-9._-]{{{MIN_NAME_CHARS},{MAX_PROJECT_CHARS}}} and cannot be . or .."
+                "{}used_by[{item}] must match [a-z0-9._-]{{{MIN_NAME_CHARS},{MAX_PROJECT_CHARS}}} and cannot be . or ..",
+                prefix(entry),
             ),
             Self::DuplicateUsedBy { entry, item } => {
-                write!(f, "{entry}.used_by[{item}] repeats an earlier project")
+                write!(
+                    f,
+                    "{}used_by[{item}] repeats an earlier project",
+                    prefix(entry)
+                )
             }
             Self::HolderPid { entry } => {
                 write!(
                     f,
-                    "{entry}.holder_pid must be {MIN_HOLDER_PID}–{MAX_HOLDER_PID}"
+                    "{}holder_pid must be {MIN_HOLDER_PID}–{MAX_HOLDER_PID}",
+                    prefix(entry),
                 )
             }
             Self::Expiry { entry } => write!(f, "{entry}.expires_at must be after leased_at"),
@@ -185,22 +209,15 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
             index,
             port: value.port.into(),
         };
-        validate_allocation(entry, &value.project)?;
-        validate_text(entry, TextField::Service, &value.service)?;
-        validate_text(entry, TextField::ClaimedBy, &value.claimed_by)?;
-        if value
-            .container
-            .as_deref()
-            .is_some_and(|name| !valid_container(name))
-        {
-            return Err(ValidationError::Container { entry });
-        }
-        if let Some(projects) = &value.used_by {
-            if value.role != Role::Service {
-                return Err(ValidationError::UsedByOnApp { entry });
-            }
-            validate_used_by(entry, projects)?;
-        }
+        validate_permanent_fields(
+            entry,
+            &value.project,
+            &value.service,
+            &value.claimed_by,
+            value.role,
+            value.container.as_deref(),
+            value.used_by.as_deref(),
+        )?;
         bindings.insert(entry, value.bind)?;
     }
 
@@ -210,10 +227,13 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
             index,
             port: value.port.into(),
         };
-        validate_allocation(entry, &value.project)?;
-        validate_text(entry, TextField::Purpose, &value.purpose)?;
-        validate_text(entry, TextField::Holder, &value.holder)?;
-        validate_holder_pid(entry, value.holder_pid.map(i64::from))?;
+        validate_lease_fields(
+            entry,
+            &value.project,
+            &value.purpose,
+            &value.holder,
+            value.holder_pid,
+        )?;
         if value.expires_at <= value.leased_at {
             return Err(ValidationError::Expiry { entry });
         }
@@ -221,6 +241,43 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
     }
 
     Ok(())
+}
+
+pub(crate) fn validate_permanent_fields(
+    entry: Entry,
+    project: &str,
+    service: &str,
+    claimed_by: &str,
+    role: Role,
+    container: Option<&str>,
+    used_by: Option<&[String]>,
+) -> Result<(), ValidationError> {
+    validate_allocation(entry, project)?;
+    validate_text(entry, TextField::Service, service)?;
+    validate_text(entry, TextField::ClaimedBy, claimed_by)?;
+    if container.is_some_and(|name| !valid_container(name)) {
+        return Err(ValidationError::Container { entry });
+    }
+    if let Some(projects) = used_by {
+        if role != Role::Service {
+            return Err(ValidationError::UsedByOnApp { entry });
+        }
+        validate_used_by(entry, projects)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_lease_fields(
+    entry: Entry,
+    project: &str,
+    purpose: &str,
+    holder: &str,
+    holder_pid: Option<u32>,
+) -> Result<(), ValidationError> {
+    validate_allocation(entry, project)?;
+    validate_text(entry, TextField::Purpose, purpose)?;
+    validate_text(entry, TextField::Holder, holder)?;
+    validate_holder_pid(entry, holder_pid.map(i64::from))
 }
 
 fn validate_allocation(entry: Entry, project: &str) -> Result<(), ValidationError> {
@@ -325,7 +382,7 @@ fn validate_used_by(entry: Entry, projects: &[String]) -> Result<(), ValidationE
 }
 
 #[derive(Default)]
-pub(crate) struct Bindings {
+struct Bindings {
     exact: HashMap<(i64, IpAddr), (Entry, IpAddr)>,
     // A wildcard only needs one witness from its family, regardless of how many
     // specific addresses use this port.
@@ -333,31 +390,7 @@ pub(crate) struct Bindings {
 }
 
 impl Bindings {
-    /// Index the occupants of a registry already validated by the store.
-    pub(crate) fn from_registry(registry: &Registry) -> Self {
-        let mut bindings = Self::default();
-        let permanent = registry
-            .permanent
-            .iter()
-            .enumerate()
-            .map(|(index, value)| (Tier::Permanent, index, value.port, value.bind));
-        let leases = registry
-            .lease
-            .iter()
-            .enumerate()
-            .map(|(index, value)| (Tier::Lease, index, value.port, value.bind));
-        for (tier, index, port, bind) in permanent.chain(leases) {
-            let entry = Entry {
-                tier,
-                index,
-                port: port.into(),
-            };
-            bindings.remember(entry, bind);
-        }
-        bindings
-    }
-
-    pub(crate) fn conflict(&self, port: i64, bind: IpAddr) -> Option<(Entry, IpAddr)> {
+    fn conflict(&self, port: i64, bind: IpAddr) -> Option<(Entry, IpAddr)> {
         find_conflict(
             bind,
             |addr| self.exact.get(&(port, addr)).copied(),
@@ -374,15 +407,11 @@ impl Bindings {
                 other_bind,
             });
         }
-        self.remember(entry, bind);
-        Ok(())
-    }
-
-    fn remember(&mut self, entry: Entry, bind: IpAddr) {
         let canonical = bind.to_canonical();
         let family = (entry.port, family_wildcard(canonical));
         self.exact.insert((entry.port, canonical), (entry, bind));
         self.first_in_family.entry(family).or_insert((entry, bind));
+        Ok(())
     }
 }
 

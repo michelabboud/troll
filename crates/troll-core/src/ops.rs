@@ -1,10 +1,13 @@
-use std::net::IpAddr;
+use std::{
+    collections::{BTreeSet, HashSet},
+    net::IpAddr,
+};
 
 use time::UtcOffset;
 
 use crate::{
-    Clock, DEFAULT_BIND, Lease, OperationError, Permanent, Refused, Role, Store, Tier, UpdateError,
-    validate::Bindings,
+    Clock, DEFAULT_BIND, Entry, Lease, OperationError, Permanent, Refused, Registry, Role, Store,
+    Tier, UpdateError, validate::validate_permanent_fields,
 };
 
 #[derive(Clone, Debug)]
@@ -25,17 +28,27 @@ pub fn claim(
     clock: &dyn Clock,
     request: ClaimRequest,
 ) -> Result<Permanent, UpdateError<OperationError>> {
+    let port = request.port;
+    validate_permanent_fields(
+        Entry {
+            tier: Tier::Permanent,
+            index: 0,
+            port: port.into(),
+        },
+        &request.project,
+        &request.service,
+        &request.claimed_by,
+        request.role,
+        request.container.as_deref(),
+        request.used_by.as_deref(),
+    )
+    .map_err(UpdateError::invalid_request)?;
+
     store.update(|registry| {
-        let port = request.port;
-        let bind = request.bind.unwrap_or(DEFAULT_BIND);
-        if let Some((entry, _)) = Bindings::from_registry(registry).conflict(port.into(), bind) {
-            let project = match entry.tier {
-                Tier::Permanent => &registry.permanent[entry.index].project,
-                Tier::Lease => &registry.lease[entry.index].project,
-            };
+        if let Some((_, project)) = registry.allocations().find(|&(number, _)| number == port) {
             return Err(Refused::PortTaken {
                 port,
-                by: project.clone(),
+                by: project.to_owned(),
             }
             .into());
         }
@@ -46,7 +59,7 @@ pub fn claim(
             .ok_or(OperationError::TimestampOutOfRange)?;
         let permanent = Permanent {
             port,
-            bind,
+            bind: request.bind.unwrap_or(DEFAULT_BIND),
             project: request.project,
             service: request.service,
             claimed: now.date(),
@@ -60,6 +73,18 @@ pub fn claim(
     })
 }
 
+/// Return the sorted port numbers held by more than one registry entry.
+pub fn duplicate_ports(registry: &Registry) -> Vec<u16> {
+    let mut seen = HashSet::new();
+    let mut duplicates = BTreeSet::new();
+    for (port, _) in registry.allocations() {
+        if !seen.insert(port) {
+            duplicates.insert(port);
+        }
+    }
+    duplicates.into_iter().collect()
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Released {
     Permanent(Permanent),
@@ -67,7 +92,7 @@ pub enum Released {
 }
 
 /// Release the sole registry entry for a port. A supplied holder is checked for leases.
-/// Multiple entries can share a port on separate binds and make release ambiguous.
+/// A hand-edited registry can have multiple entries for a port, making release ambiguous.
 pub fn release(
     store: &Store,
     port: u16,
@@ -110,6 +135,28 @@ pub fn release(
                 Ok(Released::Lease(registry.lease.remove(index)))
             }
         }
+    })
+}
+
+/// Release the sole lease on a port after checking any supplied holder.
+/// Permanent claims are excluded from the match.
+pub fn release_lease(
+    store: &Store,
+    port: u16,
+    holder: Option<&str>,
+) -> Result<Lease, UpdateError<OperationError>> {
+    store.update(|registry| {
+        let index = only_match(
+            port,
+            registry
+                .lease
+                .iter()
+                .enumerate()
+                .filter(|(_, lease)| lease.port == port)
+                .map(|(index, _)| index),
+        )?;
+        check_holder(&registry.lease[index], holder)?;
+        Ok(registry.lease.remove(index))
     })
 }
 

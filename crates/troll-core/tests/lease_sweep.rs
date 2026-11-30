@@ -4,8 +4,8 @@ use std::{cell::Cell, convert::Infallible, fs};
 
 use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc3339};
 use troll_core::{
-    Clock, DEFAULT_BIND, Lease, LeaseState, ListenerCheck, ProbeError, ProcessCheck, SweepReport,
-    lease_state, list_leases, sweep,
+    Clock, DEFAULT_BIND, Lease, LeaseState, ListenerCheck, ProbeError, ProcessCheck, Store,
+    SweepReport, lease_state, list_leases, sweep,
 };
 
 use common::TestHome;
@@ -265,18 +265,17 @@ fn no_op_sweep_leaves_registry_and_backup_bytes_unchanged() {
 }
 
 #[test]
-fn fresh_home_sweep_creates_only_the_store_lock() {
-    let home = TestHome::new();
+fn fresh_home_sweep_leaves_the_home_missing() {
+    let parent = TestHome::new();
+    let home = parent.path().join("missing");
     let probes = Probes::default();
-    let store = home.store();
+    let store = Store::new(&home);
     for dry_run in [true, false] {
         assert_eq!(
             sweep(&store, &probes, &probes, &clock(), dry_run).unwrap(),
             SweepReport::default()
         );
-        assert!(home.path().join("registry.lock").is_file());
-        assert!(!home.path().join("registry.toml").exists());
-        assert!(!home.path().join("registry.toml.bak").exists());
+        assert!(!home.exists());
     }
 }
 

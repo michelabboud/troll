@@ -47,6 +47,8 @@ impl Error for Refused {}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OperationError {
     Refused(Refused),
+    Probe(String),
+    InvalidRequest(String),
     InvalidPolicy(PolicyError),
     NonPositiveDuration,
     TimestampOutOfRange,
@@ -56,6 +58,8 @@ impl fmt::Display for OperationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Refused(reason) => reason.fmt(f),
+            Self::Probe(message) => f.write_str(message),
+            Self::InvalidRequest(message) => write!(f, "invalid request: {message}"),
             Self::InvalidPolicy(error) => error.fmt(f),
             Self::NonPositiveDuration => f.write_str("lease duration must be positive"),
             Self::TimestampOutOfRange => {
@@ -183,6 +187,12 @@ impl Error for StoreError {
 pub enum UpdateError<E> {
     Store(StoreError),
     Operation(E),
+}
+
+impl UpdateError<OperationError> {
+    pub(crate) fn invalid_request(error: ValidationError) -> Self {
+        Self::Operation(OperationError::InvalidRequest(format!("{error:#}")))
+    }
 }
 
 impl<E> From<StoreError> for UpdateError<E> {

@@ -3,6 +3,7 @@ mod common;
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     path::PathBuf,
     process::{Child, ChildStdout, Command, Stdio},
     sync::Barrier,
@@ -34,7 +35,7 @@ impl ListenerCheck for Silent {
     }
 }
 
-fn assign(store: &Store) -> Lease {
+fn assign(store: &Store, bind: Option<IpAddr>) -> Lease {
     lease(
         store,
         &Policy::default(),
@@ -46,7 +47,7 @@ fn assign(store: &Store) -> Lease {
             holder: "test-worker".into(),
             holder_pid: None,
             duration: None,
-            bind: None,
+            bind,
         },
     )
     .unwrap()
@@ -72,17 +73,17 @@ fn assert_registry_ports(home: &TestHome, mut returned: Vec<u16>, count: usize) 
     assert_eq!(recorded, returned);
 }
 
-#[test]
-fn concurrent_threads_assign_distinct_ports() {
-    let home = TestHome::new();
+fn thread_ports(home: &TestHome, bind_for: impl Fn(usize) -> Option<IpAddr>) -> Vec<u16> {
     let barrier = Barrier::new(THREADS);
-    let ports = thread::scope(|scope| {
+    thread::scope(|scope| {
         let handles: Vec<_> = (0..THREADS)
-            .map(|_| {
-                scope.spawn(|| {
+            .map(|index| {
+                let bind = bind_for(index);
+                let barrier = &barrier;
+                scope.spawn(move || {
                     let store = home.store().with_lock_timeout(LOCK_TIMEOUT);
                     barrier.wait();
-                    assign(&store).port
+                    assign(&store, bind).port
                 })
             })
             .collect();
@@ -90,8 +91,24 @@ fn concurrent_threads_assign_distinct_ports() {
             .into_iter()
             .map(|thread| thread.join().unwrap())
             .collect()
-    });
+    })
+}
 
+#[test]
+fn concurrent_threads_assign_distinct_ports() {
+    let home = TestHome::new();
+    let ports = thread_ports(&home, |_| None);
+    assert_registry_ports(&home, ports, THREADS);
+}
+
+#[test]
+fn concurrent_threads_with_ipv4_and_ipv6_binds_assign_distinct_ports() {
+    let home = TestHome::new();
+    let binds = [
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ];
+    let ports = thread_ports(&home, |index| Some(binds[index % binds.len()]));
     assert_registry_ports(&home, ports, THREADS);
 }
 
@@ -155,7 +172,7 @@ fn run_worker(home: PathBuf) {
 
     let store = Store::new(home).with_lock_timeout(LOCK_TIMEOUT);
     for _ in 0..LEASES_PER_PROCESS {
-        println!("{PORT_PREFIX}{}", assign(&store).port);
+        println!("{PORT_PREFIX}{}", assign(&store, None).port);
     }
 }
 

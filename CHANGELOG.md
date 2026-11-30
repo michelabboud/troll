@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.20 — 2026-11-30
+
+- Core fixes from the batch A review:
+  - `claim` and `lease` never give out a port number another entry already
+    holds, even on a different address, so every lease number is unique and
+    every entry can be renewed or released by its number (ADR 0007);
+  - a lease-only release for the planned HTTP route, which can never remove
+    a permanent claim;
+  - when the listener probe fails, `lease` says so instead of reporting the
+    range as full;
+  - a bad project name or other field is a usage error (exit 2), not a
+    corrupt registry;
+  - reading a registry folder that does not exist yet no longer creates it.
+
 ## 0.0.19 — 2026-11-30
 
 - Listener probe fixes from the batch A review:
