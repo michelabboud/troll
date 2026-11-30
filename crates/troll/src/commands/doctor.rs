@@ -40,7 +40,7 @@ struct DoctorOutput {
     counts: Option<DriftCounts>,
 }
 
-pub(super) fn run(json: bool) -> Result<i32, CliError> {
+fn build_report() -> (DoctorOutput, i32) {
     let mut checks = Vec::new();
     let config = (|| {
         let home = platform::config_home().map_err(|e| e.to_string())?;
@@ -209,13 +209,18 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
         checks,
         counts,
     };
+    (result, if lock_timed_out { 4 } else { i32::from(failed) })
+}
+
+pub(super) fn run(json: bool) -> Result<i32, CliError> {
+    let (result, exit_code) = build_report();
     output::write(json, &result, |out| {
         for row in &result.checks {
             writeln!(out, "{}: {} — {}", row.name, row.status, row.detail)?;
         }
         Ok(())
     })?;
-    Ok(if lock_timed_out { 4 } else { i32::from(failed) })
+    Ok(exit_code)
 }
 
 fn locking(home: &Path) -> Result<bool, String> {

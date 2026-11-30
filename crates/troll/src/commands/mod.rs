@@ -3,45 +3,60 @@ use std::{fs, io, path::Path};
 use troll_core::{Config, ProbeError, Store};
 use troll_probe::{ClassifierConfig, LinuxProbe};
 
-use crate::{cli::Command, error::CliError, platform};
+use crate::{cli::Command, error::CliError, platform, serve};
 
 mod doctor;
-mod inspect;
-mod list;
-mod registry;
+pub(crate) mod inspect;
+pub(crate) mod list;
+pub(crate) mod registry;
 mod with;
 
-struct Context {
-    config: Config,
+pub(crate) struct Context {
+    pub(crate) config: Config,
     store: Store,
+    probe: LinuxProbe,
     range_error: Option<ProbeError>,
 }
 
 impl Context {
-    fn load() -> Result<Self, CliError> {
-        let config_home = platform::config_home()?;
+    pub(crate) fn load() -> Result<Self, CliError> {
+        Self::load_from(&platform::config_home()?, platform::proc_probe())
+    }
+
+    pub(crate) fn load_from(config_home: &Path, probe: LinuxProbe) -> Result<Self, CliError> {
         let path = config_home.join("config.toml");
         let text = read_config(&path)?;
-        let (range, range_error) = match platform::proc_probe().ephemeral_range() {
+        let (range, range_error) = match probe.ephemeral_range() {
             Ok(range) => (range, None),
             Err(error) => (None, Some(error)),
         };
-        let config = Config::parse(&config_home, &text, range)
+        let config = Config::parse(config_home, &text, range)
             .map_err(|error| CliError::Config(path, error))?;
         let store = Store::new(&config.registry_home);
         Ok(Self {
             config,
             store,
+            probe,
             range_error,
         })
     }
 
     fn load_for_allocation() -> Result<Self, CliError> {
-        let mut context = Self::load()?;
-        if let Some(error) = context.range_error.take() {
-            return Err(CliError::EphemeralRange(error));
-        }
+        let context = Self::load()?;
+        context.require_ephemeral_range()?;
         Ok(context)
+    }
+
+    fn require_ephemeral_range(&self) -> Result<(), CliError> {
+        match &self.range_error {
+            Some(error) => Err(CliError::EphemeralRange(error.clone())),
+            None => Ok(()),
+        }
+    }
+
+    fn probe(&self) -> Result<&LinuxProbe, ProbeError> {
+        platform::require_listener_probe(&self.probe)?;
+        Ok(&self.probe)
     }
 
     fn ensure_registry_home(&self) -> Result<(), CliError> {
@@ -89,7 +104,7 @@ pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
             );
         }
         Command::ImportLegacy { .. } => not_built("import-legacy", "4.1"),
-        Command::Serve { .. } => not_built("serve", "3.1"),
+        Command::Serve { port, bind } => serve::run(port, bind, json),
         Command::Mcp => not_built("mcp", "3.3"),
         Command::List {
             drift: true,
@@ -102,7 +117,7 @@ pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
             json,
         ),
         Command::Claim(args) => registry::claim(&Context::load()?, args, json),
-        Command::Lease(args) => registry::lease(&Context::load_for_allocation()?, args, json),
+        Command::Lease(args) => registry::lease(&Context::load()?, args, json),
         Command::Renew { port, duration } => {
             registry::renew(&Context::load()?, port, duration, json)
         }

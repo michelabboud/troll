@@ -13,6 +13,7 @@ use troll_core::{ConfigError, OperationError, ProbeError, Refused, StoreError, U
 pub enum CliError {
     Usage(clap::Error),
     MissingConfigHome,
+    MissingStateHome,
     ReadConfig(PathBuf, io::Error),
     Config(PathBuf, ConfigError),
     RegistryHome(PathBuf, io::Error),
@@ -21,6 +22,7 @@ pub enum CliError {
     Probe(ProbeError),
     EphemeralRange(ProbeError),
     WithSetup(&'static str, io::Error),
+    Serve(&'static str, io::Error),
     Json(serde_json::Error),
     Output(io::Error),
     Timestamp(time::error::Format),
@@ -36,6 +38,9 @@ impl fmt::Display for CliError {
             Self::Usage(error) => error.fmt(f),
             Self::MissingConfigHome => f.write_str(
                 "set XDG_CONFIG_HOME or HOME to an absolute path to locate troll's configuration",
+            ),
+            Self::MissingStateHome => f.write_str(
+                "set XDG_STATE_HOME or HOME to an absolute path to locate troll's state directory",
             ),
             Self::ReadConfig(path, error) => write!(
                 f,
@@ -65,7 +70,9 @@ impl fmt::Display for CliError {
                     "could not determine the Linux ephemeral port range: {error}"
                 )
             }
-            Self::WithSetup(operation, error) => write!(f, "could not {operation}: {error}"),
+            Self::WithSetup(operation, error) | Self::Serve(operation, error) => {
+                write!(f, "could not {operation}: {error}")
+            }
             Self::Json(error) => write!(f, "could not encode JSON output: {error}"),
             Self::Output(error) => write!(f, "could not write output: {error}"),
             Self::Timestamp(error) => write!(f, "could not format timestamp: {error}"),
@@ -111,13 +118,13 @@ impl From<time::error::Format> for CliError {
 }
 
 #[derive(Serialize)]
-struct ErrorOutput<'a> {
+pub(crate) struct ErrorOutput<'a> {
     schema: u32,
     error: ErrorBody<'a>,
 }
 
 impl<'a> ErrorOutput<'a> {
-    fn new(kind: &'static str, message: &'a str, exit_code: u8) -> Self {
+    pub(crate) fn new(kind: &'static str, message: &'a str, exit_code: u8) -> Self {
         Self {
             schema: crate::output::SCHEMA,
             error: ErrorBody {
@@ -137,13 +144,14 @@ struct ErrorBody<'a> {
 }
 
 impl CliError {
-    fn kind_and_code(&self) -> (&'static str, u8) {
+    pub(crate) fn kind_and_code(&self) -> (&'static str, u8) {
         match self {
             Self::Usage(error) => (
                 "Usage",
                 u8::try_from(error.exit_code()).expect("clap exit code"),
             ),
             Self::MissingConfigHome => ("MissingConfigHome", 1),
+            Self::MissingStateHome => ("MissingStateHome", 1),
             Self::ReadConfig(..) => ("ConfigIo", 1),
             Self::Config(..) => ("InvalidConfig", 1),
             Self::RegistryHome(..) => ("RegistryHomeIo", 1),
@@ -182,6 +190,7 @@ impl CliError {
             Self::Probe(_) => ("Probe", 1),
             Self::EphemeralRange(_) => ("EphemeralRange", 1),
             Self::WithSetup(..) => ("WithSetup", 1),
+            Self::Serve(..) => ("Serve", 1),
             Self::Json(_) => ("Json", 1),
             Self::Output(_) => ("Output", 1),
             Self::Timestamp(_) => ("Timestamp", 1),

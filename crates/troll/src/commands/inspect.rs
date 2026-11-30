@@ -11,7 +11,6 @@ use troll_probe::{Kind, LinuxProbe, Listener, ListenerProbe};
 use crate::{
     error::CliError,
     output::{self, CheckOutput, LeaseRow, ListOutput, ListenerOutput, PermanentRow, SCHEMA},
-    platform,
 };
 
 use super::Context;
@@ -37,8 +36,8 @@ pub(super) fn observe(
         .collect())
 }
 
-pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliError> {
-    let probe = platform::probe()?;
+pub(crate) fn build_check(context: &Context, port: u16) -> Result<CheckOutput, CliError> {
+    let probe = context.probe()?;
     let mut registry = context.store.load()?;
     registry.permanent.retain(|entry| entry.port == port);
     registry.lease.retain(|entry| entry.port == port);
@@ -46,7 +45,7 @@ pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliE
     registry.lease.sort_by_key(|entry| entry.bind);
 
     let scan = probe.report()?;
-    let listeners = observe(context, &probe, scan.listeners, Some(port))?;
+    let listeners = observe(context, probe, scan.listeners, Some(port))?;
     let verdict = if !listeners.is_empty()
         || scan.unparsed_listening_ports.contains(&port)
         || (scan.skipped_rows != 0 && probe.is_listening(port)?)
@@ -57,15 +56,19 @@ pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliE
     } else {
         "free"
     };
-    let result = CheckOutput {
+    Ok(CheckOutput {
         schema: SCHEMA,
         port,
         verdict,
         permanent: registry.permanent,
         lease: registry.lease,
         listeners,
-    };
+    })
+}
 
+pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliError> {
+    let result = build_check(context, port)?;
+    let verdict = result.verdict;
     output::write(json, &result, |out| {
         writeln!(out, "Port {port} is {verdict}.")?;
         for entry in &result.permanent {
@@ -107,11 +110,20 @@ pub(super) fn list(
     role: Option<Role>,
     json: bool,
 ) -> Result<(), CliError> {
-    let probe = platform::probe()?;
+    let result = build_list(context, kind, role)?;
+    output::write(json, &result, |out| write_list(out, &result))
+}
+
+pub(crate) fn build_list(
+    context: &Context,
+    kind: Option<Kind>,
+    role: Option<Role>,
+) -> Result<ListOutput, CliError> {
+    let probe = context.probe()?;
     let mut registry = context.store.load()?;
     let scan = probe.report()?;
     let mut observed = ListenersByPort::new(
-        observe(context, &probe, scan.listeners, None)?,
+        observe(context, probe, scan.listeners, None)?,
         scan.unparsed_listening_ports,
         scan.unreadable_rows,
     );
@@ -151,7 +163,7 @@ pub(super) fn list(
             if kind.is_some() && listeners.is_empty() {
                 continue;
             }
-            let state = lease_state(&entry, &observed, &probe, now);
+            let state = lease_state(&entry, &observed, probe, now);
             result.leases.push(LeaseRow {
                 state: output::lease_state_name(state),
                 status: observed.bind_status(entry.port, &listeners),
@@ -161,7 +173,7 @@ pub(super) fn list(
         }
         result.unregistered = observed.into_unregistered(kind);
     }
-    output::write(json, &result, |out| write_list(out, &result))
+    Ok(result)
 }
 
 struct Observation {

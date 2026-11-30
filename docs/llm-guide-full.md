@@ -60,7 +60,7 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## doctor
 
-`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service availability and drift counts. It warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the capability self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report. The service is planned for task 3.1.
+`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe and drift counts. It warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the capability self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report.
 
 ## import-legacy
 
@@ -68,7 +68,7 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## serve
 
-`troll serve [--port N] [--json]` is coming in task 3.1; it currently reports `NotBuilt` in the same human and JSON error forms. The planned service hosts the HTTP API, web page and automatic sweep.
+`troll serve [--port N] [--bind 127.0.0.1] [--json]` starts the local HTTP API and sweeps reclaimable leases every `sweep_interval` (default one hour). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. Mutations require the session token in `X-Troll-Token` from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. See the [service API reference](guides/json-output.md#service).
 
 ## mcp
 
@@ -87,11 +87,11 @@ The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CON
 | `project_roots` | `$HOME/projects` when `HOME` is set. |
 | `third_party` | `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`. |
 
-Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease` and `with` fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check. Sweep interval and service port configuration are planned.
+Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease` and `with` fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check.
 
 ## Lease states and listener kinds
 
-An `active` lease has not expired; `overdue` has expired but its port listens; `reclaimable` is silent and expired or has a dead holder PID; `unknown` means a relevant probe failed. Sweep removes only reclaimable leases and retains overdue and unknown ones. There is no automatic sweep until `serve` is built in task 3.1.
+An `active` lease has not expired; `overdue` has expired but its port listens; `reclaimable` is silent and expired or has a dead holder PID; `unknown` means a relevant probe failed. Sweep removes only reclaimable leases and retains overdue and unknown ones.
 
 The classifier reports `ours` for a process under a configured project root, `third-party` for a configured executable pattern, `system` when no owner is visible or its UID belongs to another user, and `unknown` when classification is not established. It uses the lowest-PID visible owner, checking project paths before executable names.
 

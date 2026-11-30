@@ -2,7 +2,7 @@ use std::{
     env,
     ffi::OsStr,
     io::{self, IsTerminal},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Child,
 };
 
@@ -29,26 +29,120 @@ fn color_decision(choice: Color, terminal: bool, no_color: Option<&OsStr>) -> bo
 }
 
 pub fn config_home() -> Result<PathBuf, CliError> {
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
+    troll_home(
+        env::var_os("XDG_CONFIG_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+        ".config",
+    )
+    .ok_or(CliError::MissingConfigHome)
+}
+
+pub fn state_home() -> Result<PathBuf, CliError> {
+    troll_home(
+        env::var_os("XDG_STATE_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+        ".local/state",
+    )
+    .ok_or(CliError::MissingStateHome)
+}
+
+fn troll_home(xdg: Option<&OsStr>, home: Option<&OsStr>, fallback: &str) -> Option<PathBuf> {
+    xdg.map(Path::new)
         .filter(|path| path.is_absolute())
+        .map(Path::to_path_buf)
         .or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
+            home.map(Path::new)
                 .filter(|path| path.is_absolute())
-                .map(|home| home.join(".config"))
+                .map(|path| path.join(fallback))
         })
-        .ok_or(CliError::MissingConfigHome)?;
-    Ok(base.join("troll"))
+        .map(|base| base.join("troll"))
+}
+
+pub fn private_state_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::{
+            fs::{self, DirBuilder},
+            os::unix::fs::{DirBuilderExt, PermissionsExt},
+        };
+
+        DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "expected a private state directory with no group or other access",
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "private state directory setup is unsupported on this platform",
+        ))
+    }
+}
+
+pub fn create_private_file(path: &Path) -> io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
+
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "private file creation is unsupported on this platform",
+        ))
+    }
+}
+
+#[cfg(unix)]
+pub fn service_shutdown() -> io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+#[cfg(not(unix))]
+pub fn service_shutdown() -> io::Result<impl Future<Output = ()>> {
+    Err::<std::future::Pending<()>, _>(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "service shutdown is unsupported on this platform",
+    ))
+}
+
+pub fn probe() -> Result<LinuxProbe, ProbeError> {
+    let probe = proc_probe();
+    require_listener_probe(&probe)?;
+    Ok(probe)
 }
 
 // Allocation and sweep treat indeterminate probe results conservatively.
 // Fail explicitly on unsupported platforms before running either operation.
-pub fn probe() -> Result<LinuxProbe, ProbeError> {
-    let probe = proc_probe();
+pub fn require_listener_probe(probe: &LinuxProbe) -> Result<(), ProbeError> {
     #[cfg(not(target_os = "linux"))]
-    troll_probe::ListenerProbe::report(&probe)?;
-    Ok(probe)
+    troll_probe::ListenerProbe::report(probe)?;
+    #[cfg(target_os = "linux")]
+    let _ = probe;
+    Ok(())
 }
 
 pub fn proc_probe() -> LinuxProbe {
@@ -159,5 +253,28 @@ mod color_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod state_home_tests {
+    use super::*;
+
+    #[test]
+    fn state_home_uses_absolute_xdg_or_falls_back_to_absolute_home() {
+        let find = |xdg: Option<&str>, home: Option<&str>| {
+            troll_home(xdg.map(OsStr::new), home.map(OsStr::new), ".local/state")
+        };
+        assert_eq!(
+            find(Some("/custom/state"), None),
+            Some(PathBuf::from("/custom/state/troll"))
+        );
+        for xdg in [None, Some("relative"), Some("")] {
+            assert_eq!(
+                find(xdg, Some("/my-home")),
+                Some(PathBuf::from("/my-home/.local/state/troll"))
+            );
+        }
+        assert_eq!(find(Some("relative"), Some("also-relative")), None);
     }
 }

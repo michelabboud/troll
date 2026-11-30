@@ -15,6 +15,7 @@ mod error;
 mod help;
 mod output;
 mod platform;
+mod serve;
 
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]

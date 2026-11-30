@@ -229,8 +229,8 @@ registry home and registry file absent.
 Warnings alone exit 0. Failed checks exit 1. If another process holds the
 registry lock through the read timeout, doctor returns the full report with
 `counts: null` and exits 4. An immediately busy lock during the capability
-self-test produces a warning. The service check reports that the service is
-not built yet.
+self-test produces a warning. The service row is a placeholder. Use the HTTP service health endpoint to
+check the listener.
 
 ```json
 {"schema":1,"checks":[{"name":"config","status":"ok","detail":"configuration and policy valid"}],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
@@ -250,6 +250,68 @@ absent after `check`, `list` or `sweep --dry-run`.
 {"schema":1,"dry_run":true,"removed":[{"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}],"kept_overdue":[],"kept_unknown":[]}
 ```
 
+## Service
+
+`troll serve [--port N] [--bind 127.0.0.1]` listens only on IPv4 loopback.
+`--port` takes precedence over `service_port` in config. Pass `--port 0` to
+let the operating system pick the port. Standard error announces the actual
+address. With `--json`, the announcement is a JSON event.
+
+```json
+{"schema":1,"event":"listening","addr":"127.0.0.1:8123"}
+```
+
+Every request requires an exact `Host` of `127.0.0.1:<port>` or
+`localhost:<port>`, using the actual bound port. Every `POST` and `DELETE`
+requires the session token in `X-Troll-Token`. Read the 64-character token
+from `$XDG_STATE_HOME/troll/serve.token` if `XDG_STATE_HOME` is absolute,
+or from `$HOME/.local/state/troll/serve.token` otherwise. Each startup
+atomically replaces this file, which is created with mode 0600. The state
+directory is created with mode 0700. An existing state directory must
+exclude group and other access. The file remains after shutdown.
+
+Send an object with `Content-Type: application/json` on every `POST`. For
+default renew or sweep behavior, send `{}`. Unknown body fields are
+rejected. Durations are strings such as `"30m"` or `"1h"`. Replies are
+always JSON with `schema: 1`. The service sends no cross-origin resource
+sharing (CORS) headers.
+
+| Method and path | Request fields | Successful reply |
+|---|---|---|
+| `GET /healthz` | — | 200, `{"schema":1,"status":"ok"}` |
+| `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party` and `role=app\|service` | 200, the [list](#list) object, including `complete` and `skipped_rows` |
+| `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object |
+| `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
+| `POST /api/v1/leases` | String `project` and `purpose`, optional string `duration`, positive integer `pid`, and IP address string `bind` | 201, the [lease](#lease) object |
+| `POST /api/v1/leases/{port}/renew` | Optional string `duration` | 200, the [renew](#renew) object |
+| `DELETE /api/v1/leases/{port}` | — | 200, the [release](#release) object with `tier: "lease"` |
+| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`) | 200, the [sweep](#sweep) object |
+
+Lease creation uses the service process's `TROLL_HOLDER`, then `USER`,
+then `unknown`. It returns `EphemeralRange` if the Linux ephemeral range
+could not be read at startup. Lease deletion can remove a lease held by any
+holder and leaves permanent claims intact.
+
+HTTP errors use the same [error envelope](#errors-and-exit-codes) and exit
+codes as the CLI where applicable.
+
+| Status | Meaning |
+|---|---|
+| 400 | Usage or `InvalidRequest`, including malformed JSON, unknown fields, invalid ports and invalid list filters |
+| 401 | `Unauthorized` because the mutation token is missing or incorrect, with exit code 3 |
+| 403 | `Forbidden` because `Host` is missing or disallowed, with exit code 3 |
+| 404 | `NotFound` for a missing lease or an unlisted route |
+| 405 | `MethodNotAllowed` for `OPTIONS`, with exit code 2 |
+| 409 | Refused mutation, including `PortTaken`, `RangeExhausted`, `NotHolder`, `Ambiguous` or `DurationTooLong` |
+| 415 | `UnsupportedMediaType` for a missing or invalid JSON content type, with exit code 2 |
+| 500 | Probe, registry or other operational failure |
+| 503 | Registry lock timeout, with `Retry-After: 1` |
+
+An automatic sweep first runs after one `sweep_interval`, which defaults to one
+hour. Request logs contain method, path, status and elapsed milliseconds.
+SIGINT or SIGTERM stops acceptance of new connections and lets active
+requests and any sweep in progress finish before exit 0.
+
 ## Errors and exit codes
 
 Registry and inspection errors print a human diagnostic to standard error.
@@ -265,7 +327,7 @@ its report on check failure or lock timeout.
 | Code | Meaning | Error kinds |
 |---|---|---|
 | 0 | Success | Successful reply with `schema`. |
-| 1 | Failure | `MissingConfigHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `NotBuilt`. |
+| 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `NotBuilt`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
 | 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `DurationTooLong`, `Ambiguous`. |
 | 4 | Registry lock deadline expired | `Locked`. |
@@ -295,7 +357,6 @@ These invocations reply with `NotBuilt` and exit 1. For example,
 | `troll init --json` | 3.4 |
 | `troll setup claude --json` | 3.4 |
 | `troll import-legacy ./old-claims --dry-run --json` | 4.1 |
-| `troll serve --port 8123 --json` | 3.1 |
 | `troll mcp --json` | 3.3 |
 
 ## Optional configuration
@@ -311,6 +372,8 @@ registry_home = "/path/to/registry"
 lease_default = "24h"
 lease_max = "7d"
 lease_range = [20000, 24999]
+service_port = 8123
+sweep_interval = "1h"
 project_roots = ["/path/to/projects"]
 third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb"]
 ```
@@ -320,6 +383,8 @@ third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb
 | `registry_home` | Directory for `registry.toml` and `registry.lock`. Defaults to the config directory. |
 | `lease_default`, `lease_max` | Default and maximum positive durations, using an integer followed by `s`, `m`, `h` or `d`. Defaults are `24h` and `7d`. |
 | `lease_range` | Two integers in an array, inclusive. Defaults to `[20000, 24999]`. A known operating-system ephemeral range must be disjoint from this range. |
+| `service_port` | Optional port from 1 to 65535 for `troll serve`. |
+| `sweep_interval` | Positive duration between automatic sweeps. Defaults to `1h`. |
 | `project_roots` | Directories the classifier checks. Defaults to `$HOME/projects` when `HOME` is set. |
 | `third_party` | Exact executable names or prefixes ending in `*`. Defaults to the patterns shown above. |
 

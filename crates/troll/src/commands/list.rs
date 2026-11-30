@@ -7,11 +7,10 @@ use super::{Context, inspect};
 use crate::{
     error::CliError,
     output::{self, ListenerOutput, SCHEMA},
-    platform,
 };
 
 #[derive(Serialize)]
-struct DriftOutput {
+pub(crate) struct DriftOutput {
     schema: u32,
     complete: bool,
     skipped_rows: usize,
@@ -21,16 +20,15 @@ struct DriftOutput {
     counts: DriftCounts,
 }
 
-pub(super) fn run(
+pub(crate) fn build_drift(
     context: &Context,
     kind: Option<Kind>,
     role: Option<Role>,
-    json: bool,
-) -> Result<(), CliError> {
+) -> Result<DriftOutput, CliError> {
     let registry = context.store.load()?;
-    let probe = platform::probe()?;
+    let probe = context.probe()?;
     let scan = probe.report()?;
-    let listeners = inspect::observe(context, &probe, scan.listeners, None)?;
+    let listeners = inspect::observe(context, probe, scan.listeners, None)?;
     let pairs: Vec<_> = listeners.iter().map(|s| (s.port, s.bind)).collect();
     let mut report = drift(&registry, &pairs, OffsetDateTime::now_utc());
     report.claimed_silent.retain(|entry| match entry {
@@ -46,7 +44,7 @@ pub(super) fn run(
         .collect::<Vec<_>>();
     let mut counts = report.counts();
     counts.listening_unclaimed = unclaimed.len();
-    let result = DriftOutput {
+    Ok(DriftOutput {
         schema: SCHEMA,
         complete: scan.skipped_rows == 0,
         skipped_rows: scan.skipped_rows,
@@ -54,7 +52,16 @@ pub(super) fn run(
         claimed_silent: report.claimed_silent,
         leases_expiring: report.leases_expiring,
         counts,
-    };
+    })
+}
+
+pub(super) fn run(
+    context: &Context,
+    kind: Option<Kind>,
+    role: Option<Role>,
+    json: bool,
+) -> Result<(), CliError> {
+    let result = build_drift(context, kind, role)?;
     output::write(json, &result, |out| {
         output::write_listener_scan_warning(out, result.skipped_rows)?;
         writeln!(out, "Listening but unclaimed")?;
