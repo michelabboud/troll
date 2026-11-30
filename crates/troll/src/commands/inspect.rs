@@ -5,8 +5,10 @@ use std::{
 };
 
 use time::OffsetDateTime;
-use troll_core::{Clock, ListenerCheck, ProbeError, Role, SystemClock, binds_overlap, lease_state};
-use troll_probe::{Kind, LinuxProbe, ListenerProbe};
+use troll_core::{
+    Clock, LeaseState, ListenerCheck, ProbeError, Role, SystemClock, binds_overlap, lease_state,
+};
+use troll_probe::{Kind, LinuxProbe, Listener};
 
 use crate::{
     error::CliError,
@@ -19,10 +21,13 @@ use super::Context;
 pub(super) fn observe(
     context: &Context,
     probe: &LinuxProbe,
+    mut listeners: Vec<Listener>,
     port: Option<u16>,
 ) -> Result<Vec<ListenerOutput>, CliError> {
-    let mut listeners = probe.listeners()?;
     listeners.retain(|listener| port.is_none_or(|port| listener.port == port));
+    if listeners.is_empty() {
+        return Ok(Vec::new());
+    }
     listeners.sort_by_key(|listener| (listener.port, listener.addr, listener.inode));
     let classifier = context.classifier(probe)?;
     Ok(listeners
@@ -42,8 +47,12 @@ pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliE
     registry.permanent.sort_by_key(|entry| entry.bind);
     registry.lease.sort_by_key(|entry| entry.bind);
 
-    let listeners = observe(context, &probe, Some(port))?;
-    let verdict = if !listeners.is_empty() {
+    let scan = probe.report()?;
+    let listeners = observe(context, &probe, scan.listeners, Some(port))?;
+    let verdict = if !listeners.is_empty()
+        || scan.unparsed_listening_ports.contains(&port)
+        || (scan.skipped_rows != 0 && probe.is_listening(port)?)
+    {
         "in use"
     } else if !registry.permanent.is_empty() || !registry.lease.is_empty() {
         "claimed"
@@ -86,6 +95,7 @@ pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliE
                 listener.bind,
                 listener.project.as_deref(),
                 std::slice::from_ref(listener),
+                "listening",
                 None,
             )?;
         }
@@ -101,7 +111,12 @@ pub(super) fn list(
 ) -> Result<(), CliError> {
     let probe = platform::probe()?;
     let mut registry = context.store.load()?;
-    let mut observed = ListenersByPort::new(observe(context, &probe, None)?);
+    let scan = probe.report()?;
+    let mut observed = ListenersByPort::new(
+        observe(context, &probe, scan.listeners, None)?,
+        scan.unparsed_listening_ports,
+        (scan.skipped_rows != 0).then_some(&probe),
+    );
     registry
         .permanent
         .sort_by_key(|entry| (entry.port, entry.bind));
@@ -136,9 +151,18 @@ pub(super) fn list(
             if kind.is_some() && listeners.is_empty() {
                 continue;
             }
+            let state = lease_state(&entry, &observed, &probe, now);
+            let status = if listeners.is_empty()
+                && (observed.unparsed_ports.contains(&entry.port)
+                    || (scan.skipped_rows != 0 && state == LeaseState::Unknown))
+            {
+                "unknown"
+            } else {
+                status(&listeners)
+            };
             result.leases.push(LeaseRow {
-                state: output::lease_state_name(lease_state(&entry, &observed, &probe, now)),
-                status: status(&listeners),
+                state: output::lease_state_name(state),
+                status,
                 entry,
                 listeners,
             });
@@ -153,22 +177,34 @@ struct Observation {
     registered: bool,
 }
 
-struct ListenersByPort(BTreeMap<u16, Vec<Observation>>);
+struct ListenersByPort<'a> {
+    sockets: BTreeMap<u16, Vec<Observation>>,
+    unparsed_ports: Vec<u16>,
+    fallback_probe: Option<&'a LinuxProbe>,
+}
 
-impl ListenersByPort {
-    fn new(listeners: Vec<ListenerOutput>) -> Self {
-        let mut ports = BTreeMap::<_, Vec<_>>::new();
+impl<'a> ListenersByPort<'a> {
+    fn new(
+        listeners: Vec<ListenerOutput>,
+        unparsed_ports: Vec<u16>,
+        fallback_probe: Option<&'a LinuxProbe>,
+    ) -> Self {
+        let mut sockets = BTreeMap::<_, Vec<_>>::new();
         for socket in listeners {
-            ports.entry(socket.port).or_default().push(Observation {
+            sockets.entry(socket.port).or_default().push(Observation {
                 socket,
                 registered: false,
             });
         }
-        Self(ports)
+        Self {
+            sockets,
+            unparsed_ports,
+            fallback_probe,
+        }
     }
 
     fn attach(&mut self, port: u16, bind: IpAddr, kind: Option<Kind>) -> Vec<ListenerOutput> {
-        self.0
+        self.sockets
             .get_mut(&port)
             .into_iter()
             .flatten()
@@ -187,7 +223,7 @@ impl ListenersByPort {
     }
 
     fn into_unregistered(self, kind: Option<Kind>) -> Vec<ListenerOutput> {
-        self.0
+        self.sockets
             .into_values()
             .flatten()
             .filter(|observation| {
@@ -200,9 +236,15 @@ impl ListenersByPort {
 
 // Lease state uses the core's port-wide listening check. Display status uses
 // overlapping binds, so the two can differ when a distinct bind is listening.
-impl ListenerCheck for ListenersByPort {
+impl ListenerCheck for ListenersByPort<'_> {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
-        Ok(self.0.contains_key(&port))
+        if self.sockets.contains_key(&port) || self.unparsed_ports.contains(&port) {
+            return Ok(true);
+        }
+        // Only the probe can distinguish a skipped row with a known port
+        // and state from one that prevents a conclusive negative answer.
+        self.fallback_probe
+            .map_or(Ok(false), |probe| probe.is_listening(port))
     }
 }
 
@@ -226,6 +268,7 @@ fn write_list(out: &mut dyn Write, result: &ListOutput) -> Result<(), CliError> 
                 row.entry.bind,
                 Some(&row.entry.project),
                 &row.listeners,
+                row.status,
                 None,
             )?;
         }
@@ -240,6 +283,7 @@ fn write_list(out: &mut dyn Write, result: &ListOutput) -> Result<(), CliError> 
             row.entry.bind,
             Some(&row.entry.project),
             &row.listeners,
+            row.status,
             Some((row.state, row.entry.expires_at)),
         )?;
     }
@@ -251,6 +295,7 @@ fn write_list(out: &mut dyn Write, result: &ListOutput) -> Result<(), CliError> 
             listener.bind,
             listener.project.as_deref(),
             std::slice::from_ref(listener),
+            "listening",
             None,
         )?;
     }
@@ -263,6 +308,7 @@ fn write_row(
     bind: IpAddr,
     project: Option<&str>,
     listeners: &[ListenerOutput],
+    status: &str,
     lease: Option<(&str, OffsetDateTime)>,
 ) -> Result<(), CliError> {
     let kinds: BTreeSet<_> = listeners
@@ -290,7 +336,6 @@ fn write_row(
     };
     let project = visible_text(project.unwrap_or("-"));
     let bind = bind.to_string();
-    let status = status(listeners);
     write!(
         out,
         "{port:<5}  {bind:<15}  {status:<9}  {project:<16}  {kind:<12}  {owner}"
@@ -320,13 +365,17 @@ mod tests {
 
     #[test]
     fn ipv6_wildcard_listener_joins_ipv4_claim_and_keeps_its_address() {
-        let mut observed = ListenersByPort::new(vec![ListenerOutput {
-            port: 8123,
-            bind: "::".parse().unwrap(),
-            project: Some("socket-project".into()),
-            kind: Kind::Ours,
-            owners: Vec::new(),
-        }]);
+        let mut observed = ListenersByPort::new(
+            vec![ListenerOutput {
+                port: 8123,
+                bind: "::".parse().unwrap(),
+                project: Some("socket-project".into()),
+                kind: Kind::Ours,
+                owners: Vec::new(),
+            }],
+            Vec::new(),
+            None,
+        );
         let rows = observed.attach(8123, "127.0.0.1".parse().unwrap(), None);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].bind.to_string(), "::");
@@ -335,13 +384,17 @@ mod tests {
 
     #[test]
     fn kind_filter_does_not_turn_a_registered_listener_into_an_unregistered_one() {
-        let mut observed = ListenersByPort::new(vec![ListenerOutput {
-            port: 8123,
-            bind: "127.0.0.1".parse().unwrap(),
-            project: None,
-            kind: Kind::System,
-            owners: Vec::new(),
-        }]);
+        let mut observed = ListenersByPort::new(
+            vec![ListenerOutput {
+                port: 8123,
+                bind: "127.0.0.1".parse().unwrap(),
+                project: None,
+                kind: Kind::System,
+                owners: Vec::new(),
+            }],
+            Vec::new(),
+            None,
+        );
         assert!(
             observed
                 .attach(8123, "127.0.0.2".parse().unwrap(), None)

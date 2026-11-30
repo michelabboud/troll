@@ -1,8 +1,8 @@
 # JSON output
 
 Pass `--json` before or after a command to get one JSON object followed by a
-newline on standard output for registry and inspection commands. Each
-successful command reply has `"schema": 1`. See [`with`](#with) for its
+newline on standard output for registry and inspection commands. Each JSON
+reply has `"schema": 1`, including errors. See [`with`](#with) for its
 standard-error stream.
 Ports and process IDs are integers. A `bind` is an IPv4 or IPv6 address as a
 string. Lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
@@ -140,7 +140,10 @@ come from the probe and can differ across listeners attached to the same entry.
 entries on that port, ordered by bind address within each tier. `listeners`
 contains every observed socket on the port. `verdict` is `in use` when at
 least one socket listens, `claimed` when only a registry entry exists, and
-`free` otherwise. All three verdicts exit 0.
+`free` otherwise. All three verdicts exit 0. A partial row with a readable
+port and listening state can establish `in use` with an empty `listeners`
+array. If unreadable rows prevent a verdict for a port with no known
+listener, `check` reports `Probe` and exits 1.
 
 ```json
 {"schema":1,"port":8123,"verdict":"in use","permanent":[],"lease":[],"listeners":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}
@@ -166,7 +169,8 @@ Lease `state` comes from the core's port-wide and process-liveness checks. It
 can be `active`, `overdue` (expired with a listener), `reclaimable` (silent
 after expiry or holder process exit), or `unknown` (a relevant probe failed).
 The port-wide check can see a listener at another bind while the row itself
-shows `silent`.
+shows `silent`. With an incomplete scan, a lease can show `status: unknown`
+when the available socket details cannot establish its bind's status.
 
 `--kind ours|system|third-party` keeps sockets with that classifier result
 and the entries they overlap. `--role app|service` keeps only permanent entries
@@ -182,9 +186,9 @@ Returns `listening_unclaimed` (listener objects), `claimed_silent` (full
 registry entries tagged with `tier: permanent` or `tier: lease`),
 `leases_expiring` (full lease entries), and `counts` with corresponding
 `listening_unclaimed`, `claimed_silent`, and `leases_expiring` integers.
-The expiry window includes active leases up to and including two hours away;
-expired leases are excluded. Matching uses the same bind overlap rule as the
-registry. `--kind` filters the unclaimed listener list; `--role` filters
+The expiry bucket contains leases whose expiry falls within the next two
+hours, including the two-hour boundary. Matching uses the registry's bind
+overlap rule. `--kind` filters the unclaimed listener list. `--role` filters
 permanent entries in the silent list. Leases remain visible under either filter.
 Filters never change whether a socket is considered claimed. Counts describe
 the filtered lists.
@@ -198,12 +202,17 @@ the filtered lists.
 Returns `checks`, an ordered array of objects with `name`, `status` (`ok`,
 `warning`, or `failed`) and a one-line `detail`, and `counts` with the same
 unfiltered drift count names as `list --drift`. Counts are `null` if the
-registry or probe could not be read. A failed check exits 1; warnings alone
-exit 0. The service check reports that the service is not built yet.
-Doctor does not create a missing registry home or registry file.
-If another process holds the registry lock through the read timeout, the
-registry read is skipped with a warning and counts are `null`. A held lock
-also causes the locking self-test to be skipped with a warning.
+registry or probe could not be read. If the listener scan skips rows, the
+drift-count check warns and reports how many rows were skipped. If the
+registry holds the same port more than once, a warning names the port and
+asks you to edit the registry. A dangling registry-home link fails the
+registry check. Doctor leaves an absent registry home and registry file absent.
+
+Warnings alone exit 0. Failed checks exit 1. If another process holds the
+registry lock through the read timeout, doctor returns the full report with
+`counts: null` and exits 4. An immediately busy lock during the capability
+self-test produces a warning. The service check reports that the service is
+not built yet.
 
 ```json
 {"schema":1,"checks":[{"name":"config","status":"ok","detail":"configuration and policy valid"}],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
@@ -215,6 +224,9 @@ also causes the locking self-test to be skipped with a warning.
 leases removed or, in a dry run, the leases that would be removed.
 `kept_overdue` and `kept_unknown` list the leases retained in each state.
 Each array contains full lease entries sorted by port and bind.
+A dry run leaves the registry and its backup unchanged. It may create
+`registry.lock` in an existing registry home. A fresh registry home stays
+absent after `check`, `list` or `sweep --dry-run`.
 
 ```json
 {"schema":1,"dry_run":true,"removed":[{"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}],"kept_overdue":[],"kept_unknown":[]}
@@ -223,18 +235,20 @@ Each array contains full lease entries sorted by port and bind.
 ## Errors and exit codes
 
 Registry and inspection errors print a human diagnostic to standard error.
-With `--json`, standard output also contains the `error` object. `kind` is a machine-readable name,
-`message` is the diagnostic text, and `exit_code` is the process exit status.
+With `--json`, standard output also contains an object with `schema` and
+`error`. The error's `kind` is a machine-readable name, `message` is the
+diagnostic text, and `exit_code` is the process exit status. `doctor` returns
+its report on check failure or lock timeout.
 
 ```json
-{"error":{"kind":"PortTaken","message":"port 8123 is registered to 'notes-app'","exit_code":3}}
+{"schema":1,"error":{"kind":"PortTaken","message":"port 8123 is registered to 'notes-app'","exit_code":3}}
 ```
 
 | Code | Meaning | Error kinds |
 |---|---|---|
 | 0 | Success | Successful reply with `schema`. |
-| 1 | Failure | `MissingConfigHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `Json`, `Output`, `Timestamp`, `NotBuilt`. |
-| 2 | Command usage error | `Usage`. |
+| 1 | Failure | `MissingConfigHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `NotBuilt`. |
+| 2 | Command usage error | `Usage`, `InvalidRequest`. |
 | 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `DurationTooLong`, `Ambiguous`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
@@ -255,7 +269,7 @@ These invocations reply with `NotBuilt` and exit 1. For example,
 `troll init --json` emits this object.
 
 ```json
-{"error":{"kind":"NotBuilt","message":"`troll init` is not built yet; it arrives in plan task 3.4.","exit_code":1}}
+{"schema":1,"error":{"kind":"NotBuilt","message":"`troll init` is not built yet; it arrives in plan task 3.4.","exit_code":1}}
 ```
 
 | Example invocation | Plan task |
@@ -268,9 +282,11 @@ These invocations reply with `NotBuilt` and exit 1. For example,
 
 ## Optional configuration
 
-troll reads `$XDG_CONFIG_HOME/troll/config.toml`. When `XDG_CONFIG_HOME` is
-unset or empty, it uses `$HOME/.config/troll/config.toml`. A missing file
-uses the defaults. Every field is optional and unknown fields are errors.
+troll reads `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CONFIG_HOME` is
+absolute. Otherwise it uses `$HOME/.config/troll/config.toml` and requires
+an absolute `HOME`. An absent entry uses the defaults. An unreadable
+entry, including a dangling symlink, is a configuration read error.
+Every field is optional and unknown fields are errors.
 
 ```toml
 registry_home = "/path/to/registry"
@@ -291,5 +307,8 @@ third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb
 
 Relative `registry_home` and `project_roots` paths are resolved against the
 config directory. Empty classifier arrays disable their respective rules.
-When the operating system's ephemeral range is unavailable, troll skips the
-overlap check. The registry lock uses the store's 10-second default timeout.
+On Linux, an unreadable or malformed ephemeral port range makes `lease`
+and `with` fail with `EphemeralRange` before accessing the registry.
+`doctor` reports a failed range check. Other commands can proceed without
+checking for overlap. The registry lock uses the store's 10-second default
+timeout.

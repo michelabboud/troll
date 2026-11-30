@@ -19,6 +19,7 @@ pub enum CliError {
     Store(StoreError),
     Operation(OperationError),
     Probe(ProbeError),
+    EphemeralRange(ProbeError),
     WithSetup(&'static str, io::Error),
     Json(serde_json::Error),
     Output(io::Error),
@@ -33,9 +34,9 @@ impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(error) => error.fmt(f),
-            Self::MissingConfigHome => {
-                f.write_str("set XDG_CONFIG_HOME or HOME to locate troll's configuration")
-            }
+            Self::MissingConfigHome => f.write_str(
+                "set XDG_CONFIG_HOME or HOME to an absolute path to locate troll's configuration",
+            ),
             Self::ReadConfig(path, error) => write!(
                 f,
                 "could not read configuration '{}': {error}",
@@ -58,6 +59,12 @@ impl fmt::Display for CliError {
             }
             Self::Operation(error) => error.fmt(f),
             Self::Probe(error) => error.fmt(f),
+            Self::EphemeralRange(error) => {
+                write!(
+                    f,
+                    "could not determine the Linux ephemeral port range: {error}"
+                )
+            }
             Self::WithSetup(operation, error) => write!(f, "could not {operation}: {error}"),
             Self::Json(error) => write!(f, "could not encode JSON output: {error}"),
             Self::Output(error) => write!(f, "could not write output: {error}"),
@@ -105,7 +112,21 @@ impl From<time::error::Format> for CliError {
 
 #[derive(Serialize)]
 struct ErrorOutput<'a> {
+    schema: u32,
     error: ErrorBody<'a>,
+}
+
+impl<'a> ErrorOutput<'a> {
+    fn new(kind: &'static str, message: &'a str, exit_code: u8) -> Self {
+        Self {
+            schema: crate::output::SCHEMA,
+            error: ErrorBody {
+                kind,
+                message,
+                exit_code,
+            },
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -113,13 +134,6 @@ struct ErrorBody<'a> {
     kind: &'static str,
     message: &'a str,
     exit_code: u8,
-}
-
-#[derive(Serialize)]
-struct WithErrorOutput<'a> {
-    schema: u32,
-    #[serde(flatten)]
-    error: ErrorOutput<'a>,
 }
 
 impl CliError {
@@ -166,6 +180,7 @@ impl CliError {
                 OperationError::TimestampOutOfRange => ("TimestampOutOfRange", 1),
             },
             Self::Probe(_) => ("Probe", 1),
+            Self::EphemeralRange(_) => ("EphemeralRange", 1),
             Self::WithSetup(..) => ("WithSetup", 1),
             Self::Json(_) => ("Json", 1),
             Self::Output(_) => ("Output", 1),
@@ -181,13 +196,7 @@ impl CliError {
         // Preserve the command's exit status even if its diagnostic pipe closed.
         let _ = writeln!(io::stderr().lock(), "{message}");
         if json {
-            let output = ErrorOutput {
-                error: ErrorBody {
-                    kind,
-                    message,
-                    exit_code,
-                },
-            };
+            let output = ErrorOutput::new(kind, message, exit_code);
             let mut stdout = io::stdout().lock();
             if serde_json::to_writer(&mut stdout, &output).is_ok() {
                 let _ = writeln!(stdout);
@@ -202,16 +211,7 @@ impl CliError {
         }
         let (kind, exit_code) = self.kind_and_code();
         let message = self.to_string();
-        let output = WithErrorOutput {
-            schema: crate::output::SCHEMA,
-            error: ErrorOutput {
-                error: ErrorBody {
-                    kind,
-                    message: message.trim_end(),
-                    exit_code,
-                },
-            },
-        };
+        let output = ErrorOutput::new(kind, message.trim_end(), exit_code);
         crate::output::stderr_json(&output);
         ExitCode::from(exit_code)
     }
@@ -404,6 +404,10 @@ mod tests {
                 ("RegistryHomeIo", 1),
             ),
             (CliError::Probe(ProbeError::new("test")), ("Probe", 1)),
+            (
+                CliError::EphemeralRange(ProbeError::new("test")),
+                ("EphemeralRange", 1),
+            ),
             (
                 CliError::Json(<serde_json::Error as serde::ser::Error>::custom("test")),
                 ("Json", 1),

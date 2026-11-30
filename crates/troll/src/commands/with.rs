@@ -48,6 +48,7 @@ pub(super) fn run(
     };
     let purpose = purpose.unwrap_or_else(|| default_purpose(Path::new(program)));
     let probe = platform::probe()?;
+    context.ensure_registry_home()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

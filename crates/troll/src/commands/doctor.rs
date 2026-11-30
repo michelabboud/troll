@@ -7,14 +7,15 @@ use std::{
 
 use serde::Serialize;
 use time::OffsetDateTime;
-use troll_core::{Config, DriftCounts, Store, StoreError, drift};
-use troll_probe::ephemeral_range;
+use troll_core::{Config, DriftCounts, Store, StoreError, drift, duplicate_ports};
 
 use crate::{
     error::CliError,
     output::{self, SCHEMA},
     platform,
 };
+
+use super::read_config;
 
 #[derive(Serialize)]
 struct Row {
@@ -43,30 +44,31 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
     let config = (|| {
         let home = platform::config_home().map_err(|e| e.to_string())?;
         let path = home.join("config.toml");
-        let text = match fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
+        let text = read_config(&path).map_err(|e| e.to_string())?;
         Config::parse(&home, &text, None).map_err(|e| e.to_string())
     })();
     checks.push(match &config {
         Ok(_) => Row::new("config", "ok", "configuration and policy valid"),
         Err(e) => Row::new("config", "failed", e),
     });
-    let ephemeral = ephemeral_range();
+    let ephemeral = platform::proc_probe().ephemeral_range();
     checks.push(match (&config, ephemeral) {
+        (_, Err(e)) => Row::new(
+            "ranges sane",
+            "failed",
+            CliError::EphemeralRange(e).to_string(),
+        ),
         (Err(_), _) => Row::new(
             "ranges sane",
             "warning",
             "configuration unavailable; overlap not checked",
         ),
-        (Ok(_), None) => Row::new(
+        (Ok(_), Ok(None)) => Row::new(
             "ranges sane",
             "warning",
-            "could not read the system's ephemeral range; overlap not checked",
+            "ephemeral range probing unsupported on this platform; overlap not checked",
         ),
-        (Ok(c), Some(range)) => match c.policy.validate(Some(range)) {
+        (Ok(c), Ok(Some(range))) => match c.policy.validate(Some(range)) {
             Ok(()) => Row::new(
                 "ranges sane",
                 "ok",
@@ -76,9 +78,10 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
         },
     });
     let mut registry = None;
+    let mut lock_timed_out = false;
     if let Ok(c) = &config {
         let home = &c.registry_home;
-        if matches!(fs::metadata(home), Err(ref e) if e.kind() == io::ErrorKind::NotFound) {
+        if matches!(fs::symlink_metadata(home), Err(ref e) if e.kind() == io::ErrorKind::NotFound) {
             checks.push(Row::new(
                 "registry readable",
                 "ok",
@@ -106,12 +109,14 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
                     checks.push(Row::new("registry readable", "ok", detail));
                     registry = Some(r);
                 }
-                Err(StoreError::Locked { .. }) => checks.push(Row::new(
-                    "registry readable",
-                    "warning",
-                    "registry lock is held; registry read skipped",
-                )),
-                Err(e) => checks.push(Row::new("registry readable", "failed", e.to_string())),
+                Err(e) => {
+                    lock_timed_out = matches!(e, StoreError::Locked { .. });
+                    checks.push(Row::new(
+                        "registry readable",
+                        "failed",
+                        CliError::from(e).to_string(),
+                    ));
+                }
             }
             checks.push(match locking(home) {
                 Ok(true) => Row::new(
@@ -144,6 +149,15 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
             ));
         }
     }
+    if let Some(registry) = &registry {
+        for port in duplicate_ports(registry) {
+            checks.push(Row::new(
+                "duplicate ports",
+                "warning",
+                format!("port {port} is held by more than one entry; edit the registry"),
+            ));
+        }
+    }
     let scan = platform::probe().and_then(|p| p.report());
     checks.push(match &scan {
         Ok(r) if r.skipped_rows == 0 => Row::new("probe", "ok", "listener probe succeeded"),
@@ -155,16 +169,35 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
         Err(e) => Row::new("probe", "failed", e.to_string()),
     });
     checks.push(Row::new("service", "ok", "not built yet (task 3.1)"));
-    let counts = match (registry, scan) {
+    let counts = match (&registry, &scan) {
         (Some(r), Ok(scan)) => {
             let pairs: Vec<_> = scan.listeners.iter().map(|s| (s.port, s.addr)).collect();
-            Some(drift(&r, &pairs, OffsetDateTime::now_utc()).counts())
+            Some(drift(r, &pairs, OffsetDateTime::now_utc()).counts())
         }
         _ => None,
     };
-    checks.push(match &counts {
-        Some(c) => Row::new("drift counts", "ok", format!("{} listening unclaimed, {} claimed silent, {} leases expiring; see troll list --drift", c.listening_unclaimed, c.claimed_silent, c.leases_expiring)),
-        None => Row::new("drift counts", "warning", "unavailable; see earlier checks"),
+    let summary = counts.as_ref().map(|c| {
+        format!(
+            "{} listening unclaimed, {} claimed silent, {} leases expiring",
+            c.listening_unclaimed, c.claimed_silent, c.leases_expiring
+        )
+    });
+    let skipped_rows = scan.as_ref().map_or(0, |scan| scan.skipped_rows);
+    checks.push(match (summary, skipped_rows) {
+        (Some(summary), 0) => Row::new(
+            "drift counts",
+            "ok",
+            format!("{summary}; see troll list --drift"),
+        ),
+        (None, 0) => Row::new("drift counts", "warning", "unavailable; see earlier checks"),
+        (summary, skipped_rows) => {
+            let summary = summary.as_deref().unwrap_or("counts unavailable");
+            Row::new(
+                "drift counts",
+                "warning",
+                format!("{summary}; listener scan skipped {skipped_rows} malformed rows"),
+            )
+        }
     });
     let failed = checks.iter().any(|r| r.status == "failed");
     let result = DoctorOutput {
@@ -178,7 +211,7 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
         }
         Ok(())
     })?;
-    Ok(i32::from(failed))
+    Ok(if lock_timed_out { 4 } else { i32::from(failed) })
 }
 
 fn locking(home: &Path) -> Result<bool, String> {

@@ -4,7 +4,10 @@
 
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
-> **Status: early development.** Nothing works yet beyond `troll --version`. Follow the [plan](docs/plans/2026-11-29-troll-plan.md) for what comes next.
+> **Status** — The Linux command line supports `claim`, `lease`, `check`,
+> `list`, `renew`, `release`, `sweep`, `with`, `doctor` and `--llm-guide`.
+> `serve`, `mcp`, `import-legacy`, `init` and `setup` are planned. See the
+> [plan](docs/plans/2026-11-29-troll-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
 
@@ -18,7 +21,7 @@ On a machine full of development servers and coding agents, handwritten port cla
 | ---: | ---: | ---: | ---: |
 | 1,232 | 2,511 | 24 | 29 |
 
-`troll` is planned as one Rust binary to manage ports on one machine: claim long-lived ports, lend out expiring ones, and see what's listening and who owns it.
+`troll` is one Rust binary for managing ports on one machine. Claim long-lived ports, lease expiring ones, and see what's listening and who owns it.
 
 ## Chapter 2 · Three kinds of travellers
 
@@ -46,13 +49,13 @@ flowchart TD
     Known -- "No" --> Ephemeral["Bind port 0"]
 ```
 
->A shared service, such as a database or cache, is claimed once with the projects that use it. Only its owner releases it; a service listing dependent projects requires `--force-shared` to release.
+> A shared service, such as a database or cache, is claimed once with the projects that use it. Any local user of the account can release the claim. A service listing dependent projects requires `--force-shared` to release.
 
 ## Chapter 3 · The troll's spellbook
 
 *In which a ticket earns a most satisfying stamp.*
 
-These commands are **planned**; they do not work yet. *Ba-dum!*
+These commands are available today on Linux.
 
 ```sh
 troll claim 8123 --project demo --service web  # Claim a permanent port
@@ -63,11 +66,16 @@ troll list  # List ports and their owners
 troll renew 20017  # Extend a lease
 troll release 20017  # Release a claim or lease
 troll sweep --dry-run  # Preview reclaimable leases
-troll serve  # Start the local API and web page
-troll mcp  # Start the MCP server
+troll doctor  # Diagnose configuration, registry and probe problems
+troll --llm-guide  # Print the guide for AI agents
 ```
 
-Every command is planned to accept `--json`; `troll --llm-guide` will provide a guide for AI agents.
+Subcommands accept `--json` for scripts and agents. Add `--full` to
+`troll --llm-guide` to print the complete manual.
+
+The local API and web page (`serve`), Model Context Protocol server
+(`mcp`), legacy import (`import-legacy`), setup wizard (`init`) and
+integration setup (`setup`) are planned.
 
 ## Chapter 4 · A lease's little life
 
@@ -108,7 +116,7 @@ flowchart LR
 | HTTP API | Local programs | Read port information and manage leases. |
 | Web page | People in a browser | See ports, release a lease or run a sweep. |
 
-The planned page shows every listening port with its owner, kind and tier, grouped into **Services**, **Apps**, **Leases** and **Unregistered**. The file under a lock is the source of truth: the command line and MCP server can still get ports when the HTTP service is down.
+The planned page shows every listening port with its owner, kind and tier, grouped into **Services**, **Apps**, **Leases** and **Unregistered**. The file under a lock is the source of truth. The command line works independently of the HTTP service, and the planned MCP server will too.
 
 ## Chapter 6 · The troll's oath
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.21 — 2026-11-30
+
+- Command-line fixes from the batch A review:
+  - every JSON error now carries `"schema": 1`;
+  - a relative `XDG_CONFIG_HOME`, or a `config.toml` link that points
+    nowhere, can no longer make troll quietly use a second registry;
+  - `check`, `list` and `doctor` say when the socket scan was incomplete
+    instead of calling a port free or a lease silent;
+  - `check`, `list` and `sweep --dry-run` no longer create the registry
+    folder on a fresh machine;
+  - `doctor` exits 4 when the registry stays locked, flags a broken
+    registry-folder link, and warns about a port number held twice;
+  - `lease` and `with` refuse to run when Linux's own port range cannot be
+    read, so troll's range can never silently overlap it;
+  - the README says which commands work today.
+
 ## 0.0.20 — 2026-11-30
 
 - Core fixes from the batch A review:

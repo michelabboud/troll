@@ -2,6 +2,7 @@ use std::{
     fs::{self, File},
     path::PathBuf,
     process::{Command, Output},
+    time::Instant,
 };
 
 #[cfg(target_os = "linux")]
@@ -13,6 +14,7 @@ use std::{
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use troll_core::DEFAULT_LOCK_TIMEOUT;
 #[cfg(target_os = "linux")]
 use troll_core::{DEFAULT_LEASE_RANGE, ListenerCheck};
 #[cfg(target_os = "linux")]
@@ -20,19 +22,32 @@ use troll_probe::{LinuxProbe, ephemeral_range};
 
 mod support;
 
-struct Fixture(support::TempDir);
+#[cfg(all(target_os = "linux", debug_assertions))]
+const TEST_PROC_ROOT: &str = "TROLL_TEST_PROC_ROOT";
+#[cfg(all(target_os = "linux", debug_assertions))]
+const EPHEMERAL_RANGE_FILE: &str = "sys/net/ipv4/ip_local_port_range";
+
+struct Fixture {
+    dir: support::TempDir,
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    use_proc_fixture: bool,
+}
 
 impl Fixture {
     fn new() -> Self {
-        Self(support::TempDir::new())
+        Self {
+            dir: support::TempDir::new(),
+            #[cfg(all(target_os = "linux", debug_assertions))]
+            use_proc_fixture: false,
+        }
     }
 
     fn home(&self) -> PathBuf {
-        self.0.path().join("home")
+        self.dir.path().join("home")
     }
 
     fn registry_home(&self) -> PathBuf {
-        self.0.path().join("xdg/troll")
+        self.dir.path().join("xdg/troll")
     }
 
     fn config(&self, text: &str) {
@@ -40,12 +55,37 @@ impl Fixture {
         fs::write(self.registry_home().join("config.toml"), text).unwrap();
     }
 
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    fn with_tcp_rows(rows: &str) -> Self {
+        let mut fixture = Self::new();
+        let root = fixture.proc_root();
+        fs::create_dir_all(root.join("self")).unwrap();
+        fs::create_dir_all(root.join("net")).unwrap();
+        fs::write(root.join("net/tcp"), format!("header\n{rows}")).unwrap();
+        let range = root.join(EPHEMERAL_RANGE_FILE);
+        fs::create_dir_all(range.parent().unwrap()).unwrap();
+        fs::write(range, "32768\t60999\n").unwrap();
+        fixture.use_proc_fixture = true;
+        fixture
+    }
+
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    fn proc_root(&self) -> PathBuf {
+        self.dir.path().join("proc")
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_troll"));
         command
-            .env("XDG_CONFIG_HOME", self.0.path().join("xdg"))
+            .env("XDG_CONFIG_HOME", self.dir.path().join("xdg"))
             .env("HOME", self.home())
             .env("TROLL_HOLDER", "test-holder");
+        #[cfg(all(target_os = "linux", debug_assertions))]
+        if self.use_proc_fixture {
+            command.env(TEST_PROC_ROOT, self.proc_root());
+        } else {
+            command.env_remove(TEST_PROC_ROOT);
+        }
         command
     }
 
@@ -91,14 +131,18 @@ fn human(output: Output) -> String {
 }
 
 fn success(output: Output) -> Value {
-    let json: Value = serde_json::from_str(&human(output)).expect("parse JSON reply");
+    json_reply(human(output).as_bytes())
+}
+
+fn json_reply(bytes: &[u8]) -> Value {
+    let json: Value = serde_json::from_slice(bytes).expect("parse JSON reply");
     assert_eq!(json["schema"], 1);
     json
 }
 
 fn failure(output: Output, code: i32, kind: &str) -> Value {
     assert_status(&output, code);
-    let json: Value = serde_json::from_slice(&output.stdout).expect("parse JSON error");
+    let json = json_reply(&output.stdout);
     let error = &json["error"];
     assert_eq!(error["exit_code"], code);
     assert_eq!(error["kind"], kind);
@@ -166,6 +210,28 @@ fn claim_refuses_an_overlapping_entry() {
             .unwrap()
             .contains("registered to 'test'")
     );
+}
+
+#[test]
+fn claim_invalid_project_is_usage_and_preserves_registry_bytes() {
+    let fixture = Fixture::new();
+    assert_status(&fixture.claim(8124), 0);
+    let registry = fixture.registry_home().join("registry.toml");
+    let before = fs::read(&registry).unwrap();
+    failure(
+        fixture.run(&[
+            "claim",
+            "8123",
+            "--project",
+            "Demo",
+            "--service",
+            "web",
+            "--json",
+        ]),
+        2,
+        "InvalidRequest",
+    );
+    assert_eq!(fs::read(registry).unwrap(), before);
 }
 
 #[test]
@@ -270,10 +336,16 @@ fn seed_lease(fixture: &Fixture, port: u16, leased_at: &str, expires_at: &str) {
     fs::create_dir_all(fixture.registry_home()).unwrap();
     fs::write(
         fixture.registry_home().join("registry.toml"),
-        format!(
-            "schema = 1\n\n[[lease]]\nport = {port}\nproject = 'seeded'\n             purpose = 'fixture'\nholder = 'different-holder'\n             leased_at = '{leased_at}'\nexpires_at = '{expires_at}'\n"
-        ),
-    ).unwrap();
+        format!("schema = 1\n{}", lease_entry(port, leased_at, expires_at)),
+    )
+    .unwrap();
+}
+
+fn lease_entry(port: u16, leased_at: &str, expires_at: &str) -> String {
+    format!(
+        "\n[[lease]]\nport = {port}\nproject = 'seeded'\npurpose = 'fixture'\n\
+         holder = 'different-holder'\nleased_at = '{leased_at}'\nexpires_at = '{expires_at}'\n"
+    )
 }
 
 #[test]
@@ -378,6 +450,92 @@ claimed_by = "test-holder"
     )
     .unwrap();
     failure(fixture.run(&["release", "8123", "--json"]), 3, "Ambiguous");
+    #[cfg(target_os = "linux")]
+    {
+        let reply = success(fixture.run(&["doctor", "--json"]));
+        let row = doctor_check(&reply, "duplicate ports");
+        assert_eq!(row["status"], "warning");
+        assert_eq!(
+            row["detail"],
+            "port 8123 is held by more than one entry; edit the registry"
+        );
+    }
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn check_distinguishes_partial_positive_evidence_from_an_unreadable_scan() {
+    let partial_listener = "0: 00000000:1FBB 00000000:0000 0A\n";
+    let fixture = Fixture::with_tcp_rows(partial_listener);
+    let known = success(fixture.run(&["check", "8123", "--json"]));
+    assert_eq!(known["verdict"], "in use");
+    assert_eq!(known["listeners"], json!([]));
+    let absent = success(fixture.run(&["check", "8124", "--json"]));
+    assert_eq!(absent["verdict"], "free");
+
+    fs::write(
+        fixture.proc_root().join("net/tcp"),
+        format!("header\n{partial_listener}unreadable row\n"),
+    )
+    .unwrap();
+    let known = success(fixture.run(&["check", "8123", "--json"]));
+    assert_eq!(known["verdict"], "in use");
+    assert_eq!(known["listeners"], json!([]));
+    let error = failure(fixture.run(&["check", "8124", "--json"]), 1, "Probe");
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("incomplete")
+    );
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn list_marks_an_expired_lease_unknown_on_an_unreadable_scan() {
+    let fixture = Fixture::with_tcp_rows("unreadable row\n");
+    seed_lease(
+        &fixture,
+        8123,
+        "2000-01-01T00:00:00Z",
+        "2000-01-02T00:00:00Z",
+    );
+    let reply = success(fixture.run(&["list", "--json"]));
+    assert_eq!(reply["leases"][0]["status"], "unknown");
+    assert_eq!(reply["leases"][0]["state"], "unknown");
+    assert_eq!(reply["leases"][0]["listeners"], json!([]));
+    let text = human(fixture.run(&["list"]));
+    assert!(text.contains("unknown / 2000-01-02T00:00:00Z"), "{text}");
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn doctor_warns_when_drift_counts_use_a_partial_scan() {
+    let fixture = Fixture::with_tcp_rows("unreadable row\nanother unreadable row\n");
+    let reply = success(fixture.run(&["doctor", "--json"]));
+    let row = doctor_check(&reply, "drift counts");
+    assert_eq!(row["status"], "warning");
+    assert!(
+        row["detail"]
+            .as_str()
+            .unwrap()
+            .contains("skipped 2 malformed rows")
+    );
+    assert!(reply["counts"].is_object());
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn read_only_commands_leave_a_fresh_registry_home_absent() {
+    let fixture = Fixture::with_tcp_rows("");
+    for args in [
+        &["check", "8123", "--json"][..],
+        &["list", "--json"],
+        &["sweep", "--dry-run", "--json"],
+    ] {
+        success(fixture.run(args));
+        assert!(!fixture.registry_home().exists(), "{args:?}");
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -453,31 +611,52 @@ fn list_orders_sections_and_entries_and_filters_by_role() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", debug_assertions))]
 #[test]
 fn sweep_previews_and_removes_only_reclaimable_leases() {
-    let fixture = Fixture::new();
-    let port = silent_ports(1)[0];
-    seed_lease(
-        &fixture,
-        port,
-        "2000-01-01T00:00:00Z",
-        "2000-01-02T00:00:00Z",
+    let fixture = Fixture::with_tcp_rows(
+        "0: 00000000:1FBC 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 12345\n",
     );
+    let (port, overdue_port, unknown_port) = (8123, 8124, 8125);
+    let leased_at = "2000-01-01T00:00:00Z";
+    let expired_at = "2000-01-02T00:00:00Z";
+    let process = fixture.proc_root().join("12345");
+    fs::create_dir(&process).unwrap();
+    fs::write(process.join("stat"), "unreadable process state").unwrap();
+    fs::create_dir_all(fixture.registry_home()).unwrap();
+    let registry = fixture.registry_home().join("registry.toml");
+    let backup = fixture.registry_home().join("registry.toml.bak");
+    let before = format!(
+        "schema = 1\n{}{}{}holder_pid = 12345\n",
+        lease_entry(port, leased_at, expired_at),
+        lease_entry(overdue_port, leased_at, expired_at),
+        lease_entry(unknown_port, leased_at, "9999-01-01T00:00:00Z")
+    );
+    fs::write(&registry, &before).unwrap();
+    fs::write(&backup, "schema = 1\n").unwrap();
     let text = human(fixture.run(&["sweep", "--dry-run"]));
-    for heading in ["Would remove (1)", "Kept overdue (0)", "Kept unknown (0)"] {
+    for heading in ["Would remove (1)", "Kept overdue (1)", "Kept unknown (1)"] {
         assert!(text.contains(heading), "{text}");
     }
     let preview = success(fixture.run(&["sweep", "--dry-run", "--json"]));
     assert_eq!(preview["dry_run"], true);
     assert_eq!(preview["removed"][0]["port"], port);
-    assert_eq!(preview["kept_overdue"], json!([]));
-    assert_eq!(preview["kept_unknown"], json!([]));
+    assert_eq!(preview["kept_overdue"][0]["port"], overdue_port);
+    assert_eq!(preview["kept_unknown"][0]["port"], unknown_port);
+    for key in ["removed", "kept_overdue", "kept_unknown"] {
+        assert_eq!(array(&preview[key]).len(), 1);
+    }
+    assert_eq!(fs::read(&registry).unwrap(), before.as_bytes());
+    assert_eq!(fs::read(backup).unwrap(), b"schema = 1\n");
     let removed = success(fixture.run(&["sweep", "--json"]));
     assert_eq!(removed["dry_run"], false);
     assert_eq!(removed["removed"], preview["removed"]);
+    assert_eq!(removed["kept_overdue"], preview["kept_overdue"]);
+    assert_eq!(removed["kept_unknown"], preview["kept_unknown"]);
     let again = success(fixture.run(&["sweep", "--json"]));
     assert_eq!(again["removed"], json!([]));
+    assert_eq!(again["kept_overdue"], preview["kept_overdue"]);
+    assert_eq!(again["kept_unknown"], preview["kept_unknown"]);
 }
 
 #[test]
@@ -507,6 +686,7 @@ fn a_held_registry_lock_exits_four_after_the_store_timeout() {
     fs::create_dir_all(&registry_home).unwrap();
     let lock = File::create_new(registry_home.join("registry.lock")).unwrap();
     lock.lock().unwrap();
+    let start = Instant::now();
     let reply = failure(
         fixture.run(&[
             "claim",
@@ -520,6 +700,7 @@ fn a_held_registry_lock_exits_four_after_the_store_timeout() {
         4,
         "Locked",
     );
+    assert!(start.elapsed() >= DEFAULT_LOCK_TIMEOUT);
     assert!(
         reply["error"]["message"]
             .as_str()
@@ -596,7 +777,9 @@ fn rejects_bad_config_durations_and_an_inverted_range() {
 #[test]
 fn overlap_is_a_startup_error_with_both_ranges() {
     let fixture = Fixture::new();
-    let ephemeral = ephemeral_range().expect("read the operating system's ephemeral range");
+    let ephemeral = ephemeral_range()
+        .unwrap()
+        .expect("read the Linux ephemeral range");
     let port = ephemeral.start();
     fixture.config(&format!("lease_range = [{port}, {port}]"));
     let reply = failure(
@@ -634,17 +817,86 @@ fn registry_home_redirect_is_resolved_from_the_config_home() {
 }
 
 #[test]
-fn empty_xdg_config_home_falls_back_to_home() {
+fn empty_or_relative_xdg_config_home_falls_back_to_home() {
+    for xdg in ["", "relative-config"] {
+        let fixture = Fixture::new();
+        let out = fixture
+            .command()
+            .current_dir(fixture.dir.path())
+            .env("XDG_CONFIG_HOME", xdg)
+            .args(["claim", "8123", "--project", "test", "--service", "web"])
+            .output()
+            .unwrap();
+        assert_status(&out, 0);
+        assert!(fixture.home().join(".config/troll/registry.toml").is_file());
+        assert!(!fixture.dir.path().join("relative-config").exists());
+        assert!(!fixture.registry_home().exists());
+    }
+}
+
+#[test]
+fn relative_home_cannot_supply_the_config_home() {
     let fixture = Fixture::new();
     let out = fixture
         .command()
-        .env("XDG_CONFIG_HOME", "")
-        .args(["claim", "8123", "--project", "test", "--service", "web"])
+        .current_dir(fixture.dir.path())
+        .env("XDG_CONFIG_HOME", "relative-config")
+        .env("HOME", "relative-home")
+        .args([
+            "claim",
+            "8123",
+            "--project",
+            "test",
+            "--service",
+            "web",
+            "--json",
+        ])
         .output()
         .unwrap();
-    assert_status(&out, 0);
-    assert!(fixture.home().join(".config/troll/registry.toml").is_file());
-    assert!(!fixture.registry_home().exists());
+    failure(out, 1, "MissingConfigHome");
+    assert!(!fixture.dir.path().join("relative-config").exists());
+    assert!(!fixture.dir.path().join("relative-home").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_config_symlink_is_a_read_error_in_commands_and_doctor() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.registry_home()).unwrap();
+    let path = fixture.registry_home().join("config.toml");
+    std::os::unix::fs::symlink("missing-config.toml", &path).unwrap();
+    let reply = failure(
+        fixture.run(&[
+            "claim",
+            "8123",
+            "--project",
+            "test",
+            "--service",
+            "web",
+            "--json",
+        ]),
+        1,
+        "ConfigIo",
+    );
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("could not read configuration")
+    );
+    assert!(!fixture.registry_home().join("registry.lock").exists());
+    assert!(!fixture.registry_home().join("registry.toml").exists());
+
+    let reply = doctor_report(fixture.run(&["doctor", "--json"]), 1);
+    let row = doctor_check(&reply, "config");
+    assert_eq!(row["status"], "failed");
+    assert!(
+        row["detail"]
+            .as_str()
+            .unwrap()
+            .contains("could not read configuration")
+    );
+    assert!(fs::symlink_metadata(path).unwrap().is_symlink());
 }
 
 #[test]
@@ -801,23 +1053,41 @@ fn probe_commands_report_that_the_platform_is_unsupported() {
     }
 }
 
+#[cfg(unix)]
+fn doctor_report(output: Output, code: i32) -> Value {
+    assert_status(&output, code);
+    assert!(output.stderr.is_empty(), "{output:?}");
+    json_reply(&output.stdout)
+}
+
+#[cfg(unix)]
+fn doctor_check<'a>(reply: &'a Value, name: &str) -> &'a Value {
+    reply["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("missing check {name:?} in {reply}"))
+}
+
 #[cfg(target_os = "linux")]
 #[test]
-fn doctor_warns_when_registry_lock_is_held_then_recovers() {
+fn doctor_exits_four_after_the_registry_lock_timeout_then_recovers() {
     let fixture = Fixture::new();
     fixture.config("");
     let lock = File::create_new(fixture.registry_home().join("registry.lock")).unwrap();
     lock.lock().unwrap();
 
-    let reply = success(fixture.run(&["doctor", "--json"]));
-    assert_eq!(reply["checks"][2]["status"], "warning");
+    let start = Instant::now();
+    let reply = doctor_report(fixture.run(&["doctor", "--json"]), 4);
+    assert!(start.elapsed() >= DEFAULT_LOCK_TIMEOUT);
+    assert_eq!(reply["checks"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        doctor_check(&reply, "registry readable")["status"],
+        "failed"
+    );
     assert!(reply["counts"].is_null());
-    let row = reply["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "locking self-test")
-        .unwrap();
+    let row = doctor_check(&reply, "locking self-test");
     assert_eq!(row["status"], "warning");
     assert_eq!(
         row["detail"],
@@ -826,12 +1096,7 @@ fn doctor_warns_when_registry_lock_is_held_then_recovers() {
 
     lock.unlock().unwrap();
     let reply = success(fixture.run(&["doctor", "--json"]));
-    let row = reply["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "locking self-test")
-        .unwrap();
+    let row = doctor_check(&reply, "locking self-test");
     assert_eq!(row["status"], "ok");
 }
 
@@ -868,10 +1133,10 @@ fn doctor_healthy_missing_home_and_recovery() {
         .collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["config.toml", "registry.lock"]);
-    fs::write(fixture.registry_home().join("registry.toml.bak"), "backup").unwrap();
-    let output = fixture.run(&["doctor", "--json"]);
-    assert_status(&output, 1);
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let backup = fixture.registry_home().join("registry.toml.bak");
+    let backup_bytes = b"schema = 1\n# previous registry\n";
+    fs::write(&backup, backup_bytes).unwrap();
+    let reply = doctor_report(fixture.run(&["doctor", "--json"]), 1);
     assert_eq!(reply["checks"][2]["status"], "failed");
     assert!(
         reply["checks"][2]["detail"]
@@ -880,6 +1145,23 @@ fn doctor_healthy_missing_home_and_recovery() {
             .contains("backup")
     );
     assert!(reply["counts"].is_null());
+    assert_eq!(fs::read(backup).unwrap(), backup_bytes);
+    assert!(!fixture.registry_home().join("registry.toml").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_reports_a_dangling_registry_home_symlink_as_failed() {
+    let fixture = Fixture::new();
+    fixture.config("registry_home = 'registry-link'");
+    let home = fixture.registry_home();
+    std::os::unix::fs::symlink("missing-registry", home.join("registry-link")).unwrap();
+    let reply = doctor_report(fixture.run(&["doctor", "--json"]), 1);
+    let row = doctor_check(&reply, "registry readable");
+    assert_eq!(row["status"], "failed");
+    assert!(row["detail"].as_str().unwrap().contains("registry-link"));
+    assert!(!home.join("missing-registry").exists());
+    assert!(reply["counts"].is_null());
 }
 
 #[cfg(target_os = "linux")]
@@ -887,9 +1169,7 @@ fn doctor_healthy_missing_home_and_recovery() {
 fn doctor_invalid_config_fails_with_rows() {
     let fixture = Fixture::new();
     fixture.config("unexpected = true");
-    let output = fixture.run(&["doctor", "--json"]);
-    assert_status(&output, 1);
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let reply = doctor_report(fixture.run(&["doctor", "--json"]), 1);
     assert_eq!(reply["checks"][0]["status"], "failed");
     assert_eq!(reply["checks"].as_array().unwrap().len(), 8);
 }
@@ -951,15 +1231,46 @@ fn live_drift_and_doctor_share_counts() {
 #[test]
 fn doctor_reports_overlapping_ranges() {
     let fixture = Fixture::new();
-    let range = ephemeral_range().expect("system ephemeral range");
+    let range = ephemeral_range().unwrap().expect("Linux ephemeral range");
     fixture.config(&format!(
         "lease_range = [{}, {}]",
         range.start(),
         range.end()
     ));
-    let output = fixture.run(&["doctor", "--json"]);
-    assert_status(&output, 1);
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let reply = doctor_report(fixture.run(&["doctor", "--json"]), 1);
     assert_eq!(reply["checks"][0]["status"], "ok");
     assert_eq!(reply["checks"][1]["status"], "failed");
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn unreadable_or_invalid_ephemeral_range_refuses_allocation_but_allows_check() {
+    for bad_range in [None, Some("not a valid range")] {
+        let fixture = Fixture::with_tcp_rows("");
+        let range_file = fixture.proc_root().join(EPHEMERAL_RANGE_FILE);
+        match bad_range {
+            None => fs::remove_file(&range_file).unwrap(),
+            Some(text) => fs::write(&range_file, text).unwrap(),
+        }
+
+        let error = failure(fixture.lease(&["--json"]), 1, "EphemeralRange");
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.contains("ephemeral port range"));
+        assert!(message.contains("ip_local_port_range"));
+
+        // The refusal precedes supervisor startup and signal handler installation.
+        let with = fixture.run(&["with", "--json", "--", "unused-command"]);
+        assert_status(&with, 1);
+        assert!(with.stdout.is_empty());
+        assert_eq!(json_reply(&with.stderr), error);
+        assert!(!fixture.registry_home().exists());
+
+        let reply = success(fixture.run(&["check", "8123", "--json"]));
+        assert_eq!(reply["verdict"], "free");
+        let reply = doctor_report(fixture.run(&["doctor", "--json"]), 1);
+        let row = doctor_check(&reply, "ranges sane");
+        assert_eq!(row["status"], "failed");
+        assert_eq!(row["detail"], message);
+        assert!(!fixture.registry_home().exists());
+    }
 }

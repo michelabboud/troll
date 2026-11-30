@@ -27,7 +27,7 @@ pub(super) fn run(
 ) -> Result<(), CliError> {
     let registry = context.store.load()?;
     let probe = platform::probe()?;
-    let listeners = inspect::observe(context, &probe, None)?;
+    let listeners = inspect::observe(context, &probe, probe.report()?.listeners, None)?;
     let pairs: Vec<_> = listeners.iter().map(|s| (s.port, s.bind)).collect();
     let mut report = drift(&registry, &pairs, OffsetDateTime::now_utc());
     report.claimed_silent.retain(|entry| match entry {

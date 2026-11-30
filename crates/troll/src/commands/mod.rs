@@ -1,7 +1,7 @@
-use std::{fs, io};
+use std::{fs, io, path::Path};
 
 use troll_core::{Config, ProbeError, Store};
-use troll_probe::{ClassifierConfig, LinuxProbe, ephemeral_range};
+use troll_probe::{ClassifierConfig, LinuxProbe};
 
 use crate::{cli::Command, error::CliError, platform};
 
@@ -14,23 +14,39 @@ mod with;
 struct Context {
     config: Config,
     store: Store,
+    range_error: Option<ProbeError>,
 }
 
 impl Context {
     fn load() -> Result<Self, CliError> {
         let config_home = platform::config_home()?;
         let path = config_home.join("config.toml");
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(CliError::ReadConfig(path, error)),
+        let text = read_config(&path)?;
+        let (range, range_error) = match platform::proc_probe().ephemeral_range() {
+            Ok(range) => (range, None),
+            Err(error) => (None, Some(error)),
         };
-        let config = Config::parse(&config_home, &text, ephemeral_range())
+        let config = Config::parse(&config_home, &text, range)
             .map_err(|error| CliError::Config(path, error))?;
-        fs::create_dir_all(&config.registry_home)
-            .map_err(|error| CliError::RegistryHome(config.registry_home.clone(), error))?;
         let store = Store::new(&config.registry_home);
-        Ok(Self { config, store })
+        Ok(Self {
+            config,
+            store,
+            range_error,
+        })
+    }
+
+    fn load_for_allocation() -> Result<Self, CliError> {
+        let mut context = Self::load()?;
+        if let Some(error) = context.range_error.take() {
+            return Err(CliError::EphemeralRange(error));
+        }
+        Ok(context)
+    }
+
+    fn ensure_registry_home(&self) -> Result<(), CliError> {
+        let home = &self.config.registry_home;
+        fs::create_dir_all(home).map_err(|error| CliError::RegistryHome(home.clone(), error))
     }
 
     fn classifier(&self, probe: &LinuxProbe) -> Result<ClassifierConfig, ProbeError> {
@@ -45,6 +61,15 @@ impl Context {
     }
 }
 
+fn read_config(path: &Path) -> Result<String, CliError> {
+    let result = match fs::symlink_metadata(path) {
+        Ok(_) => fs::read_to_string(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) => Err(error),
+    };
+    result.map_err(|error| CliError::ReadConfig(path.to_owned(), error))
+}
+
 pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
     match command {
         Command::Init => not_built("init", "3.4"),
@@ -54,7 +79,15 @@ pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
             project,
             purpose,
             command,
-        } => return with::run(&Context::load()?, project, purpose, &command, json),
+        } => {
+            return with::run(
+                &Context::load_for_allocation()?,
+                project,
+                purpose,
+                &command,
+                json,
+            );
+        }
         Command::ImportLegacy { .. } => not_built("import-legacy", "4.1"),
         Command::Serve { .. } => not_built("serve", "3.1"),
         Command::Mcp => not_built("mcp", "3.3"),
@@ -69,7 +102,7 @@ pub fn run(command: Command, json: bool) -> Result<i32, CliError> {
             json,
         ),
         Command::Claim(args) => registry::claim(&Context::load()?, args, json),
-        Command::Lease(args) => registry::lease(&Context::load()?, args, json),
+        Command::Lease(args) => registry::lease(&Context::load_for_allocation()?, args, json),
         Command::Renew { port, duration } => {
             registry::renew(&Context::load()?, port, duration, json)
         }

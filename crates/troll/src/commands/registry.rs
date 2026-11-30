@@ -34,6 +34,7 @@ pub(super) fn claim(context: &Context, args: ClaimArgs, json: bool) -> Result<()
         container: args.container,
         used_by: args.used_by,
     };
+    context.ensure_registry_home()?;
     let entry = troll_core::claim(&context.store, &SystemClock, request)?;
     let result = ClaimOutput {
         schema: SCHEMA,
@@ -60,6 +61,7 @@ pub(super) fn lease(context: &Context, args: LeaseArgs, json: bool) -> Result<()
         duration: args.duration,
         bind: args.bind,
     };
+    context.ensure_registry_home()?;
     let entry = troll_core::lease(
         &context.store,
         &context.config.policy,
@@ -83,6 +85,7 @@ pub(super) fn renew(
     duration: Option<SignedDuration>,
     json: bool,
 ) -> Result<(), CliError> {
+    context.ensure_registry_home()?;
     let entry = troll_core::renew(
         &context.store,
         &context.config.policy,
@@ -108,6 +111,7 @@ pub(super) fn release(
     force_shared: bool,
     json: bool,
 ) -> Result<(), CliError> {
+    context.ensure_registry_home()?;
     let entry = match troll_core::release(&context.store, port, None, force_shared)? {
         Released::Permanent(entry) => ReleasedEntry::Permanent(entry),
         Released::Lease(entry) => ReleasedEntry::Lease(entry),
@@ -135,6 +139,9 @@ pub(super) fn release(
 
 pub(super) fn sweep(context: &Context, dry_run: bool, json: bool) -> Result<(), CliError> {
     let probe = platform::probe()?;
+    if !dry_run {
+        context.ensure_registry_home()?;
+    }
     let mut report = troll_core::sweep(&context.store, &probe, &probe, &SystemClock, dry_run)?;
     for leases in [
         &mut report.removed,
