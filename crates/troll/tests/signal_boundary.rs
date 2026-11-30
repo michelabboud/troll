@@ -29,11 +29,17 @@ fn has_signal_utility(source: &str) -> bool {
         literal
             .strip_prefix('"')
             .and_then(|rest| rest.split_once('"'))
-            .is_some_and(|(program, _)| SIGNAL_UTILITIES.contains(&program))
+            .is_some_and(|(program, _)| {
+                Path::new(program)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| SIGNAL_UTILITIES.contains(&name))
+            })
     })
 }
 
 fn dependency_table(section: &str) -> Option<&str> {
+    let section = section.strip_prefix("workspace.").unwrap_or(section);
     for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
         let path = if section.starts_with("target.") {
             let Some((_, path)) = section.rsplit_once(&format!(".{kind}")) else {
@@ -87,6 +93,10 @@ fn has_signal_dependency(manifest: &str) -> bool {
     false
 }
 
+fn has_child_kill(source: &str) -> bool {
+    source.contains("Child::kill(")
+}
+
 // This plain source scan is the mechanical half of ADR 0004's control.
 // Reviews are the other half and verify the call's provenance and behavior.
 #[test]
@@ -94,6 +104,17 @@ fn adr_0004_allows_only_one_child_signal_send_in_the_platform_function() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"));
     let platform = package.join("src/platform.rs");
     let caller = package.join("src/commands/with.rs");
+    let workspace_manifest = package
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("Cargo.toml");
+    assert!(
+        !has_signal_dependency(&fs::read_to_string(&workspace_manifest).unwrap()),
+        "direct nix or libc dependency in {}",
+        workspace_manifest.display()
+    );
     let mut sends = 0;
     let mut calls = 0;
     for krate in fs::read_dir(package.parent().unwrap()).unwrap() {
@@ -159,6 +180,11 @@ fn adr_0004_allows_only_one_child_signal_send_in_the_platform_function() {
                 "signal-sending executable in {}",
                 path.display()
             );
+            assert!(
+                !has_child_kill(&compact),
+                "Child::kill found in {}",
+                path.display()
+            );
             // These APIs originate SIGKILL and must stay outside production code.
             for forbidden in [".kill(", ".start_kill(", ".kill_on_drop("] {
                 assert!(
@@ -213,4 +239,39 @@ fn signal_utility_scan_covers_short_qualified_and_aliased_constructors() {
     ));
     assert!(has_signal_utility(r#"Process::new("pkill")"#));
     assert!(!has_signal_utility(r#"Command::new("kill-helper")"#));
+}
+
+#[test]
+fn signal_dependency_scan_covers_workspace_dependencies() {
+    for manifest in [
+        "[workspace.dependencies]\nnix = '0.32'",
+        "[workspace.dependencies]\nwrapper = { package = 'libc', version = '0.2' }",
+        "[workspace.dependencies.wrapper]\npackage = 'nix'",
+    ] {
+        assert!(has_signal_dependency(manifest), "{manifest}");
+    }
+    assert!(!has_signal_dependency(
+        "[workspace.dependencies]\nnix-helper = '1'"
+    ));
+}
+
+#[test]
+fn signal_utility_scan_covers_program_paths() {
+    for program in [
+        "/bin/kill",
+        "/usr/bin/pkill",
+        "./tools/killall",
+        "tools/skill",
+        "../xkill",
+    ] {
+        assert!(has_signal_utility(&format!("Command::new(\"{program}\")")));
+    }
+    assert!(!has_signal_utility(r#"Command::new("/bin/kill-helper")"#));
+}
+
+#[test]
+fn child_kill_scan_covers_associated_calls() {
+    assert!(has_child_kill("Child::kill(&mutchild)"));
+    assert!(has_child_kill("std::process::Child::kill(&mutchild)"));
+    assert!(!has_child_kill("Child::kill_on_drop(&mutchild)"));
 }

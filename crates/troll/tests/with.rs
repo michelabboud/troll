@@ -493,10 +493,9 @@ fn release_failure_reports_the_lease_identity_and_keeps_a_nonzero_child_status()
             assert!(stderr.contains(&format!("holder PID {}", lease.holder_pid.unwrap())));
             assert!(stderr.contains(json!(lease)["leased_at"].as_str().unwrap()));
             assert!(stderr.contains(&format!(
-                "Check with `troll check {}` that this lease is still yours before releasing it.",
+                "Check with `troll check {} --json` that this lease is still yours before releasing it.",
                 lease.port
             )));
-            assert!(stderr.contains("Add `--json` to see the full lease identity."));
         }
     }
 }
