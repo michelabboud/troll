@@ -4,7 +4,6 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
-    os::unix::fs::DirBuilderExt,
     path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc::{self, Receiver},
@@ -14,6 +13,7 @@ use std::{
 
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
+use troll_probe::LinuxProbe;
 
 mod support;
 
@@ -46,12 +46,17 @@ impl Fixture {
             .env("USER", "fixture-user")
             .env("TROLL_HOLDER", "serve-test")
             .env_remove("TROLL_TEST_PROC_ROOT")
+            .env_remove("TROLL_TEST_SERVICE_LOCK_RETRY")
             .stdin(Stdio::null());
         command
     }
 
     fn token_path(&self) -> PathBuf {
         self.0.path().join("state/troll/serve.token")
+    }
+
+    fn status_path(&self) -> PathBuf {
+        self.0.path().join("state/troll/serve.status")
     }
 
     fn start(&self, json: bool) -> Server {
@@ -83,6 +88,13 @@ impl Fixture {
         };
         assert_eq!(address.ip(), Ipv4Addr::LOCALHOST);
         assert_ne!(address.port(), 0);
+        let pid = process.child.id();
+        let start_time = LinuxProbe::new().process_start_time(pid).unwrap().unwrap();
+        let status: Value = serde_json::from_slice(&fs::read(self.status_path()).unwrap()).unwrap();
+        assert_eq!(
+            status,
+            json!({"schema": 1, "pid": pid, "start_time": start_time, "port": address.port()})
+        );
         let token = fs::read_to_string(self.token_path()).unwrap();
         assert_eq!(token.len(), 64);
         assert!(
@@ -521,9 +533,10 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
     server.stop();
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn live_serve_starts_after_brief_service_lock_contention() {
-    const HOLD_AFTER_SPAWN: Duration = Duration::from_millis(100);
+    use std::os::unix::fs::DirBuilderExt;
 
     let fixture = Fixture::new("");
     let state_dir = fixture.0.path().join("state/troll");
@@ -532,30 +545,27 @@ fn live_serve_starts_after_brief_service_lock_contention() {
         .mode(0o700)
         .create(&state_dir)
         .unwrap();
-    let (locked, lock_ready) = mpsc::channel();
-    let (started, child_started) = mpsc::channel();
-    let holder = thread::spawn(move || {
-        let lock = fs::File::create_new(state_dir.join("serve.lock")).unwrap();
-        lock.try_lock().unwrap();
-        locked.send(()).unwrap();
-        child_started.recv_timeout(WAIT).unwrap();
-        thread::sleep(HOLD_AFTER_SPAWN);
-    });
-    lock_ready.recv_timeout(WAIT).unwrap();
+    let lock = fs::File::create_new(state_dir.join("serve.lock")).unwrap();
+    lock.try_lock().unwrap();
     let mut command = fixture.command();
-    command.args(["serve", "--port", "0"]);
+    command
+        .args(["serve", "--port", "0"])
+        .env("TROLL_TEST_SERVICE_LOCK_RETRY", "1");
     let process = Running::start(command);
-    started.send(()).unwrap();
+    // The debug hook emits this line only after try_lock returns WouldBlock.
+    assert_eq!(process.next_line(), "troll test: serve.lock is busy");
+    drop(lock);
     let server = fixture.wait_until_listening(process, false);
-    holder.join().unwrap();
     server.get("/healthz").success(200);
     server.stop();
+    assert!(!fixture.status_path().exists());
 }
 
 #[test]
 fn live_serve_refuses_a_second_listener_without_replacing_the_token() {
     let fixture = Fixture::new("");
     let server = fixture.start(false);
+    let status = fs::read(fixture.status_path()).unwrap();
     let mut command = fixture.command();
     command.args(["serve", "--port", "0"]);
     let (exit, stderr) = Running::start(command).finish();
@@ -565,6 +575,7 @@ fn live_serve_refuses_a_second_listener_without_replacing_the_token() {
 
     let persisted = fs::read_to_string(fixture.token_path()).unwrap();
     assert!(persisted == server.token, "the session token was replaced");
+    assert_eq!(fs::read(fixture.status_path()).unwrap(), status);
     server
         .mutate("POST", "/api/v1/sweep", r#"{"dry_run":true}"#)
         .success(200);
@@ -610,6 +621,7 @@ fn live_serve_refuses_non_loopback_before_listening() {
     assert!(stderr.contains("only supports --bind 127.0.0.1"));
     assert!(!stderr.contains("listening on"));
     assert!(!fixture.token_path().exists());
+    assert!(!fixture.status_path().exists());
 }
 
 #[test]

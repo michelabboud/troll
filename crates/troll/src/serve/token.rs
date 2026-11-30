@@ -1,17 +1,10 @@
-use std::{
-    fs,
-    io::{self, Write},
-    path::Path,
-    process,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{io, path::Path};
 
 use crate::{error::CliError, platform};
 
 const TOKEN_BYTES: usize = 32;
 const TOKEN_FILE: &str = "serve.token";
 const HEX: &[u8; 16] = b"0123456789abcdef";
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub(super) struct SessionToken(String);
 
@@ -51,26 +44,7 @@ impl SessionToken {
     }
 
     pub(super) fn write(&self, dir: &Path) -> io::Result<()> {
-        platform::private_state_dir(dir)?;
-        let (temp, mut file) = loop {
-            let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-            let temp = dir.join(format!(".serve-token-{}-{sequence}", process::id()));
-            match platform::create_private_file(&temp) {
-                Ok(file) => break (temp, file),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-        };
-        let result = (|| {
-            file.write_all(self.0.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temp, dir.join(TOKEN_FILE))
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        result
+        platform::write_private_state_file(dir, TOKEN_FILE, self.0.as_bytes())
     }
 }
 
@@ -107,7 +81,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn token_file_is_private_and_atomically_replaced() {
-        use std::{io::Read, os::unix::fs::PermissionsExt};
+        use std::{fs, io::Read, os::unix::fs::PermissionsExt};
 
         let fixture = crate::test_support::TempDir::new();
         let state = fixture.path().join("state/troll");

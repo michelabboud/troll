@@ -432,6 +432,25 @@ fn process_liveness_handles_running_and_zombie_states() {
     assert!(error.contains("8/task"), "{error}");
 }
 
+#[test]
+fn process_start_time_excludes_dead_process_groups() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(STAT_WORKER));
+    assert_eq!(probe.process_start_time(7).unwrap(), Some(500));
+
+    let mut stat = STAT_WORKER.to_vec();
+    let state = stat.iter().rposition(|&byte| byte == b')').unwrap() + 2;
+    stat[state] = b'Z';
+    fs::write(fixture.path().join("7/stat"), stat).unwrap();
+    write_task_stat(&fixture, 7, 'Z');
+    fs::write(fixture.path().join("7/status"), "Threads:\t1\n").unwrap();
+    assert_eq!(probe.process_start_time(7).unwrap(), None);
+
+    write_task_stat(&fixture, 8, 'R');
+    fs::write(fixture.path().join("7/status"), "Threads:\t2\n").unwrap();
+    assert_eq!(probe.process_start_time(7).unwrap(), Some(500));
+}
+
 fn write_task_stat(fixture: &Fixture, tid: u32, state: char) {
     let task = fixture.path().join("7/task").join(tid.to_string());
     fs::create_dir_all(&task).unwrap();
@@ -565,6 +584,8 @@ fn missing_pid_is_unknown_under_hidepid() {
 
         let err = probe.is_alive(7).unwrap_err().to_string();
         assert!(err.contains("process not visible under hidepid"));
+        let err = probe.process_start_time(7).unwrap_err().to_string();
+        assert!(err.contains("process not visible under hidepid"));
     }
 }
 
@@ -582,6 +603,7 @@ fn missing_pid_is_dead_without_hidepid_on_the_proc_mount() {
         );
 
         assert!(!probe.is_alive(7).unwrap());
+        assert_eq!(probe.process_start_time(7).unwrap(), None);
     }
 }
 
@@ -621,7 +643,13 @@ fn proc_mount_path_with_literal_carriage_return_matches() {
 
 #[test]
 fn reports_current_process_alive() {
-    assert!(LinuxProbe::new().is_alive(std::process::id()).unwrap());
+    let probe = LinuxProbe::new();
+    let pid = std::process::id();
+    assert!(probe.is_alive(pid).unwrap());
+    assert_eq!(
+        probe.process_start_time(pid).unwrap(),
+        Some(probe.current_process_start_time().unwrap())
+    );
 }
 
 #[test]
@@ -635,10 +663,28 @@ fn process_stat_malformed_is_an_error() {
 }
 
 #[test]
+fn missing_or_invalid_start_time_is_a_probe_error() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, None);
+    let path = fixture.path().join("7/stat");
+    for stat in [
+        "7 (worker) S 1 0\n",
+        "7 (worker) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 invalid 23\n",
+    ] {
+        fs::write(&path, stat).unwrap();
+        let error = probe.process_start_time(7).unwrap_err().to_string();
+        assert!(error.contains("malformed process start time"), "{error}");
+        assert!(error.contains(path.to_str().unwrap()), "{error}");
+    }
+}
+
+#[test]
 fn process_stat_read_failure_is_an_error() {
     let (fixture, probe) = proc_fixture();
     fs::create_dir_all(fixture.path().join("7/stat")).unwrap();
     let error = probe.is_alive(7).unwrap_err();
+    assert!(error.to_string().contains("7/stat"));
+    let error = probe.process_start_time(7).unwrap_err();
     assert!(error.to_string().contains("7/stat"));
 }
 

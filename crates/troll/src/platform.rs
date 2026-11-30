@@ -2,9 +2,10 @@ use std::{
     env,
     ffi::OsStr,
     fs::{self, File, OpenOptions, TryLockError},
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
-    process::Child,
+    process::{self, Child},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -17,7 +18,7 @@ use crate::{cli::Color, error::CliError};
 const SERVICE_LOCK_FILE: &str = "serve.lock";
 const SERVICE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 const SERVICE_LOCK_STARTUP_WINDOW: Duration = Duration::from_secs(1);
-const SERVICE_LOCK_PROBE_WINDOW: Duration = Duration::from_millis(200);
+static NEXT_STATE_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub fn use_color(choice: Color) -> bool {
     color_decision(
@@ -94,7 +95,7 @@ pub fn private_state_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-pub fn create_private_file(path: &Path) -> io::Result<std::fs::File> {
+fn create_private_file(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
@@ -115,6 +116,34 @@ pub fn create_private_file(path: &Path) -> io::Result<std::fs::File> {
     }
 }
 
+pub fn write_private_state_file(dir: &Path, name: &str, contents: &[u8]) -> io::Result<()> {
+    private_state_dir(dir)?;
+    let (temp, mut file) = loop {
+        let sequence = NEXT_STATE_TEMP.fetch_add(1, Ordering::Relaxed);
+        let temp = dir.join(format!(".{name}-{}-{sequence}", process::id()));
+        match create_private_file(&temp) {
+            Ok(file) => break (temp, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let result = (|| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, dir.join(name))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
 /// Keep the returned file open to hold the service lock.
 pub fn acquire_service_lock(state_dir: &Path) -> io::Result<Option<File>> {
     private_state_dir(state_dir)?;
@@ -124,16 +153,25 @@ pub fn acquire_service_lock(state_dir: &Path) -> io::Result<Option<File>> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => open_service_lock(&path)?,
         Err(error) => return Err(error),
     };
-    // A concurrent status probe can take the lock briefly while serve is starting.
-    try_service_lock(file, SERVICE_LOCK_STARTUP_WINDOW)
-}
-
-pub fn service_is_running(state_dir: &Path) -> io::Result<bool> {
-    match open_service_lock(&state_dir.join(SERVICE_LOCK_FILE)) {
-        // A successful attempt ends the probe and drops the guard immediately.
-        Ok(file) => Ok(try_service_lock(file, SERVICE_LOCK_PROBE_WINDOW)?.is_none()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+    // Integration tests can observe the first contention before releasing their lock.
+    #[cfg(debug_assertions)]
+    let mut report_contention = env::var_os("TROLL_TEST_SERVICE_LOCK_RETRY").is_some();
+    let deadline = Instant::now() + SERVICE_LOCK_STARTUP_WINDOW;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::Error(error)) => return Err(error),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        #[cfg(debug_assertions)]
+        if std::mem::take(&mut report_contention) {
+            let _ = writeln!(io::stderr().lock(), "troll test: serve.lock is busy");
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        thread::sleep(SERVICE_LOCK_RETRY_INTERVAL.min(remaining));
     }
 }
 
@@ -145,22 +183,6 @@ fn open_service_lock(path: &Path) -> io::Result<File> {
         ));
     }
     OpenOptions::new().read(true).write(true).open(path)
-}
-
-fn try_service_lock(file: File, retry_window: Duration) -> io::Result<Option<File>> {
-    let deadline = Instant::now() + retry_window;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(Some(file)),
-            Err(TryLockError::Error(error)) => return Err(error),
-            Err(TryLockError::WouldBlock) => {}
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok(None);
-        }
-        thread::sleep(SERVICE_LOCK_RETRY_INTERVAL.min(remaining));
-    }
 }
 
 pub fn service_log_writer() -> io::Result<File> {

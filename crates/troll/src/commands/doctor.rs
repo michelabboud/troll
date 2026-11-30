@@ -14,6 +14,7 @@ use crate::{
     error::CliError,
     output::{self, SCHEMA},
     platform,
+    serve::status::{FILE_NAME, ServiceStatus},
 };
 
 use super::read_config;
@@ -172,9 +173,7 @@ fn build_report() -> (DoctorOutput, i32) {
         ),
         Err(e) => Row::new("probe", "failed", e.to_string()),
     });
-    checks.push(service_row(
-        config.as_ref().ok().and_then(|c| c.service_port),
-    ));
+    checks.push(service_row());
     let counts = match (&registry, &scan) {
         (Some(r), Ok(scan)) => {
             let pairs: Vec<_> = scan.listeners.iter().map(|s| (s.port, s.addr)).collect();
@@ -225,20 +224,32 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
     Ok(exit_code)
 }
 
-fn service_row(configured_port: Option<u16>) -> Row {
-    let running = platform::state_home().and_then(|state_dir| {
-        platform::service_is_running(&state_dir)
-            .map_err(|error| CliError::Serve("check the service lock", error))
-    });
-    let (status, mut detail) = match running {
-        Ok(true) => ("ok", String::from("running")),
-        Ok(false) => ("ok", String::from("not running")),
-        Err(error) => ("warning", error.to_string()),
+fn service_row() -> Row {
+    let state_dir = match platform::state_home() {
+        Ok(state_dir) => state_dir,
+        Err(error) => return Row::new("service", "warning", error.to_string()),
     };
-    if let Some(port) = configured_port {
-        detail.push_str(&format!(" (configured port {port})"));
+    let path = state_dir.join(FILE_NAME);
+    let status = match ServiceStatus::read(&path) {
+        Ok(Some(status)) => status,
+        Ok(None) => return Row::new("service", "ok", "not running"),
+        Err(error) => {
+            return Row::new(
+                "service",
+                "warning",
+                format!("could not read {}: {error}", path.display()),
+            );
+        }
+    };
+    match status.live_port(&platform::proc_probe()) {
+        Ok(Some(port)) => Row::new("service", "ok", format!("running on port {port}")),
+        Ok(None) => Row::new("service", "ok", "not running (stale status file)"),
+        Err(error) => Row::new(
+            "service",
+            "warning",
+            format!("could not verify {}: {error}", path.display()),
+        ),
     }
-    Row::new("service", status, detail)
 }
 
 fn locking(home: &Path) -> Result<bool, String> {

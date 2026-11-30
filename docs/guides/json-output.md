@@ -229,9 +229,13 @@ registry home and registry file absent.
 Warnings alone exit 0. Failed checks exit 1. If another process holds the
 registry lock through the read timeout, doctor returns the full report with
 `counts: null` and exits 4. An immediately busy lock during the capability
-self-test produces a warning. The service row reports `running` while a
-process holds `serve.lock` and `not running` otherwise. It includes the
-configured `service_port` when present. Use `GET /healthz` to check the listener.
+self-test produces a warning. The service row reads `serve.status` in the
+[service state directory](#service). It reports `running on port P` when
+`/proc` shows a live PID with the recorded process start time. It reports
+`not running` when the file is absent and `not running (stale status file)`
+when the PID is dead or the start time differs. An unreadable or malformed
+file or a process probe error produces a warning naming `serve.status`.
+Doctor leaves `serve.lock` untouched. Use `GET /healthz` to check the listener.
 
 ```json
 {"schema":1,"checks":[{"name":"config","status":"ok","detail":"configuration and policy valid"}],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
@@ -270,10 +274,18 @@ one `X-Troll-Token` header with the session token. Read the 64-character token
 from `$XDG_STATE_HOME/troll/serve.token` if `XDG_STATE_HOME` is absolute,
 or from `$HOME/.local/state/troll/serve.token` otherwise. The service holds
 an exclusive `serve.lock` in that state directory until it exits. A second
-instance using the same directory exits 1 before binding or publishing a
-token. Startup atomically replaces the token file, which is created with
-mode 0600. The state directory is created with mode 0700. An existing state
-directory must exclude group and other access. The files remain after shutdown.
+instance using the same directory retries for up to one second and exits 1
+before binding or publishing a token if the lock stays busy. After acquiring
+the lock and binding, startup atomically replaces both `serve.token` and
+`serve.status` with mode 0600. The status file contains `schema`, `pid`,
+`start_time` (Linux `/proc` clock ticks since boot), and the actual bound `port`.
+The state directory is created with mode 0700. An existing state directory
+must exclude group and other access. On graceful shutdown the service attempts
+to remove `serve.status`. The token and lock files remain.
+
+```json
+{"schema":1,"pid":12345,"start_time":987654,"port":8123}
+```
 
 Send an object with `Content-Type: application/json` on every `POST`.
 Parameters such as `charset=utf-8` are allowed. Media types ending in
@@ -299,8 +311,11 @@ then `unknown`. It returns `EphemeralRange` if the Linux ephemeral range
 could not be read at startup. Lease deletion can remove a lease held by any
 holder and leaves permanent claims intact.
 To act on a specific lease, send the `leased_at` timestamp from its response.
-Renew takes it as an RFC 3339 string in the JSON body. Delete takes it in
-the query string, with `+` in a numeric offset encoded as `%2B`. Omit
+Renew takes an RFC 3339 string in the JSON body. Delete takes it in
+the query string, with `+` in a numeric offset encoded as `%2B`. The
+timestamp may have a fractional second with 1–9 digits. Seconds must be
+`00`–`59`, and the offset must be `Z`, `z`, or a numeric offset in `±hh:mm`
+form. Every `leased_at` emitted by troll qualifies. Omit
 `leased_at` to act on the current lease on that port. A malformed timestamp
 returns 400. A timestamp that differs from the current lease's `leased_at`
 returns 409 `Changed` and leaves the lease untouched.

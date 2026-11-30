@@ -60,7 +60,9 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## doctor
 
-`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service state and drift counts. The service row reports whether a process holds `serve.lock` and includes the configured `service_port` when present. It warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the capability self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report.
+`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service state and drift counts. The service row reads `serve.status` without opening `serve.lock`. It reports `running on port P` when `/proc` confirms a live PID with the recorded start time, `not running` when the file is absent, and `not running (stale status file)` when the PID is dead or the start time differs. An unreadable or malformed file or a process probe error produces a warning naming `serve.status`.
+
+Doctor warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the registry locking self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report.
 
 ## import-legacy
 
@@ -70,7 +72,9 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 `troll serve [--port N] [--bind 127.0.0.1] [--json]` starts the local HTTP API and sweeps reclaimable leases every `sweep_interval` (default one hour, maximum seven days). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. Only one service can run per state directory. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. When standard error stalls and the log queue fills, the service drops ordinary log lines and reports how many when output resumes. SIGINT and SIGTERM allow up to 10 seconds for graceful shutdown.
 
-Mutations require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. Send POST bodies as `application/json`. Media types ending in `+json` return 415. For a release confirmed against a specific lease, send its RFC 3339 `leased_at` as a DELETE query parameter. Send it in the JSON body for a guarded renew. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
+After acquiring `serve.lock` and binding, the service atomically writes `serve.status` in `$XDG_STATE_HOME/troll` if `XDG_STATE_HOME` is absolute, or in `$HOME/.local/state/troll` otherwise. It writes mode 0600 JSON with `schema: 1`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), and the actual bound `port`. The service attempts to remove the file on graceful shutdown.
+
+Mutations require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. Send POST bodies as `application/json`. Media types ending in `+json` return 415. For a release confirmed against a specific lease, send its RFC 3339 `leased_at` as a DELETE query parameter. Send it in the JSON body for a guarded renew. A fractional second, when present, has 1–9 digits. Seconds must be `00`–`59`, and the offset must be `Z`, `z`, or a numeric offset in `±hh:mm` form. In the DELETE query, encode `+` as `%2B`. Every `leased_at` emitted by troll qualifies. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
 
 ## mcp
 
