@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.28 — 2026-11-30
+
+- Task 3.2: the web page. `troll serve` now serves a dashboard at `/`.
+  - Four tables (Services, Apps, Leases, Unregistered) with port, status,
+    claim (project and service, or project and purpose), owning process,
+    kind, tier and lease expiry; three drift counters that filter the tables;
+    a filter by kind; refresh every 5 seconds, paused while a confirmation is
+    open or the tab is hidden; light and dark themes.
+  - Two actions only: release a lease and run the sweep, each behind an
+    in-page confirmation. Release names the lease's start time, so a lease
+    replaced in the meantime is refused and the page says so; the sweep shows
+    a preview first.
+  - When a refresh fails the page keeps its last data and shows the error.
+    When a scan could not read every row, the page says the view may be
+    missing ports.
+  - The session token sits in a meta tag of the page, which is never cached.
+    A strict content security policy allows no inline script, no outside
+    loads and no framing; every value from `/proc` or the registry is written
+    as plain text. A page left open across a service restart tells you to
+    reload.
+- Security headers (`Content-Security-Policy`, `X-Content-Type-Options`,
+  `Referrer-Policy`, `X-Frame-Options`) on every response the service's
+  router produces, the JSON API included.
+
 ## 0.0.27 — 2026-11-30
 
 - Task 3.1: `troll serve`, the local HTTP API.

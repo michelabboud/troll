@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="troll-token" content="{{TROLL_TOKEN}}">
+  <title>troll — Port registry</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="dashboard">
+    <header class="masthead">
+      <div class="identity">
+        <h1>troll</h1>
+        <span id="listening-address" class="numeric">127.0.0.1:{{TROLL_PORT}}</span>
+      </div>
+      <div class="refresh-controls">
+        <span>Last refresh <time id="last-refresh" class="numeric">Never</time></span>
+        <button id="refresh-toggle" type="button" disabled>Pause refresh</button>
+      </div>
+    </header>
+
+    <p id="fetch-error" class="banner error" role="alert" hidden></p>
+    <p id="scan-warning" class="banner warning" role="status" hidden></p>
+    <noscript><p class="banner warning">JavaScript is required to load the port registry.</p></noscript>
+
+    <div id="drift-filters" class="counters" role="group" aria-label="Filter by drift">
+      <button type="button" data-drift="listening_unclaimed" aria-pressed="false" disabled>
+        <span>Listening unclaimed</span>
+        <strong class="numeric" data-count>—</strong>
+      </button>
+      <button type="button" data-drift="claimed_silent" aria-pressed="false" disabled>
+        <span>Claimed silent</span>
+        <strong class="numeric" data-count>—</strong>
+      </button>
+      <button type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
+        <span>Leases expiring within 2 h</span>
+        <strong class="numeric" data-count>—</strong>
+      </button>
+    </div>
+
+    <div class="toolbar">
+      <div id="kind-filters" class="segments" role="group" aria-label="Filter by kind">
+        <button type="button" data-kind="all" aria-pressed="true">All</button>
+        <button type="button" data-kind="ours" aria-pressed="false">Ours</button>
+        <button type="button" data-kind="system" aria-pressed="false">System</button>
+        <button type="button" data-kind="third-party" aria-pressed="false">Third-party</button>
+        <button type="button" data-kind="unknown" aria-pressed="false">Unknown</button>
+      </div>
+      <button id="sweep-button" type="button" disabled>Sweep</button>
+    </div>
+    <p id="action-result" class="result" role="status"></p>
+
+    <section aria-labelledby="services-heading">
+      <h2 id="services-heading">Services</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="services-heading">
+        <table id="services-table" aria-labelledby="services-heading">
+          <thead>
+            <tr><th scope="col">Port</th><th scope="col">Status</th><th scope="col">Claim</th><th scope="col">Owner</th><th scope="col">Kind</th><th scope="col">Tier</th><th scope="col">Lease expiry</th></tr>
+          </thead>
+          <tbody><tr><td colspan="7" class="empty">No data loaded.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="apps-heading">
+      <h2 id="apps-heading">Apps</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="apps-heading">
+        <table id="apps-table" aria-labelledby="apps-heading">
+          <thead>
+            <tr><th scope="col">Port</th><th scope="col">Status</th><th scope="col">Claim</th><th scope="col">Owner</th><th scope="col">Kind</th><th scope="col">Tier</th><th scope="col">Lease expiry</th></tr>
+          </thead>
+          <tbody><tr><td colspan="7" class="empty">No data loaded.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="leases-heading">
+      <h2 id="leases-heading" tabindex="-1">Leases</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="leases-heading">
+        <table id="leases-table" aria-labelledby="leases-heading">
+          <thead>
+            <tr><th scope="col">Port</th><th scope="col">Status</th><th scope="col">Claim</th><th scope="col">Owner</th><th scope="col">Kind</th><th scope="col">Tier</th><th scope="col">Lease expiry</th><th scope="col">Actions</th></tr>
+          </thead>
+          <tbody><tr><td colspan="8" class="empty">No data loaded.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="unregistered-heading">
+      <h2 id="unregistered-heading">Unregistered</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="unregistered-heading">
+        <table id="unregistered-table" aria-labelledby="unregistered-heading">
+          <thead>
+            <tr><th scope="col">Port</th><th scope="col">Status</th><th scope="col">Claim</th><th scope="col">Owner</th><th scope="col">Kind</th><th scope="col">Tier</th><th scope="col">Lease expiry</th></tr>
+          </thead>
+          <tbody><tr><td colspan="7" class="empty">No data loaded.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <dialog id="confirmation-dialog" aria-labelledby="confirmation-title" aria-describedby="confirmation-message">
+      <h2 id="confirmation-title"></h2>
+      <p id="confirmation-message" role="status" tabindex="-1"></p>
+      <ul id="confirmation-leases" hidden></ul>
+      <div class="dialog-actions">
+        <button id="confirmation-cancel" type="button" autofocus>Cancel</button>
+        <button id="confirmation-submit" class="primary" type="button" disabled hidden></button>
+      </div>
+    </dialog>
+  </main>
+</body>
+</html>

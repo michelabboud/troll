@@ -6,3 +6,4 @@
 docs/security/backlog.local.md
 .hygiene.json
 /CLAUDE.local.md
+.playwright-mcp/

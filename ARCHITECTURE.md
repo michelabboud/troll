@@ -34,7 +34,7 @@
   embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes
   the fields and exit codes. `troll with` leases a port, starts a child with
   inherited standard streams, and releases that lease after waiting for it.
-  Later tasks add the embedded web page and rmcp server.
+  A later task adds the rmcp server.
 
 ## HTTP service
 
@@ -51,6 +51,21 @@ Tokio's blocking pool. Lease deletion only searches leases. The background
 sweep uses the same builder and waits one configured interval before its
 first run. SIGINT and SIGTERM stop the listener, drain active requests and
 let a sweep in progress finish before exit.
+
+## Web page
+
+`troll serve` embeds the dashboard HTML, JavaScript and CSS from
+`crates/troll/web` at compile time. The page and assets pass through the same
+`Host` check as the API. The HTML response carries the current session token
+in a meta tag and uses `Cache-Control: no-store`. A Content Security Policy
+restricts scripts, styles and API requests to the same origin.
+
+The browser reads the existing ports and drift endpoints every five seconds
+and retains the last successful view on a fetch error. It renders process
+names as text. Its two mutations are release and sweep. Release sends the
+confirmed lease's full creation timestamp, and sweep previews removals with
+a dry run before asking the user to run it. Both requests use the session
+token header. [Service reference](docs/guides/json-output.md#service)
 
 ## Invariants
 
