@@ -1,7 +1,7 @@
 # HANDOFF.md
 
-Current tape: `docs/handoffs/2026-11-29-first-commit.md` (2026-11-29).
+Current tape: `docs/handoffs/2026-12-01-console-phase-start.md` (2026-12-01).
 
-- Plan approved; tasks 1.1 to 1.3 are done, at `checkpoint/0.0.6`. Task 1.3's deep review is ruled; its fixes landed at `checkpoint/0.0.8`.
-- Next: task 1.4, claims, leases and sweep. Signal forwarding is decided (ADR 0004).
-- Nothing is running and nothing is installed.
+- Version 0.0.43; batch B ruled; the maintainer's migration (task 4.3) done; troll runs as a user service on 7201.
+- The web console phase with app groups (tasks 4.6–4.13) is approved; task 4.6, the console core, is in a development lane, uncommitted.
+- Next: harvest 4.6, gate, merge, deep review; then apps, red zones, CLI/MCP/HTTP, the page design for the maintainer's approval.

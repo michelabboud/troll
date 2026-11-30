@@ -1,0 +1,112 @@
+# Handoff — 2026-12-01: web console phase started
+
+Written by the coordinator session at the maintainer's order to write full
+handoffs before tokens run out. Private coordination notes for this machine
+are in the git-ignored `docs/handoffs/2026-12-01-console-phase-start.local.md`.
+
+## Resume with hexe-orc
+
+Start line (run only on the maintainer's word; the 2026-12-01 order is
+"finish running jobs, start nothing new"):
+
+```sh
+hexe-orc -C ~/projects/troll -n troll-console docs/handoffs/2026-12-01-console-phase-start.md
+```
+
+Instructions for the orchestrator:
+
+- Read `CLAUDE.md`, `CLAUDE.local.md`, the private companion file named
+  above, and the plan (`docs/plans/2026-11-29-troll-plan.md`: decisions
+  D14–D17 and phase 4W) before dispatching anything.
+- You coordinate; Ari lanes build and review. One task per lane, each in its
+  own worktree under `../troll_lanes/<name>`, locked with owner, task, date
+  and state. Every brief names every file the change forces (see Gotchas)
+  and ends with the lane's gate commands.
+- Start at "Next steps" step 1 below. Run tasks back to back; stop only at the
+  gates the plan keeps (a deep review on a security-floor task, gate G3 for
+  the page design, a blocking finding, anything on the maintainer's approval
+  list).
+- Never stop or signal a process from troll's code, never add a dependency
+  without a vetting note, never put platform code in `troll-core`, never put
+  anything machine-specific or private in tracked files.
+
+## Repository state
+
+- Branch `main`, last commit `2f7a2ae` ("web console phase approved"),
+  pushed. Version **0.0.43** (`checkpoint/0.0.43`). The handoff commit itself
+  follows on `main`.
+- Rulesets on GitHub: `main` refuses force pushes and deletion; `v*` and
+  `checkpoint/*` tags are immutable; pull requests merge with a merge commit
+  only. Secret push protection is on.
+- One lane branch is open: `lane/4.6-core` in the worktree
+  `../troll_lanes/4.6-core` (locked, owner `claude-coordinator`), cut from
+  `2f7a2ae`, **uncommitted work in progress** (see below).
+
+## Verified done
+
+- Phases 1–3 and tasks 4.1–4.2, all reviewed; batch B ruled by the maintainer
+  on 2026-11-30 after seven fix rounds (`docs/reviews/2026-11-30-batch-B-review.md`).
+- Task 4.3 (the maintainer's own migration) done 2026-11-30.
+- 0.0.42: troll's service port suggestion starts at 7201 (ADR 0009). Host
+  `just ci` green, 404 tests. **Not yet reviewed** (it was meant as a small
+  batch C); fold it into the batch D review of the console phase.
+- 0.0.43 and `d744d9f`/`2f7a2ae`: the plan revision for the web console with
+  app groups (phase 4W: tasks 4.6–4.13, decisions D14–D17, gate G3),
+  **approved by the maintainer on 2026-12-01**. The plan file's header still
+  says "draft"; the planner was asked to flip it, `PLAN.md` already says
+  approved.
+- PR #1 (quick start and ideas) merged as `395a863`.
+
+## In progress
+
+- **Task 4.6, console core** (registry schema 2, in-place edit with an entry
+  tag, `web`, `component`, `group`, zone model; ADRs 0010–0012). Dispatched
+  to a development lane with the brief kept by the coordinator; the first run
+  stopped correctly on a file-boundary gap (`troll-core/src/lease.rs`), the
+  brief was corrected and the lane re-dispatched. Its result is uncommitted
+  in `../troll_lanes/4.6-core`.
+
+## Next steps, in order
+
+1. When the 4.6 lane returns: read its diff, run the host gate (`just ci`,
+   which includes the socket, signal and terminal tests the lane sandbox
+   cannot run), commit on `lane/4.6-core`, merge with `--no-ff`, bump the
+   version (below), tag `checkpoint/<VERSION>`, push.
+2. Task 4.6 is on the security floor: a deep review of that commit before
+   4.7 builds on it.
+3. 4.7 apps and stacks → 4.8 red zones → 4.9 CLI and MCP and 4.10 HTTP
+   (parallel lanes) → 4.11 design pass, **gate G3: the maintainer approves the
+   page design** → 4.12 the page → 4.13 docs and skills, then the batch D
+   reviews (include the 0.0.42 change).
+4. Then 4.4 and 4.5 (maintainer rollout letters), 5.1 docs, 5.2 release gate
+   G2 and `v0.1.0`.
+
+## Gotchas
+
+- **Version bump touches five files:** `VERSION`, line 8 of the root
+  `Cargo.toml`, `integrations/claude-code/.claude-plugin/plugin.json`,
+  `integrations/codex/.codex-plugin/plugin.json`,
+  `.claude-plugin/marketplace.json`; then `cargo update -w --offline -q`.
+  Tests fail if any differ.
+- **Two different "schema" numbers:** 4.6 moves the registry *file* to schema
+  2; every JSON *reply* envelope stays `"schema": 1`.
+- **Lane briefs must name every file a change forces**, including production
+  constructors of any struct that gains a field (grep `Name {` across all
+  crates) and tests that assert a changed string.
+- **Disk is tight** (about 36 GB free, 97% used): `cargo clean` the main
+  target after each gate; measure load before builds (green below 25 on this
+  28-core host).
+- Lanes in the sandbox cannot run `--test commands`, `serve`, `mcp` or
+  `with`; the coordinator runs those on the host.
+
+## Left running
+
+- The 4.6 development lane (background). Teardown if it must be abandoned:
+  let it exit; then, after checking the worktree is the lane's own and holds
+  nothing unpushed you want, `git worktree unlock ../troll_lanes/4.6-core`,
+  `git worktree remove ../troll_lanes/4.6-core` (add nothing like `--force`
+  without the maintainer), `git branch -D lane/4.6-core` only if its work is
+  discarded on purpose.
+- troll's own service on the maintainer's machine (user unit
+  `troll.service`); see the local notes. Stop with
+  `systemctl --user stop troll.service`.
