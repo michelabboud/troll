@@ -95,7 +95,7 @@ impl Fixture {
         let status: Value = serde_json::from_slice(&fs::read(self.status_path()).unwrap()).unwrap();
         assert_eq!(
             status,
-            json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": address.port(), "registry_home": self.0.path().join("registry").canonicalize().unwrap()})
+            json!({"schema": 1, "pid": pid, "start_time": start_time, "boot_id": boot_id, "port": address.port(), "registry_home": self.0.path().canonicalize().unwrap().join("registry")})
         );
         let token = fs::read_to_string(self.token_path()).unwrap();
         assert_eq!(token.len(), 64);
