@@ -89,7 +89,8 @@ configuration, the entry looks like this.
 
 Use the same configuration home as your shell if you use a custom registry.
 The server works directly against the registry and exits when the client
-closes standard input. The protocol always uses JSON.
+closes standard input and pending replies drain. A host that stops reading
+standard output can delay exit. The protocol always uses JSON.
 
 Troll serves MCP `2026-07-28` and `2025-11-25`. For `2026-07-28`, send
 `server/discover` to read supported versions, capabilities and server
@@ -98,16 +99,22 @@ identity. Every request carries the version and client capabilities in
 
 - `troll_check` shows registry entries and live listeners for one port. Call it before binding a fixed port.
 - `troll_list` shows the port inventory. Pass `drift: true` to see differences between the registry and live listeners.
-- `troll_lease` returns a free port for a temporary process that needs a known port. Release it when done. A sweep reclaims expired leases on silent ports. An expired lease on a listening port stays overdue. Tests bind port 0 and never lease.
+- `troll_lease` picks the lowest free port in the configured lease range. Release it when done. A new lease duration above the maximum is refused. A sweep reclaims silent expired leases and can reclaim a silent lease earlier if its supplied PID has exited. An expired lease on a listening port stays overdue. Tests bind port 0 and never lease.
 - `troll_renew` sets expiry to now plus the duration, which defaults to the configured lease duration and is capped at the configured maximum. A shorter duration can shorten a lease.
 - `troll_release` releases a lease when you finish. Use `troll release` on the command line for permanent claims.
 - `troll_claim` registers a fixed port for a project's long-lived service or app. Prefer a lease when unsure.
 
 Renew and release require the lease's original `leased_at`. Read it from
 `troll_check` or `troll_list` if you only know the port. After a cancelled,
-timed-out or failed lease, claim, renew or release call, read the port with
-`troll_check` before retrying. Use `troll_list` to find the lease if a lost
-reply left you without the port.
+timed-out or failed lease, claim, renew or release call, wait for the registry
+lock timeout (10 seconds by default), then read the port with `troll_check`
+before retrying. The original call can still commit while waiting for that
+lock after cancellation or timeout. Use `troll_list` to find the lease if a
+lost reply left you without the port.
+
+Invalid arguments to a known tool return `isError: true` with the CLI error
+envelope, kind `InvalidRequest` and exit code 2, in both structured and text
+content. Unknown tools and malformed call envelopes return JSON-RPC `-32602`.
 
 [Tool arguments and JSON replies](guides/json-output.md#mcp)
 

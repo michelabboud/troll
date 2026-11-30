@@ -73,35 +73,43 @@ impl From<PortRole> for RoleArg {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CheckInput {
+    #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ListInput {
+    #[serde(deserialize_with = "deserialize_kind", default)]
     kind: Option<KindFilter>,
+    #[serde(deserialize_with = "deserialize_role", default)]
     role: Option<PortRole>,
-    #[serde(default)]
+    #[serde(deserialize_with = "deserialize_drift", default)]
     drift: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LeaseInput {
+    #[serde(deserialize_with = "deserialize_project")]
     project: String,
+    #[serde(deserialize_with = "deserialize_purpose")]
     purpose: String,
     /// Positive integer followed by s, m, h or d, such as 2h. Defaults to the configured lease duration.
     #[serde(default, deserialize_with = "deserialize_duration")]
     #[schemars(with = "Option<String>", regex(pattern = "^[0-9]*[1-9][0-9]*[smhd]$"))]
     duration: Option<SignedDuration>,
     /// Optional process ID that informs lease reclamation.
+    #[serde(deserialize_with = "deserialize_pid", default)]
     pid: Option<NonZeroU32>,
+    #[serde(deserialize_with = "deserialize_bind", default)]
     bind: Option<IpAddr>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RenewInput {
+    #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
     /// Positive integer followed by s, m, h or d, such as 2h. Defaults to the configured lease duration.
     #[serde(default, deserialize_with = "deserialize_duration")]
@@ -116,6 +124,7 @@ struct RenewInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ReleaseInput {
+    #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
     /// Original RFC 3339 lease identity from troll.
     #[serde(deserialize_with = "deserialize_required_leased_at")]
@@ -126,29 +135,69 @@ struct ReleaseInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ClaimInput {
+    #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
+    #[serde(deserialize_with = "deserialize_project")]
     project: String,
+    #[serde(deserialize_with = "deserialize_service")]
     service: String,
+    #[serde(deserialize_with = "deserialize_role", default)]
     role: Option<PortRole>,
+    #[serde(deserialize_with = "deserialize_bind", default)]
     bind: Option<IpAddr>,
+    #[serde(deserialize_with = "deserialize_container", default)]
     container: Option<String>,
+    #[serde(deserialize_with = "deserialize_used_by", default)]
     used_by: Option<Vec<String>>,
+}
+
+// Serde's value errors do not identify the field on a JSON object. Add that
+// context at each input boundary so clients can correct a rejected argument.
+macro_rules! field_deserializer {
+    ($($function:ident => $field:literal),+ $(,)?) => {$ (
+        fn $function<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+        where
+            D: Deserializer<'de>,
+            T: Deserialize<'de>,
+        {
+            T::deserialize(deserializer)
+                .map_err(|error| serde::de::Error::custom(format!("{}: {error}", $field)))
+        }
+    )+};
+}
+
+field_deserializer! {
+    deserialize_port => "port",
+    deserialize_kind => "kind",
+    deserialize_role => "role",
+    deserialize_drift => "drift",
+    deserialize_project => "project",
+    deserialize_service => "service",
+    deserialize_purpose => "purpose",
+    deserialize_pid => "pid",
+    deserialize_bind => "bind",
+    deserialize_container => "container",
+    deserialize_used_by => "used_by",
 }
 
 fn deserialize_duration<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<SignedDuration>, D::Error> {
-    Option::<String>::deserialize(deserializer)?
+    let duration = Option::<String>::deserialize(deserializer)
+        .map_err(|error| serde::de::Error::custom(format!("duration: {error}")))?;
+    duration
         .as_deref()
         .map(parse_duration)
         .transpose()
-        .map_err(serde::de::Error::custom)
+        .map_err(|error| serde::de::Error::custom(format!("duration: {error}")))
 }
 
 fn deserialize_required_leased_at<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<OffsetDateTime, D::Error> {
-    parse_leased_at(&String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    let value = String::deserialize(deserializer)
+        .map_err(|error| serde::de::Error::custom(format!("leased_at: {error}")))?;
+    parse_leased_at(&value).map_err(|error| serde::de::Error::custom(format!("leased_at: {error}")))
 }
 
 struct TrollServer {
@@ -184,11 +233,13 @@ impl TrollServer {
     }
 
     #[tool(
-        description = "Lease a known port for a temporary process. Release when done. \
-                       An expired lease on a silent port is removed by troll sweep or the HTTP \
-                       service's sweep (hourly by default). It stays overdue while the port listens. \
-                       Tests bind port 0 and never lease. After cancellation, timeout or failure, \
-                       use troll_check before retrying. Use troll_list if you need to find the port."
+        description = "Lease the lowest free port in the configured range. Release when done. \
+                       Durations above the maximum are refused. A sweep reclaims a silent port \
+                       after expiry, or earlier if the supplied pid has exited. Tests bind port 0 \
+                       and never lease. After cancellation, timeout or failure, a call may still \
+                       commit while waiting for the registry lock (10 seconds by default). Wait \
+                       for that timeout, then use troll_check before retrying; use troll_list if \
+                       the port is unknown."
     )]
     async fn troll_lease(
         &self,
@@ -209,7 +260,9 @@ impl TrollServer {
                        at the configured maximum). A shorter duration can shorten the lease. \
                        Pass the original leased_at. If you only know the port, use troll_check or \
                        troll_list. Tests bind port 0 and never lease. After cancellation, timeout \
-                       or failure, use troll_check before retrying."
+                       or failure, a call may still commit while waiting for the registry lock \
+                       (10 seconds by default). Wait for that timeout, then use troll_check \
+                       before retrying."
     )]
     async fn troll_renew(
         &self,
@@ -229,8 +282,9 @@ impl TrollServer {
     #[tool(
         description = "Release a lease when done. Pass the original leased_at. If you only know \
                        the port, use troll_check or troll_list. Release permanent claims from the \
-                       command line. After cancellation, timeout or failure, use troll_check \
-                       before retrying."
+                       command line. After cancellation, timeout or failure, a call may still commit \
+                       while waiting for the registry lock (10 seconds by default). Wait for that \
+                       timeout, then use troll_check before retrying."
     )]
     async fn troll_release(
         &self,
@@ -245,7 +299,9 @@ impl TrollServer {
     #[tool(
         description = "Register a project's long-lived service or app port permanently. Prefer a \
                        lease when unsure. Tests bind port 0 and never lease. After cancellation, \
-                       timeout or failure, use troll_check before retrying."
+                       timeout or failure, a call may still commit while waiting for the registry lock \
+                       (10 seconds by default). Wait for that timeout, then use troll_check \
+                       before retrying."
     )]
     async fn troll_claim(
         &self,
@@ -276,9 +332,19 @@ impl ServerHandler for TrollServer {
             .map
             .get(request.name.as_ref())
             .ok_or_else(|| ErrorData::invalid_params("tool not found", None))?;
-        // rmcp's router converts argument deserialization errors to tool results.
-        // Invoke the fixed route directly to preserve their JSON-RPC error code.
-        (route.call)(ToolCallContext::new(self, request, context)).await
+        // Keep unknown tools as protocol errors. Convert only rmcp's typed
+        // argument extraction errors into troll's structured tool error envelope.
+        match (route.call)(ToolCallContext::new(self, request, context)).await {
+            Err(error)
+                if error.code == ErrorCode::INVALID_PARAMS
+                    && error
+                        .message
+                        .starts_with("failed to deserialize parameters:") =>
+            {
+                tool_error("InvalidRequest", &error.message, 2).map(Into::into)
+            }
+            result => result,
+        }
     }
 
     async fn on_custom_request(
@@ -331,11 +397,19 @@ async fn run_tool<T: Serialize>(
         Err(error) => {
             let (kind, exit_code) = error.kind_and_code();
             let message = error.to_string();
-            serde_json::to_value(ErrorOutput::new(kind, message.trim_end(), exit_code))
-                .map(CallToolResult::structured_error)
-                .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+            tool_error(kind, message.trim_end(), exit_code)
         }
     }
+}
+
+fn tool_error(
+    kind: &'static str,
+    message: &str,
+    exit_code: u8,
+) -> Result<CallToolResult, ErrorData> {
+    serde_json::to_value(ErrorOutput::new(kind, message, exit_code))
+        .map(CallToolResult::structured_error)
+        .map_err(|error| ErrorData::internal_error(error.to_string(), None))
 }
 
 pub(crate) fn run() -> Result<(), CliError> {

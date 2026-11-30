@@ -411,24 +411,28 @@ require the original `leased_at` for the lease you intend to change.
 Use the command line to release a permanent claim.
 [Timestamp format](#json-endpoints)
 
-Release a lease when you finish. A sweep removes expired leases whose ports
-are silent. Expired leases with a listening port stay registered as overdue.
+Troll leases the lowest free port in the configured lease range and refuses a
+new lease duration above the configured maximum. Release a lease when you
+finish. A sweep removes expired leases whose ports are silent, and can also
+reclaim a silent lease before expiry if its supplied PID has exited. Expired leases with a listening port stay registered as overdue.
 Run `troll sweep` or use the HTTP service's sweep, which runs hourly by
 default. Renew resets expiry to now plus the duration. It uses the configured
 lease duration by default and caps the duration at the configured maximum.
 A shorter duration can shorten the lease.
 
 After a cancelled, timed-out or failed lease, claim, renew or release call,
-read the port with `troll_check` before retrying. The mutation may have taken
-effect before the reply was lost. If you lost a lease reply before learning
+wait for the registry lock timeout (10 seconds by default), then read the port
+with `troll_check` before retrying. The original call may still commit while
+waiting for that lock after cancellation or timeout. If you lost a lease reply before learning
 the port, use `troll_list` to find the lease first.
 
 The tool result's `structuredContent` is the same JSON object as the command
 line's `--json` output. The result also carries that object as JSON text in
 `content`. Refusals and operational failures use `isError: true` and carry the
 [CLI error envelope](#errors-and-exit-codes) in both forms, including the CLI's
-exit code for the error. Invalid tool arguments, such as unknown fields or
-wrong types, return JSON-RPC invalid params (`-32602`).
+exit code for the error. Invalid arguments to a known tool also use this
+envelope with `InvalidRequest` and exit code 2. An unknown tool or malformed
+call envelope returns JSON-RPC invalid params (`-32602`).
 
 ## Errors and exit codes
 

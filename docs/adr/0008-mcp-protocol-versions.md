@@ -29,10 +29,10 @@ version in `_meta["io.modelcontextprotocol/serverInfo"]`.
 
 ## Consequences
 
-- An inline request for an unsupported version receives
+- Except for a startup `ping` before lifecycle selection, an inline request for an unsupported version receives
   `UnsupportedProtocolVersionError` (`-32022`) with both supported versions.
   An `initialize` request offering an older version receives `2025-11-25`
-  as a counteroffer. A client that cannot use it must disconnect.
+  as a counteroffer. A client that cannot use it should disconnect.
 - rmcp answers a `ping` before the connection selects either lifecycle,
   even before it validates request metadata. The empty reply is a liveness
   signal and leaves the lifecycle undecided.

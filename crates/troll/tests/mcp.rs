@@ -278,6 +278,9 @@ fn inline_discovery_and_lease_flow_without_initialize() {
         json!(SUPPORTED_VERSIONS),
         "{reply}"
     );
+    assert_eq!(discovery["resultType"], "complete", "{reply}");
+    assert_eq!(discovery["ttlMs"], 0, "{reply}");
+    assert_eq!(discovery["cacheScope"], "private", "{reply}");
     assert!(discovery["capabilities"]["tools"].is_object(), "{reply}");
     let server = &discovery["_meta"]["io.modelcontextprotocol/serverInfo"];
     assert_eq!(server["name"], "troll", "{reply}");
@@ -290,11 +293,40 @@ fn inline_discovery_and_lease_flow_without_initialize() {
     );
 
     let reply = client.request_inline(INLINE_VERSION, "tools/list", json!({}));
+    assert_eq!(reply["result"]["resultType"], "complete", "{reply}");
+    assert_eq!(reply["result"]["ttlMs"], 0, "{reply}");
+    assert_eq!(reply["result"]["cacheScope"], "public", "{reply}");
+    let names: Vec<_> = reply["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
     assert_eq!(
-        reply["result"]["tools"].as_array().unwrap().len(),
-        6,
-        "{reply}"
+        names,
+        [
+            "troll_check",
+            "troll_claim",
+            "troll_lease",
+            "troll_list",
+            "troll_release",
+            "troll_renew"
+        ]
     );
+    let reply = client.request_inline(
+        INLINE_VERSION,
+        "tools/call",
+        json!({"name": "troll_check", "arguments": {"port": CLAIM_PORT}}),
+    );
+    assert_eq!(reply["result"]["resultType"], "complete", "{reply}");
+    tool_result(&reply, false);
+    let reply = client.request_inline(
+        INLINE_VERSION,
+        "tools/call",
+        json!({"name": "troll_check", "arguments": {"port": 0}}),
+    );
+    assert_eq!(reply["result"]["resultType"], "complete", "{reply}");
+    assert_error(&tool_result(&reply, true), "InvalidRequest", 2);
 
     let lease = client.call_inline(
         "troll_lease",
@@ -345,7 +377,6 @@ fn inline_protocol_errors_keep_the_server_running() {
     }
 
     for params in [
-        json!({"name": "troll_check", "arguments": {"port": 0}}),
         json!({"name": "troll_check", "arguments": []}),
         json!({"name": "troll_unknown", "arguments": {}}),
     ] {
@@ -474,11 +505,14 @@ fn renew_and_release_require_identity_and_preserve_replacement_lease() {
     let before = fixture.check(port);
     assert_eq!(replacement, entry_with_schema(before["lease"][0].clone()));
     for name in ["troll_renew", "troll_release"] {
-        let reply = client.request(
-            "tools/call",
-            json!({"name": name, "arguments": {"port": port}}),
+        let error = client.call(name, json!({"port": port}), true);
+        assert_error(&error, "InvalidRequest", 2);
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("leased_at")
         );
-        assert_eq!(reply["error"]["code"], -32602, "{reply}");
         assert_eq!(fixture.check(port), before);
 
         let error = client.call(
@@ -552,34 +586,100 @@ fn release_refuses_permanent_claim() {
 fn handshake_protocol_errors_keep_the_server_running() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);
-    for (name, arguments) in [
-        ("troll_check", json!({"port": CLAIM_PORT, "extra": true})),
-        ("troll_check", json!({"port": "8123"})),
-        ("troll_check", json!({"port": 0})),
-        ("troll_check", json!([])),
-        ("troll_list", json!({"kind": "unknown"})),
-        ("troll_unknown", json!({})),
-        (
-            "troll_lease",
-            json!({"project": "demo", "purpose": "preview", "duration": "0h"}),
-        ),
-        (
-            "troll_renew",
-            json!({"port": CLAIM_PORT, "leased_at": null}),
-        ),
-        (
-            "troll_release",
-            json!({"port": CLAIM_PORT, "leased_at": "2000-01-01T00:00:00.1234567890Z"}),
-        ),
+    for params in [
+        json!({"name": "troll_check", "arguments": []}),
+        json!({"name": "troll_unknown", "arguments": {}}),
+        json!({"arguments": {}}),
     ] {
-        let reply = client.request("tools/call", json!({"name": name, "arguments": arguments}));
+        let reply = client.request("tools/call", params);
         assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        let check = client.call("troll_check", json!({"port": CLAIM_PORT}), false);
+        assert_eq!(check, fixture.check(CLAIM_PORT));
     }
     let reply = client.request("troll/unknown", json!({}));
     assert_eq!(reply["error"]["code"], -32601, "{reply}");
     let check = client.call("troll_check", json!({"port": CLAIM_PORT}), false);
     assert_eq!(check, fixture.check(CLAIM_PORT));
     client.finish();
+}
+
+#[test]
+fn invalid_tool_arguments_are_results_and_preserve_registry_on_both_lifecycles() {
+    for inline in [false, true] {
+        let fixture = Fixture::new();
+        let mut client = if inline {
+            Client::open(&fixture)
+        } else {
+            Client::start(&fixture)
+        };
+        let before = fixture.check(CLAIM_PORT);
+        for (name, arguments, field) in [
+            ("troll_check", json!({"port": 0}), "port"),
+            (
+                "troll_check",
+                json!({"port": CLAIM_PORT, "extra": true}),
+                "extra",
+            ),
+            ("troll_check", json!({"port": "8123"}), "port"),
+            ("troll_release", json!({"port": CLAIM_PORT}), "leased_at"),
+            (
+                "troll_renew",
+                json!({"port": CLAIM_PORT, "leased_at": null}),
+                "leased_at",
+            ),
+            (
+                "troll_release",
+                json!({"port": CLAIM_PORT, "leased_at": "bad"}),
+                "leased_at",
+            ),
+            (
+                "troll_lease",
+                json!({"project": "demo", "purpose": "preview", "duration": "0h"}),
+                "duration",
+            ),
+            ("troll_lease", json!({"purpose": "preview"}), "project"),
+        ] {
+            let params = json!({"name": name, "arguments": arguments});
+            let reply = if inline {
+                client.request_inline(INLINE_VERSION, "tools/call", params)
+            } else {
+                client.request("tools/call", params)
+            };
+            let error = tool_result(&reply, true);
+            assert_error(&error, "InvalidRequest", 2);
+            assert!(
+                error["error"]["message"].as_str().unwrap().contains(field),
+                "{error}"
+            );
+            let params = json!({"name": "troll_check", "arguments": {"port": CLAIM_PORT}});
+            let check = if inline {
+                client.request_inline(INLINE_VERSION, "tools/call", params)
+            } else {
+                client.request("tools/call", params)
+            };
+            assert_eq!(tool_result(&check, false), before);
+        }
+        for params in [
+            json!({"name": "troll_check", "arguments": []}),
+            json!({"name": "troll_unknown", "arguments": {}}),
+            json!({"arguments": {}}),
+        ] {
+            let reply = if inline {
+                client.request_inline(INLINE_VERSION, "tools/call", params)
+            } else {
+                client.request("tools/call", params)
+            };
+            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+            let params = json!({"name": "troll_check", "arguments": {"port": CLAIM_PORT}});
+            let check = if inline {
+                client.request_inline(INLINE_VERSION, "tools/call", params)
+            } else {
+                client.request("tools/call", params)
+            };
+            assert_eq!(tool_result(&check, false), before);
+        }
+        client.finish();
+    }
 }
 
 #[test]
