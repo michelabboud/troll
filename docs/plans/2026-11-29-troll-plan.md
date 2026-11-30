@@ -62,7 +62,7 @@ On a development machine shared by many coding agents, each project kept its por
 - **Shape:** pinned `axum = "=0.8.9"` and `rmcp = "=3.9.0"` with features `server`, `macros`, `transport-io` (subject to task 1.2's vetting); the Codex plugin's `.mcp.json` runs `"command": "troll", "args": ["mcp"]`.
 - **Help and the agent guide:**
   - a banner and identity line, then gold-titled sections of aligned rows, the first section titled `IF YOU ARE AN LLM:` and pointing to `--llm-guide`;
-  - colour only when standard output is a terminal and `NO_COLOR` is unset; plain text otherwise, so agents and pipes get no escape codes;
+  - colour only when standard output is a terminal and `NO_COLOR` is unset or empty (no-color.org: a present, non-empty `NO_COLOR` of any value disables colour; an empty one does not); plain text otherwise, so agents and pipes get no escape codes;
   - `--llm-guide` prints a short guide embedded at compile time with `include_str!`; `--llm-guide --full` prints the complete manual;
   - a global `--color <auto|always|never>` flag;
   - subcommand `--help` stays clap's own.
@@ -118,7 +118,7 @@ Defaults, all named constants and all in `config.toml`: lease duration 24 h, max
 ```
 troll                         banner and short help
 troll --help | --llm-guide [--full] | --version | --color <auto|always|never>
-troll init                    setup wizard: registry home, ranges, service port, skills
+troll init                    setup wizard: shows the resolved registry home and asks to use it (choose another with `registry_home` in config.toml before init), ranges, service port; skills come from `troll setup`
 troll setup <claude|codex|service>   install one integration (non-interactive)
 troll doctor                  registry readable, ranges sane, service state, drift counts
 troll claim <port> --project P --service S [--bind A] [--role app|service] [--container C] [--used-by P,...]   permanent
@@ -171,7 +171,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 | # | Task | Files | Acceptance |
 |---|---|---|---|
 | 2.1 | clap command tree for every command in 3.5, `--json`, exit codes. | `troll/src/{main,cli,commands/*}.rs` | Integration tests run the binary against a temporary registry home for each command, including each refusal. |
-| 2.2 | House help: banner, sectioned help, colour detection, `--color`, `--llm-guide` and `--full`. | `troll/src/help.rs`, `docs/llm-guide.md`, `docs/llm-guide-full.md` | Test: piped output contains no escape byte; `NO_COLOR=1` on a terminal contains none; `--color always` contains some. Guide is embedded (binary run from an empty directory prints it). |
+| 2.2 | House help: banner, sectioned help, colour detection, `--color`, `--llm-guide` and `--full`. | `troll/src/help.rs`, `docs/llm-guide.md`, `docs/llm-guide-full.md` | Test: piped output contains no escape byte; `NO_COLOR=1` on a terminal contains none, an empty `NO_COLOR` still colours; `--color always` contains some. Guide is embedded (binary run from an empty directory prints it). |
 | 2.3 | `troll with`: lease, export `PORT` and `TROLL_PORT`, run the child, pass on a received stop signal to that child only (ADR 0004, never escalated), release on exit, return the child's exit code. | `troll/src/commands/with.rs` | Tests: release after normal exit, after a failing child, and after SIGTERM to `troll`. Needs a vetted signal-sending crate first (a vetting note under `docs/reports/`, per task 1.2's rule). |
 | 2.4 | `troll doctor` and `troll list --drift` (listening but unclaimed; claimed but silent; leases expiring within 2 h). | `troll/src/commands/{doctor,list}.rs` | Integration test with a seeded registry and one real listener. |
 
@@ -190,7 +190,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 
 | # | Task | Files | Acceptance |
 |---|---|---|---|
-| 4.1 | `troll import-legacy`: read the old folder (both schemas, `.toml`, `.md`, `.json`), and write a report with three lists: permanent candidates (port below 32768, not marked released), dead claims, and unparseable files. `--dry-run` is the default; it writes nothing but the report. `[JUDGMENT-HEAVY]` | `troll-core/src/legacy.rs` | Fixture test with anonymised samples of each legacy shape. |
+| 4.1 | `troll import-legacy`: read the old folder (both schemas, `.toml`, `.md`, `.json`), and write a report with three lists: permanent candidates (port below 32768, not marked released), dead claims, and unparseable files. `--dry-run` is the default; it writes nothing but the report. `--apply` writes the permanent candidates to the registry as one locked, all-or-nothing batch and deletes nothing (section 1 item 4). `[JUDGMENT-HEAVY]` | `troll-core/src/legacy.rs` | Fixture test with anonymised samples of each legacy shape; `--apply` test: a batch with one invalid entry writes nothing, a valid batch writes every candidate under the registry lock, and the old folder is unchanged either way. |
 | 4.2 | Claude and Codex plugins and skills, in the layout of D11. The skill text: the three tiers, "tests bind port 0", apps versus shared services, when to lease, `troll with`, never hand-write a claim file. `troll setup claude` and `troll setup codex` install them. | `integrations/claude-code/**`, `integrations/codex/**`, `.agents/plugins/marketplace.json`, `.claude-plugin/marketplace.json`, `AGENTS.md` | Both plugin manifests validate; a fresh Claude session lists the skill and the six MCP tools. |
 | 4.3–4.5 | The maintainer's rollout on his own machines (migration of his existing claim folder, his agents' rules, letters to the projects whose harnesses wrote claims). Tracked in his private notes. | — | — |
 

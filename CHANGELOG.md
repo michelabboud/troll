@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.0.34 — 2026-11-30
+
+Plan revisions from the coordinator (planner's pen, no code change).
+
+- `troll init` synopsis: the wizard shows the resolved registry home and
+  asks to use it; skills are installed by `troll setup`.
+- Task 4.1 states `--apply` (one locked, all-or-nothing batch, deletes
+  nothing) with its acceptance test.
+- `NO_COLOR` follows no-color.org: present and non-empty disables colour,
+  empty does not, as the shipped code already does.
+
 ## 0.0.33 — 2026-11-30
 
 Batch B review fixes (tasks 3.4, 4.1, 4.2).
