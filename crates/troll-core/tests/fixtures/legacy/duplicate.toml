@@ -1,0 +1,4 @@
+port = 8135
+project = "example-console"
+purpose = "A second console"
+bind = "::1"

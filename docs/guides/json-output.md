@@ -297,6 +297,78 @@ absent after `check`, `list` or `sweep --dry-run`.
 {"schema":1,"dry_run":true,"removed":[{"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}],"kept_overdue":[],"kept_unknown":[]}
 ```
 
+### `import-legacy`
+
+`troll import-legacy <dir> [--dry-run | --apply] --json` emits one report on
+stdout. Both preview modes and `--apply` use the same report fields.
+
+```json
+{
+  "schema": 1,
+  "permanent_candidates": [
+    {
+      "source": {"file": "viewer.toml", "section": "port", "entry": 1},
+      "port": 8123,
+      "project": "viewer",
+      "service": "Viewer",
+      "bind": "127.0.0.1",
+      "role": "app",
+      "claimed": "2026-06-13",
+      "source_text": "Viewer"
+    }
+  ],
+  "dead_claims": [
+    {
+      "source": {"file": "retired.json", "entry": 1},
+      "port": 8124,
+      "project": "retired",
+      "source_text": "Old preview",
+      "reason": "marked released (released)"
+    }
+  ],
+  "unparseable": [],
+  "conflicts": [],
+  "already_registered": [],
+  "skipped": [
+    {"source": {"file": "README.md"}, "reason": "legacy convention document"}
+  ],
+  "summary": {
+    "permanent_candidates": 1,
+    "dead_claims": 1,
+    "unparseable": 0,
+    "conflicts": 0,
+    "already_registered": 0,
+    "skipped": 1
+  }
+}
+```
+
+- `source.file` is the filename relative to the input folder. `source.line`
+  and `source.entry` are one-based when known. `source.section` names a TOML
+  array or table when applicable.
+- Candidate rows include the mapped claim and the source description.
+  A missing date is `null`. The importer defaults the bind to loopback and
+  maps `localhost` to `127.0.0.1`. It uses an explicit role or a description
+  that identifies a shared service to assign `service`. Other claims
+  default to `app`. A recorded `process` has `pid` and optional
+  `start_ticks`. A candidate has `process_check_error` if liveness is unknown.
+- `dead_claims` includes the reason and any recorded process identity.
+  `unparseable` and `skipped` rows contain the source and a reason.
+- `conflicts` has one group per port. Each group includes `port`, `reason`,
+  `candidates` and a `registry` list of current allocations with `project`,
+  `bind` and `service` (`null` for leases). `already_registered` uses the
+  candidate shape for a matching permanent project and service.
+- `summary` counts entries in each list. A conflict group counts once.
+
+After printing the report, `--apply` writes the whole eligible batch in one
+locked registry update. A successful apply emits a second JSON object on
+**stderr** with `schema` and `written`, an array of committed
+[permanent entries](#permanent-entries). It emits `{"schema":1,"written":[]}`
+when there is nothing to write. If the write fails after the report,
+stderr carries the usual JSON error object, and stdout still carries the report.
+Errors before a report, including mutually exclusive flags, use the regular
+command error format.
+
 ## Service
 
 `troll serve [--port N] [--bind 127.0.0.1]` listens only on IPv4 loopback.
@@ -521,7 +593,6 @@ These invocations reply with `NotBuilt` and exit 1. For example,
 |---|---|
 | `troll setup claude --json` | 4.2 |
 | `troll setup codex --json` | 4.2 |
-| `troll import-legacy ./old-claims --dry-run --json` | 4.1 |
 
 ## Optional configuration
 

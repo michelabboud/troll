@@ -70,7 +70,30 @@ Doctor warns about duplicate port numbers and drift counts computed from partial
 
 ## import-legacy
 
-`troll import-legacy <dir> [--dry-run] [--json]` is coming in task 4.1; it currently reports `NotBuilt` in the same human and JSON error forms.
+Run `troll import-legacy <dir> [--dry-run | --apply] [--json]` to preview or
+import a folder of old claims. The default is a dry run. It scans the files
+directly in the folder and supports TOML claim arrays, flat records, named
+tables, Markdown port bullets and JSON harness records. It skips `README.md`
+and reports unreadable files and malformed rows with their source locations.
+
+A port in 1–32767 can be a permanent candidate. The report lists released
+claims, ports at or above 32768 and claims with a dead or reused recorded
+process ID as dead. If the process probe cannot establish liveness, the
+candidate carries the probe error for review. Duplicate candidates for one
+port form a conflict. An existing permanent entry with the same project and
+service is reported as already registered. Other allocations on that port
+are conflicts.
+
+Review the report before using `--apply`. It writes all eligible candidates in
+one locked update, preserving recorded calendar dates and using today's UTC
+date when missing. If an allocation or validation check fails under the lock,
+the whole batch is refused. Keep the registry home outside the legacy folder.
+The command leaves the legacy files untouched. A preview leaves the registry
+and its backup intact. The store may create its coordination lock in an
+existing registry home.
+
+With `--json`, the report goes to stdout and the apply result goes to stderr.
+[Report fields and examples](guides/json-output.md#import-legacy)
 
 ## serve
 

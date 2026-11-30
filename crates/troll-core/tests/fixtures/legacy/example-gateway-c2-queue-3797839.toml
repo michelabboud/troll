@@ -1,0 +1,4 @@
+port = 40031
+project = "example-gateway"
+service = "Review queue"
+status = "released"

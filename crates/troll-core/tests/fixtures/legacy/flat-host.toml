@@ -1,0 +1,12 @@
+host = "localhost"
+port = 8136
+project = "example-admin"
+service = "Administration UI"
+binary = "example-admin"
+exposure = "local"
+scope = "workspace"
+role = "app"
+owner = "example-owner"
+evidence = "fixture"
+source = "example"
+run = "example-admin start"

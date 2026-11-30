@@ -1078,11 +1078,6 @@ fn pending_commands_name_their_plan_tasks() {
     for (args, command, task) in [
         (&["setup", "claude"][..], "setup claude", "4.2"),
         (&["setup", "codex"], "setup codex", "4.2"),
-        (
-            &["import-legacy", "legacy", "--dry-run"],
-            "import-legacy",
-            "4.1",
-        ),
     ] {
         let fixture = Fixture::new();
         let expected =

@@ -1,0 +1,388 @@
+use std::{fs, path::Path};
+
+use time::{Date, Month, OffsetDateTime, SignedDuration};
+use troll_core::{
+    ClaimRequest, DEFAULT_BIND, Lease, OperationError, Permanent, ProbeError, ProcessCheck,
+    Refused, Registry, Role, SystemClock, UpdateError, claim, claim_batch,
+    legacy::{Candidate, Input, Record},
+};
+
+mod common;
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/legacy");
+
+struct ScriptedProcesses;
+
+impl ProcessCheck for ScriptedProcesses {
+    fn is_alive(&self, pid: u32) -> Result<bool, ProbeError> {
+        match pid {
+            123 => Ok(true),
+            456 => Ok(false),
+            789 => Err(ProbeError::new("process visibility restricted")),
+            _ => panic!("unexpected PID-only probe for {pid}"),
+        }
+    }
+}
+
+fn start_ticks(pid: u32) -> Result<Option<u64>, ProbeError> {
+    match pid {
+        123 => Ok(Some(501)),
+        456 => Ok(Some(502)),
+        901 => Ok(None),
+        _ => panic!("unexpected process identity probe for {pid}"),
+    }
+}
+
+fn input() -> Input {
+    let mut input = Input::default();
+    let mut paths: Vec<_> = fs::read_dir(FIXTURES)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort();
+    for path in paths {
+        let file = path.file_name().unwrap().to_str().unwrap();
+        if file == "README.md" {
+            input.skip(file, "legacy convention document");
+            continue;
+        }
+        if file == "legacy-harness.json" {
+            // JSON is decoded by the CLI. Exercise the same plain-record handoff here
+            // with the mapped fields from this fixture.
+            let record: Record = toml::from_str(
+                r#"
+                port = 8140
+                project = "example-harness"
+                purpose = "Harness preview"
+                host = "127.0.0.2"
+                claimedAt = "2026-06-13T23:30:00-04:00"
+                state = "active"
+                pid = 123
+                processStartTicks = 501
+                "#,
+            )
+            .unwrap();
+            input.json_record(file, record);
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("toml") => input.parse_toml(file, &text),
+            Some("md") => input.parse_markdown(file, &text),
+            ext => panic!("unexpected fixture extension {ext:?}"),
+        }
+    }
+    input
+}
+
+fn date(month: Month, day: u8) -> Date {
+    Date::from_calendar_date(2026, month, day).unwrap()
+}
+
+fn registered(port: u16, project: &str, service: &str) -> Permanent {
+    Permanent {
+        port,
+        bind: "::1".parse().unwrap(),
+        project: project.into(),
+        service: service.into(),
+        claimed: date(Month::June, 1),
+        claimed_by: "example-holder".into(),
+        role: Role::App,
+        container: None,
+        used_by: None,
+    }
+}
+
+#[test]
+fn classifies_anonymised_legacy_shapes_and_preserves_locations() {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let registry = Registry {
+        permanent: vec![
+            registered(8134, "named", "Daemon"),
+            registered(8136, "other-project", "Other UI"),
+        ],
+        lease: vec![Lease {
+            port: 8137,
+            bind: "::1".parse().unwrap(),
+            project: "named".into(),
+            purpose: "Listener".into(),
+            holder: "example-holder".into(),
+            holder_pid: None,
+            leased_at: now,
+            expires_at: now + SignedDuration::hours(1),
+        }],
+        ..Registry::default()
+    };
+    let report = input().classify(&registry, &ScriptedProcesses, start_ticks);
+
+    let rows = &report.permanent_candidates;
+    assert_eq!(
+        rows.iter().map(|row| row.port).collect::<Vec<_>>(),
+        [
+            6390, 6391, 6392, 8123, 8124, 8125, 8130, 8132, 8133, 8140, 32767
+        ]
+    );
+    let by_port = |port| rows.iter().find(|row| row.port == port).unwrap();
+    let markdown = by_port(6390);
+    assert_eq!(markdown.source.file, "ports.md");
+    assert_eq!(markdown.source.line, Some(3));
+    assert_eq!(markdown.project, "ports");
+    assert_eq!(markdown.service, "example-redis");
+    assert_eq!(markdown.bind, DEFAULT_BIND);
+    assert_eq!(markdown.role, Role::App);
+    assert_eq!(markdown.claimed, Some(date(Month::June, 13)));
+    assert!(
+        markdown
+            .source_text
+            .contains("Docker container. Loopback-only.")
+    );
+    assert_eq!(by_port(6391).role, Role::Service);
+    assert_eq!(by_port(6392).source.line, Some(7));
+
+    let viewer = by_port(8123);
+    assert_eq!(viewer.source.file, "documented.toml");
+    assert_eq!(viewer.source.section.as_deref(), Some("port"));
+    assert_eq!(viewer.source.entry, Some(1));
+    assert_eq!(viewer.project, "documented");
+    assert_eq!(viewer.service, "viewer (tools/example serve)");
+    assert_eq!(viewer.claimed, Some(date(Month::June, 13)));
+    let cache = by_port(8124);
+    assert_eq!(cache.project, "example-cache");
+    assert_eq!(cache.bind.to_string(), "::1");
+    assert_eq!(cache.role, Role::Service);
+    assert_eq!(cache.claimed, Some(date(Month::June, 14)));
+    assert_eq!(by_port(8125).role, Role::App);
+    assert_eq!(by_port(8125).bind.to_string(), "0.0.0.0");
+    assert_eq!(by_port(32767).source.entry, Some(6));
+
+    let worker = by_port(8130);
+    assert_eq!(worker.source.section.as_deref(), Some("ports"));
+    assert_eq!(worker.source.entry, Some(1));
+    assert_eq!(worker.service, "Build worker");
+    assert_eq!(worker.bind.to_string(), "127.0.0.2");
+    assert_eq!(worker.claimed, Some(date(Month::July, 1)));
+    assert_eq!(worker.process.unwrap().pid, 123);
+    assert_eq!(worker.process_check_error, None);
+    assert_eq!(
+        by_port(8132).process_check_error.as_deref(),
+        Some("process visibility restricted")
+    );
+    assert_eq!(by_port(8133).project, "example-ui");
+    assert_eq!(by_port(8133).service, "Development UI");
+    let harness = by_port(8140);
+    assert_eq!(harness.source.file, "legacy-harness.json");
+    assert_eq!(harness.source.entry, Some(1));
+    assert_eq!(harness.project, "example-harness");
+    assert_eq!(harness.service, "Harness preview");
+    assert_eq!(harness.claimed, Some(date(Month::June, 13)));
+    assert_eq!(harness.process.unwrap().start_ticks, Some(501));
+
+    let dead = &report.dead_claims;
+    assert_eq!(
+        dead.iter().map(|row| row.port).collect::<Vec<_>>(),
+        [8126, 40031, 32768, 8131]
+    );
+    assert_eq!(dead[0].source.entry, Some(4));
+    assert_eq!(
+        dead[0].reason,
+        "marked released (ReLeAsEd; owned daemon and fixture terminal)"
+    );
+    assert_eq!(dead[1].source.file, "example-gateway-c2-queue-3797839.toml");
+    assert_eq!(dead[1].reason, "marked released (released)");
+    assert_eq!(dead[2].reason, "port is at or above 32768");
+    assert_eq!(dead[3].source.entry, Some(2));
+    assert_eq!(dead[3].reason, "PID 456 is no longer live");
+
+    let failures = &report.unparseable;
+    assert_eq!(failures.len(), 4);
+    assert_eq!(failures[0].source.file, "broken.toml");
+    assert_eq!(failures[0].source.line, Some(2));
+    assert!(failures[0].reason.starts_with("invalid TOML:"));
+    assert_eq!(failures[1].source.file, "documented.toml");
+    assert_eq!(failures[1].source.entry, Some(5));
+    assert!(failures[1].reason.contains("invalid type"));
+    assert_eq!(failures[2].source.line, Some(6));
+    assert_eq!(failures[2].reason, "invalid port number");
+    assert_eq!(failures[3].source.file, "shapeless.md");
+    assert!(failures[3].reason.contains("no legacy port bullets"));
+
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].source.file, "README.md");
+    assert_eq!(report.skipped[0].reason, "legacy convention document");
+
+    let [already]: &[Candidate] = report.already_registered.as_slice() else {
+        panic!("expected one already registered claim");
+    };
+    assert_eq!(already.port, 8134);
+    assert_eq!(already.source.file, "named.toml");
+    assert_eq!(already.source.section.as_deref(), Some("example-daemon"));
+    assert_eq!(already.bind, DEFAULT_BIND);
+
+    let conflicts = &report.conflicts;
+    assert_eq!(
+        conflicts.iter().map(|group| group.port).collect::<Vec<_>>(),
+        [8135, 8136, 8137]
+    );
+    assert_eq!(conflicts[0].candidates.len(), 2);
+    assert_eq!(conflicts[0].candidates[0].source.file, "duplicate.toml");
+    assert_eq!(conflicts[0].candidates[1].source.file, "named.toml");
+    assert!(conflicts[0].reason.contains("multiple legacy candidates"));
+    assert!(conflicts[0].registry.is_empty());
+    assert!(conflicts[1].reason.contains("already registered"));
+    assert_eq!(conflicts[1].registry[0].project, "other-project");
+    assert_eq!(conflicts[1].candidates[0].bind, DEFAULT_BIND);
+    assert_eq!(conflicts[2].registry[0].service, None);
+}
+
+#[test]
+fn checks_start_ticks_and_release_state_before_importing_records() {
+    let mut input = Input::default();
+    input.parse_toml(
+        "processes.toml",
+        r#"
+        [[port]]
+        port = 1
+        purpose = "Reused PID"
+        pid = 456
+        processStartTicks = 501
+        [[port]]
+        port = 2
+        purpose = "Dead PID and recorded identity"
+        pid = 901
+        processStartTicks = 501
+        [[port]]
+        port = 3
+        state = " RELEASED; finished"
+        status = "active"
+        pid = 999
+        [[port]]
+        port = 0
+        purpose = "Ephemeral request, not an assigned port"
+        [[port]]
+        port = 4
+        service = "Tool"
+        claimed = "not a date"
+        [[port]]
+        port = 5
+        service = "Tool"
+        bind = "example.invalid"
+        "#,
+    );
+    let registry = Registry::default();
+    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+
+    assert!(report.permanent_candidates.is_empty());
+    assert_eq!(
+        report
+            .dead_claims
+            .iter()
+            .map(|row| &*row.reason)
+            .collect::<Vec<_>>(),
+        [
+            "PID 456 was reused (recorded start ticks 501, live start ticks 502)",
+            "PID 901 is no longer live",
+            "marked released (RELEASED; finished)",
+        ]
+    );
+    assert_eq!(
+        report
+            .unparseable
+            .iter()
+            .map(|row| &*row.reason)
+            .collect::<Vec<_>>(),
+        [
+            "port must be in 1–65535",
+            "invalid claimed date \"not a date\"",
+            "invalid bind address \"example.invalid\"",
+        ]
+    );
+}
+
+fn request(port: u16, project: &str) -> ClaimRequest {
+    ClaimRequest {
+        port,
+        bind: None,
+        project: project.into(),
+        service: "Test service".into(),
+        claimed_by: "test-holder".into(),
+        role: Role::App,
+        container: None,
+        used_by: None,
+    }
+}
+
+fn read_registry_files(home: &Path) -> (Vec<u8>, Vec<u8>) {
+    (
+        fs::read(home.join("registry.toml")).unwrap(),
+        fs::read(home.join("registry.toml.bak")).unwrap(),
+    )
+}
+
+#[test]
+fn batch_writes_every_dated_claim_and_keeps_the_pre_batch_backup() {
+    let home = common::TestHome::new();
+    let store = home.store();
+    let seed = claim(&store, &SystemClock, request(8120, "seed")).unwrap();
+    let previous = fs::read(home.path().join("registry.toml")).unwrap();
+    let dates = [date(Month::June, 13), date(Month::July, 1)];
+    let written = claim_batch(
+        &store,
+        vec![
+            (request(8121, "first"), dates[0]),
+            (request(8122, "second"), dates[1]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        written
+            .iter()
+            .map(|entry| entry.claimed)
+            .collect::<Vec<_>>(),
+        dates
+    );
+    assert_eq!(
+        store.load().unwrap().permanent,
+        [&[seed], written.as_slice()].concat()
+    );
+    assert_eq!(read_registry_files(home.path()).1, previous);
+}
+
+#[test]
+fn batch_invalid_or_conflicting_claim_aborts_every_write() {
+    let home = common::TestHome::new();
+    let store = home.store();
+    claim(&store, &SystemClock, request(8120, "seed")).unwrap();
+    claim(&store, &SystemClock, request(8121, "other")).unwrap();
+    let before = read_registry_files(home.path());
+    let date = date(Month::June, 13);
+
+    let result = claim_batch(
+        &store,
+        vec![
+            (request(8122, "valid"), date),
+            (request(0, "invalid"), date),
+        ],
+    );
+    assert!(matches!(
+        result,
+        Err(UpdateError::Operation(OperationError::InvalidRequest(_)))
+    ));
+    assert_eq!(read_registry_files(home.path()), before);
+
+    for (port, owner) in [(8121, "other"), (8122, "valid")] {
+        let duplicate = ClaimRequest {
+            bind: Some("::1".parse().unwrap()),
+            ..request(port, "different-project")
+        };
+        let result = claim_batch(
+            &store,
+            vec![(request(8122, "valid"), date), (duplicate, date)],
+        );
+        assert!(matches!(
+            result,
+            Err(UpdateError::Operation(OperationError::Refused(Refused::PortTaken { port: number, by })))
+                if number == port && by == owner
+        ));
+        assert_eq!(read_registry_files(home.path()), before);
+    }
+}

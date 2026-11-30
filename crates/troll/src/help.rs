@@ -37,7 +37,7 @@ const COMING: &[(&str, &str)] = &[
         "setup claude|codex",
         "Install agent integrations (coming in task 4.2).",
     ),
-    ("import-legacy", "Inspect old claims (coming in task 4.1)."),
+    ("import-legacy", "Preview or import legacy port claims."),
     (
         "mcp",
         "Model Context Protocol server over standard input and output.",
