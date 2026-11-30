@@ -4,7 +4,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use troll_core::{ListenerCheck, ProcessCheck};
@@ -15,7 +15,11 @@ use support::Fixture;
 
 const HEADER: &str =
     "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
-const IPV4_LISTENER: &str = "0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1001 0 4294967298 1 0";
+const IPV4_LISTENER: &str = if cfg!(target_endian = "big") {
+    "0: 7F000001:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1001 0 4294967298 1 0"
+} else {
+    "0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1001 0 4294967298 1 0"
+};
 const IPV4_OTHER_SOCKET: &str =
     "1: 00000000:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1002 0 13 1 0";
 const INODE_LINK: &str = "socket:[4294967298]";
@@ -65,14 +69,33 @@ fn parses_ipv4_and_ipv6_and_counts_malformed_rows() {
             "3: broken",
         ],
     );
+    let (loopback, mapped, multiword) = if cfg!(target_endian = "big") {
+        (
+            "00000000000000000000000000000001",
+            "00000000000000000000FFFF7F000001",
+            "20010DB8123456789ABCDEF001020304",
+        )
+    } else {
+        (
+            "00000000000000000000000001000000",
+            "0000000000000000FFFF00000100007F",
+            "B80D012078563412F0DEBC9A04030201",
+        )
+    };
     write_tcp(
         &fixture,
         "tcp6",
         &[
             "0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 0:0 00:0 0 8 0 16",
-            "1: 00000000000000000000000001000000:01BB 00000000000000000000000000000000:0000 0A 0:0 00:0 0 9 0 17",
-            "2: 0000000000000000FFFF00000100007F:1F92 00000000000000000000000000000000:0000 0A 0:0 00:0 0 10 0 18",
-            "3: B80D012078563412F0DEBC9A04030201:1F93 00000000000000000000000000000000:0000 0A 0:0 00:0 0 11 0 19",
+            &format!(
+                "1: {loopback}:01BB 00000000000000000000000000000000:0000 0A 0:0 00:0 0 9 0 17"
+            ),
+            &format!(
+                "2: {mapped}:1F92 00000000000000000000000000000000:0000 0A 0:0 00:0 0 10 0 18"
+            ),
+            &format!(
+                "3: {multiword}:1F93 00000000000000000000000000000000:0000 0A 0:0 00:0 0 11 0 19"
+            ),
             "4: F0000000:1F94 00000000000000000000000000000000:0000 0A 0:0 00:0 0 12 0 20",
         ],
     );
@@ -83,6 +106,7 @@ fn parses_ipv4_and_ipv6_and_counts_malformed_rows() {
 
     let report = probe.report().unwrap();
     assert_eq!(report.skipped_rows, 4);
+    assert_eq!(report.unparsed_listening_ports, [23, 8084]);
     assert!(
         report
             .listeners
@@ -115,8 +139,62 @@ fn parses_ipv4_and_ipv6_and_counts_malformed_rows() {
         ]
     );
     assert!(probe.is_listening(443).unwrap());
-    assert!(!probe.is_listening(22).unwrap());
-    assert!(!probe.is_listening(23).unwrap());
+    assert!(probe.is_listening(22).is_err());
+    assert!(probe.is_listening(23).unwrap());
+}
+
+#[test]
+fn recovers_and_deduplicates_unparsed_listening_ports() {
+    let (fixture, probe) = proc_fixture();
+    let tcp = fixture.path().join("net/tcp");
+    let mut rows = HEADER.as_bytes().to_vec();
+    rows.extend_from_slice(b"0: \xff:1F90 00000000:0000 0A\n1: 00000000:0017 00000000:0000 0A\n");
+    fs::write(tcp, rows).unwrap();
+    write_tcp(&fixture, "tcp6", &["0: broken:1F90 0:0 0A"]);
+
+    let report = probe.report().unwrap();
+    assert_eq!(report.skipped_rows, 3);
+    assert!(report.listeners.is_empty());
+    assert_eq!(report.unparsed_listening_ports, [23, 8080]);
+    assert!(probe.is_listening(8080).unwrap());
+    assert!(!probe.is_listening(8081).unwrap());
+}
+
+#[test]
+fn unreadable_rows_make_absence_uncertain() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(
+        &fixture,
+        "tcp",
+        &["0: 00000000:XYZ 0:0 0A", "1: 00000000:1F90 0:0 ZZ"],
+    );
+
+    let err = probe.is_listening(8080).unwrap_err().to_string();
+    assert!(err.contains("scan was incomplete (2 unreadable rows)"));
+}
+
+#[test]
+fn unreadable_row_does_not_override_a_parsed_listener() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &["0: broken"]);
+    write_tcp(
+        &fixture,
+        "tcp6",
+        &["0: 00000000000000000000000000000000:1F90 0:0 0A 0:0 00:0 0 8 0 16"],
+    );
+
+    assert!(probe.is_listening(8080).unwrap());
+}
+
+#[test]
+fn malformed_non_listen_row_with_readable_port_and_state_keeps_absence_certain() {
+    let (fixture, probe) = proc_fixture();
+    write_tcp(&fixture, "tcp", &["0: 00000000:1F90 0:0 01"]);
+
+    let report = probe.report().unwrap();
+    assert_eq!(report.skipped_rows, 1);
+    assert!(report.unparsed_listening_ports.is_empty());
+    assert!(!probe.is_listening(8080).unwrap());
 }
 
 #[test]
@@ -307,6 +385,92 @@ fn process_liveness_handles_zombie_dead_and_missing_pids() {
     assert!(!probe.is_alive(8).unwrap());
     assert!(!probe.is_alive(9).unwrap());
     assert!(!probe.is_alive(10).unwrap());
+}
+
+fn write_task_stat(fixture: &Fixture, tid: u32, state: char) {
+    let task = fixture.path().join("7/task").join(tid.to_string());
+    fs::create_dir_all(&task).unwrap();
+    fs::write(task.join("stat"), format!("{tid} (worker) {state} 1 0\n")).unwrap();
+}
+
+#[test]
+fn zombie_leader_with_running_thread_is_alive() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
+    write_task_stat(&fixture, 7, 'Z');
+    write_task_stat(&fixture, 8, 'R');
+
+    assert!(probe.is_alive(7).unwrap());
+}
+
+#[test]
+fn zombie_leader_with_only_zombie_or_dead_threads_is_dead() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
+    write_task_stat(&fixture, 7, 'Z');
+    write_task_stat(&fixture, 8, 'Z');
+    write_task_stat(&fixture, 9, 'X');
+
+    assert!(!probe.is_alive(7).unwrap());
+}
+
+#[test]
+fn unreadable_task_state_keeps_zombie_leader_liveness_uncertain() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
+    write_task_stat(&fixture, 7, 'Z');
+
+    fs::create_dir(fixture.path().join("7/task/8")).unwrap();
+    let err = probe.is_alive(7).unwrap_err().to_string();
+    assert!(err.contains("missing task state"));
+
+    fs::create_dir_all(fixture.path().join("7/task/8/stat")).unwrap();
+
+    let err = probe.is_alive(7).unwrap_err().to_string();
+    assert!(err.contains("7/task/8/stat"));
+    write_task_stat(&fixture, 9, 'S');
+    assert!(probe.is_alive(7).unwrap());
+}
+
+fn write_mountinfo(root: &Path, mountinfo: &str) {
+    fs::create_dir_all(root.join("self")).unwrap();
+    fs::write(root.join("self/mountinfo"), mountinfo).unwrap();
+}
+
+#[test]
+fn missing_pid_is_unknown_under_hidepid() {
+    let fixture = Fixture::new();
+    let root = fixture.path().join("proc root");
+    let probe = LinuxProbe::with_proc_root(&root);
+    let mount_point = root.to_str().unwrap().replace(' ', "\\040");
+    for hidepid in ["2", "invisible"] {
+        write_mountinfo(
+            &root,
+            &format!(
+                "25 20 0:23 / {mount_point} rw,nosuid shared:3 - proc proc rw,hidepid={hidepid}\n"
+            ),
+        );
+
+        let err = probe.is_alive(7).unwrap_err().to_string();
+        assert!(err.contains("process not visible under hidepid"));
+    }
+}
+
+#[test]
+fn missing_pid_is_dead_without_hidepid_on_the_proc_mount() {
+    let (fixture, probe) = proc_fixture();
+    let root = fixture.path();
+    for options in ["rw", "rw,hidepid=0", "rw,hidepid=off"] {
+        write_mountinfo(
+            root,
+            &format!(
+                "24 20 0:22 / /another/proc rw - proc proc rw,hidepid=2\n25 20 0:23 / {} rw - proc proc {options}\n",
+                root.display()
+            ),
+        );
+
+        assert!(!probe.is_alive(7).unwrap());
+    }
 }
 
 #[test]

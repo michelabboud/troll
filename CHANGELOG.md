@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.19 — 2026-11-30
+
+- Listener probe fixes from the batch A review:
+  - a partly unreadable socket table no longer reads as "nothing listening":
+    a damaged row that still shows a listening port counts as in use, and an
+    unreadable row makes the answer uncertain, so troll will not lease that
+    port or sweep a lease on it;
+  - a holder whose main thread exited while other threads still run counts
+    as alive, and a process hidden by `/proc`'s `hidepid` option counts as
+    unknown, so its lease is kept;
+  - addresses are decoded correctly on big-endian Linux.
+
 ## 0.0.18 — 2026-11-30
 
 - `troll with` follow-ups from its focused re-review:
