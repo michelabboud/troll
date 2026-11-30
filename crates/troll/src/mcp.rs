@@ -236,11 +236,9 @@ impl TrollServer {
         description = "Lease the lowest free port in the configured range. Release when done. \
                        Durations above the maximum are refused. A sweep reclaims a silent port \
                        after expiry, or earlier if the supplied pid has exited. Tests bind port 0 \
-                       and never lease. After cancellation, timeout or failure, wait for the lock \
-                       timeout (10 seconds by default), then use troll_check or troll_list. A negative \
-                       snapshot may precede the call reaching the lock. Check again later. \
-                       Treat a lease as yours only if its project and purpose match your request. \
-                       Otherwise leave it alone and take a new lease."
+                       and never lease. If a lease reply was lost, do not renew or release any lease \
+                       you find. Take a new lease if needed and let the unknown one expire. \
+                       Run troll sweep to reclaim silent expired leases."
     )]
     async fn troll_lease(
         &self,
@@ -259,12 +257,15 @@ impl TrollServer {
     #[tool(
         description = "Set expiry to now plus the duration (configured default if omitted, capped \
                        at the configured maximum). A shorter duration can shorten the lease. \
-                       Pass the original leased_at. If you only know the port, use troll_check or \
-                       troll_list. Tests bind port 0 and never lease. After cancellation, timeout \
+                       Pass the known lease's original leased_at. If you only know its port, use \
+                       troll_check or troll_list before the first attempt. Tests bind port 0 and \
+                       never lease. After cancellation, timeout \
                        or failure, wait for the lock timeout (10 seconds by default), then use \
                        troll_check or troll_list. A negative snapshot may precede the call reaching \
                        the lock. Check again later. Retry only with the same leased_at. A different \
-                       leased_at identifies a replacement. Leave it alone."
+                       leased_at identifies a replacement. Leave it alone. If a lease reply was \
+                       lost, do not renew or release any lease you find. Take a new lease if needed \
+                       and let the unknown one expire. Run troll sweep to reclaim silent expired leases."
     )]
     async fn troll_renew(
         &self,
@@ -282,13 +283,16 @@ impl TrollServer {
     }
 
     #[tool(
-        description = "Release a lease when done. Pass the original leased_at. If you only know \
-                       the port, use troll_check or troll_list. Release permanent claims from the \
+        description = "Release a lease when done. Pass the known lease's original leased_at. If you \
+                       only know its port, use troll_check or troll_list before the first attempt. \
+                       Release permanent claims from the \
                        command line. After cancellation, timeout or failure, wait for the lock \
                        timeout (10 seconds by default), then use troll_check or troll_list. A negative \
                        snapshot may precede the call reaching the lock. Check again later. \
                        Retry only with the same leased_at. A different leased_at identifies a \
-                       replacement. Leave it alone."
+                       replacement. Leave it alone. If a lease reply was lost, do not renew or \
+                       release any lease you find. Take a new lease if needed and let the unknown \
+                       one expire. Run troll sweep to reclaim silent expired leases."
     )]
     async fn troll_release(
         &self,
@@ -305,7 +309,9 @@ impl TrollServer {
                        bind port 0 and never lease. After cancellation, \
                        timeout or failure, wait for the lock timeout (10 seconds by default), then \
                        use troll_check. A negative snapshot may precede the call reaching the lock. \
-                       Check again later."
+                       Check again later. If a lease reply was lost, do not renew or release any \
+                       lease you find. Take a new lease if needed and let the unknown one expire. \
+                       Run troll sweep to reclaim silent expired leases."
     )]
     async fn troll_claim(
         &self,

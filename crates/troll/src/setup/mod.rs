@@ -2,7 +2,7 @@
 
 use std::{
     env,
-    ffi::OsStr,
+    fmt::Write as _,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -44,21 +44,21 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
-    pub(crate) fn for_config_home(config_home: &Path) -> Result<Self, CliError> {
+    pub(crate) fn for_homes(config_home: &Path, state_home: &Path) -> Result<Self, CliError> {
         require_linux()?;
-        let path = config_home
+        let config_base = config_home
             .parent()
-            .expect("troll config home has an XDG base directory")
-            .join("systemd/user")
-            .join(UNIT_FILE);
+            .expect("troll config home has an XDG base directory");
+        let state_base = state_home
+            .parent()
+            .expect("troll state home has an XDG base directory");
+        let path = config_base.join("systemd/user").join(UNIT_FILE);
         let executable = env::current_exe()
             .map_err(|error| CliError::SetupIo("locate the executable for", path.clone(), error))?;
         let command = executable_word(&executable)?;
-        let xdg_config = env::var_os("XDG_CONFIG_HOME");
-        let xdg_state = env::var_os("XDG_STATE_HOME");
-        let contents = unit_contents(&command, xdg_config.as_deref(), xdg_state.as_deref())
+        let contents = unit_contents(&command, config_base, state_base)
             .map_err(|error| CliError::SetupIo("render the unit", path.clone(), error))?;
-        let note = xdg_config.map(|_| CONFIG_HOME_NOTE);
+        let note = env::var_os("XDG_CONFIG_HOME").map(|_| CONFIG_HOME_NOTE);
         Ok(Self {
             path,
             contents,
@@ -141,7 +141,7 @@ fn executable_word(executable: &Path) -> Result<String, CliError> {
             executable.is_absolute()
                 && !path
                     .chars()
-                    .any(|ch| ch.is_control() || matches!(ch, '"' | '\'' | '\\'))
+                    .any(|ch| ch.is_control() || matches!(ch, '"' | '\'' | '\\' | '*' | '?' | '['))
         })
         .ok_or_else(|| CliError::InvalidExecutablePath(executable.to_owned()))?;
 
@@ -156,28 +156,20 @@ fn executable_word(executable: &Path) -> Result<String, CliError> {
     Ok(command)
 }
 
-fn unit_contents(
-    command: &str,
-    xdg_config: Option<&OsStr>,
-    xdg_state: Option<&OsStr>,
-) -> io::Result<String> {
+fn unit_contents(command: &str, config_base: &Path, state_base: &Path) -> io::Result<String> {
     let mut unit = format!(
         "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={command} serve\nRestart=on-failure\n"
     );
-    // Match the platform home resolver, which uses only absolute XDG paths.
     for (name, value) in [
-        ("XDG_CONFIG_HOME", xdg_config),
-        ("XDG_STATE_HOME", xdg_state),
+        ("XDG_CONFIG_HOME", config_base),
+        ("XDG_STATE_HOME", state_base),
     ] {
-        let Some(value) = value.filter(|value| Path::new(value).is_absolute()) else {
-            continue;
-        };
         let value = value
             .to_str()
             .filter(|value| {
                 !value.chars().any(|ch| {
                     // Systemd's UTF-8 validator also rejects Unicode noncharacters.
-                    ch.is_control()
+                    ch == '\0'
                         || matches!(ch, '\u{FDD0}'..='\u{FDEF}')
                         || (u32::from(ch) & 0xFFFF) >= 0xFFFE
                 })
@@ -185,14 +177,27 @@ fn unit_contents(
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("{name} must be printable UTF-8 for a systemd environment assignment"),
+                    format!("{name} must be valid systemd UTF-8 without NUL bytes"),
                 )
             })?;
-        let value = value
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('%', "%%");
-        unit.push_str(&format!("Environment=\"{name}={value}\"\n"));
+        write!(unit, "Environment=\"{name}=").expect("writing to a String cannot fail");
+        for ch in value.chars() {
+            match ch {
+                '\t' => unit.push_str("\\t"),
+                '\n' => unit.push_str("\\n"),
+                '\\' => unit.push_str("\\\\"),
+                '"' => unit.push_str("\\\""),
+                '%' => unit.push_str("%%"),
+                ch if ch.is_control() => {
+                    // Systemd's hex escape decodes a byte, including within UTF-8.
+                    for byte in ch.encode_utf8(&mut [0; 4]).bytes() {
+                        write!(unit, "\\x{byte:02x}").expect("writing to a String cannot fail");
+                    }
+                }
+                ch => unit.push(ch),
+            }
+        }
+        unit.push_str("\"\n");
     }
     unit.push_str("\n[Install]\nWantedBy=default.target\n");
     Ok(unit)
@@ -200,7 +205,8 @@ fn unit_contents(
 
 pub(crate) fn run(force: bool, json: bool) -> Result<(), CliError> {
     require_linux()?;
-    let result = Unit::for_config_home(&platform::config_home()?)?.install(force)?;
+    let result =
+        Unit::for_homes(&platform::config_home()?, &platform::state_home()?)?.install(force)?;
     #[derive(Serialize)]
     struct SetupOutput<'a> {
         schema: u32,
@@ -303,7 +309,7 @@ mod tests {
     fn unit_escapes_spaces_and_percent_in_executable_paths() {
         let path = Path::new("/opt/troll %disk/$HOME");
         let command = executable_word(path).unwrap();
-        let unit = unit_contents(&command, None, None).unwrap();
+        let unit = unit_contents(&command, Path::new("/config"), Path::new("/state")).unwrap();
         assert_eq!(
             unit.lines()
                 .filter(|line| line.starts_with("ExecStart="))
@@ -326,5 +332,31 @@ mod tests {
                 matches!(executable_word(path), Err(CliError::InvalidExecutablePath(actual)) if actual == path)
             );
         }
+    }
+
+    #[test]
+    fn unit_refuses_glob_characters_in_executable_paths() {
+        for path in [
+            "/opt/troll*/bin/troll",
+            "/opt/what?/troll",
+            "/opt/[x]/troll",
+        ] {
+            let path = Path::new(path);
+            assert!(
+                matches!(executable_word(path), Err(CliError::InvalidExecutablePath(actual)) if actual == path)
+            );
+        }
+    }
+
+    #[test]
+    fn unit_refuses_nul_in_environment_assignments() {
+        let error = unit_contents(
+            "/bin/troll",
+            Path::new("/config"),
+            Path::new("/state\0home"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("XDG_STATE_HOME"));
     }
 }

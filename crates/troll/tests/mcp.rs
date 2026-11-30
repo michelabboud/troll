@@ -223,46 +223,40 @@ fn entry_with_schema(mut entry: Value) -> Value {
 }
 
 #[test]
-fn lease_tool_descriptions_require_identity_when_recovering() {
+fn mutation_tool_descriptions_forbid_adopting_a_lease_after_a_lost_reply() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);
     let reply = client.request("tools/list", json!({}));
     let tools = reply["result"]["tools"].as_array().unwrap();
-    for (name, guidance) in [
-        (
-            "troll_lease",
-            "only if its project and purpose match your request",
-        ),
-        ("troll_renew", "Retry only with the same leased_at"),
-        ("troll_release", "Retry only with the same leased_at"),
-    ] {
+    for name in ["troll_lease", "troll_renew", "troll_release", "troll_claim"] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         let description = tool["description"].as_str().unwrap();
-        assert!(description.contains(guidance), "{name}: {description}");
         assert!(
-            description.contains("lock timeout"),
+            description
+                .contains("If a lease reply was lost, do not renew or release any lease you find."),
             "{name}: {description}"
         );
+        assert!(description.contains("Take a new lease if needed and let the unknown one expire."));
+        assert!(description.contains("troll sweep"));
         assert!(
-            description.contains("snapshot may precede"),
+            !description.contains("project and purpose"),
             "{name}: {description}"
         );
-        if name == "troll_lease" {
-            assert!(description.contains("Otherwise leave it alone and take a new lease."));
-        } else {
+        if name != "troll_lease" {
+            assert!(
+                description.contains("lock timeout"),
+                "{name}: {description}"
+            );
+            assert!(
+                description.contains("snapshot may precede"),
+                "{name}: {description}"
+            );
+        }
+        if matches!(name, "troll_renew" | "troll_release") {
+            assert!(description.contains("Retry only with the same leased_at"));
             assert!(description.contains("A different leased_at identifies a replacement"));
         }
     }
-    let claim = tools
-        .iter()
-        .find(|tool| tool["name"] == "troll_claim")
-        .unwrap();
-    assert!(
-        !claim["description"]
-            .as_str()
-            .unwrap()
-            .contains("lease found")
-    );
     client.finish();
 }
 

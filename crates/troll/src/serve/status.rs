@@ -65,6 +65,10 @@ impl ServiceStatus {
             && probe.process_start_time(self.pid)? == Some(self.start_time);
         Ok(matches.then_some(self.port))
     }
+
+    pub(crate) fn pid(&self) -> u32 {
+        self.pid
+    }
 }
 
 pub(super) struct PublishedStatus(PathBuf);
