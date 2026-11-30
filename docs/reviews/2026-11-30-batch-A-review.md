@@ -766,3 +766,51 @@ At `tree/crates/troll-probe/src/linux.rs:606`, the test calls `recheck_if_dead` 
 - **Registry equality.** The scan returns a suffix of the original, already parsed and validated text. Its trim only classifies leading lines. The first key or table declaration ends the scan, preserving indentation on that line and all later bytes, including comment-like multiline string content. Comparison is byte-for-byte against the entire serialized body. An actual body change still backs up the full original text. The byte order mark causes a missed equality, so it cannot suppress a required write. [Prefix scan](tree/crates/troll-core/src/store.rs#L306) · [Comparison and backup](tree/crates/troll-core/src/store.rs#L214)
 - **Liveness control flow.** A first alive result or error returns immediately. The first dead result invokes the evaluator again. It rebuilds the paths, reopens `stat`, and obtains fresh visibility or task-group evidence on the relevant branch. No sample, mount result, or task iterator survives the first evaluation. Alive or error from the second evaluation wins. Two dead results are required on both the absence and group paths. The core keeps an unexpired lease with an unknown holder state. [Evaluator](tree/crates/troll-probe/src/linux.rs#L73) · [Helper](tree/crates/troll-probe/src/linux.rs#L298) · [Group check](tree/crates/troll-probe/src/linux.rs#L332) · [Lease decision](tree/crates/troll-core/src/lease.rs#L224)
 - **Single handoff.** In the recorded lookup race, the failure requires the outgoing leader's PID reference to be detached after the lookup has selected that task. The worker has already taken over the original PID at that point. The failed instantiation returns an error without installing a negative entry. A stale positive entry referring to a detached PID fails revalidation. The second open therefore has fresh access to the successor in this scenario. I found no path in the reviewed handoff code that carries that one false-dead sample into both evaluations. [PID handoff](https://github.com/torvalds/linux/blob/v6.12/fs/exec.c#L1035-L1069) · [PID list exchange](https://github.com/torvalds/linux/blob/v6.18/kernel/pid.c#L361-L380) · [Procfs lookup](https://github.com/torvalds/linux/blob/v6.18/fs/proc/base.c#L2536-L2581) · [Procfs revalidation](https://github.com/torvalds/linux/blob/v6.18/fs/proc/base.c#L1944-L1982)
+
+---
+
+# Focused deep re-review of the sixth fix round (target `989e94c`, base `7ac6798`)
+
+- **Reviewer:** Ari Sol, deep-review profile, through hexe. **Verdict as returned: Holds.**
+- Both fifth-round rulings fixed; no new defect; in the reviewer's judgement no fix-now finding from the batch A record remains open.
+
+## Coordinator ruling (2026-11-30, validated against source at `989e94c`)
+
+**Batch A is RULED.** Every fix-now finding from the four original reviews and the six focused re-reviews is fixed at `989e94c` (`checkpoint/0.0.26`) with a test that fails on revert, or is recorded in the backlog with its reason (including the stopping rule's two-handoff liveness entry). Phase 3 may build on the core operations and JSON shapes.
+
+## Sixth fix-round re-review (as returned)
+
+### Cold-read note
+
+### Batch A sixth fix round · cold read
+
+Target `989e94c` (`checkpoint/0.0.26`), base `7ac6798` (`checkpoint/0.0.25`). I read the two fifth-round rulings, the stopping rule, `change.diff`, and all three changed source files. The heading search also returned surrounding passages from the same review record. These are source observations.
+
+- **Registry.** The scan drops one leading Unicode byte order mark (BOM), then advances by whole leading comment or blank lines. It returns a slice of the original string. Comparison with the new serialized body is exact, and the backup path takes its bytes from the original full string. Removing the new `strip_prefix` line would leave the BOM at the start of the comparison. The no-op test would then take the write path and fail its primary-byte assertion. [Body comparison](tree/crates/troll-core/src/store.rs#L225) · [Backup input](tree/crates/troll-core/src/store.rs#L241) · [Prefix scan](tree/crates/troll-core/src/store.rs#L306) · [Regression test](tree/crates/troll-core/src/store_tests.rs#L405)
+- **Process liveness.** The new test calls `ProcessCheck::is_alive`. Its first evaluation reads a missing `stat` on an unfiltered fixture and writes running state just before returning `Ok(false)`. A second evaluation reads that state. Reverting the public call to one evaluation would return `Ok(false)` and fail the boolean assertion even though the hook created the file. The field, initializer and call are all under `cfg(test)`. [Missing-PID branch](tree/crates/troll-probe/src/linux.rs#L77) · [Public check](tree/crates/troll-probe/src/linux.rs#L302) · [Regression test](tree/crates/troll-probe/src/linux.rs#L636)
+
+Both rows appear satisfied. The final review will reconcile this reading with the rest of the Batch A record under its stopping rule. [Fifth-round rulings](tree/docs/reviews/2026-11-30-batch-A-review.md#L715) · [Stopping rule](tree/docs/reviews/2026-11-30-batch-A-review.md#L584)
+
+### Review
+
+Holds
+
+### Batch A sixth fix round · focused deep re-review
+
+Target `989e94c` (`checkpoint/0.0.26`), base `7ac6798` (`checkpoint/0.0.25`). **Both fifth-round rulings are satisfied. No fix-now finding from the Batch A record remains open in my judgment.** I found no new defect or regression in the supplied diff. [Fifth-round rulings](tree/docs/reviews/2026-11-30-batch-A-review.md#L715) · [Batch A stopping rule](tree/docs/reviews/2026-11-30-batch-A-review.md#L584)
+
+#### Registry byte order mark
+
+**Fixed as ruled.** The pinned TOML lexer recognizes a UTF-8 byte order mark (BOM) at offset zero. After parse and validation, the store strips one leading U+FEFF for the comparison, then advances over whole leading comment or blank lines. It compares the complete remaining slice with the new serialization. Starting at the first body line, all bytes participate in equality, including indentation, line endings and any U+FEFF in a value. On equality the store skips both writes. On a real write it stages the original `previous.text.as_bytes()` as the backup, including the original BOM, header and body. [Pinned parser](tree/Cargo.lock#L336) · [Read and validation](tree/crates/troll-core/src/store.rs#L173) · [Prefix scan](tree/crates/troll-core/src/store.rs#L306) · [Equality](tree/crates/troll-core/src/store.rs#L225) · [Backup staging](tree/crates/troll-core/src/store.rs#L241)
+
+**The new test would fail on revert.** The no-op fixture seeds a BOM-prefixed mixed header and a distinct backup. The empty registry serializes to `schema = 1\n`. Reverting just the BOM strip makes the old scan stop at byte zero because U+FEFF survives ASCII trimming. The mismatch takes the write path, rotates the backup and publishes the generated header, so the fixture fails at its primary-byte assertion. [Regression test](tree/crates/troll-core/src/store_tests.rs#L405) · [Byte assertions](tree/crates/troll-core/src/store_tests.rs#L54) · [Empty-body serialization](tree/crates/troll-core/tests/registry.rs#L96)
+
+#### Public process liveness check
+
+**Fixed as ruled.** The test calls `ProcessCheck::is_alive`. The first read sees no `7/stat`, and the fixture's matching proc mount is unfiltered. The hook then creates `7/stat` with state `R` while the first evaluation still returns `Ok(false)`. A fresh evaluation reads `R` and returns `Ok(true)`. Changing the public method back to one direct evaluation would still create the file, but its result would be `Ok(false)` and the first assertion would fail. The fixture stages this transition synchronously in a private test directory. [Mount check](tree/crates/troll-probe/src/linux.rs#L191) · [Missing-PID branch](tree/crates/troll-probe/src/linux.rs#L77) · [Public entry point and recheck](tree/crates/troll-probe/src/linux.rs#L302) · [Fixture](tree/crates/troll-probe/src/linux.rs#L600) · [Regression test](tree/crates/troll-probe/src/linux.rs#L636)
+
+The hook field, its constructor initializer and its invocation are each gated by `cfg(test)`. In production the unfiltered missing-PID arm reduces to the same `Ok(false)` as the base. The public method still requires two sequential full evaluations to return death. Each builds its paths and reads procfs afresh, so the diff adds no way for one transient failed lookup to supply both results. The earlier header, task-walk and JSON rulings remain satisfied under the recorded stopping rule. [Field and constructor](tree/crates/troll-probe/src/linux.rs#L38) · [Gated invocation](tree/crates/troll-probe/src/linux.rs#L83) · [Sequential evaluation](tree/crates/troll-probe/src/linux.rs#L302) · [Batch A record](tree/docs/reviews/2026-11-30-batch-A-review.md)
+
+#### Verification
+
+All three changed files match the target blob prefixes in `change.diff`. A read-only reverse patch check covered all three. The checkout is an extracted snapshot, so these checks establish consistency with the supplied diff. The coordinator reported `just ci` green at `989e94c` with 244 tests, including the socket, terminal and `with` tests. This lane ran no builds or tests. The revert outcomes and production compilation assessment are from source inspection. The initial heading search also displayed surrounding passages from the same review record before I wrote [the cold-read note](cold-read.md).

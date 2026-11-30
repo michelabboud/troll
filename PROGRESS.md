@@ -5,13 +5,14 @@
 | 1 core | 1.1 repository skeleton | done 2026-11-29 | `checkpoint/0.0.1` |
 | 1 core | 1.2 dependency vetting report | done 2026-11-29 | `checkpoint/0.0.2` |
 | 1 core | 1.3 registry model and locked store | done 2026-11-29, deep review ruled | `checkpoint/0.0.6`, fixes `checkpoint/0.0.8` |
-| 1 core | 1.4 claims, leases, sweep | done 2026-11-29, batch A review pending | `checkpoint/0.0.10` |
-| 1 core | 1.5 Linux listener probe | done 2026-11-29, batch A review pending | `checkpoint/0.0.11` |
-| 2 command line | 2.1 command tree, `--json`, exit codes | done 2026-11-30, batch A review pending | `checkpoint/0.0.13` |
-| 2 command line | 2.2 house help, colour, agent guides | done 2026-11-30, batch A review pending | `checkpoint/0.0.14` |
-| 2 command line | 2.3 `troll with` and the signal exception | done 2026-11-30, its own deep review pending (ADR 0004) | `checkpoint/0.0.15` |
-| 2 command line | 2.4 doctor and drift | done 2026-11-30, batch A review pending | `checkpoint/0.0.16` |
-| 3 service, page, MCP | 3.1 to 3.4 | | |
+| 1 core | 1.4 claims, leases, sweep | done 2026-11-29, batch A ruled 2026-11-30 | `checkpoint/0.0.10` |
+| 1 core | 1.5 Linux listener probe | done 2026-11-29, batch A ruled 2026-11-30 | `checkpoint/0.0.11` |
+| 2 command line | 2.1 command tree, `--json`, exit codes | done 2026-11-30, batch A ruled 2026-11-30 | `checkpoint/0.0.13` |
+| 2 command line | 2.2 house help, colour, agent guides | done 2026-11-30, batch A ruled 2026-11-30 | `checkpoint/0.0.14` |
+| 2 command line | 2.3 `troll with` and the signal exception | done 2026-11-30, deep review ruled 2026-11-30 | `checkpoint/0.0.15`, fixes `checkpoint/0.0.17`–`0.0.18` |
+| 2 command line | 2.4 doctor and drift | done 2026-11-30, batch A ruled 2026-11-30 | `checkpoint/0.0.16` |
+| batch A fixes | six rounds after the batch A review | done 2026-11-30, batch A ruled | `checkpoint/0.0.19`–`0.0.26` |
+| 3 service, page, MCP | 3.1 to 3.4 | next | |
 | 4 skills, migration, rules | 4.1 to 4.5 | | |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |
