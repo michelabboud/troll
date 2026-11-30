@@ -337,6 +337,102 @@ fn malformed_structured_rows_dispute_only_ports_they_might_hold() {
 }
 
 #[test]
+fn apply_ignores_a_markdown_example_indented_less_than_its_fence() {
+    assert_markdown_example_is_ignored(
+        concat!(
+            "- Documentation for the example\n\n",
+            "    ```markdown\n",
+            "  - **8123** — `example-ui` Sample claim.\n",
+            "  ```\n",
+            "- **8124** — `real-ui` Real claim.\n",
+        ),
+        6,
+    );
+}
+
+#[test]
+fn apply_ignores_a_markdown_example_after_a_list_marker_fence() {
+    assert_markdown_example_is_ignored(
+        concat!(
+            "- ```markdown\n",
+            "  - **8123** — `example-ui` Sample claim.\n",
+            "  ```\n",
+            "- **8124** — `real-ui` Real claim.\n",
+        ),
+        4,
+    );
+}
+
+#[test]
+fn apply_ignores_claims_in_an_indented_markdown_example() {
+    assert_markdown_example_is_ignored(
+        concat!(
+            "## Example\n\n",
+            "    ```markdown\n",
+            "    - **8123** — `example-ui` Sample claim.\n",
+            "    ```\n\n",
+            "- **8124** — `real-ui` Real claim.\n",
+        ),
+        7,
+    );
+}
+
+fn assert_markdown_example_is_ignored(contents: &str, real_line: usize) {
+    let fixture = Fixture::new();
+    fs::write(fixture.legacy.join("ports.md"), contents).unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert_eq!(ports(&report["permanent_candidates"]), [8124], "{report}");
+    assert_eq!(
+        report["permanent_candidates"][0]["source"],
+        json!({"file": "ports.md", "line": real_line})
+    );
+    assert_eq!(report["unparseable"], json!([]));
+    assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8124]);
+}
+
+#[test]
+fn apply_imports_a_complete_toml_table_named_like_a_flat_field() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.legacy.join("mixed.toml"),
+        concat!(
+            "port = 8123\n",
+            "project = \"example-ui\"\n",
+            "note = \"Example UI\"\n\n",
+            "[service]\n",
+            "port = 8124\n",
+            "purpose = \"Shared cache\"\n",
+        ),
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    let candidates = &report["permanent_candidates"];
+    assert_eq!(ports(candidates), [8123, 8124], "{report}");
+    assert_eq!(candidates[0]["service"], "Example UI");
+    assert_eq!(
+        candidates[0]["source"],
+        json!({"file": "mixed.toml", "entry": 1})
+    );
+    assert_eq!(candidates[1]["service"], "Shared cache");
+    assert_eq!(
+        candidates[1]["source"],
+        json!({"file": "mixed.toml", "section": "service", "entry": 1})
+    );
+    assert_eq!(report["unparseable"], json!([]));
+    assert_eq!(report["skipped"], json!([]));
+    assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8123, 8124]);
+    let registry = Store::new(&fixture.registry).load().unwrap();
+    let written: Vec<_> = registry.permanent.iter().map(|claim| claim.port).collect();
+    assert_eq!(written, [8123, 8124]);
+}
+
+#[test]
 fn markdown_without_a_closing_bold_marker_disputes_the_port_under_apply() {
     assert_malformed_claim_disputes_port(
         "admin.md",

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.0.36 — 2026-11-30
+
+Batch B fix round 3, after the final focused review of 0.0.35.
+
+- `troll release` and `troll renew` accept `--leased-at <time>`: the same
+  guard the HTTP API and the MCP tools already had, so the command line can
+  act on exactly one lease and never on a replacement.
+- Agents take a lease's identity only from their own lease reply (lease
+  with `--json` or through MCP); without it they leave the lease to expire.
+  A failed `troll with` cleanup releases with the reported `leased_at`.
+- `troll serve` records the registry it serves in its status file; `troll
+  init` treats a running service as its own only for the selected registry,
+  and any running service keeps its port out of a new lease range.
+- A `troll.service` unit written by 0.0.33 and never edited upgrades
+  without `--force`.
+- `doctor`, the registry file header and the guides: repairing a duplicate
+  port is the maintainer's job; an agent reports it and stops.
+- `import-legacy`: Markdown claims are top-level bullets only, with simpler
+  fence rules; a complete claim table named after a flat field (such as
+  `[service]` with its own port) stays a separate claim.
+
 ## 0.0.35 — 2026-11-30
 
 Batch B fix round 2, after the focused re-review of 0.0.33.
