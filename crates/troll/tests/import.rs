@@ -337,6 +337,26 @@ fn malformed_structured_rows_dispute_only_ports_they_might_hold() {
 }
 
 #[test]
+fn apply_ignores_a_column_zero_example_in_an_indented_fence_with_an_indented_closer() {
+    assert_lightly_indented_markdown_example_is_ignored("  ```");
+}
+
+#[test]
+fn apply_ignores_a_column_zero_example_in_an_indented_fence_with_a_column_zero_closer() {
+    assert_lightly_indented_markdown_example_is_ignored("```");
+}
+
+fn assert_lightly_indented_markdown_example_is_ignored(closer: &str) {
+    assert_markdown_example_is_ignored(
+        &format!(
+            "  ```markdown\n- **8123** — `example-ui` Sample claim.\n{closer}\n\
+             - **8124** — `real-ui` Real claim.\n"
+        ),
+        4,
+    );
+}
+
+#[test]
 fn apply_ignores_a_markdown_example_indented_less_than_its_fence() {
     assert_markdown_example_is_ignored(
         concat!(
@@ -391,6 +411,9 @@ fn assert_markdown_example_is_ignored(contents: &str, real_line: usize) {
     );
     assert_eq!(report["unparseable"], json!([]));
     assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8124]);
+    let registry = Store::new(&fixture.registry).load().unwrap();
+    let written: Vec<_> = registry.permanent.iter().map(|claim| claim.port).collect();
+    assert_eq!(written, [8124]);
 }
 
 #[test]

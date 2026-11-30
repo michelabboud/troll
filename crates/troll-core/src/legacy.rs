@@ -36,7 +36,7 @@ const OTHER_RECORD_FIELDS: &[&str] = &[
 ];
 const REGISTRY_YEARS: std::ops::RangeInclusive<i32> = 0..=9999;
 const MARKDOWN_TAB_WIDTH: usize = 4;
-const MAX_FENCE_CLOSER_EXTRA_INDENT: usize = 3;
+const MAX_FENCE_INDENT: usize = 3;
 
 /// Where a row came from. Line and entry numbers are one-based.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -407,24 +407,39 @@ impl Input {
     pub fn parse_markdown(&mut self, file: &str, text: &str) {
         let mut lines = text.lines().enumerate().peekable();
         let mut found = false;
-        let mut fence: Option<MarkdownFence> = None;
+        let mut block: Option<MarkdownBlock> = None;
+        let mut list_indent = None;
+        let mut after_blank = false;
         while let Some((index, line)) = lines.next() {
-            let (indent, content) = markdown_indent(line);
+            let (indent, content) = markdown_indent(line, 0);
             if content.trim_end().is_empty() {
+                after_blank = true;
                 continue;
             }
-            if let Some(open) = fence {
+            let follows_blank = std::mem::take(&mut after_blank);
+            if let Some(open) = block {
                 if open.closes(content, indent) {
-                    fence = None;
+                    block = None;
+                    if indent == 0 && follows_blank {
+                        list_indent = None;
+                    }
                     continue;
                 }
-                if !open.ends_at_dedent || indent > 0 {
+                if open.contains(indent) {
                     continue;
                 }
-                // A non-closing line at column zero starts outside the fence.
+                // Process the first line outside the block normally.
             }
-            fence = MarkdownFence::open(content, indent);
-            if fence.is_some() {
+            let list_marker = markdown_list_content(content, indent);
+            if indent == 0 && (list_marker.is_some() || follows_blank) {
+                list_indent = list_marker.map(|(content_indent, _)| content_indent);
+            }
+            let (fence_list_indent, fence_content) = match list_marker {
+                Some((content_indent, item_content)) => (Some(content_indent), item_content),
+                None => (list_indent.filter(|&start| indent >= start), content),
+            };
+            block = MarkdownBlock::open(fence_content, indent, fence_list_indent);
+            if block.is_some() {
                 continue;
             }
             let Some(bullet) = line.strip_prefix("- **") else {
@@ -866,30 +881,55 @@ impl ProcessIdentity {
 }
 
 #[derive(Clone, Copy)]
-struct MarkdownFence {
-    marker: u8,
-    length: usize,
-    indent: usize,
-    ends_at_dedent: bool,
+enum MarkdownBlockKind {
+    TopLevelFence,
+    ListFence { content_indent: usize },
+    IndentedCode,
 }
 
-impl MarkdownFence {
-    fn open(line: &str, indent: usize) -> Option<Self> {
-        let list_content = markdown_list_content(line);
-        let (marker, length) = markdown_fence_marker(list_content.unwrap_or(line))?;
+#[derive(Clone, Copy)]
+struct MarkdownBlock {
+    marker: u8,
+    length: usize,
+    max_closer_indent: usize,
+    kind: MarkdownBlockKind,
+}
+
+impl MarkdownBlock {
+    fn open(line: &str, indent: usize, list_indent: Option<usize>) -> Option<Self> {
+        let (marker, length) = markdown_fence_marker(line)?;
+        let (kind, max_closer_indent) = match list_indent {
+            Some(content_indent) => (
+                MarkdownBlockKind::ListFence { content_indent },
+                indent + MAX_FENCE_INDENT,
+            ),
+            None if indent <= MAX_FENCE_INDENT => {
+                (MarkdownBlockKind::TopLevelFence, MAX_FENCE_INDENT)
+            }
+            // Preserve marker handling for legacy examples inside indented code.
+            None => (MarkdownBlockKind::IndentedCode, indent + MAX_FENCE_INDENT),
+        };
         Some(Self {
             marker,
             length,
-            indent,
-            ends_at_dedent: indent > 0 || list_content.is_some(),
+            max_closer_indent,
+            kind,
         })
     }
 
     fn closes(self, line: &str, indent: usize) -> bool {
-        indent <= self.indent + MAX_FENCE_CLOSER_EXTRA_INDENT
+        indent <= self.max_closer_indent
             && markdown_fence_marker(line).is_some_and(|(marker, length)| {
                 marker == self.marker && length >= self.length && line[length..].trim().is_empty()
             })
+    }
+
+    fn contains(self, indent: usize) -> bool {
+        match self.kind {
+            MarkdownBlockKind::TopLevelFence => true,
+            MarkdownBlockKind::ListFence { content_indent } => indent >= content_indent,
+            MarkdownBlockKind::IndentedCode => indent > MAX_FENCE_INDENT,
+        }
     }
 }
 
@@ -904,11 +944,11 @@ fn markdown_fence_marker(line: &str) -> Option<(u8, usize)> {
     (length >= MIN_MARKER_LENGTH).then_some((marker, length))
 }
 
-fn markdown_indent(line: &str) -> (usize, &str) {
+fn markdown_indent(line: &str, start: usize) -> (usize, &str) {
     let content = line.trim_start_matches([' ', '\t']);
     let indent = line[..line.len() - content.len()]
         .bytes()
-        .fold(0, |indent, byte| {
+        .fold(start, |indent, byte| {
             if byte == b'\t' {
                 indent + MARKDOWN_TAB_WIDTH - indent % MARKDOWN_TAB_WIDTH
             } else {
@@ -918,7 +958,7 @@ fn markdown_indent(line: &str) -> (usize, &str) {
     (indent, content)
 }
 
-fn markdown_list_content(line: &str) -> Option<&str> {
+fn markdown_list_content(line: &str, indent: usize) -> Option<(usize, &str)> {
     const MAX_ORDERED_MARKER_DIGITS: usize = 9;
 
     let marker_len = match *line.as_bytes().first()? {
@@ -934,9 +974,9 @@ fn markdown_list_content(line: &str) -> Option<&str> {
         }
         _ => return None,
     };
-    let tail = &line[marker_len..];
-    let content = tail.trim_start_matches([' ', '\t']);
-    (content.len() < tail.len()).then_some(content)
+    let marker_end = indent + marker_len;
+    let (content_indent, content) = markdown_indent(&line[marker_len..], marker_end);
+    (content_indent > marker_end).then_some((content_indent, content))
 }
 
 fn unclosed_markdown_port(bullet: &str) -> Option<(u16, &str)> {

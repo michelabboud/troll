@@ -348,6 +348,10 @@ absent after `check`, `list` or `sweep --dry-run`.
 `troll import-legacy <dir> [--dry-run | --apply] --json` emits one report on
 stdout. Both preview modes and `--apply` use the same report fields.
 
+Markdown claims are top-level bullets starting at column 0, such as
+`- **PORT** — …`. The importer ignores indented bullets and bullets inside
+code fences.
+
 ```json
 {
   "schema": 1,
@@ -403,11 +407,13 @@ stdout. Both preview modes and `--apply` use the same report fields.
   `pid` and optional `start_ticks`. The optional `process_check_error` records
   a probe error or a process field that could not be read as a decimal integer.
 - `dead_claims` includes the reason and any recorded process identity.
-  `unparseable` and `skipped` rows contain the source and a reason. A named
-  TOML table with a `port` field and no `service`, `name`, `purpose`, `note`, or
-  `notes` field is skipped with a reason naming its table. When a file has a
-  flat claim, a table under one of its fields, such as `bind`, belongs to
-  that claim and produces a row diagnostic.
+  `unparseable` and `skipped` rows contain the source and a reason. When a file
+  has a flat TOML claim, a table under one of its field names, such as `bind`, is a
+  separate claim if it has its own `port` and a description field (`service`,
+  `name`, `purpose`, `note`, or `notes`). Otherwise the table belongs to the
+  flat claim and may invalidate it. A named TOML table outside the flat claim
+  with a `port` field and no description field is skipped with a reason naming
+  its table.
 - `conflicts` has one group per port. Each group includes `port`, `reason`,
   `candidates` and a `registry` list of current allocations with `project`,
   `bind` and `service` (`null` for leases). The optional `invalid_claimants`
