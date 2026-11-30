@@ -5,6 +5,8 @@ use std::{
     io::{self, IsTerminal},
     path::{Path, PathBuf},
     process::Child,
+    thread,
+    time::{Duration, Instant},
 };
 
 use troll_core::ProbeError;
@@ -13,6 +15,9 @@ use troll_probe::LinuxProbe;
 use crate::{cli::Color, error::CliError};
 
 const SERVICE_LOCK_FILE: &str = "serve.lock";
+const SERVICE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
+const SERVICE_LOCK_STARTUP_WINDOW: Duration = Duration::from_secs(1);
+const SERVICE_LOCK_PROBE_WINDOW: Duration = Duration::from_millis(200);
 
 pub fn use_color(choice: Color) -> bool {
     color_decision(
@@ -119,12 +124,14 @@ pub fn acquire_service_lock(state_dir: &Path) -> io::Result<Option<File>> {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => open_service_lock(&path)?,
         Err(error) => return Err(error),
     };
-    try_service_lock(file)
+    // A concurrent status probe can take the lock briefly while serve is starting.
+    try_service_lock(file, SERVICE_LOCK_STARTUP_WINDOW)
 }
 
 pub fn service_is_running(state_dir: &Path) -> io::Result<bool> {
     match open_service_lock(&state_dir.join(SERVICE_LOCK_FILE)) {
-        Ok(file) => Ok(try_service_lock(file)?.is_none()),
+        // A successful attempt ends the probe and drops the guard immediately.
+        Ok(file) => Ok(try_service_lock(file, SERVICE_LOCK_PROBE_WINDOW)?.is_none()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
@@ -140,11 +147,19 @@ fn open_service_lock(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).write(true).open(path)
 }
 
-fn try_service_lock(file: File) -> io::Result<Option<File>> {
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(error)) => Err(error),
+fn try_service_lock(file: File, retry_window: Duration) -> io::Result<Option<File>> {
+    let deadline = Instant::now() + retry_window;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::Error(error)) => return Err(error),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        thread::sleep(SERVICE_LOCK_RETRY_INTERVAL.min(remaining));
     }
 }
 

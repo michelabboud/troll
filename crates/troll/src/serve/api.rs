@@ -33,6 +33,7 @@ const TOKEN_HEADER: &str = "x-troll-token";
 const JSON_TYPE: &str = "application/json";
 const DEFAULT_HTTP_PORT: u16 = 80;
 const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
+const INVALID_LEASED_AT: &str = "leased_at must be an RFC 3339 timestamp";
 
 pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log: Logger) -> Router {
     Router::new()
@@ -251,9 +252,60 @@ struct RenewBody {
 fn deserialize_leased_at<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<OffsetDateTime>, D::Error> {
-    OffsetDateTime::parse(&String::deserialize(deserializer)?, &Rfc3339)
+    parse_leased_at(&String::deserialize(deserializer)?)
         .map(Some)
         .map_err(serde::de::Error::custom)
+}
+
+fn parse_leased_at(value: &str) -> Result<OffsetDateTime, &'static str> {
+    // The RFC 3339 parser accepts some spellings that would lose precision.
+    if !valid_leased_at_format(value.as_bytes()) {
+        return Err(INVALID_LEASED_AT);
+    }
+    OffsetDateTime::parse(value, &Rfc3339).map_err(|_| INVALID_LEASED_AT)
+}
+
+fn valid_leased_at_format(value: &[u8]) -> bool {
+    let Some((date_time, suffix)) = value.split_at_checked("YYYY-MM-DDThh:mm:ss".len()) else {
+        return false;
+    };
+    if !date_time
+        .iter()
+        .enumerate()
+        .all(|(index, &byte)| match index {
+            4 | 7 => byte == b'-',
+            10 => matches!(byte, b'T' | b't'),
+            13 | 16 => byte == b':',
+            17 => matches!(byte, b'0'..=b'5'), // Tens digit of seconds.
+            _ => byte.is_ascii_digit(),
+        })
+    {
+        return false;
+    }
+    let offset = if let [b'.', fraction_and_offset @ ..] = suffix {
+        let digits = fraction_and_offset
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if !(1..=9).contains(&digits) {
+            return false;
+        }
+        &fraction_and_offset[digits..]
+    } else {
+        suffix
+    };
+    matches!(
+        offset,
+        [b'Z' | b'z']
+            | [
+                b'+' | b'-',
+                b'0'..=b'9',
+                b'0'..=b'9',
+                b':',
+                b'0'..=b'9',
+                b'0'..=b'9'
+            ]
+    )
 }
 
 async fn renew(
@@ -299,9 +351,9 @@ fn release_leased_at(query: Option<&str>) -> Result<Option<OffsetDateTime>, ApiE
             "unknown or repeated release query field",
         ));
     }
-    OffsetDateTime::parse(&decode_query(value)?, &Rfc3339)
+    parse_leased_at(&decode_query(value)?)
         .map(Some)
-        .map_err(|_| ApiError::bad_request("leased_at must be an RFC 3339 timestamp"))
+        .map_err(ApiError::bad_request)
 }
 
 #[derive(Deserialize)]
@@ -757,6 +809,7 @@ mod tests {
         for (body, leased_at) in [
             (r#"{}"#, None),
             (r#"{"leased_at":"2026-11-30T02:00:00Z"}"#, Some(expected)),
+            (r#"{"leased_at":"2026-11-30t02:00:00z"}"#, Some(expected)),
         ] {
             let parsed = json_body(Json::<JsonObject<RenewBody>>::from_bytes(body.as_bytes()));
             assert_eq!(parsed.unwrap().leased_at, leased_at);
@@ -772,24 +825,48 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
-    fn router_applies_guards_to_handlers_and_fallbacks_without_sockets() {
-        use std::{convert::Infallible, fs};
+    fn renew_and_delete_reject_malformed_or_lossy_lease_timestamps() {
+        for timestamp in [
+            "2026-11-30X02:00:00.123456789Z",
+            "2026-11-30T02:00:00.1234567891Z",
+            "2016-12-31T23:59:60Z",
+            "2026-11-30T02:00:00.123456789",
+            "2026-11-30T02:00:00.Z",
+            "2026-11-30T02:00:00+0200",
+            "2026-02-30T02:00:00Z",
+        ] {
+            let body = json!({"leased_at": timestamp}).to_string();
+            let result = json_body(Json::<JsonObject<RenewBody>>::from_bytes(body.as_bytes()));
+            let error = result
+                .err()
+                .unwrap_or_else(|| panic!("renew accepted {timestamp}"));
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+            assert_eq!(error.message, "invalid JSON request body");
 
+            let query = format!("leased_at={}", timestamp.replace('+', "%2B"));
+            let error = release_leased_at(Some(&query)).unwrap_err();
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+            assert_eq!(error.message, "leased_at must be an RFC 3339 timestamp");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn dispatch<S>(mut service: S, request: Request) -> (StatusCode, Value)
+    where
+        S: axum::ServiceExt<Request, Response = Response, Error = std::convert::Infallible>,
+    {
+        let response = service.call(request).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn fixture_router(fixture: &crate::test_support::TempDir) -> (Router, String) {
+        use std::fs;
         use troll_probe::LinuxProbe;
 
-        async fn dispatch<S>(mut service: S, request: Request) -> (StatusCode, Value)
-        where
-            S: axum::ServiceExt<Request, Response = Response, Error = Infallible>,
-        {
-            let response = service.call(request).await.unwrap();
-            let status = response.status();
-            let body = to_bytes(response.into_body(), 4096).await.unwrap();
-            (status, serde_json::from_slice(&body).unwrap())
-        }
-
-        let fixture = crate::test_support::TempDir::new();
         let proc_root = fixture.path().join("proc");
         fs::create_dir_all(proc_root.join("sys/net/ipv4")).unwrap();
         fs::write(
@@ -809,7 +886,65 @@ mod tests {
         token.write(&state).unwrap();
         let credential = fs::read_to_string(state.join("serve.token")).unwrap();
         let (log, _logs) = Logger::start(io::sink()).unwrap();
-        let app = router(Arc::new(context), 8123, token, log);
+        (router(Arc::new(context), 8123, token, log), credential)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn renew_and_delete_accept_a_numeric_offset_matching_the_stored_instant() {
+        let fixture = crate::test_support::TempDir::new();
+        let (app, credential) = fixture_router(&fixture);
+        let stored = "2026-11-30T02:00:00.123456789Z";
+        std::fs::write(
+            fixture.path().join("registry.toml"),
+            format!(
+                "schema = 1\n[[lease]]\nport = 20000\nbind = '127.0.0.1'\nproject = 'test'\n\
+                 purpose = 'preview'\nholder = 'test'\nleased_at = '{stored}'\n\
+                 expires_at = '2026-11-30T03:00:00Z'\n"
+            ),
+        )
+        .unwrap();
+        let offset = "2026-11-30t04:00:00.123456789+02:00";
+        let request = || {
+            Request::builder()
+                .header(header::HOST, "localhost:8123")
+                .header(TOKEN_HEADER, &credential)
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (status, body) = runtime.block_on(dispatch(
+            app.clone(),
+            request()
+                .method(Method::POST)
+                .uri("/api/v1/leases/20000/renew")
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(Body::from(json!({"leased_at": offset}).to_string()))
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["leased_at"], stored);
+
+        let (status, body) = runtime.block_on(dispatch(
+            app,
+            request()
+                .method(Method::DELETE)
+                .uri(format!(
+                    "/api/v1/leases/20000?leased_at={}",
+                    offset.replace('+', "%2B")
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["leased_at"], stored);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn router_applies_guards_to_handlers_and_fallbacks_without_sockets() {
+        let fixture = crate::test_support::TempDir::new();
+        let (app, credential) = fixture_router(&fixture);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();

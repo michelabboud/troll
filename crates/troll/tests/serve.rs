@@ -4,6 +4,7 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
+    os::unix::fs::DirBuilderExt,
     path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc::{self, Receiver},
@@ -59,7 +60,10 @@ impl Fixture {
         if json {
             command.arg("--json");
         }
-        let process = Running::start(command);
+        self.wait_until_listening(Running::start(command), json)
+    }
+
+    fn wait_until_listening(&self, process: Running, json: bool) -> Server {
         let line = process.next_line();
         let address = if json {
             let event: Value = serde_json::from_str(&line).unwrap();
@@ -514,6 +518,37 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
     server
         .mutate("DELETE", &format!("{release}?leased_at={leased_at}"), "")
         .success(200);
+    server.stop();
+}
+
+#[test]
+fn live_serve_starts_after_brief_service_lock_contention() {
+    const HOLD_AFTER_SPAWN: Duration = Duration::from_millis(100);
+
+    let fixture = Fixture::new("");
+    let state_dir = fixture.0.path().join("state/troll");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state_dir)
+        .unwrap();
+    let (locked, lock_ready) = mpsc::channel();
+    let (started, child_started) = mpsc::channel();
+    let holder = thread::spawn(move || {
+        let lock = fs::File::create_new(state_dir.join("serve.lock")).unwrap();
+        lock.try_lock().unwrap();
+        locked.send(()).unwrap();
+        child_started.recv_timeout(WAIT).unwrap();
+        thread::sleep(HOLD_AFTER_SPAWN);
+    });
+    lock_ready.recv_timeout(WAIT).unwrap();
+    let mut command = fixture.command();
+    command.args(["serve", "--port", "0"]);
+    let process = Running::start(command);
+    started.send(()).unwrap();
+    let server = fixture.wait_until_listening(process, false);
+    holder.join().unwrap();
+    server.get("/healthz").success(200);
     server.stop();
 }
 

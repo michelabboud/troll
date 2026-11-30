@@ -1297,7 +1297,9 @@ fn doctor_healthy_missing_home_and_recovery() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn doctor_reports_a_held_service_lock_and_the_configured_port() {
+fn doctor_reports_a_persistently_held_service_lock_and_the_configured_port() {
+    const CONTENTION_WINDOW: std::time::Duration = std::time::Duration::from_millis(200);
+
     let fixture = Fixture::new();
     fixture.config("service_port = 8123");
     let home = fixture.state_home();
@@ -1305,7 +1307,12 @@ fn doctor_reports_a_held_service_lock_and_the_configured_port() {
     let service_lock = File::create_new(home.join("serve.lock")).unwrap();
     service_lock.try_lock().unwrap();
 
+    let started = Instant::now();
     let report = success(fixture.run(&["doctor", "--json"]));
+    assert!(
+        started.elapsed() >= CONTENTION_WINDOW,
+        "doctor reported running before waiting out persistent contention"
+    );
     let row = doctor_check(&report, "service");
     assert_eq!(row["status"], "ok");
     assert_eq!(row["detail"], "running (configured port 8123)");

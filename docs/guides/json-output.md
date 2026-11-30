@@ -325,8 +325,8 @@ hour and can be at most seven days. Request logs contain method, path, status
 and elapsed milliseconds. The service drops ordinary log lines when its queue
 fills and reports their count when standard error resumes. SIGINT or SIGTERM
 stops acceptance of new connections and gives active requests and any sweep
-in progress up to 10 seconds to finish. The service logs a drain timeout and
-exits 0 if the deadline is reached.
+in progress up to 10 seconds to finish. If the deadline is reached, the service
+exits 0 and makes a best-effort attempt to log the drain timeout.
 
 ## Errors and exit codes
 
