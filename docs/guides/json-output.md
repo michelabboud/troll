@@ -358,14 +358,20 @@ stdout. Both preview modes and `--apply` use the same report fields.
   A missing date is `null`. The importer defaults the bind to loopback and
   maps `localhost` to `127.0.0.1`. It uses an explicit role or a description
   that identifies a shared service to assign `service`. Other claims
-  default to `app`. A recorded `process` has `pid` and optional
-  `start_ticks`. A candidate has `process_check_error` if liveness is unknown.
+  default to `app`. An optional `container` preserves the legacy value in the
+  report. Apply writes it for service claims only. A recorded `process` has
+  `pid` and optional `start_ticks`. The optional `process_check_error` records
+  a probe error or a process field that could not be read as a decimal integer.
 - `dead_claims` includes the reason and any recorded process identity.
-  `unparseable` and `skipped` rows contain the source and a reason.
+  `unparseable` and `skipped` rows contain the source and a reason. A named
+  TOML table with a `port` field and no `service`, `name`, `purpose`, `note`, or
+  `notes` field is skipped with a reason naming its table.
 - `conflicts` has one group per port. Each group includes `port`, `reason`,
   `candidates` and a `registry` list of current allocations with `project`,
-  `bind` and `service` (`null` for leases). `already_registered` uses the
-  candidate shape for a matching permanent project and service.
+  `bind` and `service` (`null` for leases). The optional `invalid_claimants`
+  list shows the source and reason for each unparseable row that still disputes
+  the port. `already_registered` uses the candidate shape for a matching
+  permanent project and service.
 - `summary` counts entries in each list. A conflict group counts once.
 
 After printing the report, `--apply` writes the whole eligible batch in one

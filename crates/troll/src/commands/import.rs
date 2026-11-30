@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Component, Path},
 };
 
@@ -8,7 +8,7 @@ use clap::error::ErrorKind;
 use serde::Serialize;
 use time::OffsetDateTime;
 use troll_core::{
-    ClaimRequest, Permanent,
+    ClaimRequest, Permanent, Role,
     legacy::{Candidate, Input, Report, Source},
 };
 
@@ -18,6 +18,8 @@ use crate::{
 };
 
 use super::{Context, registry};
+
+const MAX_LEGACY_FILE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Serialize)]
 struct ImportOutput<'a> {
@@ -145,8 +147,15 @@ fn read_folder(dir: &Path) -> Result<Input, CliError> {
             input.file_error(&file, "unsupported legacy file extension");
             continue;
         }
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
+        let text = match read_legacy_file(&entry) {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                input.file_error(
+                    &file,
+                    format!("file larger than {MAX_LEGACY_FILE_BYTES} bytes"),
+                );
+                continue;
+            }
             Err(error) => {
                 input.file_error(&file, format!("could not read file: {error}"));
                 continue;
@@ -158,13 +167,37 @@ fn read_folder(dir: &Path) -> Result<Input, CliError> {
             Some("json") if text.trim_start().starts_with('{') => match serde_json::from_str(&text)
             {
                 Ok(record) => input.json_record(&file, record),
-                Err(error) => input.file_error(&file, format!("invalid JSON claim: {error}")),
+                Err(error) => input.json_record_error(
+                    &file,
+                    format!("invalid JSON claim: {error}"),
+                    serde_json::from_str(&text).ok(),
+                ),
             },
             Some("json") => input.file_error(&file, "expected a JSON claim object"),
             _ => unreachable!("extension was checked before reading"),
         }
     }
     Ok(input)
+}
+
+fn read_legacy_file(entry: &fs::DirEntry) -> io::Result<Option<String>> {
+    if entry.metadata()?.len() > MAX_LEGACY_FILE_BYTES {
+        return Ok(None);
+    }
+
+    let mut bytes = Vec::new();
+    fs::File::open(entry.path())?
+        .take(MAX_LEGACY_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_LEGACY_FILE_BYTES {
+        return Ok(None);
+    }
+    String::from_utf8(bytes).map(Some).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })
 }
 
 fn require_separate_registry(source: &Path, home: &Path) -> Result<(), CliError> {
@@ -217,7 +250,9 @@ pub(crate) fn apply_candidates(
                     service: candidate.service,
                     claimed_by: claimed_by.clone(),
                     role: candidate.role,
-                    container: None,
+                    container: candidate
+                        .container
+                        .filter(|_| candidate.role == Role::Service),
                     used_by: None,
                 },
                 candidate.claimed.unwrap_or(today),
@@ -260,6 +295,10 @@ fn write_report(out: &mut dyn Write, output: &ImportOutput<'_>) -> Result<(), Cl
         for entry in &conflict.candidates {
             write_candidate(out, "    ", entry)?;
         }
+        for entry in &conflict.invalid_claimants {
+            write_source(out, "    ", &entry.source)?;
+            writeln!(out, "Invalid claim · {:?}", entry.reason)?;
+        }
         for entry in &conflict.registry {
             if let Some(service) = entry.service {
                 writeln!(
@@ -291,8 +330,8 @@ fn write_report(out: &mut dyn Write, output: &ImportOutput<'_>) -> Result<(), Cl
 fn write_candidate(out: &mut dyn Write, indent: &str, entry: &Candidate) -> io::Result<()> {
     write_source(out, indent, &entry.source)?;
     let role = match entry.role {
-        troll_core::Role::App => "app",
-        troll_core::Role::Service => "service",
+        Role::App => "app",
+        Role::Service => "service",
     };
     write!(
         out,
@@ -302,8 +341,11 @@ fn write_candidate(out: &mut dyn Write, indent: &str, entry: &Candidate) -> io::
     if let Some(date) = entry.claimed {
         write!(out, " · claimed {date}")?;
     }
+    if let Some(container) = &entry.container {
+        write!(out, " · container {container:?}")?;
+    }
     if let Some(error) = &entry.process_check_error {
-        write!(out, " · process liveness unknown ({error:?})")?;
+        write!(out, " · process check ({error:?})")?;
     } else if let Some(process) = entry.process {
         write!(out, " · PID {} live", process.pid)?;
     }
