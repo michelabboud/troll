@@ -27,6 +27,7 @@ mod api;
 mod log;
 pub(crate) mod status;
 mod token;
+mod web;
 
 use log::{LogDrain, Logger};
 use status::PublishedStatus;

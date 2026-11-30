@@ -205,6 +205,26 @@ impl Server {
         headers: &[(&str, &str)],
         body: &str,
     ) -> Reply {
+        let Reply {
+            status,
+            headers,
+            body,
+        } = self.request_text(method, path, host, headers, body);
+        Reply {
+            status,
+            headers,
+            body: serde_json::from_str(&body).expect("response must be JSON"),
+        }
+    }
+
+    fn request_text(
+        &self,
+        method: &str,
+        path: &str,
+        host: Option<&str>,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Reply<String> {
         let mut stream = TcpStream::connect_timeout(&self.address, WAIT).unwrap();
         stream.set_read_timeout(Some(WAIT)).unwrap();
         stream.set_write_timeout(Some(WAIT)).unwrap();
@@ -240,11 +260,10 @@ impl Server {
                 (name.to_ascii_lowercase(), value.trim().to_owned())
             })
             .collect();
-        let body = serde_json::from_str(body).expect("response must be JSON");
         Reply {
             status,
             headers,
-            body,
+            body: body.to_owned(),
         }
     }
 
@@ -283,10 +302,19 @@ fn writeln_crlf(line: &mut String, name: &str, value: &str) {
     write!(line, "{name}: {value}\r\n").unwrap();
 }
 
-struct Reply {
+struct Reply<T = Value> {
     status: u16,
     headers: Vec<(String, String)>,
-    body: Value,
+    body: T,
+}
+
+impl<T> Reply<T> {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 impl Reply {
@@ -308,6 +336,51 @@ impl Reply {
                 .is_some_and(|text| !text.is_empty())
         );
     }
+}
+
+#[test]
+fn live_serve_delivers_the_host_guarded_page_and_assets() {
+    let fixture = Fixture::new("");
+    let server = fixture.start(false);
+    let host = format!("localhost:{}", server.address.port());
+
+    let page = server.request_text("GET", "/", Some(&host), &[], "");
+    assert_eq!(page.status, 200);
+    assert_eq!(
+        page.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    assert_eq!(
+        page.header("content-security-policy"),
+        Some(concat!(
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; ",
+            "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        )),
+    );
+    assert!(page.body.contains(&format!(
+        r#"<meta name="troll-token" content="{}">"#,
+        server.token
+    )));
+    assert!(page.body.contains(&server.address.to_string()));
+    server
+        .request("GET", "/", Some("unlisted.invalid"), &[], "")
+        .error(403, "Forbidden", 3);
+
+    for (path, content_type, content) in [
+        ("/app.js", "text/javascript; charset=utf-8", "/api/v1/drift"),
+        (
+            "/style.css",
+            "text/css; charset=utf-8",
+            "prefers-color-scheme",
+        ),
+    ] {
+        let asset = server.request_text("GET", path, Some(&host), &[], "");
+        assert_eq!(asset.status, 200, "{path}");
+        assert_eq!(asset.header("content-type"), Some(content_type));
+        assert!(asset.body.contains(content));
+    }
+    server.stop();
 }
 
 #[test]

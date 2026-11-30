@@ -35,6 +35,10 @@ impl SessionToken {
         difference == 0
     }
 
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub(super) fn redact<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
         if text.contains(&self.0) {
             text.replace(&self.0, "[redacted]").into()

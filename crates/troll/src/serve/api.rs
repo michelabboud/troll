@@ -27,7 +27,7 @@ use crate::{
     output::SCHEMA,
 };
 
-use super::{SessionToken, log::Logger};
+use super::{SessionToken, log::Logger, web};
 
 const TOKEN_HEADER: &str = "x-troll-token";
 const JSON_TYPE: &str = "application/json";
@@ -37,6 +37,7 @@ const INVALID_LEASED_AT: &str = "leased_at must be an RFC 3339 timestamp";
 
 pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log: Logger) -> Router {
     Router::new()
+        .merge(web::routes(port, &token))
         .route("/healthz", get(health))
         .route("/api/v1/ports", get(ports))
         .route("/api/v1/ports/{port}", get(check))
@@ -138,7 +139,7 @@ async fn guard_request(
     let started = Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    let response = match access.check(&request) {
+    let mut response = match access.check(&request) {
         Err(error) => error.into_response(),
         Ok(()) if method == Method::OPTIONS => ApiError::new(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -151,6 +152,7 @@ async fn guard_request(
         Ok(()) if method == Method::HEAD => not_found().await.into_response(),
         Ok(()) => next.run(request).await,
     };
+    web::apply_browser_headers(response.headers_mut());
     log.line(format_args!(
         "troll serve {} {} {} {}ms",
         access.token.redact(method.as_str()),
@@ -852,11 +854,19 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    async fn dispatch<S>(mut service: S, request: Request) -> (StatusCode, Value)
+    async fn dispatch_response<S>(mut service: S, request: Request) -> Response
     where
         S: axum::ServiceExt<Request, Response = Response, Error = std::convert::Infallible>,
     {
-        let response = service.call(request).await.unwrap();
+        service.call(request).await.unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn dispatch<S>(service: S, request: Request) -> (StatusCode, Value)
+    where
+        S: axum::ServiceExt<Request, Response = Response, Error = std::convert::Infallible>,
+    {
+        let response = dispatch_response(service, request).await;
         let status = response.status();
         let body = to_bytes(response.into_body(), 4096).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap())
@@ -887,6 +897,61 @@ mod tests {
         let credential = fs::read_to_string(state.join("serve.token")).unwrap();
         let (log, _logs) = Logger::start(io::sink()).unwrap();
         (router(Arc::new(context), 8123, token, log), credential)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn page_routes_are_host_guarded_and_send_browser_headers() {
+        const EXPECTED_CSP: &str = concat!(
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; ",
+            "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        );
+
+        let fixture = crate::test_support::TempDir::new();
+        let (app, credential) = fixture_router(&fixture);
+        for (path, content_type) in [
+            ("/", "text/html; charset=utf-8"),
+            ("/app.js", "text/javascript; charset=utf-8"),
+            ("/style.css", "text/css; charset=utf-8"),
+        ] {
+            let request = |host| {
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, host)
+                    .body(Body::empty())
+                    .unwrap()
+            };
+            let response = dispatch_response(app.clone(), request("localhost:8123")).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let headers = response.headers();
+            for (name, value) in [
+                (header::CONTENT_TYPE, content_type),
+                (header::CONTENT_SECURITY_POLICY, EXPECTED_CSP),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (header::REFERRER_POLICY, "no-referrer"),
+                (header::X_FRAME_OPTIONS, "DENY"),
+            ] {
+                assert_eq!(headers[&name], value, "{path} {name}");
+            }
+            assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+            if path == "/" {
+                assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+            }
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let body = std::str::from_utf8(&body).unwrap();
+            if path == "/" {
+                assert!(body.contains(&format!(
+                    r#"<meta name="troll-token" content="{credential}">"#
+                )));
+            } else {
+                assert!(!body.is_empty());
+                assert!(!body.contains(&credential));
+            }
+
+            let (status, body) = dispatch(app.clone(), request("unlisted.invalid:8123")).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+            assert_eq!(body["error"]["kind"], "Forbidden");
+        }
     }
 
     #[cfg(target_os = "linux")]

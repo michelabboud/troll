@@ -292,11 +292,33 @@ to remove `serve.status`. The token and lock files remain.
 {"schema":1,"pid":12345,"start_time":987654,"boot_id":"bc1e97f4-08a6-451a-b68f-2c428cdbfb80","port":8123}
 ```
 
+### Browser dashboard
+
+| Method and path | Successful reply |
+|---|---|
+| `GET /` | 200, `text/html; charset=utf-8` and `Cache-Control: no-store` |
+| `GET /app.js` | 200, `text/javascript; charset=utf-8` |
+| `GET /style.css` | 200, `text/css; charset=utf-8` |
+
+The page's `<meta name="troll-token" content="…">` holds the startup session
+token. The browser sends it as `X-Troll-Token` when releasing a lease or
+requesting a sweep preview or run. All three routes use the same `Host`
+allowlist as the API. The service sends these headers on all responses.
+
+| Header | Value |
+|---|---|
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `X-Frame-Options` | `DENY` |
+
+### JSON endpoints
+
 Send an object with `Content-Type: application/json` on every `POST`.
 Parameters such as `charset=utf-8` are allowed. Media types ending in
 `+json`, including `application/problem+json`, return 415. For default
 renew or sweep behavior, send `{}`. Unknown body fields are
-rejected. Durations are strings such as `"30m"` or `"1h"`. Replies are
+rejected. Durations are strings such as `"30m"` or `"1h"`. API replies are
 always JSON with `schema: 1`. The service sends no cross-origin resource
 sharing (CORS) headers.
 
