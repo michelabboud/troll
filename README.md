@@ -9,7 +9,7 @@ The port manager that guards the bridge: nothing crosses without paying the toll
 > `troll serve` serves the local HTTP API and browser dashboard.
 > `troll mcp` serves the Model Context Protocol over standard input and output.
 > `troll init` configures the registry and `troll setup service` writes a user unit.
-> `import-legacy`, `setup claude` and `setup codex` are planned. See the
+> `import-legacy` is planned. See the
 > [plan](docs/plans/2026-11-29-troll-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
@@ -171,3 +171,7 @@ just ci
 ## Licence
 
 MIT. Copyright (c) 2026 Michel Abboud. See [LICENSE](LICENSE).
+
+## Agents
+
+Run `troll setup claude` or `troll setup codex` to prepare the corresponding plugin marketplace, then run the printed installation commands. The bundled skill teaches agents when to use claims, leases, and port 0.

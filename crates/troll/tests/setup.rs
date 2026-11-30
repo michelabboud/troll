@@ -63,6 +63,7 @@ impl Fixture {
             .env("HOME", self.home())
             .env("XDG_CONFIG_HOME", self.xdg_config())
             .env("XDG_STATE_HOME", self.root().join("xdg-state"))
+            .env("XDG_DATA_HOME", self.root().join("xdg-data"))
             .env("TROLL_HOLDER", "setup-test")
             // The binary integration tests must never find a real systemctl.
             .env("PATH", self.root().join("empty-path"));
@@ -325,4 +326,72 @@ fn wizard_vendoring_is_pinned_and_has_no_cargo_dependency() {
     let provenance = include_str!("../vendor/setup-wizard/PROVENANCE.md");
     assert!(provenance.contains("v0.1.4"));
     assert!(provenance.contains("34f929fcb2994c237601dda0218f04819a7a0619"));
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_setup_installs_is_idempotent_and_requires_force() {
+    for host in ["claude", "codex"] {
+        let f = Fixture::new();
+        let dir = f.root().join("xdg-data/troll/plugins").join(host);
+        let first = json(f.run(&["setup", host, "--json"]), 0);
+        assert_eq!(first["directory"], dir.to_str().unwrap());
+        let files = first["files"].as_array().unwrap();
+        assert_eq!(files.len(), 5);
+        assert!(
+            files
+                .iter()
+                .all(|f| f["status"] == "written"
+                    && Path::new(f["path"].as_str().unwrap()).is_file())
+        );
+        assert_eq!(
+            first["next_commands"][0],
+            format!("{host} plugin marketplace add '{}'", dir.display())
+        );
+        let expected = if host == "claude" {
+            "claude plugin install troll@troll-local --scope user"
+        } else {
+            "codex plugin add troll@troll-local"
+        };
+        assert_eq!(first["next_commands"][1], expected);
+        let again = json(f.run(&["setup", host, "--json"]), 0);
+        assert!(
+            again["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["status"] == "unchanged")
+        );
+        let path = PathBuf::from(files[0]["path"].as_str().unwrap());
+        let original = std::fs::read(&path).unwrap();
+        std::fs::write(&path, "edited").unwrap();
+        assert_eq!(
+            json(f.run(&["setup", host, "--json"]), 3)["error"]["kind"],
+            "PluginExists"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"edited");
+        let forced = json(f.run(&["setup", host, "--force", "--json"]), 0);
+        assert_eq!(forced["files"][0]["status"], "written");
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn plugin_setup_uses_home_when_data_home_is_relative() {
+    let f = Fixture::new();
+    let result = json(
+        f.command(&["setup", "claude", "--json"])
+            .env("XDG_DATA_HOME", "relative")
+            .output()
+            .unwrap(),
+        0,
+    );
+    assert_eq!(
+        result["directory"],
+        f.home()
+            .join(".local/share/troll/plugins/claude")
+            .to_str()
+            .unwrap()
+    );
 }

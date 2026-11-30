@@ -15,3 +15,9 @@ HTTP API and web page over one core.
   without a vetting note; put platform-specific code in `troll-core`.
 - **Public repository, solo maintainer:** pushes go to `main`. Nothing machine-specific or private in tracked files; local notes go in the git-ignored `CLAUDE.local.md`.
 - **Licence:** MIT.
+
+## Using troll from an agent
+
+Install the Claude Code or Codex plugin with `troll setup claude` or
+`troll setup codex`, then follow the bundled `troll` skill. The plugin sources
+are in `integrations/claude-code/` and `integrations/codex/`.

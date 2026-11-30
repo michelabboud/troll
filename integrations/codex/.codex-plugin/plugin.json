@@ -1,0 +1,19 @@
+{
+  "name": "troll",
+  "version": "0.0.31",
+  "description": "Manage ports with troll and its local MCP server.",
+  "author": {
+    "name": "Michel Abboud"
+  },
+  "repository": "https://github.com/michelabboud/troll",
+  "license": "MIT",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "troll",
+    "shortDescription": "Local port management",
+    "longDescription": "Use troll to manage permanent port claims, temporary leases and listener checks.",
+    "developerName": "Michel Abboud",
+    "category": "Developer Tools"
+  }
+}

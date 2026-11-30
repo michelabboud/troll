@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.0.31 — 2026-11-30
+
+- Task 4.2: plugins for Claude Code and Codex.
+  - `integrations/claude-code/` and `integrations/codex/` each carry a
+    `troll` plugin: the MCP server (`troll mcp`) and one skill that tells an
+    agent when to reach for troll: tests bind port 0, a temporary process
+    takes a lease (or runs under `troll with`), a long-lived app or shared
+    service is a permanent claim, check before binding a fixed port, and
+    never hand-write a claim file.
+  - Marketplace files for both hosts at the repository root
+    (`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`).
+  - `troll setup claude` and `troll setup codex` write the plugin, embedded
+    in the binary, as a local marketplace under troll's data home and print
+    the two commands that install it. They never run `claude` or `codex` and
+    never edit their configuration. Identical files are left alone; a
+    changed file is refused without `--force`.
+  - Checked: both Claude manifests validate, a fresh Claude session lists
+    the skill and the six MCP tools, and Codex installs the plugin
+    (`docs/reports/2026-11-30-task-4.2-plugin-acceptance.md`).
+- The plugin manifests carry the crate version; a test keeps them equal.
+
 ## 0.0.30 — 2026-11-30
 
 - Task 3.3: `troll mcp`, the Model Context Protocol server over standard

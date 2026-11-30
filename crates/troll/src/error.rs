@@ -14,6 +14,7 @@ pub enum CliError {
     Usage(clap::Error),
     MissingConfigHome,
     MissingStateHome,
+    MissingDataHome,
     ReadConfig(PathBuf, io::Error),
     Config(PathBuf, ConfigError),
     RegistryHome(PathBuf, io::Error),
@@ -30,6 +31,7 @@ pub enum CliError {
     NoServicePort(u16),
     SetupIo(&'static str, PathBuf, io::Error),
     UnitExists(PathBuf),
+    PluginExists(PathBuf, &'static str),
     Unsupported(&'static str),
     Json(serde_json::Error),
     Output(io::Error),
@@ -46,6 +48,9 @@ impl fmt::Display for CliError {
             Self::Usage(error) => error.fmt(f),
             Self::MissingConfigHome => f.write_str(
                 "set XDG_CONFIG_HOME or HOME to an absolute path to locate troll's configuration",
+            ),
+            Self::MissingDataHome => f.write_str(
+                "set XDG_DATA_HOME or HOME to an absolute path to locate troll's data directory",
             ),
             Self::MissingStateHome => f.write_str(
                 "set XDG_STATE_HOME or HOME to an absolute path to locate troll's state directory",
@@ -102,6 +107,10 @@ impl fmt::Display for CliError {
             Self::UnitExists(path) => write!(
                 f,
                 "systemd user unit {path:?} already exists with different content; use `troll setup service --force` to replace it"
+            ),
+            Self::PluginExists(path, host) => write!(
+                f,
+                "plugin file {path:?} already exists with different content; use `troll setup {host} --force` to replace it"
             ),
             Self::Unsupported(message) => f.write_str(message),
             Self::Json(error) => write!(f, "could not encode JSON output: {error}"),
@@ -182,6 +191,7 @@ impl CliError {
                 u8::try_from(error.exit_code()).expect("clap exit code"),
             ),
             Self::MissingConfigHome => ("MissingConfigHome", 1),
+            Self::MissingDataHome => ("MissingDataHome", 1),
             Self::MissingStateHome => ("MissingStateHome", 1),
             Self::ReadConfig(..) => ("ConfigIo", 1),
             Self::Config(..) => ("InvalidConfig", 1),
@@ -230,6 +240,7 @@ impl CliError {
             Self::NoServicePort(..) => ("NoServicePort", 3),
             Self::SetupIo(..) => ("SetupIo", 1),
             Self::UnitExists(..) => ("UnitExists", 3),
+            Self::PluginExists(..) => ("PluginExists", 3),
             Self::Unsupported(..) => ("Unsupported", 1),
             Self::Json(_) => ("Json", 1),
             Self::Output(_) => ("Output", 1),

@@ -1,0 +1,10 @@
+{
+  "name": "troll",
+  "version": "0.0.31",
+  "description": "Manage ports with troll and its local MCP server.",
+  "author": {
+    "name": "Michel Abboud"
+  },
+  "repository": "https://github.com/michelabboud/troll",
+  "license": "MIT"
+}

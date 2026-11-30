@@ -29,14 +29,10 @@ const BUILT: &[(&str, &str)] = &[
     ("init", "Configure troll and claim its service port."),
     (
         "setup",
-        "Write the Linux systemd user unit with setup service.",
+        "Prepare agent plugins or write the Linux user service unit.",
     ),
 ];
 const COMING: &[(&str, &str)] = &[
-    (
-        "setup claude|codex",
-        "Install agent integrations (coming in task 4.2).",
-    ),
     ("import-legacy", "Inspect old claims (coming in task 4.1)."),
     (
         "mcp",

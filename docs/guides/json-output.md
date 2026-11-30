@@ -29,6 +29,14 @@ it. With terminal input, `--json` alone leaves prompts on standard error.
 Without terminal input, it returns `Usage` and exits 2 unless `--yes` is
 also present.
 
+### `setup claude` and `setup codex`
+
+The result has `directory`, a `files` array of objects with absolute `path` and `status` (`written` or `unchanged`), and `next_commands`, the two commands to run manually. A differing file returns `PluginExists` (exit 3); `--force` replaces it. Example (file list abbreviated):
+
+```json
+{"schema":1,"directory":"/home/user/.local/share/troll/plugins/claude","files":[{"path":"/home/user/.local/share/troll/plugins/claude/.claude-plugin/marketplace.json","status":"written"}],"next_commands":["claude plugin marketplace add '/home/user/.local/share/troll/plugins/claude'","claude plugin install troll@troll-local --scope user"]}
+```
+
 ### `setup service`
 
 The service result is at the top level when running
@@ -492,9 +500,9 @@ its report on check failure or lock timeout.
 | Code | Meaning | Error kinds |
 |---|---|---|
 | 0 | Success | Successful reply with `schema`. |
-| 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `SetupIo`, `Unsupported`, `NotBuilt`. |
+| 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `MissingDataHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `SetupIo`, `Unsupported`, `NotBuilt`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
-| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`, `ConfigChanged`, `NoServicePort`, `UnitExists`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`, `ConfigChanged`, `NoServicePort`, `UnitExists`, `PluginExists`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
 A `CommittedNotDurable` error means the registry update took effect before
@@ -510,18 +518,7 @@ survive a crash or power loss.
 
 ### Commands scheduled for later tasks
 
-These invocations reply with `NotBuilt` and exit 1. For example,
-`troll setup claude --json` emits this object.
-
-```json
-{"schema":1,"error":{"kind":"NotBuilt","message":"`troll setup claude` is not built yet; it arrives in plan task 4.2.","exit_code":1}}
-```
-
-| Example invocation | Plan task |
-|---|---|
-| `troll setup claude --json` | 4.2 |
-| `troll setup codex --json` | 4.2 |
-| `troll import-legacy ./old-claims --dry-run --json` | 4.1 |
+`troll import-legacy ./old-claims --dry-run --json` replies with `NotBuilt` and exits 1 until task 4.1.
 
 ## Optional configuration
 

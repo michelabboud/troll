@@ -166,10 +166,18 @@ pub enum Color {
 
 #[derive(Subcommand)]
 pub enum Integration {
-    /// Install the Claude Code integration (planned)
-    Claude,
-    /// Install the Codex integration (planned)
-    Codex,
+    /// Prepare the Claude Code plugin marketplace
+    Claude {
+        /// Replace files whose contents differ
+        #[arg(long)]
+        force: bool,
+    },
+    /// Prepare the Codex plugin marketplace
+    Codex {
+        /// Replace files whose contents differ
+        #[arg(long)]
+        force: bool,
+    },
     /// Write the Linux systemd user unit
     Service {
         /// Replace an existing unit whose contents differ
