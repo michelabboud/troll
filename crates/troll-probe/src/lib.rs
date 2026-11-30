@@ -43,9 +43,12 @@ pub trait ListenerProbe {
     fn listeners(&self) -> Result<Vec<Listener>, ProbeError>;
 }
 
-/// A listener scan and the count of malformed TCP table rows it skipped.
+/// A listener scan with parse diagnostics from the TCP tables.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProbeReport {
     pub listeners: Vec<Listener>,
+    /// All rows that failed full parsing.
     pub skipped_rows: usize,
+    /// Sorted, unique ports from skipped rows with a readable LISTEN state and local port.
+    pub unparsed_listening_ports: Vec<u16>,
 }

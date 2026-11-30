@@ -3,6 +3,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::RangeInclusive;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -61,7 +62,7 @@ impl LinuxProbe {
     /// Read the listening sockets, their visible owners and parse diagnostics.
     pub fn report(&self) -> Result<ProbeReport, ProbeError> {
         let mut listeners = Vec::new();
-        let skipped_rows = self.scan_tables(|listener| listeners.push(listener))?;
+        let mut diagnostics = self.scan_tables(|listener| listeners.push(listener))?;
         if !listeners.is_empty() {
             let owners = self.socket_owners(&listeners)?;
             for listener in &mut listeners {
@@ -70,14 +71,17 @@ impl LinuxProbe {
                 }
             }
         }
+        diagnostics.unparsed_listening_ports.sort_unstable();
+        diagnostics.unparsed_listening_ports.dedup();
         Ok(ProbeReport {
             listeners,
-            skipped_rows,
+            skipped_rows: diagnostics.skipped_rows,
+            unparsed_listening_ports: diagnostics.unparsed_listening_ports,
         })
     }
 
-    fn scan_tables(&self, mut visit: impl FnMut(Listener)) -> Result<usize, ProbeError> {
-        let mut skipped_rows = 0;
+    fn scan_tables(&self, mut visit: impl FnMut(Listener)) -> Result<ScanDiagnostics, ProbeError> {
+        let mut diagnostics = ScanDiagnostics::default();
         for (table, family) in [("net/tcp", Family::V4), ("net/tcp6", Family::V6)] {
             let path = self.proc_root.join(table);
             let bytes = match fs::read(&path) {
@@ -93,11 +97,20 @@ impl LinuxProbe {
                 match parse_row(line, family) {
                     Some((TCP_LISTEN, listener)) => visit(listener),
                     Some(_) => {}
-                    None => skipped_rows += 1,
+                    None => {
+                        diagnostics.skipped_rows += 1;
+                        match parse_port_and_state(line) {
+                            Some((port, TCP_LISTEN)) => {
+                                diagnostics.unparsed_listening_ports.push(port)
+                            }
+                            Some(_) => {}
+                            None => diagnostics.unreadable_rows += 1,
+                        }
+                    }
                 }
             }
         }
-        Ok(skipped_rows)
+        Ok(diagnostics)
     }
 
     fn socket_owners(
@@ -150,6 +163,34 @@ impl LinuxProbe {
         }
         Ok(owners)
     }
+
+    fn hides_pids(&self) -> bool {
+        let Ok(mountinfo) = fs::read(self.proc_root.join("self/mountinfo")) else {
+            // Without mountinfo, the missing stat file is still the best evidence of exit.
+            return false;
+        };
+        let root = self
+            .proc_root
+            .canonicalize()
+            .unwrap_or_else(|_| self.proc_root.clone());
+        let mount_point = mountinfo_path(&root);
+        mountinfo.split(|&byte| byte == b'\n').any(|line| {
+            let mut fields = line
+                .split(u8::is_ascii_whitespace)
+                .filter(|field| !field.is_empty());
+            if fields.nth(4) != Some(mount_point.as_slice()) || !fields.any(|field| field == b"-") {
+                return false;
+            }
+            // The filesystem type and mount source precede the super options.
+            fields.nth(2).is_some_and(|options| {
+                options.split(|&byte| byte == b',').any(|option| {
+                    option
+                        .strip_prefix(b"hidepid=")
+                        .is_some_and(|value| !matches!(value, b"0" | b"off"))
+                })
+            })
+        })
+    }
 }
 
 impl ListenerProbe for LinuxProbe {
@@ -161,25 +202,102 @@ impl ListenerProbe for LinuxProbe {
 impl ListenerCheck for LinuxProbe {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
         let mut found = false;
-        self.scan_tables(|listener| found |= listener.port == port)?;
-        Ok(found)
+        let diagnostics = self.scan_tables(|listener| found |= listener.port == port)?;
+        if found || diagnostics.unparsed_listening_ports.contains(&port) {
+            return Ok(true);
+        }
+        if diagnostics.unreadable_rows != 0 {
+            return Err(ProbeError::new(format!(
+                "listener scan was incomplete ({} unreadable rows)",
+                diagnostics.unreadable_rows
+            )));
+        }
+        Ok(false)
     }
 }
 
 impl ProcessCheck for LinuxProbe {
     fn is_alive(&self, pid: u32) -> Result<bool, ProbeError> {
-        let path = self.proc_root.join(pid.to_string()).join("stat");
-        let stat = match fs::read(&path) {
-            Ok(stat) => stat,
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(err) => return Err(read_error(&path, err)),
-        };
-
-        let (state, _) = process_stat_fields(&stat).ok_or_else(|| {
-            ProbeError::new(format!("malformed process state in {}", path.display()))
-        })?;
-        Ok(!matches!(state, b'Z' | b'X'))
+        let process = self.proc_root.join(pid.to_string());
+        match read_process_state(&process.join("stat"))? {
+            Some(b'Z') => has_live_task(&process.join("task")),
+            Some(b'X') => Ok(false),
+            Some(_) => Ok(true),
+            None if self.hides_pids() => Err(ProbeError::new(format!(
+                "process not visible under hidepid (PID {pid})"
+            ))),
+            None => Ok(false),
+        }
     }
+}
+
+fn read_process_state(path: &Path) -> Result<Option<u8>, ProbeError> {
+    let stat = match fs::read(path) {
+        Ok(stat) => stat,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(read_error(path, err)),
+    };
+    process_stat_fields(&stat)
+        .map(|(state, _)| Some(state))
+        .ok_or_else(|| ProbeError::new(format!("malformed process state in {}", path.display())))
+}
+
+fn has_live_task(path: &Path) -> Result<bool, ProbeError> {
+    let tasks = match fs::read_dir(path) {
+        Ok(tasks) => tasks,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(read_error(path, err)),
+    };
+    let mut first_error = None;
+    for task in tasks {
+        let state = match task {
+            Ok(task) => read_task_state(&task.path()),
+            Err(err) => Err(read_error(path, err)),
+        };
+        match state {
+            Ok(None | Some(b'Z' | b'X')) => {}
+            Ok(Some(_)) => return Ok(true),
+            Err(err) => {
+                first_error.get_or_insert(err);
+            }
+        }
+    }
+    first_error.map_or(Ok(false), Err)
+}
+
+fn read_task_state(path: &Path) -> Result<Option<u8>, ProbeError> {
+    let stat = path.join("stat");
+    let state = read_process_state(&stat)?;
+    // A task can disappear between reading its directory entry and stat.
+    if state.is_none() && path.try_exists().map_err(|err| read_error(path, err))? {
+        return Err(ProbeError::new(format!(
+            "missing task state in {}",
+            stat.display()
+        )));
+    }
+    Ok(state)
+}
+
+fn mountinfo_path(path: &Path) -> Vec<u8> {
+    let mut encoded = Vec::new();
+    // mountinfo represents these path bytes with octal escapes.
+    for &byte in path.as_os_str().as_bytes() {
+        match byte {
+            b' ' => encoded.extend_from_slice(b"\\040"),
+            b'\t' => encoded.extend_from_slice(b"\\011"),
+            b'\n' => encoded.extend_from_slice(b"\\012"),
+            b'\\' => encoded.extend_from_slice(b"\\134"),
+            _ => encoded.push(byte),
+        }
+    }
+    encoded
+}
+
+#[derive(Default)]
+struct ScanDiagnostics {
+    skipped_rows: usize,
+    unreadable_rows: usize,
+    unparsed_listening_ports: Vec<u16>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -203,7 +321,7 @@ fn parse_row(line: &[u8], family: Family) -> Option<(u8, Listener)> {
     Some((
         u8::from_str_radix(state, 16).ok()?,
         Listener {
-            addr: parse_address(address.as_bytes(), family)?,
+            addr: parse_address(address.as_bytes(), family, cfg!(target_endian = "big"))?,
             port: u16::from_str_radix(port, 16).ok()?,
             inode,
             uid,
@@ -212,9 +330,27 @@ fn parse_row(line: &[u8], family: Family) -> Option<(u8, Listener)> {
     ))
 }
 
-fn parse_address(address: &[u8], family: Family) -> Option<IpAddr> {
+fn parse_port_and_state(line: &[u8]) -> Option<(u16, u8)> {
+    // The two fields can still be read even if other bytes in the row aren't UTF-8.
+    let mut fields = line
+        .split(u8::is_ascii_whitespace)
+        .filter(|field| !field.is_empty());
+    let local = fields.nth(1)?;
+    let colon = local.iter().rposition(|&byte| byte == b':')?;
+    let port = std::str::from_utf8(&local[colon + 1..]).ok()?;
+    let state = std::str::from_utf8(fields.nth(1)?).ok()?;
+    if !is_hex(port, 4) || !is_hex(state, 2) {
+        return None;
+    }
+    Some((
+        u16::from_str_radix(port, 16).ok()?,
+        u8::from_str_radix(state, 16).ok()?,
+    ))
+}
+
+fn parse_address(address: &[u8], family: Family, big_endian: bool) -> Option<IpAddr> {
     match family {
-        Family::V4 => Some(Ipv4Addr::from(parse_word(address)?).into()),
+        Family::V4 => Some(Ipv4Addr::from(parse_word(address, big_endian)?).into()),
         Family::V6 => {
             let mut octets = [0; 16];
             let (words, remainder) = address.as_chunks::<8>();
@@ -223,19 +359,26 @@ fn parse_address(address: &[u8], family: Family) -> Option<IpAddr> {
             }
             // procfs renders each 32-bit word independently.
             for (bytes, word) in octets.as_chunks_mut::<4>().0.iter_mut().zip(words) {
-                *bytes = parse_word(word)?;
+                *bytes = parse_word(word, big_endian)?;
             }
             Some(Ipv6Addr::from(octets).into())
         }
     }
 }
 
-fn parse_word(word: &[u8]) -> Option<[u8; 4]> {
+fn parse_word(word: &[u8], big_endian: bool) -> Option<[u8; 4]> {
     let hex = std::str::from_utf8(word).ok()?;
     if !is_hex(hex, 8) {
         return None;
     }
-    Some(u32::from_str_radix(hex, 16).ok()?.to_le_bytes())
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    // Native byte order is used for procfs. Swap only when decoding the other order.
+    let value = if big_endian == cfg!(target_endian = "big") {
+        value
+    } else {
+        value.swap_bytes()
+    };
+    Some(value.to_ne_bytes())
 }
 
 fn is_hex(value: &str, width: usize) -> bool {
@@ -322,8 +465,33 @@ fn read_error(path: &Path, error: io::Error) -> ProbeError {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use test_support::Fixture;
+
+    #[test]
+    fn decodes_ipv4_proc_words_in_both_byte_orders() {
+        let localhost = Some(Ipv4Addr::LOCALHOST.into());
+        assert_eq!(parse_address(b"7F000001", Family::V4, true), localhost);
+        assert_eq!(parse_address(b"0100007F", Family::V4, false), localhost);
+    }
+
+    #[test]
+    fn decodes_ipv6_proc_words_in_both_byte_orders() {
+        let expected = Some("2001:db8:1234:5678:9abc:def0:102:304".parse().unwrap());
+        assert_eq!(
+            parse_address(b"20010DB8123456789ABCDEF001020304", Family::V6, true),
+            expected
+        );
+        assert_eq!(
+            parse_address(b"B80D012078563412F0DEBC9A04030201", Family::V6, false),
+            expected
+        );
+    }
 
     #[test]
     fn parses_field_22_as_process_start_time() {
@@ -338,6 +506,40 @@ mod tests {
         assert!(!same_process(Some(100), None));
         assert!(!same_process(None, Some(100)));
         assert!(!same_process(None, None));
+    }
+
+    fn write_owner_stat(path: &Path, start_time: u64) {
+        fs::write(
+            path.join("stat"),
+            format!(
+                "7 (worker) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 {start_time} 23\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rejects_owner_when_the_second_start_time_changes() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        write_owner_stat(path, 100);
+        let before = read_start_time(path);
+        assert_eq!(before, Some(100));
+        write_owner_stat(path, 200);
+
+        assert!(read_owner(path, 7, before).is_none());
+    }
+
+    #[test]
+    fn rejects_owner_when_the_second_start_time_is_missing() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        write_owner_stat(path, 100);
+        let before = read_start_time(path);
+        assert_eq!(before, Some(100));
+        fs::rename(path.join("stat"), path.join("old-stat")).unwrap();
+
+        assert!(read_owner(path, 7, before).is_none());
     }
 
     #[test]
