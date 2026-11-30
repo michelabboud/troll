@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.0.30 — 2026-11-30
+
+- Task 3.3: `troll mcp`, the Model Context Protocol server over standard
+  input and output, for coding agents such as Claude Code and Codex.
+  - Six tools: `troll_check`, `troll_list`, `troll_lease`, `troll_renew`,
+    `troll_release` and `troll_claim`. Each returns exactly the JSON the
+    command line prints with `--json`.
+  - Releasing and renewing require the lease's start time, so an agent can
+    never act on someone else's replacement lease; release covers leases
+    only (a permanent claim is released from the command line).
+  - Follows the current MCP specification, 2026-07-28 (no handshake, a
+    version on every request, `server/discover`), and still accepts clients
+    on the 2025-11-25 handshake (ADR 0008).
+  - A wrong argument comes back as a tool error the agent can read and fix;
+    a domain refusal carries the command line's error object and exit code.
+  - The tool descriptions tell agents when to lease, when to claim, that
+    tests bind port 0, and to check a port before retrying a failed call.
+- The strict lease timestamp parser is now shared by the HTTP API and the MCP
+  server (no behaviour change for HTTP).
+- Dependency: rmcp 3.12.0 (server, macros and standard I/O only), as vetted;
+  `cargo audit` clean.
+
 ## 0.0.29 — 2026-11-30
 
 - Task 3.4: `troll init` and `troll setup service`.

@@ -34,7 +34,10 @@
   embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes
   the fields and exit codes. `troll with` leases a port, starts a child with
   inherited standard streams, and releases that lease after waiting for it.
-  A later task adds the rmcp server.
+  `troll mcp` uses rmcp over standard input and output. Its six tools call
+  the same registry and inspection builders as the command line on Tokio's
+  blocking pool. The HTTP API and MCP share strict lease identity validation.
+  [MCP JSON reference](docs/guides/json-output.md#mcp)
 
 ## First-run setup
 

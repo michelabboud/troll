@@ -97,6 +97,19 @@ The named direct-crate advisory results below use the complete supplied GitHub A
 | RUSTSEC-2026-0461 | `>=3.0.0,<3.6.0` | 3.6.0 |
 | RUSTSEC-2026-0462 | `>=0.2.0,<3.9.0` | 3.9.0 |
 
+### rmcp at implementation (2026-11-30)
+
+The offline lane build resolved `rmcp 3.12.0`, `rmcp-macros 3.12.0` and
+`schemars 1.2.3`. With default features disabled, `server`, `macros` and
+`transport-io` built the standard-input/output server. Tool argument
+schemas derive through the rmcp re-export of Schemars.
+
+Notable transitive additions include `jiff 1.0.3`, `sha2 0.11.2`,
+`uuid 1.29.3`, `tracing 0.1.44`, `futures 0.3.34` and `tokio-util 0.7.20`.
+The lockfile includes `wasm-bindgen 0.2.130` for WebAssembly targets only.
+The coordinator ran `cargo audit` on the host against the resolved lockfile.
+All 129 crates passed the audit.
+
 ## time
 
 - **Release:** `=0.3.55`, latest, 2026-08-01; Rust 1.88; MIT OR Apache-2.0. This replaces the sibling house choice `chrono =0.4.45`.
@@ -133,7 +146,7 @@ The named direct-crate advisory results below use the complete supplied GitHub A
 
 ## Could not verify
 
-- The exact minimal rmcp 3.12.0 feature combination and schema-derive re-export behavior in a build: docs describe the features and re-export, but this task expressly prohibits builds. The exact transitive versions and their full advisory status depend on the future lockfile.
+- The initial review did not build rmcp. The 2026-11-30 implementation addendum records the feature combination, schema derive and resolved lockfile audit.
 - The exact minimal combined Tokio feature set for the eventual implementation is conditional on its runtime and API choices; the listed set is a documented starting point, not build-verified.
 - Faithful child signal forwarding cannot be prescribed as permitted until the conflicting project rules and task acceptance are reconciled.
 

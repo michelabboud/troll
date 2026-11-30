@@ -38,7 +38,10 @@ const COMING: &[(&str, &str)] = &[
         "Install agent integrations (coming in task 4.2).",
     ),
     ("import-legacy", "Inspect old claims (coming in task 4.1)."),
-    ("mcp", "Model Context Protocol server (coming in task 3.3)."),
+    (
+        "mcp",
+        "Model Context Protocol server over standard input and output.",
+    ),
 ];
 const OPTIONS: &[(&str, &str)] = &[
     (

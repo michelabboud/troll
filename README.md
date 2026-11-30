@@ -5,10 +5,11 @@
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
 > **Status** — The Linux command line supports `claim`, `lease`, `check`,
-> `list`, `renew`, `release`, `sweep`, `with`, `doctor`, `serve` and `--llm-guide`.
+> `list`, `renew`, `release`, `sweep`, `with`, `doctor`, `serve`, `mcp` and `--llm-guide`.
 > `troll serve` serves the local HTTP API and browser dashboard.
+> `troll mcp` serves the Model Context Protocol over standard input and output.
 > `troll init` configures the registry and `troll setup service` writes a user unit.
-> `mcp`, `import-legacy`, `setup claude` and `setup codex` are planned. See the
+> `import-legacy`, `setup claude` and `setup codex` are planned. See the
 > [plan](docs/plans/2026-11-29-troll-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
@@ -80,6 +81,10 @@ port. Use `troll init --yes` for defaults in scripts. Run `troll serve` and open
 the loopback address printed on standard error. To run the dashboard as a user
 service on Linux, use `troll setup service` and follow the printed commands.
 
+Register `troll mcp` as a standard-input/output server in your agent's Model
+Context Protocol client. The [agent guide](docs/llm-guide-full.md#mcp) has a
+configuration example.
+
 ## Chapter 4 · A lease's little life
 
 *In which an expired ticket does not mean an empty cart.*
@@ -119,7 +124,7 @@ flowchart LR
 | HTTP API | Local programs | Read port information and manage leases. |
 | Web page | People in a browser | See ports, release a lease or run a sweep. |
 
-The page shows registered ports and observed listeners with their owner, kind and tier, grouped into **Services**, **Apps**, **Leases** and **Unregistered**. The file under a lock is the source of truth. The command line works independently of the HTTP service, and the planned MCP server will too.
+The page shows registered ports and observed listeners with their owner, kind and tier, grouped into **Services**, **Apps**, **Leases** and **Unregistered**. The file under a lock is the source of truth. The command line and MCP server work independently of the HTTP service.
 
 ## Chapter 6 · The troll's oath
 

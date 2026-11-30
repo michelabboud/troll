@@ -6,13 +6,14 @@ use troll_probe::{ClassifierConfig, LinuxProbe};
 use crate::{
     cli::{Color, Command, Integration},
     error::CliError,
-    platform, serve, setup, wizard,
+    mcp, platform, serve, setup, wizard,
 };
 
 mod doctor;
 pub(crate) mod inspect;
 pub(crate) mod list;
 pub(crate) mod registry;
+pub(crate) mod timestamp;
 mod with;
 
 pub(crate) struct Context {
@@ -121,7 +122,7 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
         }
         Command::ImportLegacy { .. } => not_built("import-legacy", "4.1"),
         Command::Serve { port, bind } => serve::run(port, bind, json),
-        Command::Mcp => not_built("mcp", "3.3"),
+        Command::Mcp => mcp::run(),
         Command::List {
             drift: true,
             kind,

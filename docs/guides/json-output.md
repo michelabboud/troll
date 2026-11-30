@@ -413,6 +413,70 @@ stops acceptance of new connections and gives active requests and any sweep
 in progress up to 10 seconds to finish. If the deadline is reached, the service
 exits 0 and makes a best-effort attempt to log the drain timeout.
 
+## MCP
+
+`troll mcp` uses Model Context Protocol (MCP) JSON-RPC over standard input and
+output. Standard output carries one protocol message per line. The protocol
+always uses JSON and accepts `--json` with no change in behavior.
+
+The primary version is `2026-07-28`. Send `server/discover` to read the
+supported versions, capabilities, instructions and server identity. Every
+request, including discovery, carries its protocol version and client
+capabilities in `params._meta`.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"my-client","version":"1.0"}}}}
+```
+
+The discovery result lists `supportedVersions` and identifies troll in
+`_meta["io.modelcontextprotocol/serverInfo"]`. An unsupported inline version
+returns `-32022` with `error.data.supported`, except that a startup `ping`
+before lifecycle selection returns an empty result without validating the
+version. Clients using the handshake revision `2025-11-25` can still start with
+`initialize`.
+
+| Tool | Required arguments | Optional arguments | Reply |
+|---|---|---|---|
+| `troll_check` | `port` | | [Check](#check) |
+| `troll_list` | | `kind`, `role`, `drift` | [List](#list) or [drift](#list---drift) |
+| `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind` | [Lease](#lease) |
+| `troll_renew` | `port`, `leased_at` | `duration` | [Renew](#renew) |
+| `troll_release` | `port`, `leased_at` | | [Release](#release) of a lease |
+| `troll_claim` | `port`, `project`, `service` | `role`, `bind`, `container`, `used_by` | [Claim](#claim) |
+
+Use `ours`, `system` or `third-party` for `kind` and `app` or `service` for
+`role`. The claim role defaults to `app`. Set the boolean `drift` to `true`
+for the drift report. `duration` is a positive integer followed by `s`, `m`,
+`h` or `d`, and `used_by` is an array of project names. Renew and release
+require the original `leased_at` for the lease you intend to change.
+`troll_check` and `troll_list` expose it. A stale timestamp returns `Changed`.
+Use the command line to release a permanent claim.
+[Timestamp format](#json-endpoints)
+
+Troll leases the lowest free port in the configured lease range and refuses a
+new lease duration above the configured maximum. Release a lease when you
+finish. A sweep removes expired leases whose ports are silent, and can also
+reclaim a silent lease before expiry if its supplied PID has exited. Expired leases with a listening port stay registered as overdue.
+Run `troll sweep` or use the HTTP service's sweep, which runs hourly by
+default. Renew resets expiry to now plus the duration. It uses the configured
+lease duration by default and caps the duration at the configured maximum.
+A shorter duration can shorten the lease.
+
+After a cancelled, timed-out or failed lease, claim, renew or release call,
+wait for the registry lock timeout (10 seconds by default), then read the port
+with `troll_check`, or use `troll_list` if the port is unknown. The read is a
+snapshot: the original call may still be on its way to the lock and can commit
+later, so a negative result leaves its outcome uncertain. Check again later;
+prefer renewing or releasing a lease the read shows over issuing a second lease.
+
+The tool result's `structuredContent` is the same JSON object as the command
+line's `--json` output. The result also carries that object as JSON text in
+`content`. Refusals and operational failures use `isError: true` and carry the
+[CLI error envelope](#errors-and-exit-codes) in both forms, including the CLI's
+exit code for the error. Invalid arguments to a known tool also use this
+envelope with `InvalidRequest` and exit code 2. An unknown tool or malformed
+call envelope returns JSON-RPC invalid params (`-32602`).
+
 ## Errors and exit codes
 
 Registry and inspection errors print a human diagnostic to standard error.
@@ -458,7 +522,6 @@ These invocations reply with `NotBuilt` and exit 1. For example,
 | `troll setup claude --json` | 4.2 |
 | `troll setup codex --json` | 4.2 |
 | `troll import-legacy ./old-claims --dry-run --json` | 4.1 |
-| `troll mcp --json` | 3.3 |
 
 ## Optional configuration
 
