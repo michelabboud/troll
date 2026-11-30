@@ -8,6 +8,7 @@ use std::{
 use serde::Serialize;
 use time::OffsetDateTime;
 use troll_core::{Config, DriftCounts, Store, StoreError, drift, duplicate_ports};
+use troll_probe::ListenerProbe;
 
 use crate::{
     error::CliError,
@@ -81,7 +82,8 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
     let mut lock_timed_out = false;
     if let Ok(c) = &config {
         let home = &c.registry_home;
-        if matches!(fs::symlink_metadata(home), Err(ref e) if e.kind() == io::ErrorKind::NotFound) {
+        if matches!(home.components().as_path().symlink_metadata(), Err(ref e) if e.kind() == io::ErrorKind::NotFound)
+        {
             checks.push(Row::new(
                 "registry readable",
                 "ok",
@@ -154,7 +156,9 @@ pub(super) fn run(json: bool) -> Result<i32, CliError> {
             checks.push(Row::new(
                 "duplicate ports",
                 "warning",
-                format!("port {port} is held by more than one entry; edit the registry"),
+                format!(
+                    "port {port} is held by more than one entry. Stop other troll writers before editing the registry by hand. Duplicate-port repair is the only exception to the hand-editing rule."
+                ),
             ));
         }
     }

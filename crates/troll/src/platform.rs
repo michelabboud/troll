@@ -47,7 +47,7 @@ pub fn config_home() -> Result<PathBuf, CliError> {
 pub fn probe() -> Result<LinuxProbe, ProbeError> {
     let probe = proc_probe();
     #[cfg(not(target_os = "linux"))]
-    probe.report()?;
+    troll_probe::ListenerProbe::report(&probe)?;
     Ok(probe)
 }
 

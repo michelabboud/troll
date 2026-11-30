@@ -44,9 +44,9 @@ pub struct Owner {
     pub uid: Option<u32>,
 }
 
-/// Discover the machine's listening TCP sockets and visible owners.
+/// Discover listening TCP sockets and visible owners, with scan diagnostics.
 pub trait ListenerProbe {
-    fn listeners(&self) -> Result<Vec<Listener>, ProbeError>;
+    fn report(&self) -> Result<ProbeReport, ProbeError>;
 }
 
 /// A listener scan with parse diagnostics from the TCP tables.
@@ -55,6 +55,8 @@ pub struct ProbeReport {
     pub listeners: Vec<Listener>,
     /// All rows that failed full parsing.
     pub skipped_rows: usize,
+    /// Skipped rows whose local port or TCP state could not be read.
+    pub unreadable_rows: usize,
     /// Sorted, unique ports from skipped rows with a readable LISTEN state and local port.
     pub unparsed_listening_ports: Vec<u16>,
 }

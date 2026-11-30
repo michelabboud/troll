@@ -741,6 +741,25 @@ fn registry_home_that_is_a_file_is_a_read_error() {
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn dangling_registry_home_with_trailing_separators_is_a_read_error() {
+    let parent = TestHome::new();
+    let missing = parent.0.join("missing");
+    let link = parent.0.join("link");
+    std::os::unix::fs::symlink(&missing, &link).unwrap();
+    let mut spelling = link.into_os_string();
+    spelling.push("///");
+    let home = PathBuf::from(spelling);
+
+    assert!(matches!(
+        Store::new(&home).load(),
+        Err(StoreError::Io { path, operation: "inspect registry home", source })
+            if path.as_os_str() == home.as_os_str() && source.kind() == io::ErrorKind::NotFound
+    ));
+    assert!(!missing.exists());
+}
+
 #[test]
 fn missing_registry_with_a_backup_refuses_access_and_preserves_backup() {
     let home = TestHome::new();

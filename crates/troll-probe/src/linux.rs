@@ -70,27 +70,6 @@ impl LinuxProbe {
             .map_err(|err| read_error(&path, err))
     }
 
-    /// Read the listening sockets, their visible owners and parse diagnostics.
-    pub fn report(&self) -> Result<ProbeReport, ProbeError> {
-        let mut listeners = Vec::new();
-        let mut diagnostics = self.scan_tables(|listener| listeners.push(listener))?;
-        if !listeners.is_empty() {
-            let owners = self.socket_owners(&listeners)?;
-            for listener in &mut listeners {
-                if let Some(processes) = owners.get(&listener.inode) {
-                    listener.owners.clone_from(processes);
-                }
-            }
-        }
-        diagnostics.unparsed_listening_ports.sort_unstable();
-        diagnostics.unparsed_listening_ports.dedup();
-        Ok(ProbeReport {
-            listeners,
-            skipped_rows: diagnostics.skipped_rows,
-            unparsed_listening_ports: diagnostics.unparsed_listening_ports,
-        })
-    }
-
     fn scan_tables(&self, mut visit: impl FnMut(Listener)) -> Result<ScanDiagnostics, ProbeError> {
         let mut diagnostics = ScanDiagnostics::default();
         for (table, family) in [("net/tcp", Family::V4), ("net/tcp6", Family::V6)] {
@@ -104,7 +83,14 @@ impl LinuxProbe {
             // Strip line terminators individually to count bad rows without
             // rejecting the rest of the table, even if a row is not UTF-8.
             let contents = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
-            for line in contents.split(|&byte| byte == b'\n').skip(1) {
+            let mut lines = contents.split(|&byte| byte == b'\n');
+            if !lines.next().is_some_and(is_tcp_header) {
+                return Err(ProbeError::new(format!(
+                    "missing or invalid TCP table header in {}",
+                    path.display()
+                )));
+            }
+            for line in lines {
                 match parse_row(line, family) {
                     Some((TCP_LISTEN, listener)) => visit(listener),
                     Some(_) => {}
@@ -175,38 +161,78 @@ impl LinuxProbe {
         Ok(owners)
     }
 
-    fn hides_pids(&self) -> bool {
+    fn hides_pids(&self) -> PidVisibility {
         let Ok(mountinfo) = fs::read(self.proc_root.join("self/mountinfo")) else {
-            // Without mountinfo, the missing stat file is still the best evidence of exit.
-            return false;
+            return PidVisibility::Unknown;
         };
-        let root = self
-            .proc_root
-            .canonicalize()
-            .unwrap_or_else(|_| self.proc_root.clone());
+        let Ok(root) = self.proc_root.canonicalize() else {
+            return PidVisibility::Unknown;
+        };
         let mount_point = mountinfo_path(&root);
-        mountinfo.split(|&byte| byte == b'\n').any(|line| {
+        let mut visibility = PidVisibility::Unknown;
+        for line in mountinfo.split(|&byte| byte == b'\n') {
+            // Only spaces separate fields. Path bytes such as CR are literal.
             let mut fields = line
-                .split(u8::is_ascii_whitespace)
+                .split(|&byte| byte == b' ')
                 .filter(|field| !field.is_empty());
-            if fields.nth(4) != Some(mount_point.as_slice()) || !fields.any(|field| field == b"-") {
-                return false;
+            if fields.nth(4) != Some(mount_point.as_slice())
+                || !fields.next().is_some_and(|options| options != b"-")
+                || !fields.any(|field| field == b"-")
+                || fields.next() != Some(b"proc")
+            {
+                continue;
             }
-            // The filesystem type and mount source precede the super options.
-            fields.nth(2).is_some_and(|options| {
-                options.split(|&byte| byte == b',').any(|option| {
-                    option
+            // The mount source precedes the super options.
+            let Some(options) = fields.nth(1) else {
+                continue;
+            };
+            if options.split(|&byte| byte == b',').any(|option| {
+                option == b"hidepid"
+                    || option
                         .strip_prefix(b"hidepid=")
                         .is_some_and(|value| !matches!(value, b"0" | b"off"))
-                })
-            })
-        })
+            }) {
+                return PidVisibility::Filtered;
+            }
+            visibility = PidVisibility::Unfiltered;
+        }
+        visibility
     }
 }
 
+enum PidVisibility {
+    Unfiltered,
+    Filtered,
+    Unknown,
+}
+
+fn is_tcp_header(line: &[u8]) -> bool {
+    let mut fields = line
+        .split(|&byte| byte == b' ')
+        .filter(|field| !field.is_empty());
+    fields.next() == Some(b"sl") && fields.any(|field| field == b"local_address")
+}
+
 impl ListenerProbe for LinuxProbe {
-    fn listeners(&self) -> Result<Vec<Listener>, ProbeError> {
-        Ok(self.report()?.listeners)
+    fn report(&self) -> Result<ProbeReport, ProbeError> {
+        let mut listeners = Vec::new();
+        let mut diagnostics = self.scan_tables(|listener| listeners.push(listener))?;
+        if !listeners.is_empty() {
+            let owners = self.socket_owners(&listeners)?;
+            for listener in &mut listeners {
+                if let Some(processes) = owners.get(&listener.inode) {
+                    listener.owners.clone_from(processes);
+                }
+            }
+        }
+        diagnostics.unparsed_listening_ports.sort_unstable();
+        diagnostics.unparsed_listening_ports.dedup();
+        Ok(ProbeReport {
+            listeners,
+            skipped_rows: diagnostics.skipped_rows,
+            unreadable_rows: diagnostics.unreadable_rows,
+            unparsed_listening_ports: diagnostics.unparsed_listening_ports,
+        })
     }
 }
 
@@ -231,13 +257,19 @@ impl ProcessCheck for LinuxProbe {
     fn is_alive(&self, pid: u32) -> Result<bool, ProbeError> {
         let process = self.proc_root.join(pid.to_string());
         match read_process_state(&process.join("stat"))? {
-            Some(b'Z') => has_live_task(&process.join("task")),
+            Some(b'Z') => zombie_group_is_alive(&process),
             Some(b'X') => Ok(false),
             Some(_) => Ok(true),
-            None if self.hides_pids() => Err(ProbeError::new(format!(
-                "process not visible under hidepid (PID {pid})"
-            ))),
-            None => Ok(false),
+            None => match self.hides_pids() {
+                PidVisibility::Unfiltered => Ok(false),
+                PidVisibility::Filtered => Err(ProbeError::new(format!(
+                    "process not visible under hidepid (PID {pid})"
+                ))),
+                PidVisibility::Unknown => Err(ProbeError::new(format!(
+                    "cannot establish visibility of PID {pid} from {}",
+                    self.proc_root.join("self/mountinfo").display()
+                ))),
+            },
         }
     }
 }
@@ -253,12 +285,36 @@ fn read_process_state(path: &Path) -> Result<Option<u8>, ProbeError> {
         .ok_or_else(|| ProbeError::new(format!("malformed process state in {}", path.display())))
 }
 
+fn zombie_group_is_alive(process: &Path) -> Result<bool, ProbeError> {
+    let threads = read_thread_count(&process.join("status"));
+    // The kernel's get_nr_threads() counts the group until the zombie leader
+    // is released. A count above one means another thread is still alive.
+    if matches!(threads, Ok(count) if count > 1) || has_live_task(&process.join("task"))? {
+        return Ok(true);
+    }
+    threads.map(|_| false)
+}
+
+fn read_thread_count(path: &Path) -> Result<usize, ProbeError> {
+    let status = fs::read(path).map_err(|err| read_error(path, err))?;
+    let mut counts = status
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| line.strip_prefix(b"Threads:"));
+    counts
+        .next()
+        .and_then(|value| std::str::from_utf8(value.trim_ascii()).ok())
+        .and_then(parse_decimal)
+        .filter(|&count| count != 0 && counts.next().is_none())
+        .ok_or_else(|| {
+            ProbeError::new(format!(
+                "missing or invalid Threads count in {}",
+                path.display()
+            ))
+        })
+}
+
 fn has_live_task(path: &Path) -> Result<bool, ProbeError> {
-    let tasks = match fs::read_dir(path) {
-        Ok(tasks) => tasks,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(err) => return Err(read_error(path, err)),
-    };
+    let tasks = fs::read_dir(path).map_err(|err| read_error(path, err))?;
     let mut first_error = None;
     for task in tasks {
         let state = match task {
@@ -266,8 +322,8 @@ fn has_live_task(path: &Path) -> Result<bool, ProbeError> {
             Err(err) => Err(read_error(path, err)),
         };
         match state {
-            Ok(None | Some(b'Z' | b'X')) => {}
-            Ok(Some(_)) => return Ok(true),
+            Ok(b'Z' | b'X') => {}
+            Ok(_) => return Ok(true),
             Err(err) => {
                 first_error.get_or_insert(err);
             }
@@ -276,17 +332,10 @@ fn has_live_task(path: &Path) -> Result<bool, ProbeError> {
     first_error.map_or(Ok(false), Err)
 }
 
-fn read_task_state(path: &Path) -> Result<Option<u8>, ProbeError> {
+fn read_task_state(path: &Path) -> Result<u8, ProbeError> {
     let stat = path.join("stat");
-    let state = read_process_state(&stat)?;
-    // A task can disappear between reading its directory entry and stat.
-    if state.is_none() && path.try_exists().map_err(|err| read_error(path, err))? {
-        return Err(ProbeError::new(format!(
-            "missing task state in {}",
-            stat.display()
-        )));
-    }
-    Ok(state)
+    read_process_state(&stat)?
+        .ok_or_else(|| ProbeError::new(format!("missing task state in {}", stat.display())))
 }
 
 fn mountinfo_path(path: &Path) -> Vec<u8> {

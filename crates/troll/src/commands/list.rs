@@ -1,7 +1,7 @@
 use serde::Serialize;
 use time::OffsetDateTime;
 use troll_core::{DriftCounts, Lease, Role, SilentEntry, drift};
-use troll_probe::Kind;
+use troll_probe::{Kind, ListenerProbe};
 
 use super::{Context, inspect};
 use crate::{
@@ -13,6 +13,8 @@ use crate::{
 #[derive(Serialize)]
 struct DriftOutput {
     schema: u32,
+    complete: bool,
+    skipped_rows: usize,
     listening_unclaimed: Vec<ListenerOutput>,
     claimed_silent: Vec<SilentEntry>,
     leases_expiring: Vec<Lease>,
@@ -27,7 +29,8 @@ pub(super) fn run(
 ) -> Result<(), CliError> {
     let registry = context.store.load()?;
     let probe = platform::probe()?;
-    let listeners = inspect::observe(context, &probe, probe.report()?.listeners, None)?;
+    let scan = probe.report()?;
+    let listeners = inspect::observe(context, &probe, scan.listeners, None)?;
     let pairs: Vec<_> = listeners.iter().map(|s| (s.port, s.bind)).collect();
     let mut report = drift(&registry, &pairs, OffsetDateTime::now_utc());
     report.claimed_silent.retain(|entry| match entry {
@@ -45,12 +48,21 @@ pub(super) fn run(
     counts.listening_unclaimed = unclaimed.len();
     let result = DriftOutput {
         schema: SCHEMA,
+        complete: scan.skipped_rows == 0,
+        skipped_rows: scan.skipped_rows,
         listening_unclaimed: unclaimed,
         claimed_silent: report.claimed_silent,
         leases_expiring: report.leases_expiring,
         counts,
     };
     output::write(json, &result, |out| {
+        if !result.complete {
+            writeln!(
+                out,
+                "Warning: listener scan skipped {} malformed rows. Drift results are incomplete.",
+                result.skipped_rows
+            )?;
+        }
         writeln!(out, "Listening but unclaimed")?;
         for s in &result.listening_unclaimed {
             writeln!(

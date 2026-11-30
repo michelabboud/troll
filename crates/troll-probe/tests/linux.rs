@@ -106,6 +106,7 @@ fn parses_ipv4_and_ipv6_and_counts_malformed_rows() {
 
     let report = probe.report().unwrap();
     assert_eq!(report.skipped_rows, 4);
+    assert_eq!(report.unreadable_rows, 2);
     assert_eq!(report.unparsed_listening_ports, [23, 8084]);
     assert!(
         report
@@ -152,8 +153,9 @@ fn recovers_and_deduplicates_unparsed_listening_ports() {
     fs::write(tcp, rows).unwrap();
     write_tcp(&fixture, "tcp6", &["0: broken:1F90 0:0 0A"]);
 
-    let report = probe.report().unwrap();
+    let report = ListenerProbe::report(&probe).unwrap();
     assert_eq!(report.skipped_rows, 3);
+    assert_eq!(report.unreadable_rows, 0);
     assert!(report.listeners.is_empty());
     assert_eq!(report.unparsed_listening_ports, [23, 8080]);
     assert!(probe.is_listening(8080).unwrap());
@@ -193,6 +195,7 @@ fn malformed_non_listen_row_with_readable_port_and_state_keeps_absence_certain()
 
     let report = probe.report().unwrap();
     assert_eq!(report.skipped_rows, 1);
+    assert_eq!(report.unreadable_rows, 0);
     assert!(report.unparsed_listening_ports.is_empty());
     assert!(!probe.is_listening(8080).unwrap());
 }
@@ -201,7 +204,7 @@ fn malformed_non_listen_row_with_readable_port_and_state_keeps_absence_certain()
 fn missing_tcp6_is_empty() {
     let (fixture, probe) = proc_fixture();
     write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
-    assert_eq!(probe.listeners().unwrap().len(), 1);
+    assert_eq!(probe.report().unwrap().listeners.len(), 1);
     assert!(probe.is_listening(8080).unwrap());
 }
 
@@ -239,6 +242,31 @@ fn header_only_tables_are_empty() {
     assert_eq!(report.skipped_rows, 0);
     assert!(report.listeners.is_empty());
     assert!(!probe.is_listening(8080).unwrap());
+}
+
+#[test]
+fn malformed_tcp_headers_are_errors_for_scans_and_port_checks() {
+    let (fixture, probe) = proc_fixture();
+    for (table, contents) in [
+        ("net/tcp", "".to_owned()),
+        ("net/tcp", format!("{IPV4_LISTENER}\n")),
+        ("net/tcp6", "  sl  local_addr".to_owned()),
+    ] {
+        if table == "net/tcp6" {
+            write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
+        }
+        fs::write(fixture.path().join(table), &contents).unwrap();
+        for error in [
+            probe.report().unwrap_err(),
+            probe.is_listening(8080).unwrap_err(),
+        ] {
+            let message = error.to_string();
+            assert!(
+                message.contains(table) && message.contains("header"),
+                "{message}"
+            );
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -282,7 +310,7 @@ fn reports_shared_socket_owners_in_pid_order() {
     symlink("/opt/worker", fixture.path().join("7/cwd")).unwrap();
     let uid = |pid: &str| fs::metadata(fixture.path().join(pid)).unwrap().uid();
 
-    let sockets = probe.listeners().unwrap();
+    let sockets = probe.report().unwrap().listeners;
     assert_eq!(
         sockets[0].owners,
         [
@@ -339,7 +367,7 @@ fn skips_pid_that_vanished_before_opening_fds() {
     write_tcp(&fixture, "tcp", &[IPV4_LISTENER]);
     // Leave an enumerable PID with its target gone, as in a procfs race.
     symlink("exited-process", fixture.path().join("7")).unwrap();
-    let sockets = probe.listeners().unwrap();
+    let sockets = probe.report().unwrap().listeners;
     assert_eq!(sockets.len(), 1);
     assert!(sockets[0].owners.is_empty());
 }
@@ -362,7 +390,7 @@ fn skips_socket_owners_with_invalid_or_missing_start_time() {
     }
     fs::create_dir(fixture.path().join("11/stat")).unwrap();
 
-    let sockets = probe.listeners().unwrap();
+    let sockets = probe.report().unwrap().listeners;
     assert_eq!(sockets.len(), 1);
     let owners = &sockets[0].owners;
     assert_eq!(owners.len(), 1);
@@ -370,7 +398,7 @@ fn skips_socket_owners_with_invalid_or_missing_start_time() {
 }
 
 #[test]
-fn process_liveness_handles_zombie_dead_and_missing_pids() {
+fn process_liveness_handles_running_dead_and_zombie_states() {
     let (fixture, probe) = proc_fixture();
     for (pid, stat) in [
         (7, b"7 (worker ) \xff name) S 1 0\n".as_slice()),
@@ -382,9 +410,10 @@ fn process_liveness_handles_zombie_dead_and_missing_pids() {
         fs::write(pid_path.join("stat"), stat).unwrap();
     }
     assert!(probe.is_alive(7).unwrap());
-    assert!(!probe.is_alive(8).unwrap());
+    fs::write(fixture.path().join("8/status"), "Threads:\t1\n").unwrap();
+    let error = probe.is_alive(8).unwrap_err().to_string();
+    assert!(error.contains("8/task"), "{error}");
     assert!(!probe.is_alive(9).unwrap());
-    assert!(!probe.is_alive(10).unwrap());
 }
 
 fn write_task_stat(fixture: &Fixture, tid: u32, state: char) {
@@ -404,14 +433,48 @@ fn zombie_leader_with_running_thread_is_alive() {
 }
 
 #[test]
-fn zombie_leader_with_only_zombie_or_dead_threads_is_dead() {
+fn zombie_leader_with_one_thread_and_only_itself_is_dead() {
     let (fixture, probe) = proc_fixture();
     process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
     write_task_stat(&fixture, 7, 'Z');
-    write_task_stat(&fixture, 8, 'Z');
-    write_task_stat(&fixture, 9, 'X');
+    fs::write(
+        fixture.path().join("7/status"),
+        b"Name:\t\xff\nThreads:\t1\n",
+    )
+    .unwrap();
 
     assert!(!probe.is_alive(7).unwrap());
+}
+
+#[test]
+fn zombie_leader_with_multiple_threads_and_unreadable_tasks_is_alive() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
+    fs::write(fixture.path().join("7/status"), "Threads:\t3\n").unwrap();
+    fs::write(fixture.path().join("7/task"), "not a directory").unwrap();
+
+    assert!(probe.is_alive(7).unwrap());
+}
+
+#[test]
+fn zombie_leader_without_valid_thread_count_or_running_tasks_is_unknown() {
+    let (fixture, probe) = proc_fixture();
+    process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
+    write_task_stat(&fixture, 7, 'Z');
+
+    let status = fixture.path().join("7/status");
+    let error = probe.is_alive(7).unwrap_err().to_string();
+    assert!(error.contains("7/status"), "{error}");
+    for contents in [
+        "Name:\tleader\n",
+        "Threads:\t0\n",
+        "Threads:\tbogus\n",
+        "Threads:\t1\nThreads:\t3\n",
+    ] {
+        fs::write(&status, contents).unwrap();
+        let error = probe.is_alive(7).unwrap_err().to_string();
+        assert!(error.contains("Threads count"), "{error}");
+    }
 }
 
 #[test]
@@ -419,6 +482,7 @@ fn unreadable_task_state_keeps_zombie_leader_liveness_uncertain() {
     let (fixture, probe) = proc_fixture();
     process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
     write_task_stat(&fixture, 7, 'Z');
+    fs::write(fixture.path().join("7/status"), "Threads:\t1\n").unwrap();
 
     fs::create_dir(fixture.path().join("7/task/8")).unwrap();
     let err = probe.is_alive(7).unwrap_err().to_string();
@@ -471,6 +535,40 @@ fn missing_pid_is_dead_without_hidepid_on_the_proc_mount() {
 
         assert!(!probe.is_alive(7).unwrap());
     }
+}
+
+#[test]
+fn missing_pid_is_unknown_when_mountinfo_cannot_be_read() {
+    let (fixture, probe) = proc_fixture();
+    fs::create_dir_all(fixture.path().join("self/mountinfo")).unwrap();
+
+    let error = probe.is_alive(7).unwrap_err().to_string();
+    assert!(error.contains("mountinfo"), "{error}");
+}
+
+#[test]
+fn missing_pid_is_unknown_without_a_matching_proc_mount_record() {
+    let (fixture, probe) = proc_fixture();
+    write_mountinfo(
+        fixture.path(),
+        "25 20 0:23 / /another/proc rw - proc proc rw\n",
+    );
+
+    let error = probe.is_alive(7).unwrap_err().to_string();
+    assert!(error.contains("mountinfo"), "{error}");
+}
+
+#[test]
+fn proc_mount_path_with_literal_carriage_return_matches() {
+    let fixture = Fixture::new();
+    let root = fixture.path().join("proc\rroot");
+    let probe = LinuxProbe::with_proc_root(&root);
+    write_mountinfo(
+        &root,
+        &format!("25 20 0:23 / {} rw - proc proc rw\n", root.display()),
+    );
+
+    assert!(!probe.is_alive(7).unwrap());
 }
 
 #[test]
@@ -568,7 +666,7 @@ fn assert_own_listener(socket: TcpListener) {
 
 fn assert_self_owner(probe: &LinuxProbe, address: SocketAddr) {
     let pid = std::process::id();
-    let listeners = probe.listeners().unwrap();
+    let listeners = probe.report().unwrap().listeners;
     let owner = listeners
         .iter()
         .filter(|listener| listener.port == address.port() && listener.addr == address.ip())
