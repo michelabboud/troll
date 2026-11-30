@@ -35,11 +35,12 @@ Confirming reuse of the listening port requires troll's permanent service
 claim and a matching canonical `registry_home` in the status file. If the
 recorded registry differs, init refuses the listening port with `PortTaken`.
 If the field is absent and the listener is on a candidate service port,
-interactive init and `init --yes` exit 3 with `ServiceIdentityUnknown` before
-writing configuration, claims or a unit, or activating the service. The error
-identifies the port and PID and tells you to stop the old service, relaunch it
-with the upgraded `troll serve`, or restart its installed unit before rerunning
-`troll init`.
+interactive init and `init --yes` exit 3 with `ServiceIdentityUnknown` without
+changing configuration, claims or a unit, or activating the service. It may
+create an empty registry lock file. The error identifies the port and PID. Stop
+the reported process (with `systemctl --user stop troll.service` if it runs as
+the installed unit), rerun `troll init`, then start the dashboard again with
+the upgraded troll.
 
 ### `setup claude` and `setup codex`
 
