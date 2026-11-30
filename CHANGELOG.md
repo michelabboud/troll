@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.41 — 2026-11-30
+
+Wording fixes from the focused review of 0.0.40 (no blocking finding left).
+
+- `troll init`: the `ServiceIdentityUnknown` refusal tells a terminal user to
+  enter the reported port at the service port prompt to keep it; the guides
+  add that if init refuses that port, the old dashboard is restarted with its
+  original command and the port decision is left to the user.
+- Guides: in a fenced Markdown file, a bullet whose port token is a standalone
+  number still gets its own unparseable entry when the number is not a valid
+  port (for example `65536`).
+
 ## 0.0.40 — 2026-11-30
 
 Batch B fix round 7, after the focused review of 0.0.39 (import held).
