@@ -366,7 +366,11 @@ fn live_serve_guards_requests_and_manages_only_leases() {
             .error(400, "InvalidRequest", 2);
     }
 
-    let lease = server.mutate("POST", LEASES, body).success(201);
+    let mut lease = server.mutate("POST", LEASES, body).success(201);
+    assert_eq!(
+        lease.as_object_mut().unwrap().remove("schema"),
+        Some(json!(1))
+    );
     assert_eq!(lease["project"], "demo");
     assert_eq!(lease["holder"], "serve-test");
     let port = lease["port"].as_u64().unwrap();
