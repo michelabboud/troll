@@ -633,3 +633,74 @@ The shared check returns dead for `Threads: 1` and a successful walk that reads 
 #### Batch A disposition
 
 Yes. In the reviewed area, the batch’s malformed-header and incomplete-task-walk findings still have the cases above. The comment change introduces the backup regression. I found no other open fix-now item in the earlier Batch A rulings for this area. `crates/troll/src/platform.rs` is byte-for-byte identical in both commits and matches the snapshot, including `forward_stop_signal_to_own_child`. [Batch A record](tree/docs/reviews/2026-11-30-batch-A-review.md#L319) · [forwarding function](tree/crates/troll/src/platform.rs#L98)
+
+---
+
+# Focused deep re-review of the fourth fix round (target `067343b`, base `71c9ee5`)
+
+- **Reviewer:** Ari Sol, deep-review profile, through hexe. **Verdict as returned: Does not hold.** Classification followed the recorded stopping rule.
+- **Fixed as ruled:** the exact TCP header; the non-empty all-dead task walk.
+
+## Coordinator rulings (2026-11-30, validated against source at `067343b`)
+
+| Finding | Ruling | Fix |
+|---|---|---|
+| A blank line inside the header defeats the body comparison and costs the backup | **Confirmed, fix now** (registry path) | Skip every leading line that is a comment or blank, in any order, before comparing bodies. |
+| One worker `execve` during an uncached `stat` lookup can return `ENOENT` for a live holder | **Confirmed, fix now** | Fix the class, not the instance: a holder is dead only when two complete, independent liveness evaluations, run one after the other, both say dead. Any single interleaving then needs a second one to cause a false death, which the stopping rule puts in the backlog. |
+| Two handoffs inside one probe can leave a non-empty all-dead walk | **Backlog** (stopping rule) | Needs two concurrent interleavings within one probe; bounded consequence. With the two-evaluation rule it needs four. |
+
+Batch A stays **not ruled** until this round lands and its focused re-review is validated.
+
+## Fourth fix-round re-review (as returned)
+
+### Cold-read note
+
+### Cold read · Batch A fourth fix round
+
+Target `067343b` (`checkpoint/0.0.24`), base `71c9ee5` (`checkpoint/0.0.23`). Initial observations follow the third-round rulings and stopping rule, the supplied diff, and the four changed files.
+
+- **Registry.** The skip condition compares a suffix of already parsed and validated text with the entire newly serialized body. It strips a contiguous run of leading comment lines and then its blank separator. A canonical headerless body is its own suffix. An LF body beneath a CRLF header can still match. CRLF in the body, a blank before the first comment, or a blank between two comments can prevent a match. Check whether the ruling treats those blank lines as part of the header and trace which commands can rotate the backup. A hash within a value, including on a line of a TOML multiline string, occurs after the key and remains in the comparison. The new fixture would fail at the first seed-integrity assertion with the base comparison. Its changed-service step checks the previous bytes and the published value. [Write comparison](tree/crates/troll-core/src/store.rs#L214) · [Prefix scan](tree/crates/troll-core/src/store.rs#L306) · [Fixture](tree/crates/troll-core/src/store_tests.rs#L364)
+- **TCP headers.** Both probe methods require an LF and the exact ordered field list for the table. The header-only fixtures have the expected layout. The old predicate accepts the new EOF-after-`inode`, three-field, and wrong-family cases, so the new assertions distinguish the fix. Compare the fixture tokens with the running kernel and check row handling around the trailing LF. [Header predicate](tree/crates/troll-probe/src/linux.rs#L207) · [Fixtures](tree/crates/troll-probe/tests/linux.rs#L238)
+- **Holder liveness.** The group branch can return dead only after a valid count of one and a task walk with at least one `Z` or `X` and no other state or read error. A count above one or a live task still supplies positive retention evidence. A missing PID on a verified unfiltered mount has a separate path. With the base walk, the new empty-directory fixture reaches `Ok(false)` and panics at `unwrap_err()`. Review the kernel ordering of the count, directory enumeration and stat samples before classifying any live-group false negative. [Group decision](tree/crates/troll-probe/src/linux.rs#L317) · [Task walk](tree/crates/troll-probe/src/linux.rs#L345) · [Fixture](tree/crates/troll-probe/tests/linux.rs#L473)
+
+### Review
+
+Does not hold
+
+### Batch A fourth fix round · focused deep re-review
+
+Target `067343b` (`checkpoint/0.0.24`), base `71c9ee5` (`checkpoint/0.0.23`). The four changed files match the target blob prefixes in the supplied diff, and the reverse patch check succeeded. The coordinator reported `just ci` green with 238 tests on the target. This lane used source inspection and read the host's procfs headers. It ran no builds or tests. The initial heading lookup displayed part of the preceding review before the cold-read note was written. The regression-test outcomes and kernel race schedules below are inferred from source.
+
+#### Ruled rows
+
+| Ruling | Disposition and reversion check |
+|---|---|
+| Leave the registry and backup alone when only the header differs | **Partly.** The historical generated header is covered. Reverting to full-text equality would change both seeded files and fail the new test's first `assert_seed_intact`. A real service change makes the test require the new value, current header, and exact prior bytes in the backup. The test misses headers containing blank lines between comments, which can still rotate the backup. [Comparison](tree/crates/troll-core/src/store.rs#L225) · [Test](tree/crates/troll-core/src/store_tests.rs#L364) |
+| Require a newline-terminated, exact family-specific TCP header | **Fixed.** The base predicate accepts a header ending at EOF after `inode`, the three-field header, and either family header in the wrong table. Reverting the fix would make the new cases fail at `unwrap_err()` for both probe entry points. The complete header-only and absent-`tcp6` cases still have positive coverage. [Predicate](tree/crates/troll-probe/src/linux.rs#L207) · [Malformed cases](tree/crates/troll-probe/tests/linux.rs#L249) · [Header-only cases](tree/crates/troll-probe/tests/linux.rs#L238) |
+| Require a nonempty all-dead task walk with `Threads: 1` | **Fixed.** Reverting the walk would turn the new empty-directory fixture into `Ok(false)` and fail its `unwrap_err()`. Both `Z` and persistent `X` reach the shared group check. A valid count above one or a live sample establishes retention. Without either, a missing or malformed count, a walk error, a vanished or malformed task, and an empty walk all produce unknown. The only negative group result requires exactly one in `Threads:` and an error-free, nonempty walk containing only `Z` or `X`. [Dispatch](tree/crates/troll-probe/src/linux.rs#L273) · [Group decision](tree/crates/troll-probe/src/linux.rs#L317) · [Fixture](tree/crates/troll-probe/tests/linux.rs#L473) |
+
+#### Findings
+
+##### Blocking · A blank line within the header still costs the prior backup
+
+`registry_body` consumes comments up to the first blank line, then consumes blanks up to the next comment. Given `# Managed by troll\n\n# See troll doctor\n\nschema = 1\n`, it compares `# See troll doctor\n\nschema = 1\n` with `schema = 1\n`. A blank before the first comment also defeats the comparison. Both examples have an unchanged byte-for-byte body and valid leading header trivia.
+
+For example, restore a valid empty primary with the header above and a distinct backup containing the last released lease. A successful no-op `Store::update` overwrites that backup with the empty primary and writes the same empty body under the generated header. The previous lease snapshot is gone. The `already_absent` cleanup in `troll with` is one caller that reaches a successful no-op. This is a deterministic backup loss on the ruled registry path. [Prefix scan](tree/crates/troll-core/src/store.rs#L306) · [Backup publication](tree/crates/troll-core/src/store.rs#L241) · [No-op caller](tree/crates/troll/src/commands/with.rs#L245)
+
+##### Blocking · One worker exec can make a live holder's `stat` lookup return `ENOENT`
+
+A lookup for an uncached `/proc/<pid>/stat` can take a reference to the old leader through the parent inode. If a worker completes `execve` and the kernel releases the old leader before procfs instantiates the `stat` inode, the old task's thread PID has been detached. Inode creation then fails and the lookup returns `ENOENT`, even though the replacement holds the original numeric PID. The Linux open path retries its stale-lookup errors and propagates this `ENOENT`. Troll maps it to absence, and a recognized unfiltered proc mount turns that single sample into `Ok(false)`. The `X` resample and group checks are bypassed. [Rust absence branches](tree/crates/troll-probe/src/linux.rs#L273) · [Stat read](tree/crates/troll-probe/src/linux.rs#L306) · [Linux leaf lookup](https://github.com/torvalds/linux/blob/v6.18/fs/proc/base.c#L2536-L2581) · [Inode PID reference](https://github.com/torvalds/linux/blob/v6.18/fs/proc/base.c#L1831-L1868) · [Exec handoff and release](https://github.com/torvalds/linux/blob/v6.12/fs/exec.c#L1035-L1069) · [Release detaches PID](https://github.com/torvalds/linux/blob/v6.18/kernel/exit.c#L128-L146) · [PID detach](https://github.com/torvalds/linux/blob/v6.18/kernel/pid.c#L329-L352) · [Open retries](https://github.com/torvalds/linux/blob/v6.18/fs/namei.c#L3906-L3920)
+
+A dry sweep can therefore mark a silent, unexpired lease for removal while its holder is still starting. If the same lookup window occurs in the locked reevaluation of a real sweep, that sweep can remove the lease. This path predates the fourth-round diff and leaves the earlier holder-liveness problem open. It is blocking under the recorded rule because a single leader handoff during a lookup suffices. Runtime frequency is unknown. [Lease decision](tree/crates/troll-core/src/lease.rs#L224) · [Sweep](tree/crates/troll-core/src/sweep.rs#L36) · [Stopping rule](tree/docs/reviews/2026-11-30-batch-A-review.md#L584)
+
+##### Informational (backlog) · Two handoffs can still leave a nonempty all-dead walk for a live holder
+
+A first worker exec can leave the initial leader sample at `Z`, then complete in time for the successor to supply `Threads: 1` and the sole directory entry at the first read of `task/`. The successor can then start a worker of its own and become `Z` during that second worker's exec. The walk can read `Z` for the already buffered entry. If the second worker has finished taking over and released that outgoing leader by the next directory read, the cursor is past the only remaining slot. The walk has read one dead state and sees end of directory. A silent, unexpired lease could then be reclaimed during sweep while the final successor is still starting. This is a nonempty-walk variant of the two-handoff scenario. It needs both handoffs timed within the same probe, so the recorded stopping rule puts it in the backlog. [Group decision](tree/crates/troll-probe/src/linux.rs#L317) · [Task walk](tree/crates/troll-probe/src/linux.rs#L345) · [Linux task cursor](https://github.com/torvalds/linux/blob/v6.18/fs/proc/base.c#L3648-L3745) · [glibc directory buffering](https://github.com/bminor/glibc/blob/glibc-2.39/sysdeps/unix/sysv/linux/readdir64.c#L31-L55) · [Linux thread count](https://github.com/torvalds/linux/blob/v6.18/fs/proc/array.c#L248-L274) · [Count on release](https://github.com/torvalds/linux/blob/v6.18/kernel/exit.c#L178-L205)
+
+#### Boundary checks
+
+- **Registry equality.** The full prior file is parsed and validated before the comparison. Every line removed by the helper is top-level comment or whitespace, and comparison begins at an original byte boundary. Two files may differ in that trivia and compare equal. Equality still implies that the retained bytes are exactly the newly serialized body, so the helper cannot hide a change to persisted allocation data. A canonical headerless body compares from byte zero. A hash in a body string, including one at the start of a later multiline-string line, is past the key that stopped the scan. A body comment after the first key also stays in the comparison. If a changed body is written, the backup uses the original full text. A missing registry takes the first-install path. [TOML comments and strings](https://toml.io/en/v1.0.0#comment) · [Read and validation](tree/crates/troll-core/src/store.rs#L173) · [Comparison through publication](tree/crates/troll-core/src/store.rs#L214)
+- **Carriage return and line feed (CRLF).** CRLF in a contiguous header and its separator is stripped, so that header can precede an unchanged LF body. CRLF within the body remains in the byte comparison. A whole-file CRLF conversion, including a headerless CRLF file, can therefore rotate the backup on a semantic no-op. I read the ruling as exact serialized-body equality, so that is existing behavior for a differently formatted body. The blocking example above keeps the body bytes identical. [Prefix and comparison](tree/crates/troll-core/src/store.rs#L306) · [LF serialization fixture](tree/crates/troll-core/src/store_tests.rs#L730)
+- **Real TCP headers.** On Linux `6.18.58.1-microsoft-standard-WSL2`, both real procfs headers ended with LF and their field sequences matched the predicate exactly. IPv4 uses `rem_address` and pads the line to 150 bytes. IPv6 uses `remote_address` and the line is 145 bytes. Whitespace tokenization handles padding while ordered equality rejects missing, extra, reordered or wrong-family tokens. The inclusive split still delivers a final data row without LF and counts interior blank or malformed rows. A trailing LF alone adds no row. [Scan and predicate](tree/crates/troll-probe/src/linux.rs#L73) · [Linux IPv4 emitter](https://github.com/torvalds/linux/blob/v6.12/net/ipv4/tcp_ipv4.c#L2781-L2802) · [Linux IPv6 emitter](https://github.com/torvalds/linux/blob/v6.18/net/ipv6/tcp_ipv6.c#L2140-L2152)
+
+**Batch A disposition.** Yes, fix-now work remains open. The header-only backup loss still has a valid input, and the earlier holder-liveness guarantee still has a source-inferred, single-handoff false-death path. The exact TCP-header and empty-walk fixes hold. I found no additional open fix-now item in the earlier rulings and no separate JSON-contract regression in this diff. [Batch A rulings and stopping rule](tree/docs/reviews/2026-11-30-batch-A-review.md#L571)
