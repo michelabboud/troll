@@ -368,8 +368,10 @@ stdout. Both preview modes and `--apply` use the same report fields.
   array or table when applicable.
 - Candidate rows include the mapped claim and the source description.
   A missing date is `null`. The importer defaults the bind to loopback and
-  maps `localhost` to `127.0.0.1`. It uses an explicit role or a description
-  that identifies a shared service to assign `service`. Other claims
+  maps `localhost` to `127.0.0.1`. A project path uses the last nonempty
+  component other than `.`. A final `..` fails project validation.
+  The importer uses an explicit role or a description that identifies a
+  shared service to assign `service`. Other claims
   default to `app`. An optional `container` preserves the legacy value in the
   report. Apply writes it for service claims only. A recorded `process` has
   `pid` and optional `start_ticks`. The optional `process_check_error` records
@@ -377,13 +379,17 @@ stdout. Both preview modes and `--apply` use the same report fields.
 - `dead_claims` includes the reason and any recorded process identity.
   `unparseable` and `skipped` rows contain the source and a reason. A named
   TOML table with a `port` field and no `service`, `name`, `purpose`, `note`, or
-  `notes` field is skipped with a reason naming its table.
+  `notes` field is skipped with a reason naming its table. When a file has a
+  flat claim, a table under one of its fields, such as `bind`, belongs to
+  that claim and produces a row diagnostic.
 - `conflicts` has one group per port. Each group includes `port`, `reason`,
   `candidates` and a `registry` list of current allocations with `project`,
   `bind` and `service` (`null` for leases). The optional `invalid_claimants`
   list shows the source and reason for each unparseable row that still disputes
-  the port. `already_registered` uses the candidate shape for a matching
-  permanent project and service.
+  the port. Two or more invalid legacy claimants form a conflict even when
+  the `candidates` list is empty.
+  `already_registered` uses the candidate shape for a matching permanent
+  project and service when the port has no competing legacy claimants.
 - `summary` counts entries in each list. A conflict group counts once.
 
 After printing the report, `--apply` writes the whole eligible batch in one

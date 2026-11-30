@@ -1,15 +1,19 @@
 use std::{
-    fs,
+    fmt, fs,
     io::{self, Read, Write},
     path::{Component, Path},
 };
 
 use clap::error::ErrorKind;
-use serde::Serialize;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, IgnoredAny, MapAccess, Visitor},
+};
+use serde_json::Value;
 use time::OffsetDateTime;
 use troll_core::{
     ClaimRequest, Permanent, Role,
-    legacy::{Candidate, Input, Report, Source},
+    legacy::{Candidate, ClaimIdentity, Input, Report, Source},
 };
 
 use crate::{
@@ -170,7 +174,9 @@ fn read_folder(dir: &Path) -> Result<Input, CliError> {
                 Err(error) => input.json_record_error(
                     &file,
                     format!("invalid JSON claim: {error}"),
-                    serde_json::from_str(&text).ok(),
+                    serde_json::from_str(&text)
+                        .ok()
+                        .or_else(|| recover_json_identity(&text)),
                 ),
             },
             Some("json") => input.file_error(&file, "expected a JSON claim object"),
@@ -180,13 +186,71 @@ fn read_folder(dir: &Path) -> Result<Input, CliError> {
     Ok(input)
 }
 
+fn recover_json_identity(text: &str) -> Option<ClaimIdentity> {
+    // A regular JSON object map would silently keep only the last value for
+    // each key. Keep every release marker and require exactly one port key.
+    #[derive(Default)]
+    struct Fields {
+        port: Option<Value>,
+        statuses: Vec<String>,
+    }
+
+    struct FieldsVisitor;
+
+    impl<'de> Visitor<'de> for FieldsVisitor {
+        type Value = Fields;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a JSON claim object")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Fields, M::Error> {
+            let mut fields = Fields::default();
+            while let Some(key) = map.next_key::<String>()? {
+                match key.as_str() {
+                    "port" if fields.port.is_some() => {
+                        return Err(de::Error::duplicate_field("port"));
+                    }
+                    "port" => fields.port = Some(map.next_value()?),
+                    "status" | "state" => {
+                        if let Value::String(status) = map.next_value()? {
+                            fields.statuses.push(status);
+                        }
+                    }
+                    _ => {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(fields)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Fields {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            deserializer.deserialize_map(FieldsVisitor)
+        }
+    }
+
+    let fields: Fields = serde_json::from_str(text).ok()?;
+    let port = fields.port?.as_u64()?.try_into().ok()?;
+    Some(ClaimIdentity::recovered_from_port(
+        port,
+        fields.statuses.iter().map(String::as_str),
+    ))
+}
+
 fn read_legacy_file(entry: &fs::DirEntry) -> io::Result<Option<String>> {
     if entry.metadata()?.len() > MAX_LEGACY_FILE_BYTES {
         return Ok(None);
     }
 
+    read_legacy_text(fs::File::open(entry.path())?)
+}
+
+fn read_legacy_text(reader: impl Read) -> io::Result<Option<String>> {
     let mut bytes = Vec::new();
-    fs::File::open(entry.path())?
+    reader
         .take(MAX_LEGACY_FILE_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_LEGACY_FILE_BYTES {
@@ -364,4 +428,17 @@ fn write_source(out: &mut dyn Write, indent: &str, source: &Source) -> io::Resul
         write!(out, " entry {entry}")?;
     }
     write!(out, " · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_legacy_reader_stops_after_the_first_excess_byte() {
+        let mut reader = io::repeat(b'x').take(MAX_LEGACY_FILE_BYTES + 2);
+
+        assert!(read_legacy_text(&mut reader).unwrap().is_none());
+        assert_eq!(reader.limit(), 1);
+    }
 }

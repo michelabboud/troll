@@ -280,6 +280,34 @@ fn imports_named_claim_alongside_flat_claim() {
     );
 }
 
+#[test]
+fn table_valued_process_fields_are_invalid_in_a_flat_claim() {
+    for field in ["pid", "processStartTicks"] {
+        let mut input = Input::default();
+        input.parse_toml(
+            "flat.toml",
+            &format!(
+                "port = 8123\nservice = 'Admin UI'\n{field} = {{ port = 8124, name = 'Other UI' }}"
+            ),
+        );
+        input.parse_toml("valid.toml", "port = 8123\nservice = 'Example UI'");
+        let registry = Registry::default();
+        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+        assert!(report.permanent_candidates.is_empty(), "{report:?}");
+        assert!(report.skipped.is_empty(), "{report:?}");
+        let [conflict] = report.conflicts.as_slice() else {
+            panic!("expected one conflict, got {report:?}");
+        };
+        assert_eq!(conflict.port, 8123);
+        assert_eq!(conflict.candidates.len(), 1);
+        let [invalid] = conflict.invalid_claimants.as_slice() else {
+            panic!("expected one invalid claimant, got {conflict:?}");
+        };
+        assert_eq!(invalid.source.section, None);
+        assert!(invalid.reason.contains(field));
+    }
+}
+
 fn assert_mixed_toml(text: &str, sections: [Option<&str>; 2]) {
     let mut input = Input::default();
     input.parse_toml("mixed.toml", text);
@@ -328,6 +356,55 @@ fn ignores_example_claims_inside_markdown_fences() {
         assert_eq!(row.source.line, Some(7));
         assert!(report.unparseable.is_empty());
     }
+}
+
+#[test]
+fn four_space_markdown_markers_do_not_open_or_close_fences() {
+    for (text, line) in [
+        ("    ~~~\n- **8124** — `real-ui` Real claim.\n", 2),
+        (
+            concat!(
+                "```markdown\n",
+                "    ```\n",
+                "- **8123** — `example-ui` Sample claim.\n",
+                "```\n\n",
+                "- **8124** — `real-ui` Real claim.\n",
+            ),
+            6,
+        ),
+    ] {
+        let mut input = Input::default();
+        input.parse_markdown("example.md", text);
+        let registry = Registry::default();
+        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+        let [row] = report.permanent_candidates.as_slice() else {
+            panic!("expected only the real bullet, got {report:?}");
+        };
+        assert_eq!((row.port, row.source.line), (8124, Some(line)));
+        assert!(report.unparseable.is_empty());
+    }
+}
+
+#[test]
+fn an_unclosed_markdown_fence_ends_with_its_list_item() {
+    let mut input = Input::default();
+    input.parse_markdown(
+        "example.md",
+        concat!(
+            "- Documentation for the example:\n",
+            "    ```markdown\n",
+            "\n",
+            "    - **8123** — `example-ui` Sample claim.\n",
+            "- **8124** — `real-ui` Real claim.\n",
+        ),
+    );
+    let registry = Registry::default();
+    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    let [row] = report.permanent_candidates.as_slice() else {
+        panic!("expected only the real bullet, got {report:?}");
+    };
+    assert_eq!((row.port, row.source.line), (8124, Some(5)));
+    assert!(report.unparseable.is_empty());
 }
 
 #[test]
