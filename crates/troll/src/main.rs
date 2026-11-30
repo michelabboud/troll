@@ -16,6 +16,8 @@ mod help;
 mod output;
 mod platform;
 mod serve;
+mod setup;
+mod wizard;
 
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -77,7 +79,7 @@ fn main() -> ExitCode {
     }
 
     if let Some(command) = cli.command {
-        return match commands::run(command, cli.json) {
+        return match commands::run(command, cli.json, cli.color.unwrap_or(cli::Color::Auto)) {
             Ok(0) => ExitCode::SUCCESS,
             Ok(code) => std::process::exit(code),
             Err(error) if with => error.report_for_with(cli.json),

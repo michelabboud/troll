@@ -1,0 +1,328 @@
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+use serde_json::Value;
+
+#[cfg(target_os = "linux")]
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+};
+#[cfg(target_os = "linux")]
+use troll_core::{Config, DEFAULT_LEASE_RANGE, Role, Store};
+
+mod support;
+
+struct Fixture {
+    dir: support::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let fixture = Self {
+            dir: support::TempDir::new(),
+        };
+        #[cfg(all(target_os = "linux", debug_assertions))]
+        {
+            let proc = fixture.root().join("proc");
+            let range = proc.join("sys/net/ipv4/ip_local_port_range");
+            fs::create_dir_all(range.parent().unwrap()).unwrap();
+            fs::write(range, "32768 60999\n").unwrap();
+            fs::create_dir_all(proc.join("net")).unwrap();
+            fs::write(
+                proc.join("net/tcp"),
+                "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n",
+            ).unwrap();
+        }
+        fixture
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn home(&self) -> PathBuf {
+        self.root().join("home")
+    }
+
+    fn xdg_config(&self) -> PathBuf {
+        self.root().join("xdg-config")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn unit(&self) -> PathBuf {
+        self.xdg_config().join("systemd/user/troll.service")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_troll"));
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .env("HOME", self.home())
+            .env("XDG_CONFIG_HOME", self.xdg_config())
+            .env("XDG_STATE_HOME", self.root().join("xdg-state"))
+            .env("TROLL_HOLDER", "setup-test")
+            // The binary integration tests must never find a real systemctl.
+            .env("PATH", self.root().join("empty-path"));
+        #[cfg(all(target_os = "linux", debug_assertions))]
+        cmd.env("TROLL_TEST_PROC_ROOT", self.root().join("proc"));
+        cmd
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+}
+
+fn json(output: Output, exit_code: i32) -> Value {
+    assert_eq!(
+        output.status.code(),
+        Some(exit_code),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["schema"], 1);
+    reply
+}
+
+#[test]
+fn init_off_a_terminal_requires_yes_with_or_without_json() {
+    let f = Fixture::new();
+    for args in [&["init"][..], &["init", "--json"]] {
+        let output = f.run(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--yes"));
+        if args.contains(&"--json") {
+            assert_eq!(json(output, 2)["error"]["kind"], "Usage");
+        } else {
+            assert!(output.stdout.is_empty());
+        }
+    }
+    assert!(!f.xdg_config().exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn init_yes_json_creates_config_and_claim_then_keeps_config() {
+    let f = Fixture::new();
+    let home = f.xdg_config().join("troll");
+    let path = home.join("config.toml");
+    let output = f.run(&["init", "--yes", "--json"]);
+    assert!(output.stderr.is_empty());
+    let result = json(output, 0);
+    assert_eq!(result["cancelled"], false);
+    assert_eq!(result["config"]["path"], path.to_str().unwrap());
+    assert_eq!(result["config"]["status"], "written");
+    assert_eq!(result["claim"]["status"], "created");
+    assert_eq!(result["claim"]["entry"]["project"], "troll");
+    assert_eq!(result["claim"]["entry"]["service"], "troll serve");
+    assert_eq!(result["claim"]["entry"]["role"], "service");
+    assert!(result["service"].is_null());
+    assert!(!f.unit().exists());
+
+    let original = fs::read_to_string(&path).unwrap();
+    let config = Config::parse(&home, &original, None).unwrap();
+    let registry = Store::new(&home).load().unwrap();
+    assert_eq!(config.policy.lease_range, DEFAULT_LEASE_RANGE);
+    assert_eq!(registry.permanent.len(), 1);
+    assert_eq!(Some(registry.permanent[0].port), config.service_port);
+    assert_eq!(registry.permanent[0].role, Role::Service);
+    assert_eq!(registry.permanent[0].claimed_by, "setup-test");
+    assert_eq!(result["claim"]["entry"]["port"], registry.permanent[0].port);
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let output = f.run(&["init", "--yes"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("kept"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(Store::new(home).load().unwrap(), registry);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn concurrent_init_yes_publishes_one_config_and_claim() {
+    let f = Fixture::new();
+    let child = || {
+        f.command(&["init", "--yes", "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let (a, b) = (child(), child());
+    let results = [a, b].map(|child| json(child.wait_with_output().unwrap(), 0));
+    let mut statuses = results.map(|reply| reply["config"]["status"].as_str().unwrap().to_owned());
+    statuses.sort();
+    assert_eq!(statuses, ["kept", "written"]);
+
+    let registry = Store::new(f.xdg_config().join("troll")).load().unwrap();
+    assert_eq!(registry.permanent.len(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn init_yes_service_writes_the_unit_without_activation() {
+    let f = Fixture::new();
+    let created = json(f.run(&["init", "--yes", "--service", "--json"]), 0);
+    assert_eq!(created["service"]["status"], "written");
+    assert_eq!(created["service"]["activation"], serde_json::json!([]));
+    let kept = json(f.run(&["init", "--yes", "--service", "--json"]), 0);
+    assert_eq!(kept["config"]["status"], "kept");
+    assert_eq!(kept["service"]["status"], "unchanged");
+    assert_eq!(kept["service"]["activation"], serde_json::json!([]));
+    assert!(f.unit().is_file());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_service_writes_the_running_binary_path_and_requires_force_to_replace() {
+    let f = Fixture::new();
+    let unit = f.unit();
+    // A normal configuration directory may already have public read/traverse modes.
+    fs::create_dir_all(unit.parent().unwrap()).unwrap();
+    fs::set_permissions(unit.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
+    let output = f.run(&["setup", "service"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        out.lines()
+            .any(|line| line.trim() == "systemctl --user daemon-reload")
+    );
+    assert!(
+        out.lines()
+            .any(|line| line.trim() == "systemctl --user enable --now troll.service")
+    );
+
+    let content = fs::read_to_string(&unit).unwrap();
+    let exe = fs::canonicalize(env!("CARGO_BIN_EXE_troll")).unwrap();
+    assert!(
+        content
+            .lines()
+            .any(|line| line == format!("ExecStart={} serve", exe.display()))
+    );
+    assert!(content.contains("[Unit]\nDescription="));
+    assert!(content.contains("Restart=on-failure"));
+    assert!(content.contains("[Install]\nWantedBy=default.target"));
+    assert_eq!(
+        fs::metadata(&unit).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(unit.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o755
+    );
+
+    let inode = fs::metadata(&unit).unwrap().ino();
+    let unchanged = json(f.run(&["setup", "service", "--json"]), 0);
+    assert_eq!(unchanged["status"], "unchanged");
+    assert_eq!(unchanged["path"], unit.to_str().unwrap());
+    assert_eq!(
+        unchanged["next_commands"],
+        serde_json::json!([
+            "systemctl --user daemon-reload",
+            "systemctl --user enable --now troll.service"
+        ])
+    );
+    assert_eq!(unchanged["activation"], serde_json::json!([]));
+    assert_eq!(fs::metadata(&unit).unwrap().ino(), inode);
+
+    fs::write(&unit, "locally edited\n").unwrap();
+    let refusal = json(f.run(&["setup", "service", "--json"]), 3);
+    assert_eq!(refusal["error"]["kind"], "UnitExists");
+    assert!(
+        refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--force")
+    );
+    assert_eq!(fs::read_to_string(&unit).unwrap(), "locally edited\n");
+
+    let forced = json(f.run(&["setup", "service", "--force", "--json"]), 0);
+    assert_eq!(forced["status"], "written");
+    assert_eq!(fs::read_to_string(unit).unwrap(), content);
+    assert!(!f.xdg_config().join("troll/config.toml").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_service_keeps_an_identical_link_and_force_replaces_only_the_link() {
+    use std::os::unix::fs::symlink;
+
+    let f = Fixture::new();
+    let unit = f.unit();
+    assert_eq!(
+        json(f.run(&["setup", "service", "--json"]), 0)["status"],
+        "written"
+    );
+    let contents = fs::read(&unit).unwrap();
+    let target = f.root().join("linked.service");
+    fs::rename(&unit, &target).unwrap();
+    symlink(&target, &unit).unwrap();
+
+    let unchanged = json(f.run(&["setup", "service", "--force", "--json"]), 0);
+    assert_eq!(unchanged["status"], "unchanged");
+    assert!(unit.is_symlink());
+
+    fs::write(&target, "locally edited\n").unwrap();
+    let forced = json(f.run(&["setup", "service", "--force", "--json"]), 0);
+    assert_eq!(forced["status"], "written");
+    assert!(!unit.is_symlink());
+    assert_eq!(fs::read(&unit).unwrap(), contents);
+    assert_eq!(fs::read_to_string(target).unwrap(), "locally edited\n");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_service_uses_home_when_xdg_config_home_is_relative() {
+    let f = Fixture::new();
+    let output = f
+        .command(&["setup", "service", "--json"])
+        .env("XDG_CONFIG_HOME", "relative")
+        .output()
+        .unwrap();
+    let result = json(output, 0);
+    let unit = f.home().join(".config/systemd/user/troll.service");
+    assert_eq!(result["path"], unit.to_str().unwrap());
+    assert!(unit.is_file());
+    assert!(!f.xdg_config().exists());
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn setup_service_reports_unsupported() {
+    let f = Fixture::new();
+    let result = json(f.run(&["setup", "service", "--json"]), 1);
+    assert_eq!(result["error"]["kind"], "Unsupported");
+    assert!(!f.xdg_config().exists());
+}
+
+#[test]
+fn wizard_vendoring_is_pinned_and_has_no_cargo_dependency() {
+    let manifest = include_str!("../Cargo.toml");
+    assert!(!manifest.contains("setup-wizard") && !manifest.contains("setup_wizard"));
+    let workspace = include_str!("../../../Cargo.toml");
+    assert!(!workspace.contains("setup-wizard") && !workspace.contains("setup_wizard"));
+
+    let provenance = include_str!("../vendor/setup-wizard/PROVENANCE.md");
+    assert!(provenance.contains("v0.1.4"));
+    assert!(provenance.contains("34f929fcb2994c237601dda0218f04819a7a0619"));
+}

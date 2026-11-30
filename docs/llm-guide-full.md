@@ -4,7 +4,7 @@ troll manages permanent TCP port claims and expiring leases for one machine and 
 
 ## Global options
 
-`-h` or `--help` shows house help; a subcommand's `--help` shows clap help. `-V` or `--version` prints the version. `--llm-guide` prints the short embedded guide; add `--full` for this manual. Guides and help are plain text even with `--json`. `--json` before or after a command selects machine-readable output. `--color auto|always|never` controls house-help titles: auto colours only on a terminal when `NO_COLOR` is unset or empty; a nonempty value disables auto colour, as specified by [no-color.org](https://no-color.org/). Always overrides the terminal and environment; never disables colour. Guides never contain colour codes.
+`-h` or `--help` shows house help; a subcommand's `--help` shows clap help. `-V` or `--version` prints the version. `--llm-guide` prints the short embedded guide; add `--full` for this manual. Guides and help are plain text even with `--json`. `--json` before or after a command selects machine-readable output. `--color auto|always|never` controls house-help titles and setup wizard cards. In auto mode, troll colours output only on a terminal when `NO_COLOR` is unset or empty; a nonempty value disables auto colour, as specified by [no-color.org](https://no-color.org/). Always overrides the terminal and environment; never disables colour. Guides never contain colour codes.
 
 Registry and inspection commands with `--json` return one JSON object with `schema: 1`, including on failure. Command errors include an error object on standard output and a diagnostic on standard error. `doctor` returns its report on check failure or lock timeout. `troll with` emits its JSON on standard error. Help and version are plain text. Probe-dependent commands require Linux in this build. See the [JSON output guide](guides/json-output.md) for fields, examples, and error kinds.
 
@@ -52,11 +52,15 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## init
 
-`troll init [--json]` is coming in task 3.4. Until then it reports `NotBuilt`: a human diagnostic on stderr, plus a JSON error on stdout with `--json`.
+`troll init [--yes [--service]] [--json]` confirms the configuration, registry and state locations, proposes an inclusive lease range of 20000–24999 on a fresh install, and claims the dashboard port as a permanent service entry for project `troll` and service `troll serve`. It looks for an unclaimed, silent service port starting at 8123 on a fresh registry and skips the lease and kernel ephemeral ranges. A matching troll service claim can be reused. The wizard writes the configuration after the final confirmation and asks separately before replacing an existing configuration. It shows the file changes and retains the values of other supported settings.
+
+Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` byte for byte and skips registry changes. Adding `--service` also installs the user unit. Interactive init can offer to install the unit and asks separately before enabling and starting it. A failure from systemctl is reported with its status and the installed configuration is usable. Interactive prompts go to standard error. `--json` alone still requires terminal input.
 
 ## setup
 
-`troll setup <claude|codex|service> [--json]` is coming in task 3.4; it currently reports `NotBuilt` in the same human and JSON error forms.
+`troll setup service [--force] [--json]` writes `$XDG_CONFIG_HOME/systemd/user/troll.service` on Linux, using `$HOME/.config` when `XDG_CONFIG_HOME` is unset or relative. The unit runs the current executable with `serve` and restarts it on failure. Identical content is kept. A differing unit exits 3 unless `--force` is given. The command prints the two manual activation commands, `systemctl --user daemon-reload` and `systemctl --user enable --now troll.service`. If you set a custom configuration home in your shell, make the same path available to the systemd user manager before starting the unit.
+
+`troll setup claude` and `troll setup codex` return `NotBuilt` until task 4.2.
 
 ## doctor
 

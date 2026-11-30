@@ -1,0 +1,376 @@
+//! First-run configuration, with terminal input and activation kept injectable.
+
+mod config;
+#[path = "../../vendor/setup-wizard/src/display.rs"]
+mod display;
+mod ports;
+mod prompt;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
+
+use std::{
+    io::{self, IsTerminal, Write},
+    ops::RangeInclusive,
+    path::{Path, PathBuf},
+};
+
+use serde::Serialize;
+use troll_core::{Config, Permanent, ProbeError, Store};
+use troll_probe::LinuxProbe;
+
+use crate::{
+    cli::{ClaimArgs, Color, RoleArg},
+    commands::{Context, registry::build_claim},
+    error::CliError,
+    output, platform,
+    setup::{ServiceResult, Systemctl, SystemctlProcess, Unit},
+};
+
+use self::{
+    display::WizardTheme,
+    ports::Ports,
+    prompt::{Defaults, Prompter, Terminal},
+};
+
+type EphemeralRange = Option<RangeInclusive<u16>>;
+
+pub(crate) fn run(yes: bool, service: bool, json: bool, color: Color) -> Result<(), CliError> {
+    if !yes && !io::stdin().is_terminal() {
+        return Err(CliError::InitRequiresTerminal);
+    }
+
+    let init = Init {
+        config_home: platform::config_home()?,
+        state_home: platform::state_home()?,
+        probe: platform::proc_probe(),
+        read_range: &platform::setup_ephemeral_range,
+        yes,
+        service,
+    };
+    let result = if yes {
+        init.run(&mut Defaults, &mut SystemctlProcess)?
+    } else {
+        let color = platform::use_color(color)
+            && (!matches!(color, Color::Auto) || io::stderr().is_terminal());
+        let mut prompter = Terminal {
+            input: io::stdin().lock(),
+            output: io::stderr().lock(),
+            theme: WizardTheme::new(color, true),
+        };
+        init.run(&mut prompter, &mut SystemctlProcess)?
+    };
+
+    output::write(json, &result, |out| result.write_human(out))
+}
+
+struct Init<'a> {
+    config_home: PathBuf,
+    state_home: PathBuf,
+    probe: LinuxProbe,
+    read_range: &'a dyn Fn() -> Result<EphemeralRange, ProbeError>,
+    yes: bool,
+    service: bool,
+}
+
+impl Init<'_> {
+    fn run(
+        &self,
+        prompter: &mut dyn Prompter,
+        runner: &mut dyn Systemctl,
+    ) -> Result<InitResult, CliError> {
+        let path = self.config_home.join(config::FILE_NAME);
+        let mut result = InitResult::new(&path);
+        if self.yes && config::exists(&path)? {
+            result.config.status = "kept";
+            if let Some(unit) = self.choose_unit(prompter)? {
+                result.service = Some(unit.install(false)?);
+            }
+            return Ok(result);
+        }
+
+        let previous = config::read(&path)?;
+        if previous.is_some() {
+            result.config.status = "kept";
+        }
+        let mut config = Config::parse(&self.config_home, previous.as_deref().unwrap_or(""), None)
+            .map_err(|error| CliError::Config(path.clone(), error))?;
+        let homes = format!(
+            "Configuration: {:?}\nRegistry: {:?}\nState: {:?}\nUse these locations?",
+            self.config_home, config.registry_home, self.state_home
+        );
+        if !prompter.confirm("Registry home", &homes)? {
+            return Ok(result.cancelled());
+        }
+
+        let ephemeral = self.ephemeral_range()?;
+        let initial_range = config.policy.lease_range.clone();
+        let range = format!("{}-{}", initial_range.start(), initial_range.end());
+        let mut lease_detail = String::from("Enter an inclusive range as FIRST-LAST.");
+        if let Some(range) = &ephemeral {
+            lease_detail.push_str(&format!(
+                " The kernel uses {}-{} for ephemeral ports.",
+                range.start(),
+                range.end()
+            ));
+        }
+        let Some(range) = prompter.ask_text("Lease range", &lease_detail, &range)? else {
+            return Ok(result.cancelled());
+        };
+        config.policy.lease_range = ports::parse_range(&range)?;
+        ports::validate_range(&config.policy, ephemeral.as_ref())?;
+
+        let registry = Store::new(&config.registry_home).load()?;
+        let choices = Ports {
+            registry: &registry,
+            lease: &config.policy.lease_range,
+            ephemeral: ephemeral.as_ref(),
+            probe: &self.probe,
+        };
+        let proposed = choices.suggest(config.service_port)?;
+        let Some(port) = prompter.ask_text(
+            "Service port",
+            "Enter a port for the permanent troll serve claim.",
+            &proposed.to_string(),
+        )?
+        else {
+            return Ok(result.cancelled());
+        };
+        let port = port.parse::<u16>().map_err(|_| {
+            CliError::InvalidInit("enter a service port from 1 through 65535".into())
+        })?;
+        let reuse = choices.check(port)?.is_some();
+
+        let unit = self.choose_unit(prompter)?;
+        let enable = unit.is_some()
+            && !self.yes
+            && prompter.confirm(
+                "Enable the service now",
+                "Reload systemd and enable and start troll.service after writing the configuration?",
+            )?;
+
+        let updated = if previous.is_none()
+            || config.policy.lease_range != initial_range
+            || config.service_port != Some(port)
+        {
+            Some(config::render(&self.config_home, &config, port)?)
+        } else {
+            None
+        };
+        if let (Some(before), Some(after)) = (&previous, &updated)
+            && !prompter.confirm(
+                "Replace existing config.toml",
+                &config::replacement_preview(&path, before, after),
+            )?
+        {
+            return Ok(result.cancelled());
+        }
+
+        let summary = format!(
+            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({})\nSystemd user unit: {}\nEnable the service now: {}\nApply these settings?",
+            if updated.is_some() { "write" } else { "keep" },
+            path,
+            config.policy.lease_range.start(),
+            config.policy.lease_range.end(),
+            if reuse {
+                "reuse claim"
+            } else {
+                "create permanent claim"
+            },
+            unit.as_ref()
+                .map_or_else(|| "skip".into(), |unit| format!("{:?}", unit.path)),
+            if enable { "yes" } else { "no" },
+        );
+        if !prompter.confirm("Summary", &summary)? {
+            return Ok(result.cancelled());
+        }
+
+        config.service_port = Some(port);
+        self.commit(
+            &path,
+            previous.as_deref(),
+            updated.as_deref(),
+            config,
+            port,
+            &mut result,
+        )?;
+        if let Some(unit) = unit {
+            let mut service = unit.install(false)?;
+            if enable {
+                service.activate(runner);
+            }
+            result.service = Some(service);
+        }
+        Ok(result)
+    }
+
+    fn ephemeral_range(&self) -> Result<EphemeralRange, CliError> {
+        (self.read_range)().map_err(CliError::EphemeralRange)
+    }
+
+    fn choose_unit(&self, prompter: &mut dyn Prompter) -> Result<Option<Unit>, CliError> {
+        let selected = if self.yes {
+            self.service
+        } else {
+            cfg!(target_os = "linux")
+                && prompter.confirm(
+                    "Background service",
+                    "Write a systemd user unit for troll serve?",
+                )?
+        };
+        if !selected {
+            return Ok(None);
+        }
+        let unit = Unit::for_config_home(&self.config_home)?;
+        unit.check()?;
+        Ok(Some(unit))
+    }
+
+    fn commit(
+        &self,
+        path: &Path,
+        previous: Option<&str>,
+        updated: Option<&str>,
+        config: Config,
+        port: u16,
+        result: &mut InitResult,
+    ) -> Result<(), CliError> {
+        let _lock = platform::lock_setup_dir(&self.config_home).map_err(|error| {
+            CliError::SetupIo(
+                "lock the configuration directory",
+                self.config_home.clone(),
+                error,
+            )
+        })?;
+        if self.yes && config::exists(path)? {
+            // Another init or an editor wrote config after preview. --yes is
+            // still a keep operation and must not create a different claim.
+            result.config.status = "kept";
+            return Ok(());
+        }
+        if config::read(path)?.as_deref() != previous {
+            return Err(CliError::InitConfigChanged(path.to_owned()));
+        }
+
+        let ephemeral = self.ephemeral_range()?;
+        ports::validate_range(&config.policy, ephemeral.as_ref())?;
+        let registry = Store::new(&config.registry_home).load()?;
+        let ports = Ports {
+            registry: &registry,
+            lease: &config.policy.lease_range,
+            ephemeral: ephemeral.as_ref(),
+            probe: &self.probe,
+        };
+        let claim = match ports.check(port)? {
+            Some(entry) => ClaimResult {
+                status: "reused",
+                entry: entry.clone(),
+            },
+            None => {
+                // The normal claim operation rechecks registry ownership
+                // under its store lock before making any registry changes.
+                let context = Context::from_config(config, self.probe.clone(), None);
+                let claim = build_claim(
+                    &context,
+                    ClaimArgs {
+                        port,
+                        project: ports::PROJECT.into(),
+                        service: ports::SERVICE.into(),
+                        bind: None,
+                        role: RoleArg::Service,
+                        container: None,
+                        used_by: None,
+                    },
+                )?;
+                ClaimResult {
+                    status: "created",
+                    entry: claim.entry,
+                }
+            }
+        };
+
+        if let Some(text) = updated {
+            if config::read(path)?.as_deref() != previous {
+                return Err(CliError::InitConfigChanged(path.to_owned()));
+            }
+            platform::write_setup_file(
+                &self.config_home,
+                config::FILE_NAME,
+                text.as_bytes(),
+                previous.is_some(),
+            )
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::AlreadyExists && previous.is_none() {
+                    CliError::InitConfigChanged(path.to_owned())
+                } else {
+                    CliError::SetupIo("write the configuration", path.to_owned(), error)
+                }
+            })?;
+            result.config.status = "written";
+        }
+        result.claim = Some(claim);
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+struct InitResult {
+    schema: u32,
+    cancelled: bool,
+    config: ConfigResult,
+    claim: Option<ClaimResult>,
+    service: Option<ServiceResult>,
+}
+
+#[derive(Serialize)]
+struct ConfigResult {
+    path: String,
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct ClaimResult {
+    status: &'static str,
+    entry: Permanent,
+}
+
+impl InitResult {
+    fn new(path: &Path) -> Self {
+        Self {
+            schema: output::SCHEMA,
+            cancelled: false,
+            config: ConfigResult {
+                path: path.to_string_lossy().into_owned(),
+                status: "skipped",
+            },
+            claim: None,
+            service: None,
+        }
+    }
+
+    fn cancelled(mut self) -> Self {
+        self.cancelled = true;
+        self
+    }
+
+    fn write_human(&self, out: &mut dyn Write) -> Result<(), CliError> {
+        if self.cancelled {
+            writeln!(out, "Setup cancelled.")?;
+        }
+        writeln!(
+            out,
+            "Configuration {:?}: {}.",
+            self.config.path, self.config.status
+        )?;
+        if let Some(claim) = &self.claim {
+            writeln!(
+                out,
+                "Service port {}: claim {}.",
+                claim.entry.port, claim.status
+            )?;
+        }
+        if let Some(service) = &self.service {
+            service.write_human(out)?;
+        }
+        Ok(())
+    }
+}

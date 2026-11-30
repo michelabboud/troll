@@ -40,10 +40,20 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Configure troll and its integrations
-    Init,
+    /// Configure the lease range and claim troll's service port
+    Init {
+        /// Use defaults without prompting and keep any existing configuration
+        #[arg(long)]
+        yes: bool,
+        /// Write the Linux user service unit without enabling it
+        #[arg(long, requires = "yes")]
+        service: bool,
+    },
     /// Install one integration
-    Setup { integration: Integration },
+    Setup {
+        #[command(subcommand)]
+        integration: Integration,
+    },
     /// Check the registry, configuration and live listeners
     Doctor,
     /// Register a permanent port
@@ -153,11 +163,18 @@ pub enum Color {
     Never,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Subcommand)]
 pub enum Integration {
+    /// Install the Claude Code integration (planned)
     Claude,
+    /// Install the Codex integration (planned)
     Codex,
-    Service,
+    /// Write the Linux systemd user unit
+    Service {
+        /// Replace an existing unit whose contents differ
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
