@@ -14,12 +14,13 @@
 | batch A fixes | six rounds after the batch A review | done 2026-11-30, batch A ruled | `checkpoint/0.0.19`–`0.0.26` |
 | 3 service, page, MCP | 3.1 `troll serve` | done 2026-11-30, deep review ruled | `checkpoint/0.0.27` |
 | 3 service, page, MCP | 3.2 the web page | done 2026-11-30, deep review ruled | `checkpoint/0.0.28` |
-| 3 service, page, MCP | 3.4 `troll init` and `troll setup service` | done 2026-11-30, batch B review pending | `checkpoint/0.0.29` |
+| 3 service, page, MCP | 3.4 `troll init` and `troll setup service` | done 2026-11-30, batch B ruled 2026-11-30 | `checkpoint/0.0.29` |
 | 3 service, page, MCP | 3.3 `troll mcp` | done 2026-11-30, deep review ruled | `checkpoint/0.0.30` |
-| 4 skills, migration, rules | 4.2 Claude and Codex plugins | done 2026-11-30, batch B review pending | `checkpoint/0.0.31` |
-| 4 skills, migration, rules | 4.1 `import-legacy` | done 2026-11-30, batch B review pending | `checkpoint/0.0.32` |
-| 3–4 | batch B review (3.1–3.4, 4.1, 4.2) | reviews returned 2026-11-30; fix rounds 1–5 landed, focused review of round 5 next | `checkpoint/0.0.33`, `0.0.35`, `0.0.36`, `0.0.37`, `0.0.38` |
-| 4 skills, migration, rules | 4.3 to 4.5 | | |
+| 4 skills, migration, rules | 4.2 Claude and Codex plugins | done 2026-11-30, batch B ruled 2026-11-30 | `checkpoint/0.0.31` |
+| 4 skills, migration, rules | 4.1 `import-legacy` | done 2026-11-30, batch B ruled 2026-11-30 | `checkpoint/0.0.32` |
+| 3–4 | batch B review (3.1–3.4, 4.1, 4.2) | reviews returned 2026-11-30; ruled by the maintainer 2026-11-30 after seven fix rounds | `checkpoint/0.0.33`, `0.0.35`–`0.0.41` |
+| 4 skills, migration, rules | 4.3 to 4.5 | 4.3 done 2026-11-30 (gate G1, maintainer rollout); 4.4 and 4.5 next | — |
+| maintainer request | default service port 7201 (ADR 0009) | done 2026-11-30, batch C | `checkpoint/0.0.42` |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |
 | 7 Windows | 7.1 to 7.4 | | |

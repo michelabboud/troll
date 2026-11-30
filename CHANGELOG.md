@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.0.42 — 2026-11-30
+
+- `troll init` suggests **7201** for troll's own service port (`troll
+  serve`: HTTP API and dashboard) when it is free; 7201 reads like "TROL".
+  It is only a starting point: a claimed, listening or reserved 7201 is
+  skipped, `--port` and `service_port` still win, and an existing
+  configuration keeps its saved port (ADR 0009).
+
+## 0.0.41 — 2026-11-30
+
+Wording fixes from the focused review of 0.0.40 (no blocking finding left).
+
+- `troll init`: the `ServiceIdentityUnknown` refusal tells a terminal user to
+  enter the reported port at the service port prompt to keep it; the guides
+  add that if init refuses that port, the old dashboard is restarted with its
+  original command and the port decision is left to the user.
+- Guides: in a fenced Markdown file, a bullet whose port token is a standalone
+  number still gets its own unparseable entry when the number is not a valid
+  port (for example `65536`).
+
+## 0.0.40 — 2026-11-30
+
+Batch B fix round 7, after the focused review of 0.0.39 (import held).
+
+- `troll init`: the `ServiceIdentityUnknown` refusal says its recovery (stop
+  the old process, run interactive `troll init`, start the dashboard again)
+  is for a terminal, and that an agent without one leaves the process running
+  and reports the refusal: `init` without a terminal exits, and `init --yes`
+  keeps an existing configuration without setting a missing `service_port`.
+- Guides: a fenced Markdown bullet with an unreadable port token gets no
+  entry of its own in the `import-legacy` report.
+
+## 0.0.39 — 2026-11-30
+
+Batch B fix round 6, after the focused review of 0.0.38.
+
+- `import-legacy`: Markdown lines sent to review (in a fenced file, or a
+  bullet missing its closing bold marker) always dispute their readable port;
+  a description such as `ReleasedBuilds dashboard` no longer reads as a
+  release. A `status` counts as released only when it is the whole word
+  `released` (`released 2026-11-01` yes, `releasedBuilds` no). The full agent
+  guide states the Markdown rules.
+- `troll init`: the `ServiceIdentityUnknown` refusal now gives one sequence
+  that always works: stop the reported process, rerun `troll init`, then
+  start the dashboard again. The guides say init changes no configuration,
+  claim or unit on this refusal (it may create the empty registry lock).
+
 ## 0.0.38 — 2026-11-30
 
 Batch B fix round 5, after the focused review of 0.0.37. Both fixes replace

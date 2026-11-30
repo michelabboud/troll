@@ -10,3 +10,4 @@
 | [0006](0006-signal-forwarding-and-the-terminal.md) | Prevent duplicate foreground terminal signals in `troll with` | accepted 2026-11-30 (coordinator ruling under ADR 0004) |
 | [0007](0007-one-entry-per-port-number.md) | A new entry takes a port number nobody holds | accepted 2026-11-30 (coordinator ruling on batch A) |
 | [0008](0008-mcp-protocol-versions.md) | Serve MCP 2026-07-28 and 2025-11-25 | accepted 2026-11-30 |
+| [0009](0009-default-service-port-7201.md) | Suggest 7201 for the local service port | accepted 2026-11-30 |

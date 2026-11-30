@@ -255,7 +255,14 @@ fn init_yes_refuses_an_old_service_before_upgrading_the_unit() {
     assert_eq!(reply["error"]["exit_code"], 3);
     let message = reply["error"]["message"].as_str().unwrap();
     assert!(message.contains(&format!("port {port} (pid {PID})")));
-    assert!(message.contains("then rerun `troll init`"));
+    assert!(message.contains("in a terminal, stop that process"));
+    assert!(message.contains(&format!(
+        "run `troll init` and enter port {port} at the service port prompt to keep it"
+    )));
+    assert!(
+        message
+            .contains("without a terminal, leave the process running and report this to the user")
+    );
     assert_eq!(fs::read(&config).unwrap(), config_before);
     assert_eq!(fs::read(&registry).unwrap(), registry_before);
     assert_eq!(fs::read_to_string(unit).unwrap(), unit_before);
@@ -278,6 +285,7 @@ fn init_and_setup_upgrade_an_untouched_unit_from_0_0_33() {
             ([false, false], [false, true], true, false, "updated"),
             ([false, false], [true, false], true, false, "updated"),
             ([true, false], [false, false], true, false, "updated"),
+            ([false, true], [false, false], true, false, "updated"),
         ] {
             let f = Fixture::new();
             let config = if !default_homes && exported[0] {

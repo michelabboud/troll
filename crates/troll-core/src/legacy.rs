@@ -425,11 +425,11 @@ impl Input {
             let Some((port, tail)) =
                 closed.and_then(|(port, tail)| port.trim().parse().ok().map(|port| (port, tail)))
             else {
-                if let Some((port, description)) = unclosed_markdown_port(bullet) {
+                if let Some(port) = unclosed_markdown_port(bullet) {
                     self.invalid_claim(
                         source,
                         "missing closing bold marker on port",
-                        ClaimIdentity::recovered_from_port(port, [description]),
+                        ClaimIdentity::recovered_port_only(port),
                     );
                 } else if closed.is_some() {
                     self.record_error(source, "invalid port number");
@@ -449,14 +449,9 @@ impl Input {
                     }
                     self.records.push((source, record));
                 }
-                Err(reason) => self.invalid_claim(
-                    source,
-                    reason,
-                    ClaimIdentity {
-                        port: Decimal::Valid(port),
-                        ..ClaimIdentity::default()
-                    },
-                ),
+                Err(reason) => {
+                    self.invalid_claim(source, reason, ClaimIdentity::recovered_port_only(port))
+                }
             }
         }
         if !found {
@@ -488,13 +483,10 @@ impl Input {
                 self.record_error(source, MARKDOWN_FENCE_REVIEW);
                 continue;
             };
-            let tail = tail.trim_start();
-            let tail = tail.strip_prefix("**").unwrap_or(tail);
-            let description = markdown_description(tail).unwrap_or(tail);
             self.invalid_claim(
                 source,
                 MARKDOWN_FENCE_REVIEW,
-                ClaimIdentity::recovered_from_port(port, [description]),
+                ClaimIdentity::recovered_port_only(port),
             );
         }
         if !found {
@@ -796,12 +788,18 @@ impl Record {
 }
 
 impl ClaimIdentity {
+    fn recovered_port_only(port: u16) -> Self {
+        Self {
+            port: Decimal::Valid(port),
+            ..Self::default()
+        }
+    }
+
     /// Recover a port and explicit release evidence without a process identity.
     pub fn recovered_from_port<'a>(port: u16, statuses: impl IntoIterator<Item = &'a str>) -> Self {
         Self {
-            port: Decimal::Valid(port),
             status: release_marker(statuses).map(|status| IdentityStatus::Text(status.to_owned())),
-            ..Self::default()
+            ..Self::recovered_port_only(port)
         }
     }
 
@@ -860,8 +858,10 @@ fn dead_reason(
 fn release_marker<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     statuses.into_iter().map(str::trim_start).find(|status| {
         status
-            .get(..RELEASED.len())
-            .is_some_and(|word| word.eq_ignore_ascii_case(RELEASED))
+            .split_at_checked(RELEASED.len())
+            .is_some_and(|(word, tail)| {
+                word.eq_ignore_ascii_case(RELEASED) && !tail.starts_with(char::is_alphanumeric)
+            })
     })
 }
 
@@ -892,11 +892,11 @@ impl ProcessIdentity {
     }
 }
 
-fn unclosed_markdown_port(bullet: &str) -> Option<(u16, &str)> {
+fn unclosed_markdown_port(bullet: &str) -> Option<u16> {
     let bullet = bullet.trim_start();
     let digits = bullet.bytes().take_while(u8::is_ascii_digit).count();
-    let port = bullet[..digits].parse().ok()?;
-    Some((port, markdown_description(&bullet[digits..])?))
+    markdown_description(&bullet[digits..])?;
+    bullet[..digits].parse().ok()
 }
 
 fn markdown_description(tail: &str) -> Option<&str> {
@@ -966,4 +966,35 @@ fn parse_date(value: &str) -> Result<Date, String> {
 
 fn serialize_date<S: Serializer>(date: &Option<Date>, serializer: S) -> Result<S::Ok, S::Error> {
     date.map(|date| date.to_string()).serialize(serializer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::release_marker;
+
+    #[test]
+    fn release_marker_requires_a_word_boundary() {
+        for status in [
+            "released",
+            "Released 2026-11-01",
+            "released:",
+            "\t RELEASED",
+        ] {
+            assert_eq!(
+                release_marker([status]),
+                Some(status.trim_start()),
+                "{status:?}"
+            );
+        }
+        for status in [
+            "releasedBuilds",
+            "ReleasedBuilds",
+            "released2",
+            "releasedé",
+            "pending release",
+            "",
+        ] {
+            assert_eq!(release_marker([status]), None, "{status:?}");
+        }
+    }
 }

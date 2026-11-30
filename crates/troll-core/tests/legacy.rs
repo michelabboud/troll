@@ -395,20 +395,23 @@ fn markdown_with_fence_markers_and_no_readable_port_gets_one_file_diagnostic() {
 }
 
 #[test]
-fn fenced_markdown_only_disputes_readable_unreleased_permanent_ports() {
+fn fenced_markdown_disputes_every_readable_permanent_port() {
     let mut input = Input::default();
     input.parse_markdown(
         "example.md",
         concat!(
             "\t~~~text\n",
             "- **0** — Zero.\n",
+            "- **0** — Another zero.\n",
             "\t- **1 — Missing the closing bold marker.\n",
             "  - **+32767** — Missing the service name.\n",
             "- **32768** — Ephemeral.\n",
+            "- **32768** — Another ephemeral row.\n",
             "- **65536** — Outside the port range.\n",
             "- **8123** — ReLeAsEd; retired preview.\n",
             "- **8124 — RELEASED; retired admin UI.\n",
             "- **8125oops** — Unreadable port.\n",
+            "- **8126** — `build-ui` Build UI.\n",
         ),
     );
     input.parse_toml(
@@ -419,6 +422,7 @@ fn fenced_markdown_only_disputes_readable_unreleased_permanent_ports() {
             "[[port]]\nport = 8123\nservice = 'Preview UI'\n",
             "[[port]]\nport = 8124\nservice = 'Admin UI'\n",
             "[[port]]\nport = 8125\nservice = 'Other UI'\n",
+            "[[port]]\nport = 8126\nservice = 'Build UI'\n",
         ),
     );
 
@@ -430,7 +434,7 @@ fn fenced_markdown_only_disputes_readable_unreleased_permanent_ports() {
             .iter()
             .map(|row| row.port)
             .collect::<Vec<_>>(),
-        [8123, 8124, 8125]
+        [8125]
     );
     assert_eq!(
         report
@@ -442,7 +446,8 @@ fn fenced_markdown_only_disputes_readable_unreleased_permanent_ports() {
                 row.reason.as_str()
             ))
             .collect::<Vec<_>>(),
-        (2..=8)
+        (2..=10)
+            .chain([12])
             .map(|line| ("example.md", Some(line), FENCE_REVIEW_REASON))
             .collect::<Vec<_>>()
     );
@@ -459,8 +464,38 @@ fn fenced_markdown_only_disputes_readable_unreleased_permanent_ports() {
                     .collect::<Vec<_>>()
             ))
             .collect::<Vec<_>>(),
-        [(1, vec![Some(3)]), (32767, vec![Some(4)])]
+        [
+            (1, vec![Some(4)]),
+            (8123, vec![Some(9)]),
+            (8124, vec![Some(10)]),
+            (8126, vec![Some(12)]),
+            (32767, vec![Some(5)]),
+        ]
     );
+}
+
+#[test]
+fn toml_release_status_requires_a_word_boundary() {
+    let mut input = Input::default();
+    input.parse_toml(
+        "builds.toml",
+        concat!(
+            "[[port]]\nport = 8123\nservice = 'Builds'\nstatus = 'releasedBuilds'\n",
+            "[[port]]\nport = 8124\nservice = 'Old builds'\nstatus = 'released 2026-11-01'\n",
+        ),
+    );
+
+    let registry = Registry::default();
+    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    let [candidate] = report.permanent_candidates.as_slice() else {
+        panic!("expected exactly one permanent candidate");
+    };
+    assert_eq!(candidate.port, 8123);
+    let [dead] = report.dead_claims.as_slice() else {
+        panic!("expected exactly one dead claim");
+    };
+    assert_eq!(dead.port, 8124);
+    assert_eq!(dead.reason, "marked released (released 2026-11-01)");
 }
 
 #[test]

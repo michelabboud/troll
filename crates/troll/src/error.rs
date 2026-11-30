@@ -101,7 +101,7 @@ impl fmt::Display for CliError {
             ),
             Self::ServiceIdentityUnknown { port, pid } => write!(
                 f,
-                "a troll service started by an earlier version is running on port {port} (pid {pid}); stop it, or relaunch it with the upgraded troll (`troll serve`, or restart the unit if you installed one), then rerun `troll init`"
+                "a troll service started by an earlier version is running on port {port} (pid {pid}); in a terminal, stop that process (with `systemctl --user stop troll.service` if it runs as the installed unit), run `troll init` and enter port {port} at the service port prompt to keep it, then start the dashboard again with the upgraded troll; without a terminal, leave the process running and report this to the user"
             ),
             Self::NoServicePort(first) => write!(
                 f,

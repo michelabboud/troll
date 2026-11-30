@@ -20,7 +20,7 @@ is `null` or includes `status` (`created` or `reused`) and the permanent
 Declining to continue interactively returns `cancelled: true` and exits 0.
 
 ```json
-{"schema":1,"cancelled":false,"config":{"path":"/home/demo/.config/troll/config.toml","status":"written"},"claim":{"status":"created","entry":{"port":8123,"bind":"127.0.0.1","project":"troll","service":"troll serve","claimed":"2026-11-30","claimed_by":"demo","role":"service"}},"service":null}
+{"schema":1,"cancelled":false,"config":{"path":"/home/demo/.config/troll/config.toml","status":"written"},"claim":{"status":"created","entry":{"port":7201,"bind":"127.0.0.1","project":"troll","service":"troll serve","claimed":"2026-11-30","claimed_by":"demo","role":"service"}},"service":null}
 ```
 
 Existing configuration is kept when `--yes` is used. In that case
@@ -35,11 +35,18 @@ Confirming reuse of the listening port requires troll's permanent service
 claim and a matching canonical `registry_home` in the status file. If the
 recorded registry differs, init refuses the listening port with `PortTaken`.
 If the field is absent and the listener is on a candidate service port,
-interactive init and `init --yes` exit 3 with `ServiceIdentityUnknown` before
-writing configuration, claims or a unit, or activating the service. The error
-identifies the port and PID and tells you to stop the old service, relaunch it
-with the upgraded `troll serve`, or restart its installed unit before rerunning
-`troll init`.
+interactive init and `init --yes` exit 3 with `ServiceIdentityUnknown` without
+changing configuration, claims or a unit, or activating the service. It may
+create an empty registry lock file. The error identifies the port and PID. In a
+terminal, stop the reported process (with `systemctl --user stop troll.service`
+if it runs as the installed unit), run interactive `troll init` and enter the
+reported port at the service port prompt to keep it, then start the dashboard
+again with the upgraded troll using its original command. If init refuses that
+port (for example because it is inside the lease range), restart the old dashboard
+with its original command and leave the port decision to the user.
+`init --yes` keeps an existing configuration and does not set a missing
+`service_port`. An agent without a terminal must leave the process running and
+report the refusal to the user.
 
 ### `setup claude` and `setup codex`
 
@@ -359,15 +366,19 @@ stdout. Both preview modes and `--apply` use the same report fields.
 
 A Markdown claim file needs manual review if any line starts with at least
 three backticks or tildes after leading spaces and tabs. The importer excludes
-the entire file from automatic import. It reports each `- **` bullet with a
-readable decimal port in `unparseable` with its line number, including indented
-bullets. If there are no such bullets, it reports the file once. Each reported
-row with a port in 1–32767 disputes other claims for that port unless marked
-released.
+the entire file from automatic import. It reports each `- **` bullet whose port
+token is a standalone decimal number in `unparseable` with its line number,
+including indented bullets and numbers that are not valid ports, such as `65536`.
+A token that is not a standalone number, such as `8125oops`, gets no entry of
+its own. If there are no such bullets, it reports the file once as a whole. Only
+ports in 1–32767 dispute other claims.
 
 In files without a fence marker, claims are top-level bullets starting at
 column 0, such as `- **PORT** — …`. The importer ignores indented bullets in
-these files.
+these files. Markdown claims have no release marker. In TOML and JSON, a
+`status` or `state` value marks a claim as released when it starts with
+`released` (case-insensitive) after leading whitespace, followed by the end
+of the text or a non-alphanumeric character.
 
 ```json
 {
@@ -458,7 +469,7 @@ let the operating system pick the port. Standard error announces the actual
 address. With `--json`, the announcement is a JSON event.
 
 ```json
-{"schema":1,"event":"listening","addr":"127.0.0.1:8123"}
+{"schema":1,"event":"listening","addr":"127.0.0.1:7201"}
 ```
 
 Every request requires an exact `Host` of `127.0.0.1:<port>` or
@@ -485,7 +496,7 @@ must exclude group and other access. On graceful shutdown the service attempts
 to remove `serve.status`. The token and lock files remain.
 
 ```json
-{"schema":1,"pid":12345,"start_time":987654,"boot_id":"bc1e97f4-08a6-451a-b68f-2c428cdbfb80","port":8123}
+{"schema":1,"pid":12345,"start_time":987654,"boot_id":"bc1e97f4-08a6-451a-b68f-2c428cdbfb80","port":7201}
 ```
 
 ### Browser dashboard
@@ -685,7 +696,7 @@ registry_home = "/path/to/registry"
 lease_default = "24h"
 lease_max = "7d"
 lease_range = [20000, 24999]
-service_port = 8123
+service_port = 7201
 sweep_interval = "1h"
 project_roots = ["/path/to/projects"]
 third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb"]

@@ -64,11 +64,11 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## init
 
-`troll init [--yes [--service]] [--json]` confirms the configuration, registry and state locations, proposes an inclusive lease range of 20000–24999 on a fresh install, and claims the dashboard port as a permanent service entry for project `troll` and service `troll serve`. It looks for an unclaimed, silent service port starting at 8123 on a fresh registry and skips the lease and kernel ephemeral ranges. If searching from the configured port reaches 65535 without a candidate, the search continues from 8123 through the lower ports it has yet to check. If the search finds no candidate, interactive init prompts for a manual port and a fresh `--yes` init returns `NoServicePort`.
+`troll init [--yes [--service]] [--json]` confirms the configuration, registry and state locations, proposes an inclusive lease range of 20000–24999 on a fresh install, and claims the dashboard port as a permanent service entry for project `troll` and service `troll serve`. It looks for an unclaimed, silent service port starting at 7201 on a fresh registry and skips the lease and kernel ephemeral ranges. Port 7201 is only a default suggestion. If searching from the configured port reaches 65535 without a candidate, the search continues from 7201 through the lower ports it has yet to check. If the search finds no candidate, interactive init prompts for a manual port and a fresh `--yes` init returns `NoServicePort`.
 
 Init detects a running service when `serve.status` in the selected state home matches the current boot, process start time, listener PID and port. It refuses to include that port in a lease range even when the port has no claim. Confirming reuse of the listening port requires troll's permanent service claim and a recorded `registry_home` that matches the canonical path of the selected registry. A recorded `registry_home` for a different registry causes init to refuse the listening port.
 
-If a verified service has no recorded `registry_home` and is listening on the configured port, an existing service claim, or a port init would select, both interactive init and `init --yes` return `ServiceIdentityUnknown` (exit 3) before writing configuration, claims or a unit, or activating the service. The error identifies the port and PID. Stop the old service, or relaunch it with the upgraded `troll serve` or restart its installed unit, then rerun `troll init`.
+If a verified service has no recorded `registry_home` and is listening on the configured port, an existing service claim, or a port init would select, both interactive init and `init --yes` return `ServiceIdentityUnknown` (exit 3) without changing configuration, claims or a unit, or activating the service. It may create an empty registry lock file. The error identifies the port and PID. In a terminal, stop the reported process (with `systemctl --user stop troll.service` if it runs as the installed unit), run interactive `troll init` and enter the reported port at the service port prompt to keep it, then start the dashboard again with the upgraded troll using its original command. If init refuses that port (for example because it is inside the lease range), restart the old dashboard with its original command and leave the port decision to the user. `init --yes` keeps an existing configuration and does not set a missing `service_port`. An agent without a terminal must leave the process running and report the refusal to the user.
 
 When init writes new settings, the running service keeps its startup settings until it is restarted. The wizard writes the configuration after the final confirmation and asks separately before replacing an existing configuration. It shows the file changes and retains the values of other supported settings.
 
@@ -97,6 +97,14 @@ import a folder of old claims. The default is a dry run. It scans the files
 directly in the folder and supports TOML claim arrays, flat records, named
 tables, Markdown port bullets and JSON harness records. It skips `README.md`
 and reports unreadable files and malformed rows with their source locations.
+
+In fence-free Markdown, claims are column-0 `- **PORT** — …` bullets.
+Indented bullets are ignored. A code-fence marker excludes the whole file from
+automatic import. Each bullet whose port token is a standalone decimal number
+gets its own unparseable entry, even if the number is not a valid port, such as
+`65536`. A token that is not a standalone number, such as `8125oops`, gets no
+entry of its own. A fenced file with no such bullet is reported once as a whole.
+Only ports in 1–32767 dispute other claims.
 
 A port in 1–32767 can be a permanent candidate. The report lists released
 claims, ports at or above 32768 and claims with a dead or reused recorded
