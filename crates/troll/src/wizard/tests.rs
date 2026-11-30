@@ -706,7 +706,7 @@ fn assert_unknown_service(error: CliError, port: u16) {
     assert_eq!(
         error.to_string(),
         format!(
-            "a troll service started by an earlier version is running on port {port} (pid 42); stop that process (with `systemctl --user stop troll.service` if it runs as the installed unit), rerun `troll init`, then start the dashboard again with the upgraded troll"
+            "a troll service started by an earlier version is running on port {port} (pid 42); in a terminal, stop that process (with `systemctl --user stop troll.service` if it runs as the installed unit), run `troll init` and confirm the service port, then start the dashboard again with the upgraded troll; without a terminal, leave the process running and report this to the user"
         )
     );
 }
