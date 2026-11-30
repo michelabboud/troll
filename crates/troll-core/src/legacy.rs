@@ -17,7 +17,26 @@ use crate::{
 const EPHEMERAL_START: u16 = 32768;
 const RELEASED: &str = "released";
 const DESCRIPTION_FIELDS: [&str; 5] = ["service", "name", "purpose", "note", "notes"];
+// The remaining fields of Record, using their serialized names.
+const OTHER_RECORD_FIELDS: &[&str] = &[
+    "port",
+    "project",
+    "bind",
+    "host",
+    "claimed",
+    "claimed_on",
+    "claimedAt",
+    "role",
+    "container",
+    "runtime",
+    "status",
+    "state",
+    "pid",
+    "processStartTicks",
+];
 const REGISTRY_YEARS: std::ops::RangeInclusive<i32> = 0..=9999;
+const MARKDOWN_TAB_WIDTH: usize = 4;
+const MAX_FENCE_INDENT: usize = MARKDOWN_TAB_WIDTH - 1;
 
 /// Where a row came from. Line and entry numbers are one-based.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -290,6 +309,9 @@ impl Input {
             }
         };
 
+        let has_flat = table
+            .get("port")
+            .is_some_and(|port| !matches!(port, Value::Table(_) | Value::Array(_)));
         let mut flat = Table::new();
         let mut found = false;
         for (key, value) in table {
@@ -308,7 +330,12 @@ impl Input {
                         }
                     }
                 }
-                Value::Table(table) if table.contains_key("port") => {
+                Value::Table(table)
+                    if table.contains_key("port")
+                        && !(has_flat
+                            && (DESCRIPTION_FIELDS.contains(&key.as_str())
+                                || OTHER_RECORD_FIELDS.contains(&key.as_str()))) =>
+                {
                     found = true;
                     let source = Source::entry(file, Some(&key), 1);
                     if DESCRIPTION_FIELDS
@@ -328,8 +355,22 @@ impl Input {
                 }
             }
         }
-        if flat.get("port").is_some_and(|port| !port.is_table()) {
-            self.toml_record(Source::entry(file, None, 1), flat);
+        if has_flat {
+            let source = Source::entry(file, None, 1);
+            // The process decoders tolerate malformed identifiers. A table in
+            // a flat field is a shape error even for those fields.
+            if let Some(field) = ["pid", "processStartTicks"]
+                .into_iter()
+                .find(|key| flat.get(*key).is_some_and(Value::is_table))
+            {
+                self.invalid_toml_record(
+                    source,
+                    Value::Table(flat),
+                    format!("invalid claim: {field} must be a decimal integer, optionally quoted"),
+                );
+            } else {
+                self.toml_record(source, flat);
+            }
         } else if !found {
             self.file_error(file, "no legacy claims found in TOML");
         }
@@ -347,55 +388,77 @@ impl Input {
         match row.clone().try_into() {
             Ok(record) => self.records.push((source, record)),
             Err(error) => {
-                let reason = format!("invalid claim: {}", error.message());
-                match row.try_into() {
-                    Ok(identity) => self.invalid_claim(source, reason, identity),
-                    Err(_) => self.record_error(source, reason),
-                }
+                self.invalid_toml_record(source, row, format!("invalid claim: {}", error.message()))
             }
+        }
+    }
+
+    fn invalid_toml_record(&mut self, source: Source, row: Value, reason: String) {
+        match row.try_into() {
+            Ok(identity) => self.invalid_claim(source, reason, identity),
+            Err(_) => self.record_error(source, reason),
         }
     }
 
     pub fn parse_markdown(&mut self, file: &str, text: &str) {
         let mut lines = text.lines().enumerate().peekable();
         let mut found = false;
-        let mut fence = None;
+        let mut fence: Option<MarkdownFence> = None;
+        let mut list_indents = Vec::new();
         while let Some((index, line)) = lines.next() {
-            let line = line.trim_start();
-            if let Some(marker) = line
-                .as_bytes()
-                .first()
-                .copied()
-                .filter(|byte| matches!(byte, b'`' | b'~'))
-            {
-                let length = line.bytes().take_while(|&byte| byte == marker).count();
-                match fence {
-                    Some((open_marker, open_length))
-                        if marker == open_marker
-                            && length >= open_length
-                            && line[length..].trim().is_empty() =>
-                    {
+            let (indent, line) = markdown_indent(line, 0);
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(open) = fence {
+                if open.container_indent != 0 && indent < open.indent {
+                    // Reprocess the first line outside the fenced list item.
+                    fence = None;
+                } else {
+                    if indent - open.container_indent <= MAX_FENCE_INDENT && open.closes(line) {
                         fence = None;
                     }
-                    None if length >= 3 => fence = Some((marker, length)),
-                    _ => {}
+                    continue;
                 }
-                continue;
             }
-            if fence.is_some() {
-                continue;
+            while list_indents.last().is_some_and(|&item| indent < item) {
+                list_indents.pop();
             }
-            let Some(bullet) = line.strip_prefix("- **") else {
+            let container_indent = list_indents.last().copied().unwrap_or(0);
+            if indent - container_indent <= MAX_FENCE_INDENT {
+                if let Some((marker, length)) = markdown_fence_marker(line) {
+                    fence = Some(MarkdownFence {
+                        marker,
+                        length,
+                        indent,
+                        container_indent,
+                    });
+                    continue;
+                }
+                if let Some(item_indent) = markdown_list_indent(line, indent) {
+                    list_indents.push(item_indent);
+                }
+            }
+            let Some(bullet) = line.trim_start().strip_prefix("- **") else {
                 continue;
             };
             found = true;
             let source = Source::line(file, index + 1);
-            let Some((port, tail)) = bullet.split_once("**") else {
-                self.record_error(source, "missing closing bold marker on port");
-                continue;
-            };
-            let Ok(port) = port.trim().parse() else {
-                self.record_error(source, "invalid port number");
+            let closed = bullet.split_once("**");
+            let Some((port, tail)) =
+                closed.and_then(|(port, tail)| port.trim().parse().ok().map(|port| (port, tail)))
+            else {
+                if let Some((port, description)) = unclosed_markdown_port(bullet) {
+                    self.invalid_claim(
+                        source,
+                        "missing closing bold marker on port",
+                        ClaimIdentity::recovered_from_port(port, [description]),
+                    );
+                } else if closed.is_some() {
+                    self.record_error(source, "invalid port number");
+                } else {
+                    self.record_error(source, "missing closing bold marker on port");
+                }
                 continue;
             };
             match markdown_record(port, tail) {
@@ -500,6 +563,11 @@ impl Input {
                 ))
         });
 
+        for (&port, claimants) in &invalid_by_port {
+            if claimants.len() >= 2 {
+                candidates.entry(port).or_default();
+            }
+        }
         for (port, mut candidates) in candidates {
             let invalid_claimants = invalid_by_port.remove(&port).unwrap_or_default();
             let registered: Vec<Registered<'_>> = registry
@@ -523,21 +591,20 @@ impl Input {
                         }),
                 )
                 .collect();
-            let candidate = &candidates[0];
             let reason = match (
                 invalid_claimants.is_empty(),
-                candidates.len(),
+                candidates.as_slice(),
                 registered.as_slice(),
             ) {
                 (false, _, _) => {
                     "multiple legacy claims for the same port number include an invalid claimant"
                 }
-                (_, 2.., _) => "multiple legacy candidates claim the same port number",
+                (_, [_, _, ..], _) => "multiple legacy candidates claim the same port number",
                 (_, _, []) => {
                     report.permanent_candidates.append(&mut candidates);
                     continue;
                 }
-                (_, _, [entry])
+                (_, [candidate], [entry])
                     if entry.project == candidate.project
                         && entry.service == Some(candidate.service.as_str()) =>
                 {
@@ -650,7 +717,7 @@ impl Record {
                 }
                 source_text.push_str(&format!("project = {path:?}"));
                 path.rsplit('/')
-                    .find(|part| !part.is_empty())
+                    .find(|part| !matches!(*part, "" | "."))
                     .unwrap_or_default()
             } else {
                 &legacy_project
@@ -714,6 +781,15 @@ impl Record {
 }
 
 impl ClaimIdentity {
+    /// Recover a port and explicit release evidence without a process identity.
+    pub fn recovered_from_port<'a>(port: u16, statuses: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            port: Decimal::Valid(port),
+            status: release_marker(statuses).map(|status| IdentityStatus::Text(status.to_owned())),
+            ..Self::default()
+        }
+    }
+
     fn disputed_port(
         &self,
         processes: &dyn ProcessCheck,
@@ -755,16 +831,7 @@ fn dead_reason(
     processes: &dyn ProcessCheck,
     start_ticks: &impl Fn(u32) -> Result<Option<u64>, ProbeError>,
 ) -> Result<Option<String>, ProbeError> {
-    if let Some(status) = status
-        .into_iter()
-        .flatten()
-        .map(str::trim_start)
-        .find(|status| {
-            status
-                .get(..RELEASED.len())
-                .is_some_and(|word| word.eq_ignore_ascii_case(RELEASED))
-        })
-    {
+    if let Some(status) = release_marker(status.into_iter().flatten()) {
         Ok(Some(format!("marked released ({status})")))
     } else if port >= EPHEMERAL_START {
         Ok(Some(format!("port is at or above {EPHEMERAL_START}")))
@@ -773,6 +840,14 @@ fn dead_reason(
     } else {
         Ok(None)
     }
+}
+
+fn release_marker<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    statuses.into_iter().map(str::trim_start).find(|status| {
+        status
+            .get(..RELEASED.len())
+            .is_some_and(|word| word.eq_ignore_ascii_case(RELEASED))
+    })
 }
 
 impl ProcessIdentity {
@@ -802,12 +877,99 @@ impl ProcessIdentity {
     }
 }
 
-fn markdown_record(port: u16, tail: &str) -> Result<Record, &'static str> {
-    let description = tail
-        .trim_start()
+#[derive(Clone, Copy)]
+struct MarkdownFence {
+    marker: u8,
+    length: usize,
+    indent: usize,
+    container_indent: usize,
+}
+
+impl MarkdownFence {
+    fn closes(self, line: &str) -> bool {
+        markdown_fence_marker(line).is_some_and(|(marker, length)| {
+            marker == self.marker && length >= self.length && line[length..].trim().is_empty()
+        })
+    }
+}
+
+fn markdown_fence_marker(line: &str) -> Option<(u8, usize)> {
+    const MIN_MARKER_LENGTH: usize = 3;
+
+    let marker = *line.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let length = line.bytes().take_while(|&byte| byte == marker).count();
+    (length >= MIN_MARKER_LENGTH).then_some((marker, length))
+}
+
+fn markdown_indent(line: &str, start: usize) -> (usize, &str) {
+    let content = line.trim_start_matches([' ', '\t']);
+    let indent = line[..line.len() - content.len()]
+        .bytes()
+        .fold(start, |indent, byte| {
+            if byte == b'\t' {
+                indent + MARKDOWN_TAB_WIDTH - indent % MARKDOWN_TAB_WIDTH
+            } else {
+                indent + 1
+            }
+        });
+    (indent, content)
+}
+
+fn markdown_list_indent(line: &str, indent: usize) -> Option<usize> {
+    const MAX_ORDERED_MARKER_DIGITS: usize = 9;
+
+    let marker_len = match *line.as_bytes().first()? {
+        marker @ (b'-' | b'+' | b'*') => {
+            let mut marks = line.bytes().filter(|&b| !matches!(b, b' ' | b'\t'));
+            if marker != b'+'
+                && (0..3).all(|_| marks.next() == Some(marker))
+                && marks.all(|b| b == marker)
+            {
+                // Leave thematic breaks outside the list stack.
+                return None;
+            }
+            1
+        }
+        b'0'..=b'9' => {
+            let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+            if digits > MAX_ORDERED_MARKER_DIGITS
+                || !matches!(line.as_bytes().get(digits), Some(b'.' | b')'))
+            {
+                return None;
+            }
+            digits + 1
+        }
+        _ => return None,
+    };
+    let marker_end = indent + marker_len;
+    let tail = &line[marker_len..];
+    let (content_indent, _) = markdown_indent(tail, marker_end);
+    let padding = content_indent - marker_end;
+    match padding {
+        0 if !tail.is_empty() => None,
+        1..=MARKDOWN_TAB_WIDTH => Some(content_indent),
+        _ => Some(marker_end + 1),
+    }
+}
+
+fn unclosed_markdown_port(bullet: &str) -> Option<(u16, &str)> {
+    let bullet = bullet.trim_start();
+    let digits = bullet.bytes().take_while(u8::is_ascii_digit).count();
+    let port = bullet[..digits].parse().ok()?;
+    Some((port, markdown_description(&bullet[digits..])?))
+}
+
+fn markdown_description(tail: &str) -> Option<&str> {
+    tail.trim_start()
         .strip_prefix(['—', '–', '-'])
-        .ok_or("expected a dash after the port number")?
-        .trim();
+        .map(str::trim)
+}
+
+fn markdown_record(port: u16, tail: &str) -> Result<Record, &'static str> {
+    let description = markdown_description(tail).ok_or("expected a dash after the port number")?;
     let name = description
         .split_once('`')
         .and_then(|(_, tail)| tail.split_once('`'))

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.0.35 — 2026-11-30
+
+Batch B fix round 2, after the focused re-review of 0.0.33.
+
+- `import-legacy`: Markdown code fences follow CommonMark indentation and
+  end with their list item; a bullet missing its bold closer, or a JSON
+  file that fails to decode, still disputes its readable port; a table
+  under a flat claim's own field name (such as `bind = { … }`) makes that
+  claim invalid instead of being read as a separate table; a project path
+  ending in `/.` maps to its directory name; disputes among invalid rows
+  alone are reported as conflicts.
+- Agents never adopt a lease after a lost reply: they take a new lease and
+  let the unknown one expire (skills, MCP descriptions, guides).
+- The systemd unit always pins the config and state homes `troll` resolved,
+  including the defaults, and escapes control characters instead of
+  refusing them; executable paths with `*`, `?` or `[` are refused.
+- `troll init` recognises its own running service by the identity it
+  publishes in its state home, refuses a lease range that would contain the
+  running service's port, says that a running service keeps its startup
+  settings until restarted, and asks for a port by hand when no suggestion
+  is left.
+- Guides: repairing a duplicate port by hand is the maintainer's job; an
+  agent reports it and stops.
+- `Cargo.toml` and the plugin manifests catch up with `VERSION` (0.0.34
+  had bumped only `VERSION`).
+
 ## 0.0.34 — 2026-11-30
 
 Plan revisions from the coordinator (planner's pen, no code change).

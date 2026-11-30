@@ -337,6 +337,137 @@ fn malformed_structured_rows_dispute_only_ports_they_might_hold() {
 }
 
 #[test]
+fn markdown_without_a_closing_bold_marker_disputes_the_port_under_apply() {
+    assert_malformed_claim_disputes_port(
+        "admin.md",
+        "- **8123 — `admin-ui` Admin UI.",
+        "missing closing bold marker",
+    );
+}
+
+#[test]
+fn json_with_a_duplicate_pid_disputes_its_unique_port_under_apply() {
+    assert_malformed_claim_disputes_port(
+        "admin.json",
+        r#"{"port":8123,"pid":"unknown","pid":"unknown","service":"Admin UI"}"#,
+        "duplicate field `pid`",
+    );
+}
+
+#[test]
+fn released_or_ambiguous_malformed_claims_do_not_dispute_a_port_under_apply() {
+    let fixture = Fixture::new();
+    for (file, contents) in [
+        ("released.md", "- **8123 — RELEASED; retired preview."),
+        (
+            "released.json",
+            r#"{"port":8123,"status":"ReLeAsEd","status":"active","pid":"unknown"}"#,
+        ),
+        (
+            "ambiguous.json",
+            r#"{"pid":"unknown","pid":"unknown","port":8124,"port":8123}"#,
+        ),
+        ("missing.json", r#"{"pid":"unknown","pid":"unknown"}"#),
+    ] {
+        fs::write(fixture.legacy.join(file), contents).unwrap();
+    }
+    fs::write(
+        fixture.legacy.join("valid.toml"),
+        "port = 8123\nservice = 'Example UI'",
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert_eq!(ports(&report["permanent_candidates"]), [8123]);
+    assert_eq!(report["conflicts"], json!([]));
+    assert_eq!(report["summary"]["unparseable"], 4);
+    assert_eq!(ports(&json_reply(&out.stderr)["written"]), [8123]);
+}
+
+#[test]
+fn table_valued_bind_invalidates_the_flat_toml_claim_under_apply() {
+    assert_malformed_claim_disputes_port(
+        "admin.toml",
+        "port = 8123\nservice = 'Admin UI'\nbind = { host = '0.0.0.0', port = 8123 }",
+        "invalid type",
+    );
+}
+
+fn assert_malformed_claim_disputes_port(file: &str, contents: &str, reason: &str) {
+    let fixture = Fixture::new();
+    fs::write(fixture.legacy.join(file), contents).unwrap();
+    fs::write(
+        fixture.legacy.join("valid.toml"),
+        "port = 8123\nservice = 'Example UI'",
+    )
+    .unwrap();
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert!(ports(&report["permanent_candidates"]).is_empty());
+    assert_eq!(ports(&report["conflicts"]), [8123]);
+    assert_eq!(
+        report["conflicts"][0]["candidates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(report["skipped"], json!([]));
+    let [invalid] = report["unparseable"].as_array().unwrap().as_slice() else {
+        panic!("expected one invalid claim, got {report}");
+    };
+    assert_eq!(invalid["source"]["file"], file);
+    assert!(
+        invalid["reason"].as_str().unwrap().contains(reason),
+        "{invalid}"
+    );
+    assert_eq!(
+        report["conflicts"][0]["invalid_claimants"],
+        json!([invalid])
+    );
+    assert_eq!(json_reply(&out.stderr)["written"], json!([]));
+    assert!(!fixture.registry.exists());
+}
+
+#[test]
+fn reports_conflicts_between_invalid_claimants_without_candidates() {
+    let fixture = Fixture::new();
+    for (file, port) in [
+        ("admin.toml", 8123),
+        ("preview.toml", 8123),
+        ("worker.toml", 8124),
+    ] {
+        fs::write(
+            fixture.legacy.join(file),
+            format!("port = {port}\nproject = 'Invalid Project'\nservice = 'Example UI'"),
+        )
+        .unwrap();
+    }
+
+    let out = fixture.run(&["--apply", "--json"]);
+    assert_status(&out, 0);
+    let report = json_reply(&out.stdout);
+    assert!(ports(&report["permanent_candidates"]).is_empty());
+    assert_eq!(ports(&report["conflicts"]), [8123]);
+    assert_eq!(report["summary"]["conflicts"], 1);
+    let conflict = &report["conflicts"][0];
+    assert_eq!(conflict["candidates"], json!([]));
+    let [admin, preview, worker] = report["unparseable"].as_array().unwrap().as_slice() else {
+        panic!("expected three invalid claims, got {report}");
+    };
+    assert_eq!(admin["source"]["file"], "admin.toml");
+    assert_eq!(preview["source"]["file"], "preview.toml");
+    assert_eq!(worker["source"]["file"], "worker.toml");
+    assert_eq!(conflict["invalid_claimants"], json!([admin, preview]));
+    assert_eq!(json_reply(&out.stderr)["written"], json!([]));
+    assert!(!fixture.registry.exists());
+}
+
+#[test]
 fn oversized_file_is_reported_and_other_files_are_read() {
     const CAP: usize = 1024 * 1024;
     let fixture = Fixture::new();
@@ -450,7 +581,7 @@ fn apply_persists_service_containers_and_reports_app_containers() {
 }
 
 #[test]
-fn apply_maps_project_paths_and_rejects_slash_only() {
+fn apply_maps_project_paths_with_trailing_dots_and_rejects_missing_basenames() {
     let fixture = Fixture::new();
     fs::write(
         fixture.legacy.join("paths.toml"),
@@ -458,7 +589,7 @@ fn apply_maps_project_paths_and_rejects_slash_only() {
         [[port]]
         port = 8123
         service = "Example UI"
-        project = "/srv/work/example-app"
+        project = "/srv/work/example-app/."
         [[port]]
         port = 8124
         service = "Example tool"
@@ -467,6 +598,14 @@ fn apply_maps_project_paths_and_rejects_slash_only() {
         port = 8125
         service = "Missing project"
         project = "/"
+        [[port]]
+        port = 8126
+        service = "Example editor"
+        project = "/srv/work/example-editor/././/"
+        [[port]]
+        port = 8127
+        service = "Parent path"
+        project = "/srv/work/example-app/../."
         "#,
     )
     .unwrap();
@@ -475,25 +614,34 @@ fn apply_maps_project_paths_and_rejects_slash_only() {
     assert_status(&out, 0);
     let report = json_reply(&out.stdout);
     let rows = &report["permanent_candidates"];
-    assert_eq!(ports(rows), [8123, 8124]);
+    assert_eq!(ports(rows), [8123, 8124, 8126]);
     assert_eq!(rows[0]["project"], "example-app");
     assert!(
         rows[0]["source_text"]
             .as_str()
             .unwrap()
-            .contains("/srv/work/example-app")
+            .contains("/srv/work/example-app/.")
     );
     assert_eq!(rows[1]["project"], "example-tool");
-    assert_eq!(report["unparseable"][0]["source"]["entry"], 3);
+    assert_eq!(rows[2]["project"], "example-editor");
     assert!(
-        report["unparseable"][0]["reason"]
+        rows[2]["source_text"]
             .as_str()
             .unwrap()
-            .contains("project")
+            .contains("/srv/work/example-editor/././/")
     );
+    let [missing, parent] = report["unparseable"].as_array().unwrap().as_slice() else {
+        panic!("expected diagnostics for a missing basename and a parent path, got {report}");
+    };
+    assert_eq!(missing["source"]["entry"], 3);
+    assert_eq!(parent["source"]["entry"], 5);
+    for row in [missing, parent] {
+        assert!(row["reason"].as_str().unwrap().contains("project"));
+    }
     let applied = json_reply(&out.stderr);
     assert_eq!(applied["written"][0]["project"], "example-app");
     assert_eq!(applied["written"][1]["project"], "example-tool");
+    assert_eq!(applied["written"][2]["project"], "example-editor");
 }
 
 #[test]

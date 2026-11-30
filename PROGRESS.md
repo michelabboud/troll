@@ -18,7 +18,7 @@
 | 3 service, page, MCP | 3.3 `troll mcp` | done 2026-11-30, deep review ruled | `checkpoint/0.0.30` |
 | 4 skills, migration, rules | 4.2 Claude and Codex plugins | done 2026-11-30, batch B review pending | `checkpoint/0.0.31` |
 | 4 skills, migration, rules | 4.1 `import-legacy` | done 2026-11-30, batch B review pending | `checkpoint/0.0.32` |
-| 3–4 | batch B review (3.1–3.4, 4.1, 4.2) | reviews returned 2026-11-30; fix round 1 landed, focused review next | `checkpoint/0.0.33` |
+| 3–4 | batch B review (3.1–3.4, 4.1, 4.2) | reviews returned 2026-11-30; fix rounds 1–2 landed, final focused review next | `checkpoint/0.0.33`, `checkpoint/0.0.35` |
 | 4 skills, migration, rules | 4.3 to 4.5 | | |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |
