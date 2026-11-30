@@ -72,10 +72,11 @@ impl ServiceStatus {
         self.pid
     }
 
-    pub(crate) fn matches_registry(&self, home: &Path) -> bool {
+    /// Older status files have no startup registry to compare.
+    pub(crate) fn matches_registry(&self, home: &Path) -> Option<bool> {
         self.registry_home
             .as_ref()
-            .is_some_and(|recorded| canonical_registry_home(home).as_ref() == Some(recorded))
+            .map(|recorded| canonical_registry_home(home).as_ref() == Some(recorded))
     }
 }
 

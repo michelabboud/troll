@@ -204,70 +204,112 @@ fn init_and_setup_upgrade_an_untouched_unit_from_0_0_33() {
         (&["init", "--yes", "--service", "--json"][..], true),
         (&["setup", "service", "--json"][..], false),
     ] {
-        let f = Fixture::new();
-        let run = || {
-            f.command(args)
-                .env_remove("XDG_CONFIG_HOME")
-                .env_remove("XDG_STATE_HOME")
-                .output()
-                .unwrap()
-        };
-        let config = f.home().join(".config");
-        let unit = config.join("systemd/user/troll.service");
-        let executable = Path::new(env!("CARGO_BIN_EXE_troll"))
-            .canonicalize()
-            .unwrap();
-        let executable = executable.to_str().unwrap().replace('%', "%%");
-        let executable = if executable.contains('$') {
-            format!(":{executable}")
-        } else {
-            executable
-        };
-        let executable = if executable.contains(char::is_whitespace) {
-            format!("\"{executable}\"")
-        } else {
-            executable
-        };
-        let legacy = format!(
-            "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={executable} serve\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
-        );
-        if init {
-            json(
-                f.command(&["init", "--yes", "--json"])
-                    .env_remove("XDG_CONFIG_HOME")
-                    .env_remove("XDG_STATE_HOME")
-                    .output()
-                    .unwrap(),
-                0,
+        for (config_override, state_override, trailing_slash, status) in [
+            (false, false, false, "updated"),
+            (false, true, false, "updated"),
+            (true, false, false, "updated"),
+            (true, true, true, "updated"),
+            (true, true, false, "unchanged"),
+        ] {
+            let f = Fixture::new();
+            let xdg_config = f.root().join(r#"xdg"config\%"#);
+            let xdg_state = f.root().join(r#"xdg"state\%"#);
+            let config = if config_override {
+                xdg_config
+            } else {
+                f.home().join(".config")
+            };
+            let state = if state_override {
+                xdg_state
+            } else {
+                f.home().join(".local/state")
+            };
+            let raw_state = if trailing_slash {
+                format!("{}/", state.display()).into()
+            } else {
+                state.clone()
+            };
+            let overrides = [
+                (
+                    "XDG_CONFIG_HOME",
+                    config_override.then_some(config.as_path()),
+                ),
+                (
+                    "XDG_STATE_HOME",
+                    state_override.then_some(raw_state.as_path()),
+                ),
+            ];
+            let run = |args: &[&str]| {
+                let mut command = f.command(args);
+                for (name, value) in overrides {
+                    match value {
+                        Some(path) => command.env(name, path),
+                        None => command.env_remove(name),
+                    };
+                }
+                command.output().unwrap()
+            };
+            let unit = config.join("systemd/user/troll.service");
+            let legacy = unit_0_0_33(overrides);
+            if init {
+                json(run(&["init", "--yes", "--json"]), 0);
+            }
+            fs::create_dir_all(unit.parent().unwrap()).unwrap();
+            fs::write(&unit, &legacy).unwrap();
+
+            let reply = json(run(args), 0);
+            let service = if init {
+                assert_eq!(reply["config"]["status"], "kept");
+                &reply["service"]
+            } else {
+                &reply
+            };
+            assert_eq!(service["status"], status);
+            assert_eq!(service["activation"], serde_json::json!([]));
+            assert_eq!(
+                fs::read_to_string(&unit).unwrap(),
+                unit_0_0_33([
+                    ("XDG_CONFIG_HOME", Some(&config)),
+                    ("XDG_STATE_HOME", Some(&state)),
+                ])
             );
+
+            let edited = legacy.replace("Restart=on-failure", "Restart=always");
+            fs::write(&unit, &edited).unwrap();
+            assert_eq!(json(run(args), 3)["error"]["kind"], "UnitExists");
+            assert_eq!(fs::read_to_string(&unit).unwrap(), edited);
         }
-        fs::create_dir_all(unit.parent().unwrap()).unwrap();
-        fs::write(&unit, &legacy).unwrap();
-
-        let reply = json(run(), 0);
-        let service = if init {
-            assert_eq!(reply["config"]["status"], "kept");
-            &reply["service"]
-        } else {
-            &reply
-        };
-        assert_eq!(service["status"], "updated");
-        assert_eq!(service["activation"], serde_json::json!([]));
-        let upgraded = fs::read_to_string(&unit).unwrap();
-        assert!(upgraded.contains(&format!(
-            "Environment=\"XDG_CONFIG_HOME={}\"\n",
-            config.display()
-        )));
-        assert!(upgraded.contains(&format!(
-            "Environment=\"XDG_STATE_HOME={}/.local/state\"\n",
-            f.home().display()
-        )));
-
-        let edited = legacy.replace("Restart=on-failure", "Restart=always");
-        fs::write(&unit, &edited).unwrap();
-        assert_eq!(json(run(), 3)["error"]["kind"], "UnitExists");
-        assert_eq!(fs::read_to_string(&unit).unwrap(), edited);
     }
+}
+
+#[cfg(target_os = "linux")]
+fn unit_0_0_33(overrides: [(&str, Option<&Path>); 2]) -> String {
+    let executable = Path::new(env!("CARGO_BIN_EXE_troll"))
+        .canonicalize()
+        .unwrap();
+    let mut command = executable.to_str().unwrap().replace('%', "%%");
+    if command.contains('$') {
+        command.insert(0, ':');
+    }
+    if command.contains(char::is_whitespace) {
+        command = format!("\"{command}\"");
+    }
+    let mut unit = format!(
+        "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={command} serve\nRestart=on-failure\n"
+    );
+    for (name, path) in overrides {
+        if let Some(path) = path {
+            let value = path
+                .to_str()
+                .unwrap()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('%', "%%");
+            unit.push_str(&format!("Environment=\"{name}={value}\"\n"));
+        }
+    }
+    unit.push_str("\n[Install]\nWantedBy=default.target\n");
+    unit
 }
 
 #[cfg(target_os = "linux")]

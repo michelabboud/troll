@@ -16,6 +16,12 @@ const DEFAULT_SERVICE_PORT: u16 = 8123;
 pub(super) const PROJECT: &str = "troll";
 pub(super) const SERVICE: &str = "troll serve";
 
+pub(super) fn unknown_registry_note(port: u16) -> String {
+    format!(
+        "A running troll service on port {port} has an unknown startup registry. Restart it with `systemctl --user restart troll.service` and rerun `troll init` to verify its registry."
+    )
+}
+
 pub(super) fn parse_range(answer: &str) -> Result<RangeInclusive<u16>, CliError> {
     let invalid = || CliError::InvalidInit("enter the lease range as FIRST-LAST".into());
     let (first, last) = answer.split_once('-').ok_or_else(invalid)?;
@@ -56,7 +62,7 @@ pub(super) struct Ports<'a> {
 #[derive(Clone, Copy)]
 struct RunningService {
     port: u16,
-    matches_registry: bool,
+    matches_registry: Option<bool>,
 }
 
 pub(super) enum AvailablePort<'a> {
@@ -97,7 +103,13 @@ impl<'a> Ports<'a> {
 
     pub(super) fn other_registry_port(&self) -> Option<u16> {
         self.running_service
-            .filter(|service| !service.matches_registry)
+            .filter(|service| service.matches_registry == Some(false))
+            .map(|service| service.port)
+    }
+
+    pub(super) fn unknown_registry_port(&self) -> Option<u16> {
+        self.running_service
+            .filter(|service| service.matches_registry.is_none())
             .map(|service| service.port)
     }
 
@@ -185,6 +197,9 @@ impl<'a> Ports<'a> {
     }
 
     pub(super) fn check(&self, port: u16) -> Result<AvailablePort<'_>, CliError> {
+        if let Some(running) = self.unknown_registry_port() {
+            return Err(CliError::InvalidInit(unknown_registry_note(running)));
+        }
         if port == 0 || self.reserved(port) {
             return Err(CliError::InvalidInit(format!(
                 "service port {port} must be nonzero and outside the lease and ephemeral ranges"
@@ -217,6 +232,11 @@ impl<'a> Ports<'a> {
             Some(entry) => AvailablePort::Claimed { entry, running },
             None => AvailablePort::Free,
         })
+    }
+
+    pub(super) fn kept_claim(&self, port: u16) -> Option<&Permanent> {
+        // Nothing is being allocated. Only report a claim when it is unambiguous.
+        self.service_claim(port).ok().flatten()
     }
 
     fn service_claim(&self, port: u16) -> Result<Option<&Permanent>, CliError> {

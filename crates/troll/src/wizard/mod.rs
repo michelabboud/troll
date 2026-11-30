@@ -72,6 +72,12 @@ struct Init<'a> {
     service: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ServicePort {
+    Selected(u16),
+    Kept { running: u16 },
+}
+
 impl Init<'_> {
     fn run(
         &self,
@@ -121,34 +127,31 @@ impl Init<'_> {
 
         let registry = Store::new(&config.registry_home).load()?;
         let choices = self.service_ports(&config, &registry, ephemeral.as_ref())?;
-        let (default_port, port_detail) = match choices.suggest(config.service_port) {
-            Ok(port) => (
-                port.to_string(),
-                "Enter a port for the permanent troll serve claim.",
-            ),
-            Err(CliError::NoServicePort(_)) if !self.yes => (
-                String::new(),
-                "No automatic suggestion. Enter a port for the permanent troll serve claim.",
-            ),
-            Err(error) => return Err(error),
-        };
-        let mut port_detail = port_detail.to_owned();
-        if let Some(port) = choices.other_registry_port() {
-            port_detail.push_str(&format!(" {}.", CliError::OtherRegistryServicePort(port)));
-        }
-        let Some(port) = prompter.ask_text("Service port", &port_detail, &default_port)? else {
+        let Some(port) = self.choose_service_port(&choices, config.service_port, prompter)? else {
             return Ok(result.cancelled());
         };
-        let port = port.parse::<u16>().map_err(|_| {
-            CliError::InvalidInit("enter a service port from 1 through 65535".into())
-        })?;
         let choices = self.service_ports(&config, &registry, ephemeral.as_ref())?;
-        let port_action = match choices.check(port)? {
-            AvailablePort::Claimed { running: true, .. } => {
-                "reuse claim, running service keeps serving this port"
+        let (service_port_detail, service_port) = match port {
+            ServicePort::Selected(port) => {
+                let action = match choices.check(port)? {
+                    AvailablePort::Claimed { running: true, .. } => {
+                        "reuse claim, running service keeps serving this port"
+                    }
+                    AvailablePort::Claimed { .. } => "reuse claim",
+                    AvailablePort::Free => "create permanent claim",
+                };
+                (format!("{port} ({action})"), Some(port))
             }
-            AvailablePort::Claimed { .. } => "reuse claim",
-            AvailablePort::Free => "create permanent claim",
+            ServicePort::Kept { .. } => {
+                let detail = match config.service_port {
+                    Some(port) if choices.kept_claim(port).is_some() => {
+                        format!("{port} (configured port and claim kept)")
+                    }
+                    Some(port) => format!("{port} (configured port kept)"),
+                    None => "unset (kept)".to_owned(),
+                };
+                (detail, config.service_port)
+            }
         };
 
         let unit = self.choose_unit(prompter)?;
@@ -159,14 +162,12 @@ impl Init<'_> {
                 "Reload systemd and enable and start troll.service after writing the configuration?",
             )?;
 
-        let updated = if previous.is_none()
-            || config.policy.lease_range != initial_range
-            || config.service_port != Some(port)
-        {
-            Some(config::render(&self.config_home, &config, port)?)
-        } else {
-            None
-        };
+        let updated =
+            if config.policy.lease_range != initial_range || config.service_port != service_port {
+                Some(config::render(&self.config_home, &config, service_port)?)
+            } else {
+                None
+            };
         if let (Some(before), Some(after)) = (&previous, &updated)
             && !prompter.confirm(
                 "Replace existing config.toml",
@@ -177,7 +178,7 @@ impl Init<'_> {
         }
 
         let mut summary = format!(
-            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({port_action})\nSystemd user unit: {}\nEnable the service now: {}\n",
+            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {service_port_detail}\nSystemd user unit: {}\nEnable the service now: {}\n",
             if updated.is_some() { "write" } else { "keep" },
             path,
             config.policy.lease_range.start(),
@@ -186,7 +187,10 @@ impl Init<'_> {
                 .map_or_else(|| "skip".into(), |unit| format!("{:?}", unit.path)),
             if enable { "yes" } else { "no" },
         );
-        if updated.is_some()
+        if let ServicePort::Kept { running, .. } = port {
+            summary.push_str(&ports::unknown_registry_note(running));
+            summary.push('\n');
+        } else if updated.is_some()
             && let Some(running) = choices.running_port()
         {
             summary.push_str(&format!(
@@ -198,7 +202,7 @@ impl Init<'_> {
             return Ok(result.cancelled());
         }
 
-        config.service_port = Some(port);
+        config.service_port = service_port;
         self.commit(
             &path,
             previous.as_deref(),
@@ -237,6 +241,54 @@ impl Init<'_> {
         )
     }
 
+    fn choose_service_port(
+        &self,
+        choices: &Ports<'_>,
+        configured: Option<u16>,
+        prompter: &mut dyn Prompter,
+    ) -> Result<Option<ServicePort>, CliError> {
+        if let Some(running) = choices.unknown_registry_port() {
+            let note = ports::unknown_registry_note(running);
+            if self.yes {
+                return Err(CliError::InvalidInit(note));
+            }
+            if let Some(port) = configured {
+                let detail = format!("Keep the configured service port {port}. {note}");
+                let Some(answer) = prompter.ask_text("Service port", &detail, &port.to_string())?
+                else {
+                    return Ok(None);
+                };
+                if answer.parse::<u16>() != Ok(port) {
+                    return Err(CliError::InvalidInit(detail));
+                }
+            }
+            return Ok(Some(ServicePort::Kept { running }));
+        }
+
+        let (default, detail) = match choices.suggest(configured) {
+            Ok(port) => (
+                port.to_string(),
+                "Enter a port for the permanent troll serve claim.",
+            ),
+            Err(CliError::NoServicePort(_)) if !self.yes => (
+                String::new(),
+                "No automatic suggestion. Enter a port for the permanent troll serve claim.",
+            ),
+            Err(error) => return Err(error),
+        };
+        let mut detail = detail.to_owned();
+        if let Some(port) = choices.other_registry_port() {
+            detail.push_str(&format!(" {}.", CliError::OtherRegistryServicePort(port)));
+        }
+        let Some(answer) = prompter.ask_text("Service port", &detail, &default)? else {
+            return Ok(None);
+        };
+        let port = answer.parse().map_err(|_| {
+            CliError::InvalidInit("enter a service port from 1 through 65535".into())
+        })?;
+        Ok(Some(ServicePort::Selected(port)))
+    }
+
     fn choose_unit(&self, prompter: &mut dyn Prompter) -> Result<Option<Unit>, CliError> {
         let selected = if self.yes {
             self.service
@@ -261,7 +313,7 @@ impl Init<'_> {
         previous: Option<&str>,
         updated: Option<&str>,
         config: Config,
-        port: u16,
+        port: ServicePort,
         result: &mut InitResult,
     ) -> Result<(), CliError> {
         let _lock = platform::lock_setup_dir(&self.config_home).map_err(|error| {
@@ -285,34 +337,44 @@ impl Init<'_> {
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
         let registry = Store::new(&config.registry_home).load()?;
         let ports = self.service_ports(&config, &registry, ephemeral.as_ref())?;
-        let claim = match ports.check(port)? {
-            AvailablePort::Claimed { entry, running } => ClaimResult {
-                status: "reused",
-                entry: entry.clone(),
-                running,
-            },
-            AvailablePort::Free => {
-                // The normal claim operation rechecks registry ownership
-                // under its store lock before making any registry changes.
-                let context = Context::from_config(config, self.probe.clone(), None);
-                let claim = build_claim(
-                    &context,
-                    ClaimArgs {
-                        port,
-                        project: ports::PROJECT.into(),
-                        service: ports::SERVICE.into(),
-                        bind: None,
-                        role: RoleArg::Service,
-                        container: None,
-                        used_by: None,
-                    },
-                )?;
-                ClaimResult {
-                    status: "created",
-                    entry: claim.entry,
+        result.claim = match port {
+            ServicePort::Kept { .. } => config
+                .service_port
+                .and_then(|port| ports.kept_claim(port))
+                .map(|entry| ClaimResult {
+                    status: "reused",
+                    entry: entry.clone(),
                     running: false,
+                }),
+            ServicePort::Selected(port) => Some(match ports.check(port)? {
+                AvailablePort::Claimed { entry, running } => ClaimResult {
+                    status: "reused",
+                    entry: entry.clone(),
+                    running,
+                },
+                AvailablePort::Free => {
+                    // The normal claim operation rechecks registry ownership
+                    // under its store lock before making any registry changes.
+                    let context = Context::from_config(config, self.probe.clone(), None);
+                    let claim = build_claim(
+                        &context,
+                        ClaimArgs {
+                            port,
+                            project: ports::PROJECT.into(),
+                            service: ports::SERVICE.into(),
+                            bind: None,
+                            role: RoleArg::Service,
+                            container: None,
+                            used_by: None,
+                        },
+                    )?;
+                    ClaimResult {
+                        status: "created",
+                        entry: claim.entry,
+                        running: false,
+                    }
                 }
-            }
+            }),
         };
 
         if let Some(text) = updated {
@@ -334,7 +396,6 @@ impl Init<'_> {
             })?;
             result.config.status = "written";
         }
-        result.claim = Some(claim);
         Ok(())
     }
 }

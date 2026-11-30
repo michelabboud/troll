@@ -2,6 +2,7 @@
 
 use std::{
     env,
+    ffi::OsStr,
     fmt::Write as _,
     fs,
     io::{self, Write},
@@ -41,7 +42,7 @@ fn require_linux() -> Result<(), CliError> {
 pub(crate) struct Unit {
     pub(crate) path: PathBuf,
     contents: String,
-    legacy_contents: String,
+    legacy_contents: Option<String>,
     note: Option<&'static str>,
 }
 
@@ -58,13 +59,13 @@ impl Unit {
         let executable = env::current_exe()
             .map_err(|error| CliError::SetupIo("locate the executable for", path.clone(), error))?;
         let command = executable_word(&executable)?;
-        let contents = unit_contents(&command, config_base, state_base)
+        let contents = unit_contents(&command, Some(config_base), Some(state_base))
             .map_err(|error| CliError::SetupIo("render the unit", path.clone(), error))?;
-        // Keep the 0.0.33 template with both XDG overrides unset byte-for-byte.
-        let legacy_contents = format!(
-            "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={command} serve\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
-        );
-        let note = env::var_os("XDG_CONFIG_HOME").map(|_| CONFIG_HOME_NOTE);
+        let xdg_config = env::var_os("XDG_CONFIG_HOME");
+        let xdg_state = env::var_os("XDG_STATE_HOME");
+        let legacy_contents =
+            legacy_unit_contents(&command, xdg_config.as_deref(), xdg_state.as_deref());
+        let note = xdg_config.map(|_| CONFIG_HOME_NOTE);
         Ok(Self {
             path,
             contents,
@@ -138,7 +139,9 @@ impl Unit {
                 return Ok(UnitChange::Unchanged);
             }
             // Automatic upgrades replace units troll could have installed itself.
-            if entry.is_file() && existing == self.legacy_contents.as_bytes() {
+            if entry.is_file()
+                && self.legacy_contents.as_deref().map(str::as_bytes) == Some(existing.as_slice())
+            {
                 return Ok(UnitChange::Upgrade);
             }
         }
@@ -172,7 +175,29 @@ fn executable_word(executable: &Path) -> Result<String, CliError> {
     Ok(command)
 }
 
-fn unit_contents(command: &str, config_base: &Path, state_base: &Path) -> io::Result<String> {
+fn legacy_unit_contents(
+    command: &str,
+    xdg_config: Option<&OsStr>,
+    xdg_state: Option<&OsStr>,
+) -> Option<String> {
+    // 0.0.33 used the raw absolute overrides and rejected control characters.
+    // For the values it accepted, both templates use the same escapes.
+    let [config, state] =
+        [xdg_config, xdg_state].map(|value| value.map(Path::new).filter(|path| path.is_absolute()));
+    if [config, state].into_iter().flatten().any(|path| {
+        path.to_str()
+            .is_none_or(|value| value.chars().any(char::is_control))
+    }) {
+        return None;
+    }
+    unit_contents(command, config, state).ok()
+}
+
+fn unit_contents(
+    command: &str,
+    config_base: Option<&Path>,
+    state_base: Option<&Path>,
+) -> io::Result<String> {
     let mut unit = format!(
         "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={command} serve\nRestart=on-failure\n"
     );
@@ -180,6 +205,7 @@ fn unit_contents(command: &str, config_base: &Path, state_base: &Path) -> io::Re
         ("XDG_CONFIG_HOME", config_base),
         ("XDG_STATE_HOME", state_base),
     ] {
+        let Some(value) = value else { continue };
         let value = value
             .to_str()
             .filter(|value| {
@@ -325,7 +351,12 @@ mod tests {
     fn unit_escapes_spaces_and_percent_in_executable_paths() {
         let path = Path::new("/opt/troll %disk/$HOME");
         let command = executable_word(path).unwrap();
-        let unit = unit_contents(&command, Path::new("/config"), Path::new("/state")).unwrap();
+        let unit = unit_contents(
+            &command,
+            Some(Path::new("/config")),
+            Some(Path::new("/state")),
+        )
+        .unwrap();
         assert_eq!(
             unit.lines()
                 .filter(|line| line.starts_with("ExecStart="))
@@ -368,8 +399,8 @@ mod tests {
     fn unit_refuses_nul_in_environment_assignments() {
         let error = unit_contents(
             "/bin/troll",
-            Path::new("/config"),
-            Path::new("/state\0home"),
+            Some(Path::new("/config")),
+            Some(Path::new("/state\0home")),
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);

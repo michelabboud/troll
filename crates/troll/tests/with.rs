@@ -475,8 +475,8 @@ fn release_failure_reports_the_lease_identity_and_keeps_a_nonzero_child_status()
         fixture.stop();
         let output = running.finish();
         assert_status(&output, expected_code);
-        assert!(!String::from_utf8_lossy(&output.stderr).contains("troll release "));
         if json {
+            assert!(!String::from_utf8_lossy(&output.stderr).contains("troll release "));
             let events = events(&output);
             let finished = &events[1];
             assert_eq!(finished["port"], lease.port);
@@ -491,11 +491,13 @@ fn release_failure_reports_the_lease_identity_and_keeps_a_nonzero_child_status()
             assert!(stderr.contains(&format!("bind {}", lease.bind)));
             assert!(stderr.contains(&format!("holder {:?}", lease.holder)));
             assert!(stderr.contains(&format!("holder PID {}", lease.holder_pid.unwrap())));
-            assert!(stderr.contains(json!(lease)["leased_at"].as_str().unwrap()));
-            assert!(stderr.contains(&format!(
-                "Check with `troll check {} --json` that this lease is still yours before releasing it.",
-                lease.port
-            )));
+            let identity = json!(lease);
+            let leased_at = identity["leased_at"].as_str().unwrap();
+            assert!(stderr.contains(&format!("leased at {leased_at}")));
+            let guarded = format!("troll release {} --leased-at {leased_at}", lease.port);
+            assert!(stderr.contains(&format!("`{guarded}` or let it expire")));
+            assert_eq!(stderr.matches("troll release ").count(), 1);
+            assert!(!stderr.contains("before releasing it"));
         }
     }
 }

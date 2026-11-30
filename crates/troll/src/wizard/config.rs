@@ -35,10 +35,11 @@ pub(super) fn read(path: &Path) -> Result<Option<String>, CliError> {
         .map_err(|error| CliError::ReadConfig(path.to_owned(), error))
 }
 
-pub(super) fn render(home: &Path, config: &Config, port: u16) -> Result<String, CliError> {
+pub(super) fn render(home: &Path, config: &Config, port: Option<u16>) -> Result<String, CliError> {
     let policy = &config.policy;
+    let service_port = port.map_or_else(String::new, |port| format!("service_port = {port}\n"));
     let mut text = format!(
-        "lease_range = [{}, {}]\nservice_port = {port}\nlease_default = \"{}\"\nlease_max = \"{}\"\nsweep_interval = \"{}\"\n",
+        "lease_range = [{}, {}]\n{service_port}lease_default = \"{}\"\nlease_max = \"{}\"\nsweep_interval = \"{}\"\n",
         policy.lease_range.start(),
         policy.lease_range.end(),
         duration(policy.lease_default.unsigned_abs().as_secs()),
