@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.18 — 2026-11-30
+
+- `troll with` follow-ups from its focused re-review:
+  - a `GIT_CEILING_DIRECTORIES` entry equal to the current folder no longer
+    stops the project search, matching git;
+  - the cleanup-failure hint shows `troll check <port> --json` directly;
+  - the signal guard test also catches `kill` utilities called by path,
+    `Child::kill`, and signal crates declared for the whole workspace;
+  - the guides no longer promise that a Ctrl-C arriving just as the child
+    starts cancels it (press Ctrl-C again; troll keeps supervising).
+- The drift and doctor count test no longer fails when an unrelated program
+  starts or stops listening between its two scans.
+
 ## 0.0.17 — 2026-11-30
 
 - `troll with` fixes from its deep review:

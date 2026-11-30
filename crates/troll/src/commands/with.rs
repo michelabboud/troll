@@ -190,11 +190,15 @@ fn git_project_root<'a>(cwd: &'a Path, ceiling_directories: Option<&OsStr>) -> O
         return Some(cwd);
     }
     let ceilings = git_ceilings(ceiling_directories);
-    // Check the start above, even if it is itself a ceiling. Stop before
-    // examining any other ceiling or ascending beyond one.
+    // A ceiling only stops discovery when it is a strict ancestor.
+    // Compare the written paths literally; Path equality normalizes `.`.
     cwd.ancestors()
-        .take_while(|path| !ceilings.iter().any(|ceiling| ceiling == path))
         .skip(1)
+        .take_while(|path| {
+            !ceilings
+                .iter()
+                .any(|ceiling| ceiling.as_os_str() == path.as_os_str())
+        })
         .find(|path| troll_probe::is_git_top_level(path))
 }
 
@@ -512,7 +516,7 @@ fn report_finished(
             );
             let _ = writeln!(
                 out,
-                "Check with `troll check {port}` that this lease is still yours before releasing it. Add `--json` to see the full lease identity."
+                "Check with `troll check {port} --json` that this lease is still yours before releasing it."
             );
         }
     }
@@ -588,11 +592,13 @@ mod tests {
             "src"
         );
         assert_eq!(default_project(&cwd, Some(&literal)), "project");
+        let dotted = format!(":{}/./project", fixture.path().display());
+        assert_eq!(default_project(&cwd, Some(OsStr::new(&dotted))), "project");
         assert_eq!(default_project(&cwd, Some(relative)), "project");
     }
 
     #[test]
-    fn git_ceiling_at_start_checks_only_the_start_directory() {
+    fn git_ceiling_at_start_does_not_stop_ancestor_discovery() {
         let fixture = TempDir::new();
         let root = fixture.path().join("project");
         let cwd = root.join("src");
@@ -600,7 +606,7 @@ mod tests {
         mark_git_top_level(&root);
         let ceiling = cwd.as_os_str();
         assert_eq!(git_project_root(&cwd, None), Some(root.as_path()));
-        assert_eq!(git_project_root(&cwd, Some(ceiling)), None);
+        assert_eq!(git_project_root(&cwd, Some(ceiling)), Some(root.as_path()));
 
         mark_git_top_level(&cwd);
         assert_eq!(git_project_root(&cwd, Some(ceiling)), Some(cwd.as_path()));

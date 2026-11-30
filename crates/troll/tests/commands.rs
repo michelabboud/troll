@@ -925,7 +925,17 @@ fn live_drift_and_doctor_share_counts() {
             .any(|s| s["port"] == lease_port)
     );
     let doctor = success(fixture.run(&["doctor", "--json"]));
-    assert_eq!(list["counts"], doctor["counts"]);
+    assert_eq!(
+        list["counts"]["claimed_silent"],
+        doctor["counts"]["claimed_silent"]
+    );
+    assert_eq!(
+        list["counts"]["leases_expiring"],
+        doctor["counts"]["leases_expiring"]
+    );
+    // Machine-wide listeners can change between the two snapshots.
+    assert!(list["counts"]["listening_unclaimed"].as_u64().unwrap() >= 1);
+    assert!(doctor["counts"]["listening_unclaimed"].as_u64().unwrap() >= 1);
 }
 
 #[cfg(target_os = "linux")]
