@@ -2,7 +2,6 @@
 
 use std::{
     env,
-    ffi::OsStr,
     fmt::Write as _,
     fs,
     io::{self, Write},
@@ -42,7 +41,7 @@ fn require_linux() -> Result<(), CliError> {
 pub(crate) struct Unit {
     pub(crate) path: PathBuf,
     contents: String,
-    legacy_contents: Option<String>,
+    legacy_contents: Vec<String>,
     note: Option<&'static str>,
 }
 
@@ -63,8 +62,21 @@ impl Unit {
             .map_err(|error| CliError::SetupIo("render the unit", path.clone(), error))?;
         let xdg_config = env::var_os("XDG_CONFIG_HOME");
         let xdg_state = env::var_os("XDG_STATE_HOME");
-        let legacy_contents =
-            legacy_unit_contents(&command, xdg_config.as_deref(), xdg_state.as_deref());
+        let legacy_contents = [
+            (None, None),
+            (Some(config_base), None),
+            (None, Some(state_base)),
+            (Some(config_base), Some(state_base)),
+            // The old renderer kept the literal spelling of current absolute
+            // overrides, including a trailing slash the resolved base omits.
+            (
+                xdg_config.as_deref().map(Path::new),
+                xdg_state.as_deref().map(Path::new),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(config, state)| legacy_unit_contents(&command, config, state))
+        .collect();
         let note = xdg_config.map(|_| CONFIG_HOME_NOTE);
         Ok(Self {
             path,
@@ -140,7 +152,10 @@ impl Unit {
             }
             // Automatic upgrades replace units troll could have installed itself.
             if entry.is_file()
-                && self.legacy_contents.as_deref().map(str::as_bytes) == Some(existing.as_slice())
+                && self
+                    .legacy_contents
+                    .iter()
+                    .any(|legacy| legacy.as_bytes() == existing)
             {
                 return Ok(UnitChange::Upgrade);
             }
@@ -177,13 +192,12 @@ fn executable_word(executable: &Path) -> Result<String, CliError> {
 
 fn legacy_unit_contents(
     command: &str,
-    xdg_config: Option<&OsStr>,
-    xdg_state: Option<&OsStr>,
+    config: Option<&Path>,
+    state: Option<&Path>,
 ) -> Option<String> {
     // 0.0.33 used the raw absolute overrides and rejected control characters.
     // For the values it accepted, both templates use the same escapes.
-    let [config, state] =
-        [xdg_config, xdg_state].map(|value| value.map(Path::new).filter(|path| path.is_absolute()));
+    let [config, state] = [config, state].map(|value| value.filter(|path| path.is_absolute()));
     if [config, state].into_iter().flatten().any(|path| {
         path.to_str()
             .is_none_or(|value| value.chars().any(char::is_control))

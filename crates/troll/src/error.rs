@@ -29,6 +29,7 @@ pub enum CliError {
     InitConfigChanged(PathBuf),
     ServicePortListening(u16),
     OtherRegistryServicePort(u16),
+    ServiceIdentityUnknown { port: u16, pid: u32 },
     NoServicePort(u16),
     SetupIo(&'static str, PathBuf, io::Error),
     UnitExists(PathBuf),
@@ -97,6 +98,10 @@ impl fmt::Display for CliError {
             Self::OtherRegistryServicePort(port) => write!(
                 f,
                 "a troll service for another registry is running on this port ({port})"
+            ),
+            Self::ServiceIdentityUnknown { port, pid } => write!(
+                f,
+                "a troll service started by an earlier version is running on port {port} (pid {pid}); stop it, or relaunch it with the upgraded troll (`troll serve`, or restart the unit if you installed one), then rerun `troll init`"
             ),
             Self::NoServicePort(first) => write!(
                 f,
@@ -239,6 +244,7 @@ impl CliError {
             Self::InvalidInit(..) => ("InvalidRequest", 2),
             Self::InitConfigChanged(..) => ("ConfigChanged", 3),
             Self::ServicePortListening(..) | Self::OtherRegistryServicePort(..) => ("PortTaken", 3),
+            Self::ServiceIdentityUnknown { .. } => ("ServiceIdentityUnknown", 3),
             Self::NoServicePort(..) => ("NoServicePort", 3),
             Self::SetupIo(..) => ("SetupIo", 1),
             Self::UnitExists(..) => ("UnitExists", 3),

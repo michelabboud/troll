@@ -15,6 +15,10 @@ use troll_core::{Config, DEFAULT_LEASE_RANGE, Role, Store};
 
 mod support;
 
+#[cfg(all(target_os = "linux", debug_assertions))]
+const TCP_HEADER: &str =
+    "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n";
+
 struct Fixture {
     dir: support::TempDir,
 }
@@ -31,10 +35,7 @@ impl Fixture {
             fs::create_dir_all(range.parent().unwrap()).unwrap();
             fs::write(range, "32768 60999\n").unwrap();
             fs::create_dir_all(proc.join("net")).unwrap();
-            fs::write(
-                proc.join("net/tcp"),
-                "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n",
-            ).unwrap();
+            fs::write(proc.join("net/tcp"), TCP_HEADER).unwrap();
         }
         fixture
     }
@@ -197,6 +198,69 @@ fn init_yes_service_writes_the_unit_without_activation() {
     );
 }
 
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn init_yes_refuses_an_old_service_before_upgrading_the_unit() {
+    const PID: u32 = 42;
+    const BOOT_ID: &str = "12345678-1234-4321-9876-123456789abc";
+
+    let f = Fixture::new();
+    let reply = json(f.run(&["init", "--yes", "--json"]), 0);
+    let port = u16::try_from(reply["claim"]["entry"]["port"].as_u64().unwrap()).unwrap();
+    let config_home = f.xdg_config().join("troll");
+    let config = config_home.join("config.toml");
+    let registry = config_home.join("registry.toml");
+    let config_before = fs::read(&config).unwrap();
+    let registry_before = fs::read(&registry).unwrap();
+    let unit = f.unit();
+    let unit_before = unit_0_0_33([
+        ("XDG_CONFIG_HOME", Some(&f.xdg_config())),
+        ("XDG_STATE_HOME", None),
+    ]);
+    fs::create_dir_all(unit.parent().unwrap()).unwrap();
+    fs::write(&unit, &unit_before).unwrap();
+
+    let state_home = f.root().join("xdg-state/troll");
+    fs::create_dir_all(&state_home).unwrap();
+    fs::write(
+        state_home.join("serve.status"),
+        serde_json::json!({
+            "schema": 1, "port": port, "pid": PID, "start_time": 1, "boot_id": BOOT_ID,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let proc = f.root().join("proc");
+    let boot_id = proc.join("sys/kernel/random/boot_id");
+    fs::create_dir_all(boot_id.parent().unwrap()).unwrap();
+    fs::write(boot_id, BOOT_ID).unwrap();
+    let process = proc.join(PID.to_string());
+    fs::create_dir_all(process.join("fd")).unwrap();
+    fs::write(
+        process.join("stat"),
+        format!("{PID} (troll) S {}1\n", "0 ".repeat(18)),
+    )
+    .unwrap();
+    fs::write(process.join("comm"), "troll\n").unwrap();
+    std::os::unix::fs::symlink("socket:[12345]", process.join("fd/3")).unwrap();
+    fs::write(
+        proc.join("net/tcp"),
+        format!(
+            "{TCP_HEADER} 0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 12345\n"
+        ),
+    ).unwrap();
+
+    let reply = json(f.run(&["init", "--yes", "--service", "--json"]), 3);
+    assert_eq!(reply["error"]["kind"], "ServiceIdentityUnknown");
+    assert_eq!(reply["error"]["exit_code"], 3);
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains(&format!("port {port} (pid {PID})")));
+    assert!(message.contains("then rerun `troll init`"));
+    assert_eq!(fs::read(&config).unwrap(), config_before);
+    assert_eq!(fs::read(&registry).unwrap(), registry_before);
+    assert_eq!(fs::read_to_string(unit).unwrap(), unit_before);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn init_and_setup_upgrade_an_untouched_unit_from_0_0_33() {
@@ -204,23 +268,25 @@ fn init_and_setup_upgrade_an_untouched_unit_from_0_0_33() {
         (&["init", "--yes", "--service", "--json"][..], true),
         (&["setup", "service", "--json"][..], false),
     ] {
-        for (config_override, state_override, trailing_slash, status) in [
-            (false, false, false, "updated"),
-            (false, true, false, "updated"),
-            (true, false, false, "updated"),
-            (true, true, true, "updated"),
-            (true, true, false, "unchanged"),
+        for (installed, exported, default_homes, trailing_slash, status) in [
+            ([false, false], [false, false], false, false, "updated"),
+            ([false, true], [false, true], false, false, "updated"),
+            ([true, false], [true, false], false, false, "updated"),
+            ([true, true], [true, true], false, true, "updated"),
+            ([true, true], [true, true], false, false, "unchanged"),
+            // Exporting or unsetting a default does not change the resolved homes.
+            ([false, false], [false, true], true, false, "updated"),
+            ([false, false], [true, false], true, false, "updated"),
+            ([true, false], [false, false], true, false, "updated"),
         ] {
             let f = Fixture::new();
-            let xdg_config = f.root().join(r#"xdg"config\%"#);
-            let xdg_state = f.root().join(r#"xdg"state\%"#);
-            let config = if config_override {
-                xdg_config
+            let config = if !default_homes && exported[0] {
+                f.root().join(r#"xdg"config\%"#)
             } else {
                 f.home().join(".config")
             };
-            let state = if state_override {
-                xdg_state
+            let state = if !default_homes && exported[1] {
+                f.root().join(r#"xdg"state\%"#)
             } else {
                 f.home().join(".local/state")
             };
@@ -229,19 +295,15 @@ fn init_and_setup_upgrade_an_untouched_unit_from_0_0_33() {
             } else {
                 state.clone()
             };
-            let overrides = [
-                (
-                    "XDG_CONFIG_HOME",
-                    config_override.then_some(config.as_path()),
-                ),
-                (
-                    "XDG_STATE_HOME",
-                    state_override.then_some(raw_state.as_path()),
-                ),
-            ];
+            let overrides = |[config_set, state_set]: [bool; 2]| {
+                [
+                    ("XDG_CONFIG_HOME", config_set.then_some(config.as_path())),
+                    ("XDG_STATE_HOME", state_set.then_some(raw_state.as_path())),
+                ]
+            };
             let run = |args: &[&str]| {
                 let mut command = f.command(args);
-                for (name, value) in overrides {
+                for (name, value) in overrides(exported) {
                     match value {
                         Some(path) => command.env(name, path),
                         None => command.env_remove(name),
@@ -250,7 +312,7 @@ fn init_and_setup_upgrade_an_untouched_unit_from_0_0_33() {
                 command.output().unwrap()
             };
             let unit = config.join("systemd/user/troll.service");
-            let legacy = unit_0_0_33(overrides);
+            let legacy = unit_0_0_33(overrides(installed));
             if init {
                 json(run(&["init", "--yes", "--json"]), 0);
             }

@@ -16,7 +16,7 @@ use std::{
 
 use serde::Serialize;
 use troll_core::{Config, Permanent, ProbeError, Registry, Store};
-use troll_probe::LinuxProbe;
+use troll_probe::{LinuxProbe, ListenerProbe};
 
 use crate::{
     cli::{ClaimArgs, Color, RoleArg},
@@ -28,7 +28,7 @@ use crate::{
 
 use self::{
     display::WizardTheme,
-    ports::{AvailablePort, Ports},
+    ports::{AvailablePort, Ports, RunningService},
     prompt::{Defaults, Prompter, Terminal},
 };
 
@@ -72,12 +72,6 @@ struct Init<'a> {
     service: bool,
 }
 
-#[derive(Clone, Copy)]
-enum ServicePort {
-    Selected(u16),
-    Kept { running: u16 },
-}
-
 impl Init<'_> {
     fn run(
         &self,
@@ -87,6 +81,7 @@ impl Init<'_> {
         let path = self.config_home.join(config::FILE_NAME);
         let mut result = InitResult::new(&path);
         if self.yes && config::exists(&path)? {
+            self.check_kept_config_service(&path)?;
             result.config.status = "kept";
             if let Some(unit) = self.choose_unit(prompter)? {
                 result.service = Some(unit.install(false)?);
@@ -131,28 +126,14 @@ impl Init<'_> {
             return Ok(result.cancelled());
         };
         let choices = self.service_ports(&config, &registry, ephemeral.as_ref())?;
-        let (service_port_detail, service_port) = match port {
-            ServicePort::Selected(port) => {
-                let action = match choices.check(port)? {
-                    AvailablePort::Claimed { running: true, .. } => {
-                        "reuse claim, running service keeps serving this port"
-                    }
-                    AvailablePort::Claimed { .. } => "reuse claim",
-                    AvailablePort::Free => "create permanent claim",
-                };
-                (format!("{port} ({action})"), Some(port))
+        let service_port_action = match choices.check(port)? {
+            AvailablePort::Claimed { running: true, .. } => {
+                "reuse claim, running service keeps serving this port"
             }
-            ServicePort::Kept { .. } => {
-                let detail = match config.service_port {
-                    Some(port) if choices.kept_claim(port).is_some() => {
-                        format!("{port} (configured port and claim kept)")
-                    }
-                    Some(port) => format!("{port} (configured port kept)"),
-                    None => "unset (kept)".to_owned(),
-                };
-                (detail, config.service_port)
-            }
+            AvailablePort::Claimed { .. } => "reuse claim",
+            AvailablePort::Free => "create permanent claim",
         };
+        let service_port = Some(port);
 
         let unit = self.choose_unit(prompter)?;
         let enable = unit.is_some()
@@ -178,7 +159,7 @@ impl Init<'_> {
         }
 
         let mut summary = format!(
-            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {service_port_detail}\nSystemd user unit: {}\nEnable the service now: {}\n",
+            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({service_port_action})\nSystemd user unit: {}\nEnable the service now: {}\n",
             if updated.is_some() { "write" } else { "keep" },
             path,
             config.policy.lease_range.start(),
@@ -187,10 +168,7 @@ impl Init<'_> {
                 .map_or_else(|| "skip".into(), |unit| format!("{:?}", unit.path)),
             if enable { "yes" } else { "no" },
         );
-        if let ServicePort::Kept { running, .. } = port {
-            summary.push_str(&ports::unknown_registry_note(running));
-            summary.push('\n');
-        } else if updated.is_some()
+        if updated.is_some()
             && let Some(running) = choices.running_port()
         {
             summary.push_str(&format!(
@@ -202,7 +180,6 @@ impl Init<'_> {
             return Ok(result.cancelled());
         }
 
-        config.service_port = service_port;
         self.commit(
             &path,
             previous.as_deref(),
@@ -221,6 +198,31 @@ impl Init<'_> {
         Ok(result)
     }
 
+    fn check_kept_config_service(&self, path: &Path) -> Result<(), CliError> {
+        // A keep still may install a unit. Verify an older listener before
+        // doing so, without parsing existing config on the ordinary keep path.
+        let Some(service) = RunningService::read(&self.state_home, &self.config_home, &self.probe)
+        else {
+            return Ok(());
+        };
+        let Some(error) = service.unknown_identity() else {
+            return Ok(());
+        };
+        if !service.owns_listeners(&self.probe.report()?) {
+            return Ok(());
+        }
+
+        let text = config::read(path)?.unwrap_or_default();
+        let config = Config::parse(&self.config_home, &text, None)
+            .map_err(|error| CliError::Config(path.to_owned(), error))?;
+        if config.service_port.is_none_or(|port| port == service.port)
+            || service.has_claim(&Store::new(config.registry_home).load()?)
+        {
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn ephemeral_range(&self) -> Result<EphemeralRange, CliError> {
         (self.read_range)().map_err(CliError::EphemeralRange)
     }
@@ -231,14 +233,7 @@ impl Init<'_> {
         registry: &'a Registry,
         ephemeral: Option<&'a RangeInclusive<u16>>,
     ) -> Result<Ports<'a>, CliError> {
-        Ports::scan(
-            registry,
-            &config.policy.lease_range,
-            ephemeral,
-            &self.state_home,
-            &config.registry_home,
-            &self.probe,
-        )
+        Ports::scan(registry, config, ephemeral, &self.state_home, &self.probe)
     }
 
     fn choose_service_port(
@@ -246,25 +241,7 @@ impl Init<'_> {
         choices: &Ports<'_>,
         configured: Option<u16>,
         prompter: &mut dyn Prompter,
-    ) -> Result<Option<ServicePort>, CliError> {
-        if let Some(running) = choices.unknown_registry_port() {
-            let note = ports::unknown_registry_note(running);
-            if self.yes {
-                return Err(CliError::InvalidInit(note));
-            }
-            if let Some(port) = configured {
-                let detail = format!("Keep the configured service port {port}. {note}");
-                let Some(answer) = prompter.ask_text("Service port", &detail, &port.to_string())?
-                else {
-                    return Ok(None);
-                };
-                if answer.parse::<u16>() != Ok(port) {
-                    return Err(CliError::InvalidInit(detail));
-                }
-            }
-            return Ok(Some(ServicePort::Kept { running }));
-        }
-
+    ) -> Result<Option<u16>, CliError> {
         let (default, detail) = match choices.suggest(configured) {
             Ok(port) => (
                 port.to_string(),
@@ -286,7 +263,7 @@ impl Init<'_> {
         let port = answer.parse().map_err(|_| {
             CliError::InvalidInit("enter a service port from 1 through 65535".into())
         })?;
-        Ok(Some(ServicePort::Selected(port)))
+        Ok(Some(port))
     }
 
     fn choose_unit(&self, prompter: &mut dyn Prompter) -> Result<Option<Unit>, CliError> {
@@ -313,7 +290,7 @@ impl Init<'_> {
         previous: Option<&str>,
         updated: Option<&str>,
         config: Config,
-        port: ServicePort,
+        port: u16,
         result: &mut InitResult,
     ) -> Result<(), CliError> {
         let _lock = platform::lock_setup_dir(&self.config_home).map_err(|error| {
@@ -326,6 +303,7 @@ impl Init<'_> {
         if self.yes && config::exists(path)? {
             // Another init or an editor wrote config after preview. --yes is
             // still a keep operation and must not create a different claim.
+            self.check_kept_config_service(path)?;
             result.config.status = "kept";
             return Ok(());
         }
@@ -337,45 +315,35 @@ impl Init<'_> {
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
         let registry = Store::new(&config.registry_home).load()?;
         let ports = self.service_ports(&config, &registry, ephemeral.as_ref())?;
-        result.claim = match port {
-            ServicePort::Kept { .. } => config
-                .service_port
-                .and_then(|port| ports.kept_claim(port))
-                .map(|entry| ClaimResult {
-                    status: "reused",
-                    entry: entry.clone(),
+        result.claim = Some(match ports.check(port)? {
+            AvailablePort::Claimed { entry, running } => ClaimResult {
+                status: "reused",
+                entry: entry.clone(),
+                running,
+            },
+            AvailablePort::Free => {
+                // The normal claim operation rechecks registry ownership
+                // under its store lock before making any registry changes.
+                let context = Context::from_config(config, self.probe.clone(), None);
+                let claim = build_claim(
+                    &context,
+                    ClaimArgs {
+                        port,
+                        project: ports::PROJECT.into(),
+                        service: ports::SERVICE.into(),
+                        bind: None,
+                        role: RoleArg::Service,
+                        container: None,
+                        used_by: None,
+                    },
+                )?;
+                ClaimResult {
+                    status: "created",
+                    entry: claim.entry,
                     running: false,
-                }),
-            ServicePort::Selected(port) => Some(match ports.check(port)? {
-                AvailablePort::Claimed { entry, running } => ClaimResult {
-                    status: "reused",
-                    entry: entry.clone(),
-                    running,
-                },
-                AvailablePort::Free => {
-                    // The normal claim operation rechecks registry ownership
-                    // under its store lock before making any registry changes.
-                    let context = Context::from_config(config, self.probe.clone(), None);
-                    let claim = build_claim(
-                        &context,
-                        ClaimArgs {
-                            port,
-                            project: ports::PROJECT.into(),
-                            service: ports::SERVICE.into(),
-                            bind: None,
-                            role: RoleArg::Service,
-                            container: None,
-                            used_by: None,
-                        },
-                    )?;
-                    ClaimResult {
-                        status: "created",
-                        entry: claim.entry,
-                        running: false,
-                    }
                 }
-            }),
-        };
+            }
+        });
 
         if let Some(text) = updated {
             if config::read(path)?.as_deref() != previous {

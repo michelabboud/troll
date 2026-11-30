@@ -1,7 +1,7 @@
 use std::{ops::RangeInclusive, path::Path};
 
 use troll_core::{
-    DEFAULT_BIND, OperationError, Permanent, Policy, ProbeError, Refused, Registry, Role,
+    Config, DEFAULT_BIND, OperationError, Permanent, Policy, ProbeError, Refused, Registry, Role,
 };
 use troll_probe::{LinuxProbe, ListenerProbe, ProbeReport};
 
@@ -15,12 +15,6 @@ const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
 const DEFAULT_SERVICE_PORT: u16 = 8123;
 pub(super) const PROJECT: &str = "troll";
 pub(super) const SERVICE: &str = "troll serve";
-
-pub(super) fn unknown_registry_note(port: u16) -> String {
-    format!(
-        "A running troll service on port {port} has an unknown startup registry. Restart it with `systemctl --user restart troll.service` and rerun `troll init` to verify its registry."
-    )
-}
 
 pub(super) fn parse_range(answer: &str) -> Result<RangeInclusive<u16>, CliError> {
     let invalid = || CliError::InvalidInit("enter the lease range as FIRST-LAST".into());
@@ -60,9 +54,58 @@ pub(super) struct Ports<'a> {
 }
 
 #[derive(Clone, Copy)]
-struct RunningService {
-    port: u16,
+pub(super) struct RunningService {
+    pub(super) port: u16,
+    pid: u32,
     matches_registry: Option<bool>,
+}
+
+impl RunningService {
+    pub(super) fn read(
+        state_home: &Path,
+        registry_home: &Path,
+        probe: &LinuxProbe,
+    ) -> Option<Self> {
+        let status = ServiceStatus::read(&state_home.join(FILE_NAME))
+            .ok()
+            .flatten()?;
+        Some(Self {
+            port: status.live_port(probe).ok().flatten()?,
+            pid: status.pid(),
+            matches_registry: status.matches_registry(registry_home),
+        })
+    }
+
+    pub(super) fn owns_listeners(self, report: &ProbeReport) -> bool {
+        if report.unparsed_listening_ports.contains(&self.port) {
+            return false;
+        }
+        let mut listeners = report
+            .listeners
+            .iter()
+            .filter(|socket| socket.port == self.port)
+            .peekable();
+        listeners.peek().is_some()
+            && listeners.all(|socket| {
+                !socket.owners.is_empty() && socket.owners.iter().all(|owner| owner.pid == self.pid)
+            })
+    }
+
+    pub(super) fn has_claim(self, registry: &Registry) -> bool {
+        registry
+            .permanent
+            .iter()
+            .any(|entry| entry.port == self.port && is_service(entry))
+    }
+
+    pub(super) fn unknown_identity(self) -> Option<CliError> {
+        self.matches_registry
+            .is_none()
+            .then_some(CliError::ServiceIdentityUnknown {
+                port: self.port,
+                pid: self.pid,
+            })
+    }
 }
 
 pub(super) enum AvailablePort<'a> {
@@ -73,28 +116,35 @@ pub(super) enum AvailablePort<'a> {
 impl<'a> Ports<'a> {
     pub(super) fn scan(
         registry: &'a Registry,
-        lease: &'a RangeInclusive<u16>,
+        config: &'a Config,
         ephemeral: Option<&'a RangeInclusive<u16>>,
         state_home: &Path,
-        registry_home: &Path,
         probe: &LinuxProbe,
     ) -> Result<Self, CliError> {
-        let mut ports = Self {
+        let report = probe.report()?;
+        let running_service = RunningService::read(state_home, &config.registry_home, probe)
+            .filter(|service| service.owns_listeners(&report));
+        let lease = &config.policy.lease_range;
+        if let Some(service) = running_service {
+            if let Some(error) = service.unknown_identity()
+                && (config.service_port == Some(service.port) || service.has_claim(registry))
+            {
+                return Err(error);
+            }
+            if lease.contains(&service.port) {
+                return Err(CliError::InvalidInit(format!(
+                    "the lease range includes running service port {}. Choose a different lease range.",
+                    service.port
+                )));
+            }
+        }
+        Ok(Self {
             registry,
             lease,
             ephemeral,
-            report: probe.report()?,
-            running_service: None,
-        };
-        ports.running_service = ports.detect_running_service(state_home, registry_home, probe);
-        if let Some(port) = ports.running_port()
-            && lease.contains(&port)
-        {
-            return Err(CliError::InvalidInit(format!(
-                "the lease range includes running service port {port}. Choose a different lease range."
-            )));
-        }
-        Ok(ports)
+            report,
+            running_service,
+        })
     }
 
     pub(super) fn running_port(&self) -> Option<u16> {
@@ -105,43 +155,6 @@ impl<'a> Ports<'a> {
         self.running_service
             .filter(|service| service.matches_registry == Some(false))
             .map(|service| service.port)
-    }
-
-    pub(super) fn unknown_registry_port(&self) -> Option<u16> {
-        self.running_service
-            .filter(|service| service.matches_registry.is_none())
-            .map(|service| service.port)
-    }
-
-    fn detect_running_service(
-        &self,
-        state_home: &Path,
-        registry_home: &Path,
-        probe: &LinuxProbe,
-    ) -> Option<RunningService> {
-        // Verify the listener independently of the registry and its claims.
-        let status = ServiceStatus::read(&state_home.join(FILE_NAME))
-            .ok()
-            .flatten()?;
-        let port = status.live_port(probe).ok().flatten()?;
-        if self.report.unparsed_listening_ports.contains(&port) {
-            return None;
-        }
-        let mut listeners = self
-            .report
-            .listeners
-            .iter()
-            .filter(|socket| socket.port == port)
-            .peekable();
-        (listeners.peek().is_some()
-            && listeners.all(|socket| {
-                !socket.owners.is_empty()
-                    && socket.owners.iter().all(|owner| owner.pid == status.pid())
-            }))
-        .then(|| RunningService {
-            port,
-            matches_registry: status.matches_registry(registry_home),
-        })
     }
 
     fn reserved(&self, port: u16) -> bool {
@@ -197,8 +210,10 @@ impl<'a> Ports<'a> {
     }
 
     pub(super) fn check(&self, port: u16) -> Result<AvailablePort<'_>, CliError> {
-        if let Some(running) = self.unknown_registry_port() {
-            return Err(CliError::InvalidInit(unknown_registry_note(running)));
+        if let Some(service) = self.running_service.filter(|service| service.port == port)
+            && let Some(error) = service.unknown_identity()
+        {
+            return Err(error);
         }
         if port == 0 || self.reserved(port) {
             return Err(CliError::InvalidInit(format!(
@@ -232,11 +247,6 @@ impl<'a> Ports<'a> {
             Some(entry) => AvailablePort::Claimed { entry, running },
             None => AvailablePort::Free,
         })
-    }
-
-    pub(super) fn kept_claim(&self, port: u16) -> Option<&Permanent> {
-        // Nothing is being allocated. Only report a claim when it is unambiguous.
-        self.service_claim(port).ok().flatten()
     }
 
     fn service_claim(&self, port: u16) -> Result<Option<&Permanent>, CliError> {
