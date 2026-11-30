@@ -42,12 +42,24 @@ The result has `directory`, a `files` array of objects with absolute `path` and 
 The service result is at the top level when running
 `troll setup service --json` and nested under `service` in an init result.
 Its `status` is `written` or `unchanged`. `UnitExists` (exit 3) indicates
-that an existing unit differs and can be replaced with `--force`. An
-unsupported operating system returns `Unsupported` (exit 1).
+that an existing unit differs and can be replaced with `--force`.
+`InvalidExecutablePath` (exit 3) means systemd cannot load the executable
+path. Install troll under a plain absolute UTF-8 path without quotes,
+backslashes or control characters. Spaces and literal percent signs are
+supported. An unsupported operating system returns `Unsupported` (exit 1).
 
 ```json
 {"schema":1,"path":"/home/demo/.config/systemd/user/troll.service","status":"written","next_commands":["systemctl --user daemon-reload","systemctl --user enable --now troll.service"],"activation":[]}
 ```
+
+The unit includes `Environment=` assignments for the absolute
+`XDG_CONFIG_HOME` and `XDG_STATE_HOME` values used during setup. Unset or
+relative values are omitted. An absolute value with invalid UTF-8,
+control characters or Unicode noncharacters returns `SetupIo` (exit 1)
+before installation. When
+`XDG_CONFIG_HOME` is set, the result includes a `note` explaining that the
+systemd user manager reads units from its own config home and may need
+the unit under `~/.config/systemd/user`.
 
 When the user explicitly enables the service in interactive init,
 `activation` lists the attempted commands in order, with `command`,
@@ -574,7 +586,7 @@ its report on check failure or lock timeout.
 | 0 | Success | Successful reply with `schema`. |
 | 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `MissingDataHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `SetupIo`, `Unsupported`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
-| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`, `ConfigChanged`, `NoServicePort`, `UnitExists`, `PluginExists`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`, `ConfigChanged`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
 A `CommittedNotDurable` error means the registry update took effect before

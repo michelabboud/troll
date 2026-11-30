@@ -1,7 +1,9 @@
 //! Installation and explicit activation of the Linux user service.
 
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
@@ -17,6 +19,7 @@ const UNIT_FILE: &str = "troll.service";
 const SYSTEMCTL: &str = "systemctl";
 const RELOAD: &[&str] = &["--user", "daemon-reload"];
 const ENABLE: &[&str] = &["--user", "enable", "--now", UNIT_FILE];
+const CONFIG_HOME_NOTE: &str = "The systemd user manager reads units from its own config home. If `systemctl --user` cannot find troll.service, make the unit available under ~/.config/systemd/user.";
 
 enum UnitChange {
     Unchanged,
@@ -37,6 +40,7 @@ fn require_linux() -> Result<(), CliError> {
 pub(crate) struct Unit {
     pub(crate) path: PathBuf,
     contents: String,
+    note: Option<&'static str>,
 }
 
 impl Unit {
@@ -49,9 +53,17 @@ impl Unit {
             .join(UNIT_FILE);
         let executable = env::current_exe()
             .map_err(|error| CliError::SetupIo("locate the executable for", path.clone(), error))?;
-        let contents = unit_contents(&executable)
+        let command = executable_word(&executable)?;
+        let xdg_config = env::var_os("XDG_CONFIG_HOME");
+        let xdg_state = env::var_os("XDG_STATE_HOME");
+        let contents = unit_contents(&command, xdg_config.as_deref(), xdg_state.as_deref())
             .map_err(|error| CliError::SetupIo("render the unit", path.clone(), error))?;
-        Ok(Self { path, contents })
+        let note = xdg_config.map(|_| CONFIG_HOME_NOTE);
+        Ok(Self {
+            path,
+            contents,
+            note,
+        })
     }
 
     /// Preview without creating a directory or altering an existing unit.
@@ -86,6 +98,7 @@ impl Unit {
             status,
             next_commands: [command_label(RELOAD), command_label(ENABLE)].into(),
             activation: Vec::new(),
+            note: self.note,
         })
     }
 
@@ -121,44 +134,68 @@ impl Unit {
     }
 }
 
-fn unit_contents(executable: &Path) -> io::Result<String> {
+fn executable_word(executable: &Path) -> Result<String, CliError> {
     let path = executable
         .to_str()
-        .filter(|_| executable.is_absolute())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "systemd needs an absolute UTF-8 executable path",
-            )
-        })?;
+        .filter(|path| {
+            executable.is_absolute()
+                && !path
+                    .chars()
+                    .any(|ch| ch.is_control() || matches!(ch, '"' | '\'' | '\\'))
+        })
+        .ok_or_else(|| CliError::InvalidExecutablePath(executable.to_owned()))?;
 
-    // A plain path needs no quotes. Systemd parses quotes and backslash escapes
-    // itself and expands % specifiers. A colon prefix disables $ substitution.
-    let quoted = path
-        .chars()
-        .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '"' | '\'' | '\\'));
-    let mut command = String::new();
-    if quoted {
-        command.push('"');
-    }
+    // Systemd expands % specifiers. A colon prefix disables $ substitution.
+    let mut command = path.replace('%', "%%");
     if path.contains('$') {
-        command.push(':');
+        command.insert(0, ':');
     }
-    for ch in path.chars() {
-        match ch {
-            '%' => command.push_str("%%"),
-            '"' => command.push_str("\\\""),
-            '\\' => command.push_str("\\\\"),
-            ch if ch.is_control() => command.push_str(&format!("\\u{:04x}", u32::from(ch))),
-            ch => command.push(ch),
-        }
+    if path.chars().any(char::is_whitespace) {
+        command = format!("\"{command}\"");
     }
-    if quoted {
-        command.push('"');
+    Ok(command)
+}
+
+fn unit_contents(
+    command: &str,
+    xdg_config: Option<&OsStr>,
+    xdg_state: Option<&OsStr>,
+) -> io::Result<String> {
+    let mut unit = format!(
+        "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={command} serve\nRestart=on-failure\n"
+    );
+    // Match the platform home resolver, which uses only absolute XDG paths.
+    for (name, value) in [
+        ("XDG_CONFIG_HOME", xdg_config),
+        ("XDG_STATE_HOME", xdg_state),
+    ] {
+        let Some(value) = value.filter(|value| Path::new(value).is_absolute()) else {
+            continue;
+        };
+        let value = value
+            .to_str()
+            .filter(|value| {
+                !value.chars().any(|ch| {
+                    // Systemd's UTF-8 validator also rejects Unicode noncharacters.
+                    ch.is_control()
+                        || matches!(ch, '\u{FDD0}'..='\u{FDEF}')
+                        || (u32::from(ch) & 0xFFFF) >= 0xFFFE
+                })
+            })
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{name} must be printable UTF-8 for a systemd environment assignment"),
+                )
+            })?;
+        let value = value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('%', "%%");
+        unit.push_str(&format!("Environment=\"{name}={value}\"\n"));
     }
-    Ok(format!(
-        "[Unit]\nDescription=Troll port manager\n\n[Service]\nExecStart={command} serve\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n"
-    ))
+    unit.push_str("\n[Install]\nWantedBy=default.target\n");
+    Ok(unit)
 }
 
 pub(crate) fn run(force: bool, json: bool) -> Result<(), CliError> {
@@ -203,6 +240,8 @@ pub(crate) struct ServiceResult {
     pub(crate) status: &'static str,
     next_commands: Vec<String>,
     activation: Vec<CommandResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -236,6 +275,9 @@ impl ServiceResult {
 
     pub(crate) fn write_human(&self, out: &mut dyn Write) -> Result<(), CliError> {
         writeln!(out, "Systemd user unit {:?}: {}.", self.path, self.status)?;
+        if let Some(note) = self.note {
+            writeln!(out, "{note}")?;
+        }
         for command in &self.activation {
             writeln!(out, "{}: {}.", command.command, command.status)?;
         }
@@ -258,22 +300,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unit_escapes_the_executable_as_one_systemd_word() {
-        let path = Path::new("/opt/troll %disk/with \"quotes\" and a \\slash/\n$HOME");
-        let unit = unit_contents(path).unwrap();
-        let exec = unit
-            .lines()
-            .find(|line| line.starts_with("ExecStart="))
-            .unwrap();
-        assert_eq!(
-            exec,
-            r#"ExecStart=":/opt/troll %%disk/with \"quotes\" and a \\slash/\u000a$HOME" serve"#
-        );
+    fn unit_escapes_spaces_and_percent_in_executable_paths() {
+        let path = Path::new("/opt/troll %disk/$HOME");
+        let command = executable_word(path).unwrap();
+        let unit = unit_contents(&command, None, None).unwrap();
         assert_eq!(
             unit.lines()
                 .filter(|line| line.starts_with("ExecStart="))
-                .count(),
-            1
+                .collect::<Vec<_>>(),
+            [r#"ExecStart=":/opt/troll %%disk/$HOME" serve"#]
         );
+    }
+
+    #[test]
+    fn unit_refuses_quotes_backslashes_and_controls_in_executable_paths() {
+        for path in [
+            "/opt/it's troll",
+            "/opt/a\"b/troll",
+            "/opt/a\\b/troll",
+            "/opt/a\nb/troll",
+            "/opt/a\tb/troll",
+        ] {
+            let path = Path::new(path);
+            assert!(
+                matches!(executable_word(path), Err(CliError::InvalidExecutablePath(actual)) if actual == path)
+            );
+        }
     }
 }

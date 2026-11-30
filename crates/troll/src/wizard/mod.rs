@@ -28,7 +28,7 @@ use crate::{
 
 use self::{
     display::WizardTheme,
-    ports::Ports,
+    ports::{AvailablePort, Ports},
     prompt::{Defaults, Prompter, Terminal},
 };
 
@@ -138,7 +138,13 @@ impl Init<'_> {
         let port = port.parse::<u16>().map_err(|_| {
             CliError::InvalidInit("enter a service port from 1 through 65535".into())
         })?;
-        let reuse = choices.check(port)?.is_some();
+        let port_action = match choices.check(port)? {
+            AvailablePort::Claimed { running: true, .. } => {
+                "reuse claim, running service keeps serving this port"
+            }
+            AvailablePort::Claimed { .. } => "reuse claim",
+            AvailablePort::Free => "create permanent claim",
+        };
 
         let unit = self.choose_unit(prompter)?;
         let enable = unit.is_some()
@@ -166,16 +172,11 @@ impl Init<'_> {
         }
 
         let summary = format!(
-            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({})\nSystemd user unit: {}\nEnable the service now: {}\nApply these settings?",
+            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({port_action})\nSystemd user unit: {}\nEnable the service now: {}\nApply these settings?",
             if updated.is_some() { "write" } else { "keep" },
             path,
             config.policy.lease_range.start(),
             config.policy.lease_range.end(),
-            if reuse {
-                "reuse claim"
-            } else {
-                "create permanent claim"
-            },
             unit.as_ref()
                 .map_or_else(|| "skip".into(), |unit| format!("{:?}", unit.path)),
             if enable { "yes" } else { "no" },
@@ -261,11 +262,12 @@ impl Init<'_> {
             probe: &self.probe,
         };
         let claim = match ports.check(port)? {
-            Some(entry) => ClaimResult {
+            AvailablePort::Claimed { entry, running } => ClaimResult {
                 status: "reused",
                 entry: entry.clone(),
+                running,
             },
-            None => {
+            AvailablePort::Free => {
                 // The normal claim operation rechecks registry ownership
                 // under its store lock before making any registry changes.
                 let context = Context::from_config(config, self.probe.clone(), None);
@@ -284,6 +286,7 @@ impl Init<'_> {
                 ClaimResult {
                     status: "created",
                     entry: claim.entry,
+                    running: false,
                 }
             }
         };
@@ -331,6 +334,8 @@ struct ConfigResult {
 struct ClaimResult {
     status: &'static str,
     entry: Permanent,
+    #[serde(skip)]
+    running: bool,
 }
 
 impl InitResult {
@@ -367,6 +372,13 @@ impl InitResult {
                 "Service port {}: claim {}.",
                 claim.entry.port, claim.status
             )?;
+            if claim.running {
+                writeln!(
+                    out,
+                    "The running service keeps serving port {}.",
+                    claim.entry.port
+                )?;
+            }
         }
         if let Some(service) = &self.service {
             service.write_human(out)?;

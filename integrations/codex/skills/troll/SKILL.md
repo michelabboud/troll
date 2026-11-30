@@ -7,12 +7,15 @@ description: Manage local ports, claims and leases with troll when a process nee
 
 Use troll when choosing, checking or managing a local port. Discover the host's actual MCP tool names and schemas; plugin tools may be namespaced.
 
-- **Tests:** bind port 0 and let the operating system choose. Never lease or claim a test port.
-- **Temporary reachable process:** use `troll_lease`, renew with `troll_renew` while needed, and finish with `troll_release`. Alternatively run `troll with -- <cmd>`: it leases a port, exports `PORT` and `TROLL_PORT` to the child, and releases it on exit.
-- **Long-lived app or shared service:** use `troll_claim` for a permanent claim as a project decision. Prefer a lease when unsure. Set role `app` for an application or `service` for a shared service; a service may list `container` and `used_by`.
+- **Ephemeral ports.** Tests and any throwaway server that can report its assigned port bind port 0, read back the port the OS chose, and register nothing.
+- **Leases.** Use a lease for a temporary process that needs its port number before it starts and must be reachable by a person or another process. Use `troll_lease`, renew with `troll_renew`, and finish with `troll_release`. Or use `troll with -- <cmd>` to lease a port, export `PORT` and `TROLL_PORT` to the child, and release it on exit.
+- **Permanent claims.** Make a claim as a project decision for a long-lived app or shared service. Use `troll_claim` with role `app` for an application or `service` for a shared service. A service may list `container` and `used_by`.
+- If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 - Before binding a fixed port, call `troll_check`. Use `troll_list` for the overview and drift.
-- Renewing or releasing a lease requires its `leased_at`, from the lease reply, `troll_check`, or `troll_list`.
-- After a cancelled, timed-out or failed call, wait for the registry lock timeout (10 seconds by default), then read the port with `troll_check` or `troll_list` before retrying. A negative snapshot is uncertain: the call may still reach the lock later. Check again later and prefer renewing or releasing a lease found there to issuing a second lease.
+- Renewing or releasing a lease requires the original `leased_at` for the lease you intend to change. Keep it from the lease reply or look it up with `troll_check` or `troll_list` before the first attempt.
+- After a cancelled, timed-out or failed call, wait for the registry lock timeout (10 seconds by default), then use `troll_check` or `troll_list` before retrying. The snapshot may precede the call reaching the lock, so a negative result leaves the outcome uncertain. Check again later.
+- Retry a renew or release only with the `leased_at` you already had. A different `leased_at` on that port identifies a replacement. Leave it alone.
+- If a lease reply was lost, treat a lease found later as yours only if its project and purpose both match your request. Otherwise leave it alone and take a new lease.
 - Never hand-write or edit a claim file or `registry.toml`; troll owns the registry.
 
 Without MCP, use `troll lease --json`, `troll check --json`, and `troll with -- <cmd>`; consult `troll --help` for arguments and other commands.

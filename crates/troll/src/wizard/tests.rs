@@ -1,7 +1,10 @@
 use std::{
     collections::VecDeque,
     fs,
-    os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+    os::unix::{
+        fs::{PermissionsExt, symlink},
+        process::ExitStatusExt,
+    },
     process::ExitStatus,
 };
 
@@ -82,11 +85,28 @@ impl Fixture {
     fn listeners(&self, ports: &[u16]) {
         let mut tcp = TCP_HEADER.to_owned();
         for (i, port) in ports.iter().enumerate() {
+            let inode = 12345 + i;
             tcp.push_str(&format!(
-                " {i}: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 12345\n"
+                " {i}: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 {inode}\n"
             ));
         }
         fs::write(self.dir.path().join("proc/net/tcp"), tcp).unwrap();
+    }
+
+    fn listener_owner(&self, name: &str, exe: Option<&Path>) {
+        let process = self.dir.path().join("proc/42");
+        fs::create_dir_all(process.join("fd")).unwrap();
+        fs::write(process.join("comm"), format!("{name}\n")).unwrap();
+        // Include numeric fields 4 through 22, ending with the process start time.
+        fs::write(
+            process.join("stat"),
+            format!("42 ({name}) S {}1\n", "0 ".repeat(18)),
+        )
+        .unwrap();
+        symlink("socket:[12345]", process.join("fd/3")).unwrap();
+        if let Some(exe) = exe {
+            symlink(exe, process.join("exe")).unwrap();
+        }
     }
 }
 
@@ -415,6 +435,101 @@ fn init_reuses_its_own_service_claim_on_retry() {
     assert_eq!(reused.status, "reused");
     assert_eq!(fs::read(registry_path).unwrap(), before);
     assert!(!f.home().join("registry.toml.bak").exists());
+}
+
+#[test]
+fn init_keeps_the_port_of_its_running_service() {
+    let exe = std::env::current_exe().unwrap();
+    for (configured, owner, owner_exe) in [
+        (true, "troll", None),
+        (true, "renamed-troll", Some(exe.as_path())),
+        (false, "troll", None),
+    ] {
+        let f = Fixture::new();
+        let claim = f.claim(8234, "troll", "troll serve", Role::Service);
+        if configured {
+            f.write_config("service_port = 8234\n");
+        }
+        f.listeners(&[8234]);
+        f.listener_owner(owner, owner_exe);
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Default),
+            ("Background service", No),
+            ("Summary", Yes),
+        ]);
+        let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+        assert_eq!(
+            result.config.status,
+            if configured { "kept" } else { "written" }
+        );
+        assert_eq!(result.claim.as_ref().unwrap().status, "reused");
+        assert_eq!(Store::new(f.home()).load().unwrap().permanent, [claim]);
+        assert_eq!(
+            Config::parse(&f.home(), &fs::read_to_string(f.config()).unwrap(), None)
+                .unwrap()
+                .service_port,
+            Some(8234)
+        );
+        assert!(
+            script
+                .detail("Summary")
+                .contains("running service keeps serving")
+        );
+        let mut human = Vec::new();
+        result.write_human(&mut human).unwrap();
+        assert!(
+            String::from_utf8(human)
+                .unwrap()
+                .contains("running service keeps serving")
+        );
+    }
+}
+
+#[test]
+fn init_refuses_listeners_without_a_matching_troll_owner_and_claim() {
+    for (claimed, owner, ports) in [
+        (true, "other", &[8234][..]),
+        (false, "troll", &[8234][..]),
+        (true, "troll", &[8234, 8234][..]),
+    ] {
+        let f = Fixture::new();
+        f.write_config("service_port = 8234\n");
+        if claimed {
+            f.claim(8234, "troll", "troll serve", Role::Service);
+        }
+        f.listeners(ports);
+        f.listener_owner(owner, None);
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Text("8234")),
+        ]);
+        assert!(matches!(
+            f.init().run(&mut script, &mut Runner::default()),
+            Err(CliError::ServicePortListening(8234))
+        ));
+    }
+}
+
+#[test]
+fn init_wraps_from_unavailable_maximum_service_port_to_the_default_range() {
+    let f = Fixture::new();
+    f.write_config("service_port = 65535\nlease_range = [8123, 8124]\n");
+    let existing = f.claim(8125, "other", "monitor", Role::App);
+    f.listeners(&[65535, 8126]);
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Background service", No),
+        ("Replace existing config.toml", Yes),
+        ("Summary", Yes),
+    ]);
+    let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+    assert_eq!(result.claim.unwrap().entry.port, 8127);
+    assert_eq!(Store::new(f.home()).load().unwrap().permanent[0], existing);
 }
 
 #[test]

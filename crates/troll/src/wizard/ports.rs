@@ -1,8 +1,9 @@
-use std::ops::RangeInclusive;
+use std::{env, ops::RangeInclusive};
 
 use troll_core::{
-    DEFAULT_BIND, ListenerCheck, OperationError, Permanent, Policy, Refused, Registry, Role,
+    DEFAULT_BIND, OperationError, Permanent, Policy, ProbeError, Refused, Registry, Role,
 };
+use troll_probe::{ListenerProbe, ProbeReport};
 
 use crate::error::CliError;
 
@@ -45,7 +46,12 @@ pub(super) struct Ports<'a> {
     pub(super) registry: &'a Registry,
     pub(super) lease: &'a RangeInclusive<u16>,
     pub(super) ephemeral: Option<&'a RangeInclusive<u16>>,
-    pub(super) probe: &'a dyn ListenerCheck,
+    pub(super) probe: &'a dyn ListenerProbe,
+}
+
+pub(super) enum AvailablePort<'a> {
+    Free,
+    Claimed { entry: &'a Permanent, running: bool },
 }
 
 impl Ports<'_> {
@@ -54,6 +60,7 @@ impl Ports<'_> {
     }
 
     pub(super) fn suggest(&self, configured: Option<u16>) -> Result<u16, CliError> {
+        let report = self.probe.report()?;
         if configured.is_none() {
             // Reuse a claim left by an interrupted init, including a port the
             // user entered explicitly before config.toml could be published.
@@ -66,22 +73,23 @@ impl Ports<'_> {
                 .collect();
             own.sort_unstable();
             for port in own {
-                if !self.reserved(port) && self.can_suggest(port)? {
+                if !self.reserved(port) && self.can_suggest(port, &report)? {
                     return Ok(port);
                 }
             }
         }
         let start = configured.unwrap_or(DEFAULT_SERVICE_PORT);
-        for port in (start..=u16::MAX).filter(|port| !self.reserved(*port)) {
-            if self.can_suggest(port)? {
+        let candidates = (start..=u16::MAX).chain(DEFAULT_SERVICE_PORT..start);
+        for port in candidates.filter(|port| !self.reserved(*port)) {
+            if self.can_suggest(port, &report)? {
                 return Ok(port);
             }
         }
-        Err(CliError::NoServicePort(start))
+        Err(CliError::NoServicePort(start.min(DEFAULT_SERVICE_PORT)))
     }
 
-    fn can_suggest(&self, port: u16) -> Result<bool, CliError> {
-        match self.check(port) {
+    fn can_suggest(&self, port: u16, report: &ProbeReport) -> Result<bool, CliError> {
+        match self.check_with_report(port, report) {
             Ok(_) => Ok(true),
             Err(
                 CliError::ServicePortListening(_)
@@ -93,7 +101,15 @@ impl Ports<'_> {
         }
     }
 
-    pub(super) fn check(&self, port: u16) -> Result<Option<&Permanent>, CliError> {
+    pub(super) fn check(&self, port: u16) -> Result<AvailablePort<'_>, CliError> {
+        self.check_with_report(port, &self.probe.report()?)
+    }
+
+    fn check_with_report(
+        &self,
+        port: u16,
+        report: &ProbeReport,
+    ) -> Result<AvailablePort<'_>, CliError> {
         if port == 0 || self.reserved(port) {
             return Err(CliError::InvalidInit(format!(
                 "service port {port} must be nonzero and outside the lease and ephemeral ranges"
@@ -131,9 +147,41 @@ impl Ports<'_> {
                 .into(),
             ));
         }
-        if self.probe.is_listening(port)? {
+        if report.unparsed_listening_ports.contains(&port) {
             return Err(CliError::ServicePortListening(port));
         }
-        Ok(claim)
+        let mut listeners = report
+            .listeners
+            .iter()
+            .filter(|socket| socket.port == port)
+            .peekable();
+        let running = listeners.peek().is_some();
+        if running {
+            let executable = env::current_exe().ok();
+            if claim.is_none()
+                || !listeners.all(|socket| {
+                    !socket.owners.is_empty()
+                        && socket.owners.iter().all(|owner| {
+                            owner.name.as_deref() == Some(PROJECT)
+                                || executable
+                                    .as_ref()
+                                    .is_some_and(|path| owner.exe.as_ref() == Some(path))
+                        })
+                })
+            {
+                return Err(CliError::ServicePortListening(port));
+            }
+        }
+        if report.unreadable_rows != 0 {
+            return Err(ProbeError::new(format!(
+                "listener scan was incomplete ({} unreadable rows)",
+                report.unreadable_rows
+            ))
+            .into());
+        }
+        Ok(match claim {
+            Some(entry) => AvailablePort::Claimed { entry, running },
+            None => AvailablePort::Free,
+        })
     }
 }
