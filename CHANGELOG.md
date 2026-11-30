@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.27 — 2026-11-30
+
+- Task 3.1: `troll serve`, the local HTTP API.
+  - Listens on 127.0.0.1 only; any other address is refused at start.
+  - Every request must name `127.0.0.1:<port>` or `localhost:<port>` as its
+    host (this defeats DNS rebinding), and every change needs the session
+    token in the `X-Troll-Token` header. No cross-site access is granted.
+  - The token is random, written to the state folder with owner-only
+    permissions, and never logged.
+  - The eight routes from the plan return the same JSON as the command line.
+    Releasing or renewing a lease can name the lease's start time, so a page
+    can never act on a replacement lease.
+  - An hourly sweep, a clean shutdown with a 10-second limit, logging that can
+    never stall the service, one service per state folder, and `doctor`
+    reporting whether a service is running.
+- Config: `service_port` and `sweep_interval` (1 hour by default, at most 7
+  days).
+
 ## 0.0.26 — 2026-11-30
 
 - Sixth round of batch A fixes: a registry saved with a byte order mark (as

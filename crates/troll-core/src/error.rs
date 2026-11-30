@@ -12,6 +12,7 @@ pub enum Refused {
     NotHolder { port: u16, holder: String },
     SharedService { port: u16, used_by: Vec<String> },
     NotFound { port: u16 },
+    Changed { port: u16 },
     DurationTooLong { max: SignedDuration },
     Ambiguous { port: u16 },
 }
@@ -35,6 +36,7 @@ impl fmt::Display for Refused {
                 used_by.join(", ")
             ),
             Self::NotFound { port } => write!(f, "no matching entry for port {port}"),
+            Self::Changed { port } => write!(f, "the lease on port {port} has changed"),
             Self::DurationTooLong { max } => write!(f, "lease duration exceeds {max}"),
             Self::Ambiguous { port } => write!(f, "more than one entry matches port {port}"),
         }

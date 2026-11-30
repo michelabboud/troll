@@ -60,7 +60,9 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## doctor
 
-`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service availability and drift counts. It warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the capability self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report. The service is planned for task 3.1.
+`troll doctor [--json]` checks configuration, ranges, registry, locking, hard links, listener probe, service state and drift counts. The service row reads `serve.status` without opening `serve.lock`. It reports `running on port P` when the current boot ID matches and `/proc` confirms a live PID with the recorded start time, `not running` when the file is absent, and `not running (stale status file)` when the boot ID differs, the PID is dead, or the start time differs. An unreadable or malformed file, an unreadable boot ID, or a process probe error produces a warning naming `serve.status`.
+
+Doctor warns about duplicate port numbers and drift counts computed from partial scans. An immediately busy lock during the registry locking self-test produces a warning. Warnings alone exit 0. Failed checks exit 1. A registry read that times out waiting for the lock exits 4 after printing the full report.
 
 ## import-legacy
 
@@ -68,7 +70,11 @@ Both forms warn on an incomplete scan and report `complete` and `skipped_rows` i
 
 ## serve
 
-`troll serve [--port N] [--json]` is coming in task 3.1; it currently reports `NotBuilt` in the same human and JSON error forms. The planned service hosts the HTTP API, web page and automatic sweep.
+`troll serve [--port N] [--bind 127.0.0.1] [--json]` starts the local HTTP API and sweeps reclaimable leases every `sweep_interval` (default one hour, maximum seven days). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. Only one service can run per state directory. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. When standard error stalls and the log queue fills, the service drops ordinary log lines and reports how many when output resumes. SIGINT and SIGTERM allow up to 10 seconds for graceful shutdown.
+
+After acquiring `serve.lock` and binding, the service atomically writes `serve.status` in `$XDG_STATE_HOME/troll` if `XDG_STATE_HOME` is absolute, or in `$HOME/.local/state/troll` otherwise. It writes mode 0600 JSON with `schema: 1`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id` (the trimmed string from `/proc/sys/kernel/random/boot_id`), and the actual bound `port`. A status file from an older binary without `boot_id` produces a warning until the service publishes a new status file. The service attempts to remove the file on graceful shutdown.
+
+Mutations require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. Send POST bodies as `application/json`. Media types ending in `+json` return 415. For a release confirmed against a specific lease, send its RFC 3339 `leased_at` as a DELETE query parameter. Send it in the JSON body for a guarded renew. A fractional second, when present, has 1–9 digits. Seconds must be `00`–`59`, and the offset must be `Z`, `z`, or a numeric offset in `±hh:mm` form. In the DELETE query, encode `+` as `%2B`. Every `leased_at` emitted by troll qualifies. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
 
 ## mcp
 
@@ -87,11 +93,11 @@ The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CON
 | `project_roots` | `$HOME/projects` when `HOME` is set. |
 | `third_party` | `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`. |
 
-Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease` and `with` fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check. Sweep interval and service port configuration are planned.
+Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease` and `with` fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check.
 
 ## Lease states and listener kinds
 
-An `active` lease has not expired; `overdue` has expired but its port listens; `reclaimable` is silent and expired or has a dead holder PID; `unknown` means a relevant probe failed. Sweep removes only reclaimable leases and retains overdue and unknown ones. There is no automatic sweep until `serve` is built in task 3.1.
+An `active` lease has not expired; `overdue` has expired but its port listens; `reclaimable` is silent and expired or has a dead holder PID; `unknown` means a relevant probe failed. Sweep removes only reclaimable leases and retains overdue and unknown ones.
 
 The classifier reports `ours` for a process under a configured project root, `third-party` for a configured executable pattern, `system` when no owner is visible or its UID belongs to another user, and `unknown` when classification is not established. It uses the lowest-PID visible owner, checking project paths before executable names.
 

@@ -34,7 +34,23 @@
   embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes
   the fields and exit codes. `troll with` leases a port, starts a child with
   inherited standard streams, and releases that lease after waiting for it.
-  Later tasks add the axum service, embedded web page, and rmcp server.
+  Later tasks add the embedded web page and rmcp server.
+
+## HTTP service
+
+`crates/troll/src/serve` runs the Axum HTTP/1.1 API on IPv4 loopback. Its
+middleware checks the exact `Host` on every request, authenticates
+mutations with a startup token, checks the media type for routes with
+bodies, and logs the method, path, status and duration. The token lives in a
+private state directory, where startup publishes it using an atomic
+replacement. The service emits no cross-origin resource sharing headers.
+
+Handlers use the CLI's result builders and JSON types. They share one
+configuration, store and probe, and dispatch registry and probe work to
+Tokio's blocking pool. Lease deletion only searches leases. The background
+sweep uses the same builder and waits one configured interval before its
+first run. SIGINT and SIGTERM stop the listener, drain active requests and
+let a sweep in progress finish before exit.
 
 ## Invariants
 

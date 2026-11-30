@@ -5,8 +5,8 @@
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
 > **Status** — The Linux command line supports `claim`, `lease`, `check`,
-> `list`, `renew`, `release`, `sweep`, `with`, `doctor` and `--llm-guide`.
-> `serve`, `mcp`, `import-legacy`, `init` and `setup` are planned. See the
+> `list`, `renew`, `release`, `sweep`, `with`, `doctor`, `serve` and `--llm-guide`.
+> `mcp`, `import-legacy`, `init` and `setup` are planned. See the
 > [plan](docs/plans/2026-11-29-troll-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.

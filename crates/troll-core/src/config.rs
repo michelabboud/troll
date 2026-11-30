@@ -2,11 +2,16 @@ use std::{
     fmt,
     ops::RangeInclusive,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde::Deserialize;
+use time::SignedDuration;
 
 use crate::{ParseDurationError, Policy, PolicyError, parse_duration};
+
+pub const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_hours(1);
+const MAX_SWEEP_INTERVAL: SignedDuration = SignedDuration::days(7);
 
 /// Configuration decoded from the optional config file. The binary resolves
 /// the config directory and obtains the operating system's ephemeral range.
@@ -18,6 +23,8 @@ pub struct Config {
     pub project_roots: Option<Vec<PathBuf>>,
     /// `None` uses the classifier's default patterns.
     pub third_party: Option<Vec<String>>,
+    pub service_port: Option<u16>,
+    pub sweep_interval: Duration,
 }
 
 #[derive(Debug)]
@@ -27,6 +34,8 @@ pub enum ConfigError {
         field: &'static str,
         source: ParseDurationError,
     },
+    ZeroServicePort,
+    SweepIntervalTooLong,
     Policy(PolicyError),
     EphemeralOverlap {
         lease: RangeInclusive<u16>,
@@ -39,6 +48,12 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Toml(error) => error.fmt(f),
             Self::Duration { field, source } => write!(f, "invalid {field}: {source}"),
+            Self::ZeroServicePort => f.write_str("service_port must be between 1 and 65535"),
+            Self::SweepIntervalTooLong => write!(
+                f,
+                "sweep_interval must be at most {} days",
+                MAX_SWEEP_INTERVAL.whole_days(),
+            ),
             Self::Policy(error) => write!(f, "invalid lease policy: {error}"),
             Self::EphemeralOverlap { lease, ephemeral } => write!(
                 f,
@@ -58,7 +73,9 @@ impl std::error::Error for ConfigError {
             Self::Toml(error) => Some(error),
             Self::Duration { source, .. } => Some(source),
             Self::Policy(error) => Some(error),
-            Self::EphemeralOverlap { .. } => None,
+            Self::ZeroServicePort | Self::SweepIntervalTooLong | Self::EphemeralOverlap { .. } => {
+                None
+            }
         }
     }
 }
@@ -72,6 +89,8 @@ struct Fields {
     lease_range: Option<[u16; 2]>,
     project_roots: Option<Vec<PathBuf>>,
     third_party: Option<Vec<String>>,
+    service_port: Option<u16>,
+    sweep_interval: Option<String>,
 }
 
 impl Config {
@@ -111,6 +130,24 @@ impl Config {
                 (error, _) => ConfigError::Policy(error),
             })?;
 
+        if fields.service_port == Some(0) {
+            return Err(ConfigError::ZeroServicePort);
+        }
+        let sweep_interval = match fields.sweep_interval {
+            Some(duration) => {
+                let duration =
+                    parse_duration(&duration).map_err(|source| ConfigError::Duration {
+                        field: "sweep_interval",
+                        source,
+                    })?;
+                if duration > MAX_SWEEP_INTERVAL {
+                    return Err(ConfigError::SweepIntervalTooLong);
+                }
+                duration.unsigned_abs()
+            }
+            None => DEFAULT_SWEEP_INTERVAL,
+        };
+
         Ok(Self {
             registry_home: fields
                 .registry_home
@@ -123,6 +160,8 @@ impl Config {
                     .collect()
             }),
             third_party: fields.third_party,
+            service_port: fields.service_port,
+            sweep_interval,
         })
     }
 }
@@ -139,6 +178,49 @@ mod tests {
         assert_eq!(config.policy, Policy::default());
         assert_eq!(config.project_roots, None);
         assert_eq!(config.third_party, None);
+        assert_eq!(config.service_port, None);
+        assert_eq!(config.sweep_interval, Duration::from_secs(3600));
+    }
+
+    #[test]
+    fn parses_service_settings() {
+        for port in [1, 65535] {
+            let text = format!("service_port = {port}\nsweep_interval = '15m'");
+            let config = Config::parse(Path::new("config"), &text, None).unwrap();
+            assert_eq!(config.service_port, Some(port));
+            assert_eq!(config.sweep_interval, Duration::from_secs(900));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_service_settings() {
+        for (field, value) in [
+            ("service_port", "0"),
+            ("service_port", "-1"),
+            ("service_port", "65536"),
+            ("service_port", "'8123'"),
+            ("sweep_interval", "'0s'"),
+            ("sweep_interval", "'-1h'"),
+            ("sweep_interval", "'1w'"),
+            ("sweep_interval", "60"),
+        ] {
+            let text = format!("{field} = {value}");
+            let error = Config::parse(Path::new("config"), &text, None).unwrap_err();
+            assert!(error.to_string().contains(field), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn sweep_interval_accepts_seven_days_and_rejects_larger_values() {
+        let home = Path::new("config");
+        let config = Config::parse(home, "sweep_interval = '7d'", None).unwrap();
+        assert_eq!(config.sweep_interval, Duration::from_secs(604_800));
+        for value in ["604801s", "9223372036854775807s"] {
+            let text = format!("sweep_interval = '{value}'");
+            let error = Config::parse(home, &text, None).unwrap_err();
+            assert!(matches!(error, ConfigError::SweepIntervalTooLong));
+            assert!(error.to_string().contains("at most 7 days"));
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::{env, io::Write};
 
-use time::SignedDuration;
+use time::{OffsetDateTime, SignedDuration};
 use troll_core::{ClaimRequest, Lease, LeaseRequest, Released, SystemClock};
 
 use crate::{
@@ -10,7 +10,6 @@ use crate::{
         self, ClaimOutput, LeaseOutput, ReleaseOutput, ReleasedEntry, RenewOutput, SCHEMA,
         SweepOutput,
     },
-    platform,
 };
 
 use super::Context;
@@ -23,7 +22,7 @@ pub(super) fn holder() -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-pub(super) fn claim(context: &Context, args: ClaimArgs, json: bool) -> Result<(), CliError> {
+fn build_claim(context: &Context, args: ClaimArgs) -> Result<ClaimOutput, CliError> {
     let request = ClaimRequest {
         port: args.port,
         bind: args.bind,
@@ -36,10 +35,14 @@ pub(super) fn claim(context: &Context, args: ClaimArgs, json: bool) -> Result<()
     };
     context.ensure_registry_home()?;
     let entry = troll_core::claim(&context.store, &SystemClock, request)?;
-    let result = ClaimOutput {
+    Ok(ClaimOutput {
         schema: SCHEMA,
         entry,
-    };
+    })
+}
+
+pub(super) fn claim(context: &Context, args: ClaimArgs, json: bool) -> Result<(), CliError> {
+    let result = build_claim(context, args)?;
     output::write(json, &result, |out| {
         let entry = &result.entry;
         writeln!(
@@ -51,8 +54,9 @@ pub(super) fn claim(context: &Context, args: ClaimArgs, json: bool) -> Result<()
     })
 }
 
-pub(super) fn lease(context: &Context, args: LeaseArgs, json: bool) -> Result<(), CliError> {
-    let probe = platform::probe()?;
+pub(crate) fn build_lease(context: &Context, args: LeaseArgs) -> Result<LeaseOutput, CliError> {
+    context.require_ephemeral_range()?;
+    let probe = context.probe()?;
     let request = LeaseRequest {
         project: args.project,
         purpose: args.purpose,
@@ -65,17 +69,43 @@ pub(super) fn lease(context: &Context, args: LeaseArgs, json: bool) -> Result<()
     let entry = troll_core::lease(
         &context.store,
         &context.config.policy,
-        &probe,
+        probe,
         &SystemClock,
         request,
     )?;
-    let result = LeaseOutput {
+    Ok(LeaseOutput {
         schema: SCHEMA,
         entry,
-    };
+    })
+}
+
+pub(super) fn lease(context: &Context, args: LeaseArgs, json: bool) -> Result<(), CliError> {
+    let result = build_lease(context, args)?;
     output::write(json, &result, |out| {
         writeln!(out, "{}", result.entry.port)?;
         Ok(())
+    })
+}
+
+pub(crate) fn build_renew(
+    context: &Context,
+    port: u16,
+    duration: Option<SignedDuration>,
+    expected_leased_at: Option<OffsetDateTime>,
+) -> Result<RenewOutput, CliError> {
+    context.ensure_registry_home()?;
+    let entry = troll_core::renew(
+        &context.store,
+        &context.config.policy,
+        &SystemClock,
+        port,
+        None,
+        duration,
+        expected_leased_at,
+    )?;
+    Ok(RenewOutput {
+        schema: SCHEMA,
+        entry,
     })
 }
 
@@ -85,23 +115,40 @@ pub(super) fn renew(
     duration: Option<SignedDuration>,
     json: bool,
 ) -> Result<(), CliError> {
-    context.ensure_registry_home()?;
-    let entry = troll_core::renew(
-        &context.store,
-        &context.config.policy,
-        &SystemClock,
-        port,
-        None,
-        duration,
-    )?;
-    let result = RenewOutput {
-        schema: SCHEMA,
-        entry,
-    };
+    let result = build_renew(context, port, duration, None)?;
     output::write(json, &result, |out| {
         let expiry = output::timestamp(result.entry.expires_at)?;
         writeln!(out, "Renewed lease on port {port} until {expiry}.")?;
         Ok(())
+    })
+}
+
+fn build_release(
+    context: &Context,
+    port: u16,
+    force_shared: bool,
+) -> Result<ReleaseOutput, CliError> {
+    context.ensure_registry_home()?;
+    let entry = match troll_core::release(&context.store, port, None, force_shared)? {
+        Released::Permanent(entry) => ReleasedEntry::Permanent(entry),
+        Released::Lease(entry) => ReleasedEntry::Lease(entry),
+    };
+    Ok(ReleaseOutput {
+        schema: SCHEMA,
+        entry,
+    })
+}
+
+pub(crate) fn build_release_lease(
+    context: &Context,
+    port: u16,
+    expected_leased_at: Option<OffsetDateTime>,
+) -> Result<ReleaseOutput, CliError> {
+    context.ensure_registry_home()?;
+    let entry = troll_core::release_lease(&context.store, port, None, expected_leased_at)?;
+    Ok(ReleaseOutput {
+        schema: SCHEMA,
+        entry: ReleasedEntry::Lease(entry),
     })
 }
 
@@ -111,15 +158,7 @@ pub(super) fn release(
     force_shared: bool,
     json: bool,
 ) -> Result<(), CliError> {
-    context.ensure_registry_home()?;
-    let entry = match troll_core::release(&context.store, port, None, force_shared)? {
-        Released::Permanent(entry) => ReleasedEntry::Permanent(entry),
-        Released::Lease(entry) => ReleasedEntry::Lease(entry),
-    };
-    let result = ReleaseOutput {
-        schema: SCHEMA,
-        entry,
-    };
+    let result = build_release(context, port, force_shared)?;
     output::write(json, &result, |out| {
         match &result.entry {
             ReleasedEntry::Permanent(entry) => writeln!(
@@ -137,12 +176,12 @@ pub(super) fn release(
     })
 }
 
-pub(super) fn sweep(context: &Context, dry_run: bool, json: bool) -> Result<(), CliError> {
-    let probe = platform::probe()?;
+pub(crate) fn build_sweep(context: &Context, dry_run: bool) -> Result<SweepOutput, CliError> {
+    let probe = context.probe()?;
     if !dry_run {
         context.ensure_registry_home()?;
     }
-    let mut report = troll_core::sweep(&context.store, &probe, &probe, &SystemClock, dry_run)?;
+    let mut report = troll_core::sweep(&context.store, probe, probe, &SystemClock, dry_run)?;
     for leases in [
         &mut report.removed,
         &mut report.kept_overdue,
@@ -150,13 +189,17 @@ pub(super) fn sweep(context: &Context, dry_run: bool, json: bool) -> Result<(), 
     ] {
         leases.sort_by_key(|entry| (entry.port, entry.bind));
     }
-    let result = SweepOutput {
+    Ok(SweepOutput {
         schema: SCHEMA,
         dry_run,
         removed: report.removed,
         kept_overdue: report.kept_overdue,
         kept_unknown: report.kept_unknown,
-    };
+    })
+}
+
+pub(super) fn sweep(context: &Context, dry_run: bool, json: bool) -> Result<(), CliError> {
+    let result = build_sweep(context, dry_run)?;
     output::write(json, &result, |out| {
         let removed = if dry_run { "Would remove" } else { "Removed" };
         report_ports(out, removed, &result.removed)?;

@@ -101,10 +101,14 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Serve the local HTTP API and web page
+    /// Serve the local HTTP API and run automatic sweeps
     Serve {
-        #[arg(long, value_parser = value_parser!(u16).range(1..))]
+        /// Listening port (0 asks the operating system to choose)
+        #[arg(long)]
         port: Option<u16>,
+        /// Listening address (127.0.0.1 only)
+        #[arg(long, default_value = "127.0.0.1", value_name = "ADDRESS")]
+        bind: IpAddr,
     },
     /// Serve the Model Context Protocol over standard input and output
     Mcp,

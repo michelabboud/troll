@@ -1,15 +1,24 @@
 use std::{
     env,
     ffi::OsStr,
-    io::{self, IsTerminal},
-    path::PathBuf,
-    process::Child,
+    fs::{self, File, OpenOptions, TryLockError},
+    io::{self, IsTerminal, Write},
+    path::{Path, PathBuf},
+    process::{self, Child},
+    sync::atomic::{AtomicU64, Ordering},
+    thread,
+    time::{Duration, Instant},
 };
 
 use troll_core::ProbeError;
 use troll_probe::LinuxProbe;
 
 use crate::{cli::Color, error::CliError};
+
+const SERVICE_LOCK_FILE: &str = "serve.lock";
+const SERVICE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
+const SERVICE_LOCK_STARTUP_WINDOW: Duration = Duration::from_secs(1);
+static NEXT_STATE_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub fn use_color(choice: Color) -> bool {
     color_decision(
@@ -29,26 +38,206 @@ fn color_decision(choice: Color, terminal: bool, no_color: Option<&OsStr>) -> bo
 }
 
 pub fn config_home() -> Result<PathBuf, CliError> {
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
+    troll_home(
+        env::var_os("XDG_CONFIG_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+        ".config",
+    )
+    .ok_or(CliError::MissingConfigHome)
+}
+
+pub fn state_home() -> Result<PathBuf, CliError> {
+    troll_home(
+        env::var_os("XDG_STATE_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+        ".local/state",
+    )
+    .ok_or(CliError::MissingStateHome)
+}
+
+fn troll_home(xdg: Option<&OsStr>, home: Option<&OsStr>, fallback: &str) -> Option<PathBuf> {
+    xdg.map(Path::new)
         .filter(|path| path.is_absolute())
+        .map(Path::to_path_buf)
         .or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
+            home.map(Path::new)
                 .filter(|path| path.is_absolute())
-                .map(|home| home.join(".config"))
+                .map(|path| path.join(fallback))
         })
-        .ok_or(CliError::MissingConfigHome)?;
-    Ok(base.join("troll"))
+        .map(|base| base.join("troll"))
+}
+
+pub fn private_state_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::{
+            fs::{self, DirBuilder},
+            os::unix::fs::{DirBuilderExt, PermissionsExt},
+        };
+
+        DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "expected a private state directory with no group or other access",
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "private state directory setup is unsupported on this platform",
+        ))
+    }
+}
+
+fn create_private_file(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
+
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "private file creation is unsupported on this platform",
+        ))
+    }
+}
+
+pub fn write_private_state_file(dir: &Path, name: &str, contents: &[u8]) -> io::Result<()> {
+    private_state_dir(dir)?;
+    let (temp, mut file) = loop {
+        let sequence = NEXT_STATE_TEMP.fetch_add(1, Ordering::Relaxed);
+        let temp = dir.join(format!(".{name}-{}-{sequence}", process::id()));
+        match create_private_file(&temp) {
+            Ok(file) => break (temp, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let result = (|| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, dir.join(name))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Keep the returned file open to hold the service lock.
+pub fn acquire_service_lock(state_dir: &Path) -> io::Result<Option<File>> {
+    private_state_dir(state_dir)?;
+    let path = state_dir.join(SERVICE_LOCK_FILE);
+    let file = match create_private_file(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => open_service_lock(&path)?,
+        Err(error) => return Err(error),
+    };
+    // Integration tests can observe the first contention before releasing their lock.
+    #[cfg(debug_assertions)]
+    let mut report_contention = env::var_os("TROLL_TEST_SERVICE_LOCK_RETRY").is_some();
+    let deadline = Instant::now() + SERVICE_LOCK_STARTUP_WINDOW;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::Error(error)) => return Err(error),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        #[cfg(debug_assertions)]
+        if std::mem::take(&mut report_contention) {
+            let _ = writeln!(io::stderr().lock(), "troll test: serve.lock is busy");
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        thread::sleep(SERVICE_LOCK_RETRY_INTERVAL.min(remaining));
+    }
+}
+
+fn open_service_lock(path: &Path) -> io::Result<File> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "serve.lock is not a regular file",
+        ));
+    }
+    OpenOptions::new().read(true).write(true).open(path)
+}
+
+pub fn service_log_writer() -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+
+        // Keep the writer off the process-wide Stderr mutex, even during a stalled write.
+        io::stderr().as_fd().try_clone_to_owned().map(File::from)
+    }
+    #[cfg(not(unix))]
+    {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "service logging is unsupported on this platform",
+        ))
+    }
+}
+
+#[cfg(unix)]
+pub fn service_shutdown() -> io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+#[cfg(not(unix))]
+pub fn service_shutdown() -> io::Result<impl Future<Output = ()>> {
+    Err::<std::future::Pending<()>, _>(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "service shutdown is unsupported on this platform",
+    ))
+}
+
+pub fn probe() -> Result<LinuxProbe, ProbeError> {
+    let probe = proc_probe();
+    require_listener_probe(&probe)?;
+    Ok(probe)
 }
 
 // Allocation and sweep treat indeterminate probe results conservatively.
 // Fail explicitly on unsupported platforms before running either operation.
-pub fn probe() -> Result<LinuxProbe, ProbeError> {
-    let probe = proc_probe();
+pub fn require_listener_probe(probe: &LinuxProbe) -> Result<(), ProbeError> {
     #[cfg(not(target_os = "linux"))]
-    troll_probe::ListenerProbe::report(&probe)?;
-    Ok(probe)
+    troll_probe::ListenerProbe::report(probe)?;
+    #[cfg(target_os = "linux")]
+    let _ = probe;
+    Ok(())
 }
 
 pub fn proc_probe() -> LinuxProbe {
@@ -159,5 +348,28 @@ mod color_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod state_home_tests {
+    use super::*;
+
+    #[test]
+    fn state_home_uses_absolute_xdg_or_falls_back_to_absolute_home() {
+        let find = |xdg: Option<&str>, home: Option<&str>| {
+            troll_home(xdg.map(OsStr::new), home.map(OsStr::new), ".local/state")
+        };
+        assert_eq!(
+            find(Some("/custom/state"), None),
+            Some(PathBuf::from("/custom/state/troll"))
+        );
+        for xdg in [None, Some("relative"), Some("")] {
+            assert_eq!(
+                find(xdg, Some("/my-home")),
+                Some(PathBuf::from("/my-home/.local/state/troll"))
+            );
+        }
+        assert_eq!(find(Some("relative"), Some("also-relative")), None);
     }
 }

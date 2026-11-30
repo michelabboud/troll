@@ -74,28 +74,81 @@ impl LinuxProbe {
             .map_err(|err| read_error(&path, err))
     }
 
+    /// Read the kernel's boot ID from this procfs root, trimming whitespace.
+    pub fn boot_id(&self) -> Result<String, ProbeError> {
+        let path = self.proc_root.join("sys/kernel/random/boot_id");
+        let text = fs::read_to_string(&path).map_err(|err| read_error(&path, err))?;
+        let id = text.trim();
+        if id.len() != 36
+            || !id.bytes().enumerate().all(|(index, byte)| match index {
+                8 | 13 | 18 | 23 => byte == b'-',
+                _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
+            })
+        {
+            return Err(ProbeError::new(format!(
+                "invalid boot ID in {}",
+                path.display()
+            )));
+        }
+        Ok(id.to_owned())
+    }
+
+    /// Read this process's start time in ticks since boot from `self/stat`.
+    pub fn current_process_start_time(&self) -> Result<u64, ProbeError> {
+        let stat = self.proc_root.join("self/stat");
+        read_process_identity(&stat)?
+            .map(|(_, start_time)| start_time)
+            .ok_or_else(|| ProbeError::new(format!("missing process stat at {}", stat.display())))
+    }
+
+    /// Read field 22 of the live process's stat record, in ticks since boot.
+    /// Returns `None` for a dead process and an error if the probe cannot tell.
+    pub fn process_start_time(&self, pid: u32) -> Result<Option<u64>, ProbeError> {
+        let stat = self.proc_root.join(pid.to_string()).join("stat");
+        let Some((state, start_time)) = read_process_identity(&stat)? else {
+            self.check_pid_visibility(pid)?;
+            return Ok(None);
+        };
+        if !matches!(state, b'Z' | b'X') {
+            return Ok(Some(start_time));
+        }
+        // An exited leader can still have live threads. Recheck its identity
+        // after probing the group so a reused PID cannot confirm liveness.
+        if !self.is_alive(pid)? {
+            return Ok(None);
+        }
+        Ok(read_process_identity(&stat)?
+            .map(|(_, current)| current)
+            .filter(|&current| current == start_time))
+    }
+
     fn evaluate_liveness(&self, pid: u32) -> Result<bool, ProbeError> {
         let process = self.proc_root.join(pid.to_string());
         let stat = process.join("stat");
         match read_leader_state(|| read_process_state(&stat))? {
             Some(b'Z' | b'X') => group_is_alive(&process),
             Some(_) => Ok(true),
-            None => match self.hides_pids() {
-                PidVisibility::Unfiltered => {
-                    #[cfg(test)]
-                    if let Some(on_missing_pid) = self.on_missing_pid {
-                        on_missing_pid(&stat);
-                    }
-                    Ok(false)
+            None => {
+                self.check_pid_visibility(pid)?;
+                #[cfg(test)]
+                if let Some(on_missing_pid) = self.on_missing_pid {
+                    on_missing_pid(&stat);
                 }
-                PidVisibility::Filtered => Err(ProbeError::new(format!(
-                    "process not visible under hidepid (PID {pid})"
-                ))),
-                PidVisibility::Unknown => Err(ProbeError::new(format!(
-                    "cannot establish visibility of PID {pid} from {}",
-                    self.proc_root.join("self/mountinfo").display()
-                ))),
-            },
+                Ok(false)
+            }
+        }
+    }
+
+    fn check_pid_visibility(&self, pid: u32) -> Result<(), ProbeError> {
+        match self.hides_pids() {
+            PidVisibility::Unfiltered => Ok(()),
+            PidVisibility::Filtered => Err(ProbeError::new(format!(
+                "process not visible under hidepid (PID {pid})"
+            ))),
+            PidVisibility::Unknown => Err(ProbeError::new(format!(
+                "cannot establish visibility of PID {pid} from {}",
+                self.proc_root.join("self/mountinfo").display()
+            ))),
         }
     }
 
@@ -553,18 +606,36 @@ fn read_owner(path: &Path, pid: u32, start_time: Option<u64>) -> Option<Owner> {
 }
 
 fn read_start_time(path: &Path) -> Option<u64> {
-    process_start_time(&fs::read(path.join("stat")).ok()?)
+    read_process_identity(&path.join("stat"))
+        .ok()
+        .flatten()
+        .map(|(_, start_time)| start_time)
 }
 
-fn process_start_time(stat: &[u8]) -> Option<u64> {
-    let (_, fields) = process_stat_fields(stat)?;
+fn read_process_identity(path: &Path) -> Result<Option<(u8, u64)>, ProbeError> {
+    let stat = match fs::read(path) {
+        Ok(stat) => stat,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(read_error(path, err)),
+    };
+    process_identity(&stat).map(Some).ok_or_else(|| {
+        ProbeError::new(format!(
+            "malformed process start time in {}",
+            path.display()
+        ))
+    })
+}
+
+fn process_identity(stat: &[u8]) -> Option<(u8, u64)> {
+    let (state, fields) = process_stat_fields(stat)?;
     // The numeric fields start at field 4. Start time is field 22.
     const START_TIME_INDEX: usize = 22 - 4;
     let field = fields
         .split(u8::is_ascii_whitespace)
         .filter(|field| !field.is_empty())
         .nth(START_TIME_INDEX)?;
-    parse_decimal(std::str::from_utf8(field).ok()?)
+    let start_time = parse_decimal(std::str::from_utf8(field).ok()?)?;
+    Some((state, start_time))
 }
 
 fn same_process(before: Option<u64>, after: Option<u64>) -> bool {
@@ -689,7 +760,7 @@ mod tests {
     #[test]
     fn parses_field_22_as_process_start_time() {
         let stat = b"7 (worker ) (\xff name) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 4294967298 23\n";
-        assert_eq!(process_start_time(stat), Some(4_294_967_298));
+        assert_eq!(process_identity(stat), Some((b'S', 4_294_967_298)));
     }
 
     #[test]
