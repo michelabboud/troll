@@ -1,0 +1,30 @@
+# Port-management improvement ideas
+
+These are proposals for discussion, not implemented behavior or changes to the approved plan. They should preserve Troll's core safety rules: do not stop arbitrary processes, never reclaim a lease while its port is still listening, and keep the registry as the source of truth.
+
+## 1. `troll explain <port>`
+
+Give a concise, read-only explanation of a port's state:
+
+- whether Troll has a permanent claim or lease, including lease expiry and overdue status;
+- what listener information Troll can see and any uncertainty in the probe;
+- why the port cannot be claimed or leased, with a safe next step.
+
+Before adding this command, compare it with `check`, `list` and `doctor` so it earns its own place instead of repeating them. It must not kill, signal or otherwise alter the listener.
+
+## 2. Optional bounded lease renewal
+
+Consider an explicit opt-in heartbeat for a lease holder that needs a port throughout a long-running task.
+
+- Keep renewal disabled by default.
+- Require proof from the current lease holder and preserve the existing lease identity checks.
+- Enforce a hard maximum lifetime measured from the original lease start; renewal must not create an endless lease.
+- An expired lease whose port is still listening remains overdue and must never be reclaimed.
+
+The design should make the maximum lifetime visible and define what happens when the heartbeat stops. It must not weaken the existing seven-day maximum without a separate design review.
+
+## 3. Local claim history
+
+Consider a `troll history` view for recent claims, renewals, releases and sweep decisions. This could make port conflicts easier to diagnose after the current registry state has changed.
+
+Decide whether history is an append-only local event log, how it is bounded and rotated, and what metadata is safe to retain. Do not store secrets, command arguments or unnecessary process details. History should remain diagnostic; the registry remains authoritative.
