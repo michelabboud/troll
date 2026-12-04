@@ -66,6 +66,21 @@ impl LinuxProbe {
         ephemeral_range(&self.proc_root).map(Some)
     }
 
+    /// Snapshot the listening TCP ports with one pass over the socket tables.
+    ///
+    /// Process owners are never enumerated. Rows with a readable listening
+    /// state and local port count even when other fields are malformed.
+    /// Returns an error if the scan cannot establish that every other port is silent.
+    pub fn listening_ports(&self) -> Result<HashSet<u16>, ProbeError> {
+        let mut ports = HashSet::new();
+        let diagnostics = self.scan_tables(|listener| {
+            ports.insert(listener.port);
+        })?;
+        diagnostics.require_complete()?;
+        ports.extend(diagnostics.unparsed_listening_ports);
+        Ok(ports)
+    }
+
     /// Identify this process using the same procfs metadata as socket owners.
     pub fn current_uid(&self) -> Result<u32, ProbeError> {
         let path = self.proc_root.join("self");
@@ -342,12 +357,7 @@ impl ListenerCheck for LinuxProbe {
         if found || diagnostics.unparsed_listening_ports.contains(&port) {
             return Ok(true);
         }
-        if diagnostics.unreadable_rows != 0 {
-            return Err(ProbeError::new(format!(
-                "listener scan was incomplete ({} unreadable rows)",
-                diagnostics.unreadable_rows
-            )));
-        }
+        diagnostics.require_complete()?;
         Ok(false)
     }
 }
@@ -475,6 +485,18 @@ struct ScanDiagnostics {
     skipped_rows: usize,
     unreadable_rows: usize,
     unparsed_listening_ports: Vec<u16>,
+}
+
+impl ScanDiagnostics {
+    fn require_complete(&self) -> Result<(), ProbeError> {
+        if self.unreadable_rows == 0 {
+            return Ok(());
+        }
+        Err(ProbeError::new(format!(
+            "listener scan was incomplete ({} unreadable rows)",
+            self.unreadable_rows
+        )))
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

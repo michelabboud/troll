@@ -2401,6 +2401,60 @@ fn app_reserve_reports_disjoint_ports_and_refuses_partial_allocations() {
 
 #[cfg(all(target_os = "linux", debug_assertions))]
 #[test]
+fn allocations_use_socket_tables_when_process_enumeration_is_blocked() {
+    use std::{
+        io::ErrorKind,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+    };
+
+    let fixture = Fixture::with_tcp_rows(
+        "0: 00000000:2710 0:0 0A 0:0 00:0 0 8 0 16\n\
+         1: 00000000:2711 0:0 0A\n\
+         2: 00000000:4E20 0:0 0A 0:0 00:0 0 8 0 17\n",
+    );
+    fixture.config("app_range = [10000, 10005]\nlease_range = [20000, 20003]");
+    success(fixture.run(&[
+        "app",
+        "reserve",
+        "existing",
+        "--components",
+        "web",
+        "--port",
+        "web=9000",
+        "--json",
+    ]));
+
+    // Traversal still reaches the tables, but the directory cannot be listed.
+    let root = fixture.proc_root();
+    let original = fs::metadata(&root).unwrap().permissions();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o111)).unwrap();
+    let enumeration = fs::read_dir(&root);
+    let listening = LinuxProbe::with_proc_root(&root).is_listening(10000);
+    let outputs = [
+        fixture.run(&["app", "reserve", "demo", "--components", "api,db", "--json"]),
+        fixture.run(&["app", "add", "existing", "--components", "db", "--json"]),
+        fixture.lease(&["--group", "api,db", "--json"]),
+    ];
+    fs::set_permissions(&root, original).unwrap();
+
+    if fs::metadata("/proc/self").unwrap().uid() != 0 {
+        assert_eq!(enumeration.unwrap_err().kind(), ErrorKind::PermissionDenied);
+    }
+    assert!(listening.unwrap());
+    assert!(
+        outputs.iter().all(|output| output.status.success()),
+        "{outputs:#?}"
+    );
+    let [reserved, added, leased] = outputs.map(success);
+    assert_eq!(reserved["entries"][0]["port"], 10002);
+    assert_eq!(reserved["entries"][1]["port"], 10003);
+    assert_eq!(added["entries"][0]["port"], 10004);
+    assert_eq!(leased["leases"][0]["port"], 20001);
+    assert_eq!(leased["leases"][1]["port"], 20002);
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
 fn lease_groups_print_shell_assignments_and_renew_and_release_under_the_original_holder() {
     let fixture = Fixture::with_tcp_rows("");
     fixture.config("lease_default = '1h'\nlease_max = '2h'");

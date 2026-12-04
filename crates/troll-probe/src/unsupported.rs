@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use troll_core::{ListenerCheck, ProbeError, ProcessCheck};
 
 use crate::{ListenerProbe, ProbeReport};
@@ -17,6 +19,11 @@ impl LinuxProbe {
     /// This probe cannot read an ephemeral port range on this platform.
     pub fn ephemeral_range(&self) -> Result<Option<std::ops::RangeInclusive<u16>>, ProbeError> {
         Ok(None)
+    }
+
+    /// This probe cannot read a listening port snapshot on this platform.
+    pub fn listening_ports(&self) -> Result<HashSet<u16>, ProbeError> {
+        Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
 
     pub fn current_uid(&self) -> Result<u32, ProbeError> {

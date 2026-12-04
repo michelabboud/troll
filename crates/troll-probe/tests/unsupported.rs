@@ -9,6 +9,10 @@ fn reports_unsupported_platform() {
     let listener_error = "listener probing is not supported on this platform yet";
     assert_eq!(probe.report().unwrap_err().to_string(), listener_error);
     assert_eq!(
+        probe.listening_ports().unwrap_err().to_string(),
+        listener_error
+    );
+    assert_eq!(
         probe.is_listening(8080).unwrap_err().to_string(),
         listener_error
     );
