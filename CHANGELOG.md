@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.0.53 — 2026-12-04
+
+Fixes from the review of the whole console batch (batch D, ruled).
+
+- Releasing a claim, a component, an app or a red zone acts only on what was
+  confirmed: the page sends the entry's tag (an app's member-set tag) and the
+  server compares it under the lock. A confirmed sweep removes only the
+  leases shown in its preview. The command line (`--if-tag`) and MCP (`tag`)
+  can do the same.
+- Agents can do what the page can: `troll_renew` and `troll_release` take a
+  stack's group ID, `troll_release` can release one claim, and `troll_zone`
+  can edit a zone.
+- Every HTTP write needs the page's `Origin`; a missing one is refused, as
+  the plan says.
+- When someone else edits a claim first, the page keeps recognising it after
+  a bind or component change, and shows what changed.
+- Setup: init re-checks its configuration before writing the registry; a
+  service port inside a red zone no longer blocks choosing a new one; an
+  older custom lease range no longer locks troll out after upgrading (the app
+  range is chosen around it, from port 1024 up, and troll says so).
+- Port allocation reads the socket tables once per request; a stack's
+  members must share a project and holder; an edit can clear a container.
+- Review record: `docs/reviews/2026-12-04-batch-D-review.md`. Plan section
+  3.5 updated by the planner to match.
+
 ## 0.0.52 — 2026-12-04
 
 Docs and skills for the console.
@@ -26,7 +51,7 @@ The console page, built from the design the maintainer approved (gate G3).
 - Every console action works in the page: claim, edit and release a port
   (a shared service needs a named confirmation); reserve an app, add or
   remove components, release the whole app by typing its name; take, edit,
-  renew and release a lease or a stack; add, edit, enable, disable and remove
+  renew and release a lease, or renew and release a stack; add, edit, enable, disable and remove
   a red zone; sweep with a preview.
 - Edits send the entry's tag; when someone else changed the entry first, the
   page shows the server's message, the current values beside the draft, and

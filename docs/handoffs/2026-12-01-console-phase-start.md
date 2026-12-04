@@ -66,9 +66,15 @@ Instructions for the orchestrator:
 - Task 4.13, docs and skills (console guide, HTTP reference, README with
   screenshots from a demo registry, skills naming all ten MCP tools), merged
   as **0.0.52**.
-- Next: the batch D reviews (mechanical and deep, side by side) over the
-  console phase, tasks 4.6–4.13, and the unreviewed default-port change of
-  0.0.42; then the letters (4.4, 4.5), docs (5.1) and the release gate (5.2).
+- Batch D (tasks 4.6–4.13 and the 0.0.42 port change), reviewed in three
+  slices by Ari (Luna mechanical, Sol deep), four fix rounds and three
+  focused reviews; **ruled 2026-12-04** and merged as **0.0.53**
+  (`docs/reviews/2026-12-04-batch-D-review.md`). The planner's section 3.5
+  patch is applied with it.
+- Next: the letters (4.4, 4.5), docs (5.1) and the release gate (5.2). The
+  maintainer's installed troll is still 0.0.42; installing 0.0.53 migrates
+  the live registry to schema 2 on its first write (a backup is kept) and
+  needs the maintainer's yes.
 
 ## Update 2026-12-04
 

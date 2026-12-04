@@ -115,6 +115,10 @@ returned group ID for your stack.
 | 4. Take a stack. | Click **Take stack**, enter project `console-demo`, purpose `Stack preview`, and `frontend,backend` in **Stack components**. Submit and note the group ID and both ports. | `troll lease --project console-demo --purpose 'Stack preview' --group frontend,backend --json` |
 | 5. Renew or release the stack. | Use **Renew stack** or **Release stack** on its group header. Review the members and submit. A stack renewal in the console uses the configured default duration. Edit an individual lease from its own row. | `troll renew --group "$GROUP"` or `troll release --group "$GROUP"`. Use the holder identity that took the stack. |
 
+Browser stack renew and release use the running service's holder. If you
+took a stack with a different `TROLL_HOLDER`, the browser shows a `NotHolder`
+refusal for the service. Use the original holder to manage that stack.
+
 To tie a temporary stack to a child process, run
 `troll with --group frontend,backend -- your-dev-stack`, replacing
 `your-dev-stack` with the command that starts your stack. The child gets

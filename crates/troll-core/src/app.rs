@@ -6,10 +6,10 @@ use std::{
 };
 
 use crate::{
-    Clock, DEFAULT_BIND, Entry, ListenerCheck, OperationError, Permanent, Policy, Refused,
-    Registry, Role, Store, Tier, UpdateError,
+    Clock, DEFAULT_BIND, Entry, OperationError, Permanent, Policy, ProbeError, Refused, Registry,
+    Role, Store, Tier, UpdateError,
     lease::allocate_ports,
-    ops::{check_port_unheld, check_shared_service, claim_date},
+    ops::{check_claim_release, check_port_unheld, claim_date},
     validate::validate_permanent_fields,
 };
 
@@ -146,7 +146,7 @@ impl Registry {
 pub fn reserve_app(
     store: &Store,
     policy: &Policy,
-    listeners: &dyn ListenerCheck,
+    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
     clock: &dyn Clock,
     request: AppRequest,
 ) -> Result<AppReservation, UpdateError<OperationError>> {
@@ -158,7 +158,7 @@ pub fn reserve_app(
         {
             return Err(Refused::AppAlreadyExists { app: request.app }.into());
         }
-        allocate_components(registry, policy, listeners, clock, request)
+        allocate_components(registry, policy, scan_listeners, clock, request)
     })
 }
 
@@ -166,7 +166,7 @@ pub fn reserve_app(
 pub fn add_components(
     store: &Store,
     policy: &Policy,
-    listeners: &dyn ListenerCheck,
+    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
     clock: &dyn Clock,
     request: AppRequest,
 ) -> Result<AppReservation, UpdateError<OperationError>> {
@@ -190,14 +190,14 @@ pub fn add_components(
                 )));
             }
         }
-        allocate_components(registry, policy, listeners, clock, request)
+        allocate_components(registry, policy, scan_listeners, clock, request)
     })
 }
 
 fn allocate_components(
     registry: &mut Registry,
     policy: &Policy,
-    listeners: &dyn ListenerCheck,
+    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
     clock: &dyn Clock,
     request: AppRequest,
 ) -> Result<AppReservation, OperationError> {
@@ -234,6 +234,13 @@ fn allocate_components(
             wanted += 1;
             continue;
         };
+        if let Some(label) = registry.zone_for(port) {
+            return Err(Refused::InZone {
+                port,
+                label: label.to_owned(),
+            }
+            .into());
+        }
         check_port_unheld(registry, port)?;
         if !pinned.insert(port) {
             return Err(Refused::PortTaken {
@@ -242,17 +249,10 @@ fn allocate_components(
             }
             .into());
         }
-        if let Some(label) = registry.zone_for(port) {
-            return Err(Refused::InZone {
-                port,
-                label: label.to_owned(),
-            }
-            .into());
-        }
     }
 
     let (ports, contiguous) =
-        allocate_ports(registry, &policy.app_range, wanted, listeners, &pinned)?;
+        allocate_ports(registry, &policy.app_range, wanted, scan_listeners, &pinned)?;
     let mut ports = ports.into_iter();
     let claimed = claim_date(clock)?;
     let bind = request.bind.unwrap_or(DEFAULT_BIND);
@@ -290,6 +290,7 @@ pub fn remove_component(
     app: &str,
     component: &str,
     force_shared: bool,
+    expected_tag: Option<&str>,
 ) -> Result<Permanent, UpdateError<OperationError>> {
     store.update(|registry| {
         let mut entries = registry
@@ -310,7 +311,7 @@ pub fn remove_component(
                 app: app.to_owned(),
                 component: component.to_owned(),
             })?;
-        check_shared_service(entry, force_shared)?;
+        check_claim_release(entry, force_shared, expected_tag)?;
         Ok(registry.permanent.remove(index))
     })
 }
@@ -320,6 +321,7 @@ pub fn release_app(
     store: &Store,
     app: &str,
     confirm: &str,
+    expected_tag: Option<&str>,
 ) -> Result<Vec<Permanent>, UpdateError<OperationError>> {
     store.update(|registry| {
         if confirm != app {
@@ -328,12 +330,16 @@ pub fn release_app(
             }
             .into());
         }
-        let mut entries = registry
+        let entries = registry
             .permanent
             .iter()
-            .filter(|entry| entry.project == app)
-            .peekable();
-        if entries.peek().is_none() {
+            .filter(|entry| entry.project == app);
+        if expected_tag.is_some_and(|expected| {
+            expected != Registry::app_tag(entries.clone().map(Permanent::entry_tag))
+        }) {
+            return Err(Refused::StaleApp { app: app.into() }.into());
+        }
+        if entries.clone().next().is_none() {
             return Err(Refused::AppNotFound {
                 app: app.to_owned(),
             }

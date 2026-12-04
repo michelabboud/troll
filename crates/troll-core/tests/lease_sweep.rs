@@ -221,15 +221,16 @@ fn listing_and_sweep_report_each_state_and_remove_only_reclaimable_leases() {
         removed: vec![expired_silent, dead_silent],
         kept_overdue: vec![overdue.clone()],
         kept_unknown: vec![unknown_listener.clone(), unknown_holder.clone()],
+        kept: Vec::new(),
     };
     assert_eq!(
-        sweep(&store, &probes, &probes, &clock, true).unwrap(),
+        sweep(&store, &probes, &probes, &clock, true, None).unwrap(),
         report
     );
     assert_eq!(registry_bytes(&home), before);
 
     assert_eq!(
-        sweep(&store, &probes, &probes, &clock, false).unwrap(),
+        sweep(&store, &probes, &probes, &clock, false, None).unwrap(),
         report
     );
     assert_eq!(registry_bytes(&home).1, before.0);
@@ -257,7 +258,7 @@ fn no_op_sweep_leaves_registry_and_backup_bytes_unchanged() {
     };
     let before = registry_bytes(&home);
     assert_eq!(
-        sweep(&home.store(), &probes, &probes, &clock, false).unwrap(),
+        sweep(&home.store(), &probes, &probes, &clock, false, None).unwrap(),
         SweepReport {
             kept_overdue: vec![overdue],
             ..SweepReport::default()
@@ -274,7 +275,7 @@ fn fresh_home_sweep_leaves_the_home_missing() {
     let store = Store::new(&home);
     for dry_run in [true, false] {
         assert_eq!(
-            sweep(&store, &probes, &probes, &clock(), dry_run).unwrap(),
+            sweep(&store, &probes, &probes, &clock(), dry_run, None).unwrap(),
             SweepReport::default()
         );
         assert!(!home.exists());
@@ -301,7 +302,15 @@ fn sweep_rechecks_a_candidate_and_skips_writes_if_it_becomes_overdue() {
     let before = registry_bytes(&home);
     let listener = StartingListener(Cell::new(0));
 
-    let report = sweep(&home.store(), &listener, &Probes::default(), &clock, false).unwrap();
+    let report = sweep(
+        &home.store(),
+        &listener,
+        &Probes::default(),
+        &clock,
+        false,
+        None,
+    )
+    .unwrap();
     assert_eq!(listener.0.get(), 2);
     assert_eq!(
         report,
@@ -310,5 +319,165 @@ fn sweep_rechecks_a_candidate_and_skips_writes_if_it_becomes_overdue() {
             ..SweepReport::default()
         }
     );
+    assert_eq!(registry_bytes(&home), before);
+}
+
+#[test]
+fn confirmed_sweep_removes_only_approved_unchanged_and_still_reclaimable_leases() {
+    let home = TestHome::new();
+    let store = home.store();
+    let clock = clock();
+    let probes = Probes::default();
+    let remove = lease_at(PORT, clock.now(), None);
+    let mut renewed = lease_at(PORT + 1, clock.now(), None);
+    let mut replacement = lease_at(PORT + 2, clock.now(), None);
+    let overdue = lease_at(PORT + 3, clock.now(), None);
+    let later = lease_at(PORT + 4, clock.now() + SignedDuration::HOUR, None);
+    seed(
+        &home,
+        vec![
+            remove.clone(),
+            renewed.clone(),
+            replacement.clone(),
+            overdue.clone(),
+            later.clone(),
+        ],
+    );
+
+    let preview = sweep(&store, &probes, &probes, &clock, true, None).unwrap();
+    let approved: Vec<_> = preview
+        .removed
+        .iter()
+        .map(|lease| (lease.port, lease.bind, lease.leased_at))
+        .collect();
+    assert_eq!(approved.len(), 4);
+    let after = FixedClock(clock.now() + SignedDuration::HOUR);
+    renewed.expires_at = after.now() + SignedDuration::HOUR;
+    replacement.leased_at += SignedDuration::SECOND;
+    store
+        .update(|registry| {
+            registry.lease[1] = renewed.clone();
+            registry.lease[2] = replacement.clone();
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    let probes = Probes {
+        listening: &[overdue.port],
+        ..Probes::default()
+    };
+    let result = sweep(&store, &probes, &probes, &after, false, Some(&approved)).unwrap();
+    assert_eq!(result.removed, [remove]);
+    assert_eq!(result.kept_overdue, std::slice::from_ref(&overdue));
+    assert_eq!(result.kept, approved[1..]);
+    assert_eq!(
+        store.load().unwrap().lease,
+        [renewed, replacement.clone(), overdue, later.clone()]
+    );
+
+    let before = registry_bytes(&home);
+    let kept = sweep(
+        &store,
+        &probes,
+        &probes,
+        &after,
+        false,
+        Some(&approved[1..]),
+    )
+    .unwrap();
+    assert!(kept.removed.is_empty());
+    assert_eq!(kept.kept, approved[1..]);
+    assert_eq!(registry_bytes(&home), before);
+
+    let automatic = sweep(&store, &probes, &probes, &after, false, None).unwrap();
+    assert_eq!(automatic.removed, [replacement, later]);
+}
+
+#[test]
+fn confirmed_sweep_reports_unapproved_overdue_and_unknown_leases() {
+    let home = TestHome::new();
+    let store = home.store();
+    let clock = clock();
+    let reclaimable = lease_at(PORT, clock.now(), None);
+    let overdue = lease_at(PORT + 1, clock.now(), None);
+    let unknown = lease_at(PORT + 2, clock.now(), None);
+    seed(
+        &home,
+        vec![reclaimable.clone(), overdue.clone(), unknown.clone()],
+    );
+    let probes = Probes {
+        listening: &[overdue.port],
+        listener_errors: &[unknown.port],
+        ..Probes::default()
+    };
+
+    let approved = [(reclaimable.port, reclaimable.bind, reclaimable.leased_at)];
+    let result = sweep(&store, &probes, &probes, &clock, false, Some(&approved)).unwrap();
+
+    assert_eq!(result.removed, [reclaimable]);
+    assert_eq!(result.kept_overdue, std::slice::from_ref(&overdue));
+    assert_eq!(result.kept_unknown, std::slice::from_ref(&unknown));
+    assert!(result.kept.is_empty());
+    assert_eq!(store.load().unwrap().lease, [overdue, unknown]);
+}
+
+#[test]
+fn confirmed_sweep_removes_only_the_approved_bind_of_two_legacy_leases() {
+    let home = TestHome::new();
+    let clock = clock();
+    let first = lease_at(PORT, clock.now(), None);
+    let second = Lease {
+        bind: "::1".parse().unwrap(),
+        ..first.clone()
+    };
+    seed(&home, vec![first.clone(), second.clone()]);
+    let approved = [(second.port, second.bind, second.leased_at)];
+    let probes = Probes::default();
+    let result = sweep(
+        &home.store(),
+        &probes,
+        &probes,
+        &clock,
+        false,
+        Some(&approved),
+    )
+    .unwrap();
+    assert_eq!(result.removed, [second]);
+    assert!(result.kept.is_empty());
+    assert_eq!(home.store().load().unwrap().lease, [first]);
+}
+
+#[test]
+fn confirmed_sweep_reports_a_legacy_bind_that_disappeared_after_preview() {
+    let home = TestHome::new();
+    let store = home.store();
+    let clock = clock();
+    let probes = Probes::default();
+    let first = lease_at(PORT, clock.now(), None);
+    let second = Lease {
+        bind: "::1".parse().unwrap(),
+        ..first.clone()
+    };
+    seed(&home, vec![first.clone(), second.clone()]);
+
+    let preview = sweep(&store, &probes, &probes, &clock, true, None).unwrap();
+    assert_eq!(preview.removed, [first.clone(), second.clone()]);
+    let approved = [(second.port, second.bind, second.leased_at)];
+    store
+        .update(|registry| {
+            assert_eq!(registry.lease.pop(), Some(second));
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+
+    let before = registry_bytes(&home);
+    let result = sweep(&store, &probes, &probes, &clock, false, Some(&approved)).unwrap();
+    assert_eq!(
+        result,
+        SweepReport {
+            kept: approved.to_vec(),
+            ..SweepReport::default()
+        }
+    );
+    assert_eq!(store.load().unwrap().lease, [first]);
     assert_eq!(registry_bytes(&home), before);
 }

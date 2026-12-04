@@ -1,12 +1,12 @@
 mod common;
 
-use std::{collections::HashSet, fs};
+use std::{cell::Cell, collections::HashSet, fs};
 
 use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc3339};
 use troll_core::{
     Clock, LeaseGroup, LeaseGroupRequest, LeaseRequest, ListenerCheck, OperationError, Policy,
     ProbeError, Refused, Store, UpdateError, Zone, lease, lease_group, release_group, renew,
-    renew_group,
+    renew_group, validate,
 };
 
 use common::TestHome;
@@ -47,8 +47,19 @@ fn request() -> LeaseGroupRequest {
     }
 }
 
+fn silent_snapshot() -> Result<HashSet<u16>, ProbeError> {
+    Ok(HashSet::new())
+}
+
 fn allocate(store: &Store, clock: &FixedClock) -> LeaseGroup {
-    lease_group(store, &Policy::default(), &Silent, clock, request()).unwrap()
+    lease_group(
+        store,
+        &Policy::default(),
+        &silent_snapshot,
+        clock,
+        request(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -99,6 +110,32 @@ fn allocates_groups_with_distinct_ids_and_skips_enabled_zones() {
             .collect::<HashSet<_>>(),
         HashSet::from([20002, 20003, 20004, 20005])
     );
+}
+
+#[test]
+fn stack_allocation_uses_one_snapshot_for_all_candidates() {
+    let home = TestHome::new();
+    let scans = Cell::new(0);
+    let stack = lease_group(
+        &home.store(),
+        &Policy::default(),
+        &|| {
+            scans.set(scans.get() + 1);
+            Ok(HashSet::from([20001]))
+        },
+        &clock(),
+        request(),
+    )
+    .unwrap();
+    assert_eq!(
+        stack
+            .leases
+            .iter()
+            .map(|lease| lease.port)
+            .collect::<Vec<_>>(),
+        [20002, 20003]
+    );
+    assert_eq!(scans.get(), 1);
 }
 
 #[test]
@@ -196,19 +233,14 @@ fn renew_group_uses_an_explicit_duration_and_caps_it_at_the_policy_maximum() {
 }
 
 #[test]
-fn a_single_holder_mismatch_refuses_renew_and_release_without_writing() {
+fn a_different_holder_refuses_entire_group_renew_and_release_without_writing() {
     let home = TestHome::new();
     let store = home.store();
     let clock = clock();
     let group = allocate(&store, &clock);
-    let mismatch = group.leases[1].port;
-    store
-        .update::<_, OperationError>(|registry| {
-            registry.lease[1].holder = "other".into();
-            Ok(())
-        })
-        .unwrap();
-
+    allocate(&store, &clock); // Create a backup before measuring writes.
+    let mismatch = group.leases[0].port;
+    let caller = "other";
     let registry = home.path().join("registry.toml");
     let backup = home.path().join("registry.toml.bak");
     let before = (fs::read(&registry).unwrap(), fs::read(&backup).unwrap());
@@ -219,21 +251,42 @@ fn a_single_holder_mismatch_refuses_renew_and_release_without_writing() {
             &Policy::default(),
             &clock,
             &group.group,
-            HOLDER,
+            caller,
             None,
         ),
-        release_group(&store, &group.group, HOLDER, None),
-        release_group(&store, &group.group, HOLDER, Some(&expected)),
+        release_group(&store, &group.group, caller, None),
+        release_group(&store, &group.group, caller, Some(&expected)),
     ] {
         assert!(matches!(
             result,
             Err(UpdateError::Operation(OperationError::Refused(Refused::NotHolder { port, holder })))
-                if port == mismatch && holder == HOLDER
+                if port == mismatch && holder == caller
         ));
         assert_eq!(
             (fs::read(&registry).unwrap(), fs::read(&backup).unwrap()),
             before
         );
+    }
+}
+
+#[test]
+fn validation_refuses_groups_with_mixed_membership_or_missing_component() {
+    let home = TestHome::new();
+    let store = home.store();
+    allocate(&store, &clock());
+    let valid = store.load().unwrap();
+    validate(&valid).unwrap();
+    for (project, holder, component, expected) in [
+        ("other", HOLDER, Some("db"), "same project and holder"),
+        ("notes", "other", Some("db"), "same project and holder"),
+        ("notes", HOLDER, None, "component is required"),
+    ] {
+        let mut registry = valid.clone();
+        registry.lease[1].project = project.into();
+        registry.lease[1].holder = holder.into();
+        registry.lease[1].component = component.map(str::to_owned);
+        let error = validate(&registry).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
     }
 }
 
@@ -281,25 +334,31 @@ fn invalid_group_requests_leave_no_leases() {
             ..request()
         };
         assert!(matches!(
-            lease_group(&store, &policy, &Silent, &clock, request),
+            lease_group(&store, &policy, &silent_snapshot, &clock, request),
             Err(UpdateError::Operation(OperationError::InvalidRequest(_)))
         ));
     }
     let mut bad_fields = request();
     bad_fields.lease.holder_pid = Some(0);
     assert!(matches!(
-        lease_group(&store, &policy, &Silent, &clock, bad_fields),
+        lease_group(&store, &policy, &silent_snapshot, &clock, bad_fields),
         Err(UpdateError::Operation(OperationError::InvalidRequest(_)))
     ));
     let mut bad_duration = request();
     bad_duration.lease.duration = Some(SignedDuration::ZERO);
     assert!(matches!(
-        lease_group(&store, &policy, &Silent, &clock, bad_duration.clone()),
+        lease_group(
+            &store,
+            &policy,
+            &silent_snapshot,
+            &clock,
+            bad_duration.clone()
+        ),
         Err(UpdateError::Operation(OperationError::NonPositiveDuration))
     ));
     bad_duration.lease.duration = Some(policy.lease_max + SignedDuration::seconds(1));
     assert!(matches!(
-        lease_group(&store, &policy, &Silent, &clock, bad_duration),
+        lease_group(&store, &policy, &silent_snapshot, &clock, bad_duration),
         Err(UpdateError::Operation(OperationError::Refused(Refused::DurationTooLong { max }))) if max == policy.lease_max
     ));
     assert!(!home.path().join("registry.toml").exists());

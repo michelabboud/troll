@@ -3,20 +3,21 @@ use std::{
     num::NonZeroU16,
 };
 
-use troll_core::{AppRequest, Permanent, Refused, SystemClock, parse_component_spec};
+use troll_core::{AppRequest, Permanent, Refused, Registry, SystemClock, parse_component_spec};
 
 use crate::{
     cli::{AppAllocationArgs, AppCommand},
     error::CliError,
     output::{
         self, AppAllocationOutput, AppEntries, AppListOutput, AppOutput, EditOutput, EnvOutput,
-        SCHEMA,
+        SCHEMA, TaggedPermanent,
     },
 };
 
 use super::{
     Context,
     edit::{self, EditChanges},
+    inspect::allocation_snapshot,
     registry::holder,
 };
 
@@ -86,13 +87,13 @@ fn build_allocation(
     let result = allocate(
         &context.store,
         &context.config.policy,
-        probe,
+        &|| allocation_snapshot(probe),
         &SystemClock,
         request,
     )?;
     Ok(AppAllocationOutput {
         schema: SCHEMA,
-        app: app_entries(args.app, result.entries),
+        app: app_entries(args.app, result.entries, false),
         contiguous: result.contiguous,
     })
 }
@@ -102,7 +103,7 @@ pub(crate) fn build_app_list(context: &Context) -> Result<AppListOutput, CliErro
     let apps = registry
         .apps()
         .into_iter()
-        .map(|(app, entries)| app_entries(app, entries.into_iter().cloned()))
+        .map(|(app, entries)| app_entries(app, entries.into_iter().cloned(), true))
         .collect();
     Ok(AppListOutput {
         schema: SCHEMA,
@@ -115,7 +116,7 @@ pub(crate) fn build_app_show(context: &Context, app: &str) -> Result<AppOutput, 
     let entries = registry.app(app).ok_or_else(|| app_not_found(app))?;
     Ok(AppOutput {
         schema: SCHEMA,
-        app: app_entries(app, entries.into_iter().cloned()),
+        app: app_entries(app, entries.into_iter().cloned(), true),
     })
 }
 
@@ -124,12 +125,14 @@ pub(crate) fn build_app_remove(
     app: &str,
     component: &str,
     force_shared: bool,
+    expected_tag: Option<&str>,
 ) -> Result<AppOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry = troll_core::remove_component(&context.store, app, component, force_shared)?;
+    let entry =
+        troll_core::remove_component(&context.store, app, component, force_shared, expected_tag)?;
     Ok(AppOutput {
         schema: SCHEMA,
-        app: app_entries(app, [entry]),
+        app: app_entries(app, [entry], false),
     })
 }
 
@@ -156,12 +159,13 @@ pub(crate) fn build_app_release(
     context: &Context,
     app: &str,
     confirm: &str,
+    expected_tag: Option<&str>,
 ) -> Result<AppOutput, CliError> {
     context.ensure_registry_home()?;
-    let entries = troll_core::release_app(&context.store, app, confirm)?;
+    let entries = troll_core::release_app(&context.store, app, confirm, expected_tag)?;
     Ok(AppOutput {
         schema: SCHEMA,
-        app: app_entries(app, entries),
+        app: app_entries(app, entries, false),
     })
 }
 
@@ -179,10 +183,18 @@ fn app_not_found(app: &str) -> Refused {
     Refused::AppNotFound { app: app.into() }
 }
 
-fn app_entries(app: impl Into<String>, entries: impl IntoIterator<Item = Permanent>) -> AppEntries {
+fn app_entries(
+    app: impl Into<String>,
+    entries: impl IntoIterator<Item = Permanent>,
+    include_tag: bool,
+) -> AppEntries {
+    let entries: Vec<TaggedPermanent> = entries.into_iter().map(Into::into).collect();
+    let tag =
+        include_tag.then(|| Registry::app_tag(entries.iter().map(|claim| claim.tag.as_str())));
     AppEntries {
         app: app.into(),
-        entries: entries.into_iter().map(Into::into).collect(),
+        tag,
+        entries,
     }
 }
 
@@ -207,8 +219,9 @@ pub(super) fn run(context: &Context, action: AppCommand, json: bool) -> Result<(
             app,
             component,
             force_shared,
+            if_tag,
         } => print_result(
-            build_app_remove(context, &app, &component, force_shared)?,
+            build_app_remove(context, &app, &component, force_shared, if_tag.as_deref())?,
             "Removed from ",
             json,
         ),
@@ -229,8 +242,12 @@ pub(super) fn run(context: &Context, action: AppCommand, json: bool) -> Result<(
                 json,
             )
         }
-        AppCommand::Release { app, confirm } => print_result(
-            build_app_release(context, &app, &confirm)?,
+        AppCommand::Release {
+            app,
+            confirm,
+            if_tag,
+        } => print_result(
+            build_app_release(context, &app, &confirm, if_tag.as_deref())?,
             "Released ",
             json,
         ),
@@ -274,7 +291,11 @@ fn print_result(result: AppOutput, prefix: &str, json: bool) -> Result<(), CliEr
 }
 
 fn print_app(out: &mut dyn Write, app: &AppEntries) -> Result<(), CliError> {
-    writeln!(out, "App {}", app.app)?;
+    write!(out, "App {}", app.app)?;
+    if let Some(tag) = &app.tag {
+        write!(out, " (tag {tag})")?;
+    }
+    writeln!(out)?;
     for claim in &app.entries {
         let entry = &claim.entry;
         let component = entry.component.as_deref().unwrap_or("(unlabeled)");

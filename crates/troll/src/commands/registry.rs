@@ -1,6 +1,7 @@
 use std::{
     env,
     io::{self, Write},
+    net::IpAddr,
 };
 
 use time::{OffsetDateTime, SignedDuration};
@@ -9,15 +10,15 @@ use troll_core::{
 };
 
 use crate::{
-    cli::{ClaimArgs, LeaseArgs, LeaseTargetArgs},
+    cli::{ClaimArgs, LeaseArgs, LeaseTargetArgs, ReleaseTargetArgs},
     error::CliError,
     output::{
-        self, ClaimOutput, LeaseGroupChangeOutput, LeaseGroupOutput, LeaseOutput, ReleaseOutput,
-        ReleasedEntry, SCHEMA, SweepOutput, TaggedLease,
+        self, ClaimOutput, LeaseGroupChangeOutput, LeaseGroupOutput, LeaseIdentity, LeaseOutput,
+        ReleaseOutput, ReleasedEntry, SCHEMA, SweepOutput, TaggedLease,
     },
 };
 
-use super::Context;
+use super::{Context, inspect::allocation_snapshot};
 
 pub(super) fn holder() -> String {
     env::var("TROLL_HOLDER")
@@ -101,7 +102,7 @@ pub(crate) fn build_lease_group(
     let result = troll_core::lease_group(
         &context.store,
         &context.config.policy,
-        probe,
+        &|| allocation_snapshot(probe),
         &SystemClock,
         LeaseGroupRequest {
             lease: lease_request(args),
@@ -235,9 +236,10 @@ pub(crate) fn build_release_claim(
     context: &Context,
     port: u16,
     force_shared: bool,
+    expected_tag: Option<&str>,
 ) -> Result<ReleaseOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry = troll_core::release_claim(&context.store, port, force_shared)?;
+    let entry = troll_core::release_claim(&context.store, port, force_shared, expected_tag)?;
     Ok(ReleaseOutput {
         schema: SCHEMA,
         entry: ReleasedEntry::Permanent(entry),
@@ -272,10 +274,14 @@ pub(crate) fn build_release_group(
 
 pub(super) fn release(
     context: &Context,
-    target: LeaseTargetArgs,
+    target: ReleaseTargetArgs,
     force_shared: bool,
     json: bool,
 ) -> Result<(), CliError> {
+    let ReleaseTargetArgs {
+        lease: target,
+        if_tag,
+    } = target;
     if let Some(group) = target.group {
         let result = build_release_group(context, group)?;
         return output::write(json, &result, |out| {
@@ -289,7 +295,9 @@ pub(super) fn release(
         });
     }
     let port = target.port.expect("clap requires a port or group");
-    let result = if let Some(leased_at) = target.leased_at {
+    let result = if let Some(tag) = if_tag.as_deref() {
+        build_release_claim(context, port, force_shared, Some(tag))?
+    } else if let Some(leased_at) = target.leased_at {
         build_release_lease(context, port, Some(leased_at))?
     } else {
         build_release(context, port, force_shared)?
@@ -311,12 +319,23 @@ pub(super) fn release(
     })
 }
 
-pub(crate) fn build_sweep(context: &Context, dry_run: bool) -> Result<SweepOutput, CliError> {
+pub(crate) fn build_sweep(
+    context: &Context,
+    dry_run: bool,
+    approved: Option<&[(u16, IpAddr, OffsetDateTime)]>,
+) -> Result<SweepOutput, CliError> {
     let probe = context.probe()?;
     if !dry_run {
         context.ensure_registry_home()?;
     }
-    let mut report = troll_core::sweep(&context.store, probe, probe, &SystemClock, dry_run)?;
+    let mut report = troll_core::sweep(
+        &context.store,
+        probe,
+        probe,
+        &SystemClock,
+        dry_run,
+        approved,
+    )?;
     for leases in [
         &mut report.removed,
         &mut report.kept_overdue,
@@ -330,11 +349,22 @@ pub(crate) fn build_sweep(context: &Context, dry_run: bool) -> Result<SweepOutpu
         removed: report.removed,
         kept_overdue: report.kept_overdue,
         kept_unknown: report.kept_unknown,
+        kept: approved.map(|_| {
+            report
+                .kept
+                .into_iter()
+                .map(|(port, bind, leased_at)| LeaseIdentity {
+                    port,
+                    bind,
+                    leased_at,
+                })
+                .collect()
+        }),
     })
 }
 
 pub(super) fn sweep(context: &Context, dry_run: bool, json: bool) -> Result<(), CliError> {
-    let result = build_sweep(context, dry_run)?;
+    let result = build_sweep(context, dry_run, None)?;
     output::write(json, &result, |out| {
         let removed = if dry_run { "Would remove" } else { "Removed" };
         report_ports(out, removed, &result.removed)?;

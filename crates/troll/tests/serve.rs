@@ -283,6 +283,7 @@ impl Server {
             Some(&self.address.to_string()),
             &[
                 ("X-Troll-Token", &self.token),
+                ("Origin", &format!("http://{}", self.address)),
                 ("Content-Type", "application/json"),
             ],
             body,
@@ -438,12 +439,25 @@ fn live_serve_guards_requests_and_manages_leases() {
     preflight.error(405, "MethodNotAllowed", 2);
 
     let body = r#"{"project":"demo","purpose":"test lease","duration":"10m"}"#;
+    let origin = format!("http://{host}");
     server
         .request(
             "POST",
             LEASES,
             Some(&host),
-            &[("Content-Type", "application/json")],
+            &[
+                ("X-Troll-Token", &server.token),
+                ("Content-Type", "application/json"),
+            ],
+            body,
+        )
+        .error(403, "Forbidden", 3);
+    server
+        .request(
+            "POST",
+            LEASES,
+            Some(&host),
+            &[("Origin", &origin), ("Content-Type", "application/json")],
             body,
         )
         .error(401, "Unauthorized", 3);
@@ -453,6 +467,7 @@ fn live_serve_guards_requests_and_manages_leases() {
             LEASES,
             Some(&host),
             &[
+                ("Origin", &origin),
                 ("X-Troll-Token", &server.token),
                 ("X-Troll-Token", &server.token),
                 ("Content-Type", "application/json"),
@@ -465,7 +480,7 @@ fn live_serve_guards_requests_and_manages_leases() {
             "POST",
             LEASES,
             Some(&host),
-            &[("X-Troll-Token", &server.token)],
+            &[("Origin", &origin), ("X-Troll-Token", &server.token)],
             body,
         )
         .error(415, "UnsupportedMediaType", 2);
@@ -477,6 +492,7 @@ fn live_serve_guards_requests_and_manages_leases() {
             &[
                 ("X-Troll-Token", &server.token),
                 ("Content-Type", "application/problem+json"),
+                ("Origin", &origin),
             ],
             body,
         )
@@ -526,7 +542,13 @@ fn live_serve_guards_requests_and_manages_leases() {
     assert_eq!(result["removed"], json!([]));
 
     server
-        .request("DELETE", &lease_url, Some(&host), &[], "")
+        .request(
+            "DELETE",
+            &lease_url,
+            Some(&host),
+            &[("Origin", &origin)],
+            "",
+        )
         .error(401, "Unauthorized", 3);
     let removed = server.mutate("DELETE", &lease_url, "").success(200);
     assert_eq!(removed["tier"], "lease");
@@ -729,10 +751,10 @@ fn live_serve_exits_when_a_stalled_request_reaches_the_drain_deadline() {
     let mut stream = BufReader::new(stream);
     write!(
         stream.get_mut(),
-        "POST {LEASES} HTTP/1.1\r\nHost: {}\r\nX-Troll-Token: {}\r\n\
+        "POST {LEASES} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nX-Troll-Token: {}\r\n\
          Content-Type: application/json\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n",
-        server.address,
-        server.token
+        server.token,
+        address = server.address,
     )
     .unwrap();
     // The interim response confirms the handler is waiting for the body.

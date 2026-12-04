@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::Write,
     net::IpAddr,
 };
@@ -17,6 +17,11 @@ use crate::{
 };
 
 use super::Context;
+
+/// Capture the occupied TCP ports once. An incomplete scan cannot prove a port is free.
+pub(super) fn allocation_snapshot(probe: &LinuxProbe) -> Result<HashSet<u16>, ProbeError> {
+    probe.listening_ports()
+}
 
 pub(super) fn observe(
     context: &Context,
@@ -405,9 +410,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn listener_json_uses_the_socket_inode_as_its_id() {
+        let render = |inode| {
+            let listener = Listener {
+                port: 8123,
+                addr: "127.0.0.1".parse().unwrap(),
+                inode,
+                uid: 0,
+                owners: Vec::new(),
+            };
+            let classification = troll_probe::Classification {
+                project: None,
+                kind: Kind::System,
+            };
+            serde_json::to_value(ListenerOutput::new(listener, classification)).unwrap()
+        };
+        assert_eq!(render(u64::MAX)["id"], u64::MAX.to_string());
+        assert_ne!(render(u64::MAX)["id"], render(u64::MAX - 1)["id"]);
+    }
+
+    #[test]
     fn ipv6_wildcard_listener_joins_ipv4_claim_and_keeps_its_address() {
         let mut observed = ListenersByPort::new(
             vec![ListenerOutput {
+                id: "1".into(),
                 port: 8123,
                 bind: "::".parse().unwrap(),
                 project: Some("socket-project".into()),
@@ -427,6 +453,7 @@ mod tests {
     fn kind_filter_does_not_turn_a_registered_listener_into_an_unregistered_one() {
         let mut observed = ListenersByPort::new(
             vec![ListenerOutput {
+                id: "1".into(),
                 port: 8123,
                 bind: "127.0.0.1".parse().unwrap(),
                 project: None,

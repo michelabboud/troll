@@ -7,7 +7,7 @@ use std::{
 
 use serde::Serialize;
 use time::OffsetDateTime;
-use troll_core::{Config, DriftCounts, Store, StoreError, drift, duplicate_ports};
+use troll_core::{Config, ConfigError, DriftCounts, Store, StoreError, drift, duplicate_ports};
 use troll_probe::ListenerProbe;
 
 use crate::{
@@ -43,41 +43,62 @@ struct DoctorOutput {
 
 fn build_report() -> (DoctorOutput, i32) {
     let mut checks = Vec::new();
+    let ephemeral = platform::proc_probe().ephemeral_range();
+    let mut overlap = None;
     let config = (|| {
         let home = platform::config_home().map_err(|e| e.to_string())?;
         let path = home.join("config.toml");
         let text = read_config(&path).map_err(|e| e.to_string())?;
-        Config::parse(&home, &text, None).map_err(|e| e.to_string())
+        let range = ephemeral.as_ref().ok().and_then(|range| range.clone());
+        match Config::parse(&home, &text, range) {
+            Err(
+                error @ (ConfigError::EphemeralOverlap { .. }
+                | ConfigError::AppEphemeralOverlap { .. }),
+            ) => {
+                // Diagnose kernel range conflicts separately so the registry
+                // can still be inspected with the configured location.
+                overlap = Some(error);
+                Config::parse(&home, &text, None)
+            }
+            result => result,
+        }
+        .map_err(|e| e.to_string())
     })();
     checks.push(match &config {
-        Ok(_) => Row::new("config", "ok", "configuration and policy valid"),
+        Ok(c) => match c
+            .app_range_notice()
+            .filter(|_| ephemeral.is_ok() && overlap.is_none())
+        {
+            Some(notice) => {
+                eprintln!("{notice}");
+                Row::new("config", "warning", notice)
+            }
+            None => Row::new("config", "ok", "configuration and policy valid"),
+        },
         Err(e) => Row::new("config", "failed", e),
     });
-    let ephemeral = platform::proc_probe().ephemeral_range();
-    checks.push(match (&config, ephemeral) {
-        (_, Err(e)) => Row::new(
+    checks.push(match (&config, ephemeral, overlap) {
+        (_, Err(e), _) => Row::new(
             "ranges sane",
             "failed",
             CliError::EphemeralRange(e).to_string(),
         ),
-        (Err(_), _) => Row::new(
+        (_, _, Some(error)) => Row::new("ranges sane", "failed", error.to_string()),
+        (Err(_), _, _) => Row::new(
             "ranges sane",
             "warning",
             "configuration unavailable; overlap not checked",
         ),
-        (Ok(_), Ok(None)) => Row::new(
+        (Ok(_), Ok(None), None) => Row::new(
             "ranges sane",
             "warning",
             "ephemeral range probing unsupported on this platform; overlap not checked",
         ),
-        (Ok(c), Ok(Some(range))) => match c.policy.validate(Some(range)) {
-            Ok(()) => Row::new(
-                "ranges sane",
-                "ok",
-                "lease and ephemeral ranges do not overlap",
-            ),
-            Err(e) => Row::new("ranges sane", "failed", e.to_string()),
-        },
+        (Ok(_), Ok(Some(_)), None) => Row::new(
+            "ranges sane",
+            "ok",
+            "app, lease and ephemeral ranges do not overlap",
+        ),
     });
     let mut registry = None;
     let mut lock_timed_out = false;

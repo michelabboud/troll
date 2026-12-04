@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
@@ -152,15 +153,26 @@ fn recovers_and_deduplicates_unparsed_listening_ports() {
     let mut rows = HEADER.as_bytes().to_vec();
     rows.extend_from_slice(b"0: \xff:1F90 00000000:0000 0A\n1: 00000000:0017 00000000:0000 0A\n");
     fs::write(tcp, rows).unwrap();
-    write_tcp(&fixture, "tcp6", &["0: broken:1F90 0:0 0A"]);
+    write_tcp(
+        &fixture,
+        "tcp6",
+        &[
+            "0: broken:1F90 0:0 0A",
+            "1: 00000000000000000000000000000000:1F91 0:0 0A 0:0 00:0 0 8 0 16",
+        ],
+    );
 
     let report = ListenerProbe::report(&probe).unwrap();
     assert_eq!(report.skipped_rows, 3);
     assert_eq!(report.unreadable_rows, 0);
-    assert!(report.listeners.is_empty());
+    assert_eq!(report.listeners.len(), 1);
     assert_eq!(report.unparsed_listening_ports, [23, 8080]);
     assert!(probe.is_listening(8080).unwrap());
-    assert!(!probe.is_listening(8081).unwrap());
+    assert!(!probe.is_listening(8082).unwrap());
+    assert_eq!(
+        probe.listening_ports().unwrap(),
+        HashSet::from([23, 8080, 8081])
+    );
 }
 
 #[test]
@@ -187,6 +199,10 @@ fn unreadable_row_does_not_override_a_parsed_listener() {
     );
 
     assert!(probe.is_listening(8080).unwrap());
+    assert_eq!(
+        probe.listening_ports().unwrap_err(),
+        probe.is_listening(8081).unwrap_err()
+    );
 }
 
 #[test]
@@ -199,6 +215,7 @@ fn malformed_non_listen_row_with_readable_port_and_state_keeps_absence_certain()
     assert_eq!(report.unreadable_rows, 0);
     assert!(report.unparsed_listening_ports.is_empty());
     assert!(!probe.is_listening(8080).unwrap());
+    assert!(probe.listening_ports().unwrap().is_empty());
 }
 
 #[test]
@@ -232,6 +249,7 @@ fn tcp6_read_errors_are_reported() {
     fs::create_dir(fixture.path().join("net/tcp6")).unwrap();
     assert!(probe.report().unwrap_err().to_string().contains("net/tcp6"));
     assert!(probe.is_listening(8080).is_err());
+    assert!(probe.listening_ports().is_err());
 }
 
 #[test]
@@ -277,6 +295,7 @@ fn malformed_tcp_headers_are_errors_for_scans_and_port_checks() {
         for error in [
             probe.report().unwrap_err(),
             probe.is_listening(8080).unwrap_err(),
+            probe.listening_ports().unwrap_err(),
         ] {
             let message = error.to_string();
             assert!(
@@ -305,10 +324,12 @@ fn port_check_does_not_list_proc_root() {
     fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o111)).unwrap();
     let snapshot = probe.report();
     let listening = probe.is_listening(8080);
+    let ports = probe.listening_ports();
     fs::set_permissions(fixture.path(), original).unwrap();
 
     assert!(snapshot.is_err());
     assert!(listening.unwrap());
+    assert_eq!(ports.unwrap(), HashSet::from([8080]));
 }
 
 #[test]

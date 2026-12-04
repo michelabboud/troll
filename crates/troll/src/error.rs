@@ -254,7 +254,7 @@ impl CliError {
                         Refused::InZone { .. } => "InZone",
                         Refused::ZoneExists { .. } => "ZoneExists",
                         Refused::ZoneNotFound { .. } => "ZoneNotFound",
-                        Refused::StaleZone { .. } => "Stale",
+                        Refused::StaleZone { .. } | Refused::StaleApp { .. } => "Stale",
                         Refused::AppAlreadyExists { .. } => "AppAlreadyExists",
                         Refused::AppNotFound { .. } => "AppNotFound",
                         Refused::ComponentNotFound { .. } => "ComponentNotFound",
@@ -381,6 +381,13 @@ mod tests {
                 "ServiceHasDependents",
             ),
             (Refused::Stale { port }, "Stale"),
+            (
+                Refused::StaleZone {
+                    label: "zone".into(),
+                },
+                "Stale",
+            ),
+            (Refused::StaleApp { app: "app".into() }, "Stale"),
             (
                 Refused::AllocationExhausted {
                     range: 10000..=10001,

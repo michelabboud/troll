@@ -10,8 +10,8 @@ use std::{
 use time::{OffsetDateTime, SignedDuration};
 
 use crate::{
-    Clock, DEFAULT_BIND, Entry, Lease, ListenerCheck, OperationError, ProcessCheck, Refused,
-    Registry, Store, Tier, UpdateError,
+    Clock, DEFAULT_BIND, Entry, Lease, ListenerCheck, OperationError, ProbeError, ProcessCheck,
+    Refused, Registry, Store, Tier, UpdateError,
     app::validate_component_list,
     model::utc_timestamp::in_utc,
     ops::{check_holder, check_lease_identity, only_match},
@@ -166,31 +166,25 @@ pub(crate) fn allocate_ports(
     registry: &Registry,
     range: &RangeInclusive<u16>,
     wanted: usize,
-    listeners: &dyn ListenerCheck,
+    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
     chosen: &HashSet<u16>,
 ) -> Result<(Vec<u16>, bool), OperationError> {
     if wanted == 0 {
         return Ok((Vec::new(), true));
     }
 
+    let listening = scan_listeners().map_err(|error| OperationError::Probe(error.to_string()))?;
     let held: HashSet<_> = registry.allocations().map(|(port, _)| port).collect();
     let zones: Vec<_> = enabled_zone_ranges(registry)
         .map(|(range, _)| range)
         .collect();
     let mut first_free = Vec::new();
     let mut run_start = None;
-    let mut first_probe_error = None;
     for port in range.clone() {
         let free = !held.contains(&port)
             && !chosen.contains(&port)
             && !zones.iter().any(|zone| zone.contains(&port))
-            && match listeners.is_listening(port) {
-                Ok(listening) => !listening,
-                Err(error) => {
-                    first_probe_error.get_or_insert(error);
-                    false
-                }
-            };
+            && !listening.contains(&port);
         if !free {
             run_start = None;
             continue;
@@ -207,14 +201,11 @@ pub(crate) fn allocate_ports(
     if first_free.len() == wanted {
         return Ok((first_free, false));
     }
-    match first_probe_error {
-        Some(error) => Err(OperationError::Probe(error.to_string())),
-        None => Err(Refused::AllocationExhausted {
-            range: range.clone(),
-            wanted,
-        }
-        .into()),
+    Err(Refused::AllocationExhausted {
+        range: range.clone(),
+        wanted,
     }
+    .into())
 }
 
 /// Lease the lowest unregistered, unzoned port verified to be silent.
@@ -284,7 +275,7 @@ pub struct LeaseGroup {
 pub fn lease_group(
     store: &Store,
     policy: &Policy,
-    listeners: &dyn ListenerCheck,
+    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
     clock: &dyn Clock,
     request: LeaseGroupRequest,
 ) -> Result<LeaseGroup, UpdateError<OperationError>> {
@@ -305,7 +296,7 @@ pub fn lease_group(
             registry,
             &policy.lease_range,
             request.components.len(),
-            listeners,
+            scan_listeners,
             &HashSet::new(),
         )?;
         let (leased_at, expires_at) = lease_times(clock, duration)?;

@@ -137,6 +137,8 @@ async function requestJson(path, { method = "GET", tag, body, signal } = {}) {
       method, headers, signal: controller.signal,
       body: body === undefined ? undefined : JSON.stringify(body),
       mode: "same-origin", redirect: "error", cache: "no-store",
+      // Keep the Referer empty while allowing the browser to send Origin on writes.
+      referrer: "", referrerPolicy: "same-origin",
     });
     if (!response.ok) {
       const json = await response.json().catch(() => null);
@@ -233,13 +235,21 @@ function refreshIfRunning() {
 }
 
 function rowKey(tier, row) {
+  if (tier === "unregistered") return JSON.stringify([tier, row.id]);
   return JSON.stringify([tier, row.port, row.bind, row.leased_at ?? null]);
 }
 
+function driftKey(tier, row) {
+  // The separate scans can see different sockets listening on the same endpoint.
+  if (tier === "unregistered") return JSON.stringify([tier, row.port, row.bind]);
+  return rowKey(tier, row);
+}
+
 function rowId(tier, row) {
+  if (tier === "unregistered") return `unregistered-socket-${row.id}`;
   const bind = String(row.bind).replaceAll(":", "_").replaceAll(".", "-");
-  const leaseStart = tier === "lease" ? `-${row.leased_at}` : "";
-  return `${tier}-port-${row.port}-${bind}${leaseStart}`;
+  const suffix = tier === "lease" ? `-${row.leased_at}` : "";
+  return `${tier}-port-${row.port}-${bind}${suffix}`;
 }
 
 function zoneId(zone) {
@@ -320,7 +330,8 @@ function registrySnapshot(ports, drift, apps, zones) {
   const singles = permanent.filter(row => projects.get(row.project).length === 1 && !row.component);
   const stacks = groupBy(ports.leases.filter(row => row.group), "group");
   const conflicts = zoneConflicts(zones, permanent, ports.leases);
-  return { ports, drift, zones: zones.zones, permanent, projects, appGroups, singles, stacks, ...conflicts };
+  const appDetails = new Map(apps.apps.map(app => [app.app, app]));
+  return { ports, drift, zones: zones.zones, permanent, projects, appGroups, appDetails, singles, stacks, ...conflicts };
 }
 
 function matchingRows(now) {
@@ -328,19 +339,19 @@ function matchingRows(now) {
   const kind = kindSelect.value;
   let keys;
   if (driftFilter === "listening_unclaimed") {
-    keys = drift.listening_unclaimed.map(row => rowKey("unregistered", row));
+    keys = drift.listening_unclaimed.map(row => driftKey("unregistered", row));
   } else if (driftFilter === "claimed_silent") {
-    keys = drift.claimed_silent.map(row => rowKey(row.tier, row));
+    keys = drift.claimed_silent.map(row => driftKey(row.tier, row));
   } else if (driftFilter === "leases_expiring") {
-    keys = drift.leases_expiring.map(row => rowKey("lease", row));
+    keys = drift.leases_expiring.map(row => driftKey("lease", row));
   } else if (driftFilter === "zone_conflicts") {
     const conflicted = new Set(drift.zone_conflicts.map(conflict =>
       allocationKey(conflict.tier, conflict)));
     keys = [
       ...permanent.filter(row => conflicted.has(allocationKey("permanent", row)))
-        .map(row => rowKey("permanent", row)),
+        .map(row => driftKey("permanent", row)),
       ...ports.leases.filter(row => conflicted.has(allocationKey("lease", row)))
-        .map(row => rowKey("lease", row)),
+        .map(row => driftKey("lease", row)),
     ];
   }
   const driftKeys = keys && new Set(keys);
@@ -348,7 +359,7 @@ function matchingRows(now) {
     now,
     filtered: Boolean(driftKeys) || kind !== "all",
     matches(tier, row) {
-      return (!driftKeys || driftKeys.has(rowKey(tier, row))) &&
+      return (!driftKeys || driftKeys.has(driftKey(tier, row))) &&
         (kind === "all" || listenerKinds(tier === "unregistered" ? [row] : row.listeners).includes(kind));
     },
   };
@@ -744,10 +755,19 @@ function zoneRow(zone) {
     status.append(element("span", "No conflicts", "row-note"));
   }
   const verb = zone.enabled ? "Disable" : "Enable";
-  row.append(title, ranges, status, actionsCell([
+  const actions = [
     writeButton("Edit", `Edit zone ${zone.label}`, `edit-${id}`, openZoneEdit, zone),
     writeButton(verb, `${verb} zone ${zone.label}`, `toggle-${id}`, openZoneToggle, zone, zone.enabled),
     writeButton("Remove", `Remove zone ${zone.label}`, `remove-${id}`, openZoneRemove, zone, true),
-  ], id, `zone ${zone.label}`, false));
+  ];
+  const controls = actionsCell(actions, id, `zone ${zone.label}`, false);
+  if (zone.label === "." || zone.label === "..") {
+    for (const action of actions) {
+      delete action.dataset.write;
+      action.disabled = true;
+    }
+    controls.append(element("span", "Manage this zone with the command line.", "row-note"));
+  }
+  row.append(title, ranges, status, controls);
   return row;
 }

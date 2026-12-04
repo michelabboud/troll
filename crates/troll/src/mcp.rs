@@ -23,13 +23,16 @@ use rmcp::{
 use serde::{Deserialize, Deserializer, Serialize};
 use time::{OffsetDateTime, SignedDuration};
 use tokio::{runtime::Builder, task::spawn_blocking};
-use troll_core::{Zone, parse_duration};
+use troll_core::{Zone, ZoneChanges, parse_duration};
 
 use crate::{
     cli::{
         AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, RoleArg, WebArgs, WebScheme,
     },
-    commands::{Context, app, edit, inspect, list, registry, timestamp::parse_leased_at, zone},
+    commands::{
+        Context, app, edit, inspect, list, registry, timestamp::deserialize_required_leased_at,
+        zone,
+    },
     error::{CliError, ErrorOutput},
 };
 
@@ -106,35 +109,70 @@ struct LeaseInput {
     pid: Option<NonZeroU32>,
     #[serde(deserialize_with = "deserialize_bind", default)]
     bind: Option<IpAddr>,
-    /// Component names for a temporary stack. Keep the returned group ID for CLI renew and release.
+    /// Component names for a temporary stack. Keep the returned group ID for renew and release.
     #[serde(deserialize_with = "deserialize_group", default)]
     group: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("oneOf" = serde_json::json!([
+    {"required": ["port", "leased_at"], "not": {"required": ["group"]}},
+    {"required": ["group"], "not": {"anyOf": [{"required": ["port"]}, {"required": ["leased_at"]}]}},
+])))]
 struct RenewInput {
-    #[serde(deserialize_with = "deserialize_port")]
-    port: NonZeroU16,
+    #[serde(default, deserialize_with = "deserialize_target_port")]
+    #[schemars(with = "NonZeroU16")]
+    port: Option<NonZeroU16>,
+    /// Group ID returned when the stack was leased.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schemars(with = "String")]
+    group: Option<String>,
     /// Positive integer followed by s, m, h or d, such as 2h. Defaults to the configured lease duration.
     #[serde(default, deserialize_with = "deserialize_duration")]
     #[schemars(with = "Option<String>", regex(pattern = "^[0-9]*[1-9][0-9]*[smhd]$"))]
     duration: Option<SignedDuration>,
-    /// Original RFC 3339 lease identity from troll.
-    #[serde(deserialize_with = "deserialize_required_leased_at")]
+    /// Original RFC 3339 lease identity from troll. Required with port.
+    #[serde(default, deserialize_with = "deserialize_target_leased_at")]
     #[schemars(with = "String")]
-    leased_at: OffsetDateTime,
+    leased_at: Option<OffsetDateTime>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("oneOf" = serde_json::json!([
+    {"required": ["port", "leased_at"], "not": {"anyOf": [{"required": ["group"]}, {"required": ["claim"]}]}},
+    {"required": ["group"], "not": {"anyOf": [{"required": ["port"]}, {"required": ["leased_at"]}, {"required": ["claim"]}]}},
+    {"required": ["claim"], "not": {"anyOf": [{"required": ["port"]}, {"required": ["leased_at"]}, {"required": ["group"]}]}},
+])))]
 struct ReleaseInput {
+    #[serde(default, deserialize_with = "deserialize_target_port")]
+    #[schemars(with = "NonZeroU16")]
+    port: Option<NonZeroU16>,
+    /// Original RFC 3339 lease identity from troll. Required with port.
+    #[serde(default, deserialize_with = "deserialize_target_leased_at")]
+    #[schemars(with = "String")]
+    leased_at: Option<OffsetDateTime>,
+    /// Group ID returned when the stack was leased.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schemars(with = "String")]
+    group: Option<String>,
+    /// Release a permanent claim.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schemars(with = "ReleaseClaimInput")]
+    claim: Option<ReleaseClaimInput>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReleaseClaimInput {
     #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
-    /// Original RFC 3339 lease identity from troll.
-    #[serde(deserialize_with = "deserialize_required_leased_at")]
-    #[schemars(with = "String")]
-    leased_at: OffsetDateTime,
+    /// Permit release of a service with dependent projects.
+    #[serde(default)]
+    force_shared: bool,
+    /// Optional tag returned by troll_check for the confirmed claim.
+    tag: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -179,7 +217,10 @@ struct EditFields {
     used_by: Option<Vec<String>>,
     #[serde(default)]
     clear_used_by: bool,
-    container: Option<String>,
+    /// Set the container name or pass null to clear it.
+    #[serde(default, deserialize_with = "edit::deserialize_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    container: Option<Option<String>>,
     /// Local web path, such as /admin.
     web: Option<String>,
     web_scheme: Option<WebScheme>,
@@ -201,7 +242,8 @@ impl TryFrom<EditFields> for edit::EditChanges {
             bind: fields.bind,
             used_by: fields.used_by,
             clear_used_by: fields.clear_used_by,
-            container: fields.container,
+            clear_container: fields.container == Some(None),
+            container: fields.container.flatten(),
             web: WebArgs {
                 web: fields.web,
                 web_scheme: fields.web_scheme,
@@ -247,8 +289,21 @@ enum ZoneInput {
     Disable {
         label: String,
     },
+    Edit {
+        label: String,
+        /// The zone tag returned by troll_zone list.
+        tag: String,
+        /// Omit to keep the reason or pass null to clear it.
+        #[serde(default, deserialize_with = "edit::deserialize_nullable_string")]
+        #[schemars(with = "Option<String>")]
+        reason: Option<Option<String>>,
+        /// Replacement port list. Omit to keep the current ranges.
+        ports: Option<Vec<String>>,
+    },
     Remove {
         label: String,
+        /// Optional tag returned by troll_zone list for the confirmed zone.
+        tag: Option<String>,
     },
 }
 
@@ -289,6 +344,8 @@ enum AppInput {
         component: String,
         #[serde(default)]
         force_shared: bool,
+        /// Optional tag returned by troll_check or troll_app show for the confirmed component.
+        tag: Option<String>,
     },
     Edit {
         app: String,
@@ -301,6 +358,8 @@ enum AppInput {
         app: String,
         /// The app name, typed again to confirm release.
         confirm: String,
+        /// Optional app tag returned by troll_app show for the confirmed membership.
+        tag: Option<String>,
     },
 }
 
@@ -346,12 +405,24 @@ fn deserialize_duration<'de, D: Deserializer<'de>>(
         .map_err(|error| serde::de::Error::custom(format!("duration: {error}")))
 }
 
-fn deserialize_required_leased_at<'de, D: Deserializer<'de>>(
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_target_port<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> Result<OffsetDateTime, D::Error> {
-    let value = String::deserialize(deserializer)
-        .map_err(|error| serde::de::Error::custom(format!("leased_at: {error}")))?;
-    parse_leased_at(&value).map_err(|error| serde::de::Error::custom(format!("leased_at: {error}")))
+) -> Result<Option<NonZeroU16>, D::Error> {
+    deserialize_port(deserializer).map(Some)
+}
+
+fn deserialize_target_leased_at<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<OffsetDateTime>, D::Error> {
+    deserialize_required_leased_at(deserializer).map(Some)
 }
 
 struct TrollServer {
@@ -388,9 +459,8 @@ impl TrollServer {
 
     #[tool(
         description = "Lease the lowest free port in the configured range, or set group to lease one \
-                       port per component. For a group, keep the returned ID to renew or release it \
-                       from the command line. For a single port, keep the leased_at from \
-                       your own lease reply to renew or release. If you no longer have it, let the \
+                       port per component. For a group, keep the returned ID for troll_renew or \
+                       troll_release. For a single port, keep the leased_at from your own lease reply to renew or release. If you no longer have it, let the \
                        lease expire. \
                        Durations above the maximum are refused. A sweep reclaims a silent port \
                        after expiry, or earlier if the supplied pid has exited. Tests bind port 0 \
@@ -419,12 +489,13 @@ impl TrollServer {
     #[tool(
         description = "Set expiry to now plus the duration (configured default if omitted, capped \
                        at the configured maximum). A shorter duration can shorten the lease. \
-                       Pass the leased_at from your own lease reply. If you no longer have it, \
+                       Use group to renew an entire stack under the server's holder. For a single port, \
+                       pass the leased_at from your own lease reply. If you no longer have it, \
                        let the lease expire. Tests bind port 0 and never lease. After cancellation, timeout \
                        or failure, wait for the lock timeout (10 seconds by default), then use \
                        troll_check or troll_list. A negative snapshot may precede the call reaching \
-                       the lock. Check again later. Retry only with the same leased_at. A different \
-                       leased_at identifies a replacement. Leave it alone. If a lease reply was \
+                       the lock. Check again later. For a single lease, retry only with the same \
+                       leased_at. A different leased_at identifies a replacement. Leave it alone. If a lease reply was \
                        lost, do not renew or release any lease you find. Take a new lease if needed \
                        and let the unknown one expire. Run troll sweep to reclaim silent expired leases."
     )]
@@ -432,36 +503,69 @@ impl TrollServer {
         &self,
         Parameters(input): Parameters<RenewInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        run_tool(move |context| {
-            registry::build_renew(
-                context,
-                input.port.get(),
-                input.duration,
-                Some(input.leased_at),
-            )
-        })
-        .await
+        match (input.port, input.leased_at, input.group) {
+            (Some(port), Some(leased_at), None) => {
+                run_tool(move |context| {
+                    registry::build_renew(context, port.get(), input.duration, Some(leased_at))
+                })
+                .await
+            }
+            (None, None, Some(group)) => {
+                run_tool(move |context| registry::build_renew_group(context, group, input.duration))
+                    .await
+            }
+            _ => tool_error(
+                "InvalidRequest",
+                "supply either port and leased_at, or group",
+                2,
+            ),
+        }
     }
 
     #[tool(
-        description = "Release a lease when done. Pass the leased_at from your own lease reply. \
-                       If you no longer have it, let the lease expire. Release permanent claims from \
-                       the command line. After cancellation, timeout or failure, wait for the lock \
+        description = "Release a single lease using the leased_at from your own lease reply. \
+                       If you no longer have it, let the lease expire. Use group to release an entire \
+                       stack under the server's holder. Use claim to release a permanent port. \
+                       Include the claim's tag from troll_check to release the version you confirmed. \
+                       After cancellation, timeout or failure, wait for the lock \
                        timeout (10 seconds by default), then use troll_check or troll_list. A negative \
                        snapshot may precede the call reaching the lock. Check again later. \
-                       Retry only with the same leased_at. A different leased_at identifies a \
-                       replacement. Leave it alone. If a lease reply was lost, do not renew or \
-                       release any lease you find. Take a new lease if needed and let the unknown \
+                       For a single lease, retry only with the same leased_at. A different leased_at \
+                       identifies a replacement. Leave it alone. If a lease reply was lost, do not renew \
+                       or release any lease you find. Take a new lease if needed and let the unknown \
                        one expire. Run troll sweep to reclaim silent expired leases."
     )]
     async fn troll_release(
         &self,
         Parameters(input): Parameters<ReleaseInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        run_tool(move |context| {
-            registry::build_release_lease(context, input.port.get(), Some(input.leased_at))
-        })
-        .await
+        match (input.port, input.leased_at, input.group, input.claim) {
+            (Some(port), Some(leased_at), None, None) => {
+                run_tool(move |context| {
+                    registry::build_release_lease(context, port.get(), Some(leased_at))
+                })
+                .await
+            }
+            (None, None, Some(group), None) => {
+                run_tool(move |context| registry::build_release_group(context, group)).await
+            }
+            (None, None, None, Some(claim)) => {
+                run_tool(move |context| {
+                    registry::build_release_claim(
+                        context,
+                        claim.port.get(),
+                        claim.force_shared,
+                        claim.tag.as_deref(),
+                    )
+                })
+                .await
+            }
+            _ => tool_error(
+                "InvalidRequest",
+                "supply exactly one of port and leased_at, group, or claim",
+                2,
+            ),
+        }
     }
 
     #[tool(
@@ -541,7 +645,8 @@ impl TrollServer {
     }
 
     #[tool(
-        description = "Add, list, enable, disable or remove red zones for future port allocations. \
+        description = "Add, list, edit, enable, disable or remove red zones for future port allocations. \
+                       Edit requires the zone tag from list. Use that tag to remove the confirmed zone. \
                        Review any reported conflicts with existing claims or leases. After a failure, \
                        list the zones to confirm the current policy before retrying. Tests bind port 0."
     )]
@@ -576,8 +681,26 @@ impl TrollServer {
             ZoneInput::Disable { label } => {
                 run_tool(move |context| zone::build_zone_enabled(context, &label, false)).await
             }
-            ZoneInput::Remove { label } => {
-                run_tool(move |context| zone::build_zone_remove(context, &label)).await
+            ZoneInput::Edit {
+                label,
+                tag,
+                reason,
+                ports,
+            } => {
+                run_tool(move |context| {
+                    zone::build_zone_edit_if_match(
+                        context,
+                        &label,
+                        &tag,
+                        ZoneChanges { reason, ports },
+                        None,
+                    )
+                })
+                .await
+            }
+            ZoneInput::Remove { label, tag } => {
+                run_tool(move |context| zone::build_zone_remove(context, &label, tag.as_deref()))
+                    .await
             }
         }
     }
@@ -585,6 +708,7 @@ impl TrollServer {
     #[tool(
         description = "Reserve several permanent ports for a new app, show its entries, or add, remove \
                        or edit a component. To release the whole app, pass its name again in confirm. \
+                       Use the app tag or component tag from show to release the version you confirmed. \
                        After a failure, show the app before retrying. Edit, never release and re-claim. \
                        For an edit, read the entry's tag with troll_check first. On a stale tag, read \
                        again and retry only if the change still makes sense. Tests bind port 0."
@@ -607,9 +731,10 @@ impl TrollServer {
                 app,
                 component,
                 force_shared,
+                tag,
             } => {
                 run_tool(move |context| {
-                    app::build_app_remove(context, &app, &component, force_shared)
+                    app::build_app_remove(context, &app, &component, force_shared, tag.as_deref())
                 })
                 .await
             }
@@ -624,8 +749,11 @@ impl TrollServer {
                 })
                 .await
             }
-            AppInput::Release { app, confirm } => {
-                run_tool(move |context| app::build_app_release(context, &app, &confirm)).await
+            AppInput::Release { app, confirm, tag } => {
+                run_tool(move |context| {
+                    app::build_app_release(context, &app, &confirm, tag.as_deref())
+                })
+                .await
             }
         }
     }

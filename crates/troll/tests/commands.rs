@@ -2401,6 +2401,60 @@ fn app_reserve_reports_disjoint_ports_and_refuses_partial_allocations() {
 
 #[cfg(all(target_os = "linux", debug_assertions))]
 #[test]
+fn allocations_use_socket_tables_when_process_enumeration_is_blocked() {
+    use std::{
+        io::ErrorKind,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+    };
+
+    let fixture = Fixture::with_tcp_rows(
+        "0: 00000000:2710 0:0 0A 0:0 00:0 0 8 0 16\n\
+         1: 00000000:2711 0:0 0A\n\
+         2: 00000000:4E20 0:0 0A 0:0 00:0 0 8 0 17\n",
+    );
+    fixture.config("app_range = [10000, 10005]\nlease_range = [20000, 20003]");
+    success(fixture.run(&[
+        "app",
+        "reserve",
+        "existing",
+        "--components",
+        "web",
+        "--port",
+        "web=9000",
+        "--json",
+    ]));
+
+    // Traversal still reaches the tables, but the directory cannot be listed.
+    let root = fixture.proc_root();
+    let original = fs::metadata(&root).unwrap().permissions();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o111)).unwrap();
+    let enumeration = fs::read_dir(&root);
+    let listening = LinuxProbe::with_proc_root(&root).is_listening(10000);
+    let outputs = [
+        fixture.run(&["app", "reserve", "demo", "--components", "api,db", "--json"]),
+        fixture.run(&["app", "add", "existing", "--components", "db", "--json"]),
+        fixture.lease(&["--group", "api,db", "--json"]),
+    ];
+    fs::set_permissions(&root, original).unwrap();
+
+    if fs::metadata("/proc/self").unwrap().uid() != 0 {
+        assert_eq!(enumeration.unwrap_err().kind(), ErrorKind::PermissionDenied);
+    }
+    assert!(listening.unwrap());
+    assert!(
+        outputs.iter().all(|output| output.status.success()),
+        "{outputs:#?}"
+    );
+    let [reserved, added, leased] = outputs.map(success);
+    assert_eq!(reserved["entries"][0]["port"], 10002);
+    assert_eq!(reserved["entries"][1]["port"], 10003);
+    assert_eq!(added["entries"][0]["port"], 10004);
+    assert_eq!(leased["leases"][0]["port"], 20001);
+    assert_eq!(leased["leases"][1]["port"], 20002);
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
 fn lease_groups_print_shell_assignments_and_renew_and_release_under_the_original_holder() {
     let fixture = Fixture::with_tcp_rows("");
     fixture.config("lease_default = '1h'\nlease_max = '2h'");
@@ -2472,4 +2526,135 @@ fn lease_groups_print_shell_assignments_and_renew_and_release_under_the_original
     let still_leased = success(fixture.run(&["list", "--json"]));
     assert_eq!(array(&still_leased["leases"]).len(), 2);
     assert_eq!(still_leased["leases"][0]["group"], other["group"]);
+}
+
+#[test]
+fn edit_clear_container_removes_the_saved_name() {
+    let fixture = Fixture::new();
+    let claim = success(fixture.run(&[
+        "claim",
+        "8123",
+        "--project",
+        "demo",
+        "--service",
+        "web",
+        "--container",
+        "demo-web",
+        "--json",
+    ]));
+    assert_eq!(claim["container"], "demo-web");
+    failure(
+        fixture.run(&[
+            "edit",
+            "8123",
+            "--clear-container",
+            "--container",
+            "conflict",
+            "--json",
+        ]),
+        2,
+        "Usage",
+    );
+    let edited = success(fixture.run(&["edit", "8123", "--clear-container", "--json"]));
+    assert!(edited.get("container").is_none());
+    assert_ne!(edited["tag"], claim["tag"]);
+    let registry = fs::read_to_string(fixture.registry_home().join("registry.toml")).unwrap();
+    assert!(!registry.contains("container"));
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn confirmed_cli_releases_use_the_supplied_tag() {
+    let fixture = Fixture::with_tcp_rows("");
+    let app = success(fixture.run(&[
+        "app",
+        "reserve",
+        "demo",
+        "--components",
+        "web,db:service",
+        "--port",
+        "db=8123",
+        "--json",
+    ]));
+    let claim = &app["entries"][1];
+    let app_before = success(fixture.run(&["app", "show", "demo", "--json"]));
+    let before = success(fixture.run(&["zone", "add", "reserved", "--ports", "8200", "--json"]));
+    let changed = success(fixture.run(&["edit", "8123", "--used-by", "new-consumer", "--json"]));
+    let zone =
+        success(fixture.run(&["zone", "edit", "reserved", "--ports", "8200-8299", "--json"]));
+    let files = || {
+        ["registry.toml", "registry.toml.bak"]
+            .map(|name| fs::read(fixture.registry_home().join(name)).unwrap())
+    };
+    let unchanged = files();
+    for args in [
+        vec![
+            "release",
+            "8123",
+            "--force-shared",
+            "--if-tag",
+            claim["tag"].as_str().unwrap(),
+            "--json",
+        ],
+        vec![
+            "app",
+            "remove",
+            "demo",
+            "db",
+            "--if-tag",
+            claim["tag"].as_str().unwrap(),
+            "--json",
+        ],
+        vec![
+            "app",
+            "release",
+            "demo",
+            "--confirm",
+            "demo",
+            "--if-tag",
+            app_before["tag"].as_str().unwrap(),
+            "--json",
+        ],
+        vec![
+            "zone",
+            "remove",
+            "reserved",
+            "--if-tag",
+            before["zone"]["tag"].as_str().unwrap(),
+            "--json",
+        ],
+    ] {
+        failure(fixture.run(&args), 3, "Stale");
+        assert_eq!(files(), unchanged);
+    }
+    let released = success(fixture.run(&[
+        "release",
+        "8123",
+        "--force-shared",
+        "--if-tag",
+        changed["tag"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(released["tier"], "permanent");
+    let app = success(fixture.run(&["app", "show", "demo", "--json"]));
+    let released = success(fixture.run(&[
+        "app",
+        "release",
+        "demo",
+        "--confirm",
+        "demo",
+        "--if-tag",
+        app["tag"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(released["entries"], app["entries"]);
+    let removed = success(fixture.run(&[
+        "zone",
+        "remove",
+        "reserved",
+        "--if-tag",
+        zone["zone"]["tag"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(removed["zone"], zone["zone"]);
 }

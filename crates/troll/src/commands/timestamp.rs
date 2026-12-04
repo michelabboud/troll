@@ -11,6 +11,14 @@ pub(crate) fn deserialize_leased_at<'de, D: Deserializer<'de>>(
         .map_err(serde::de::Error::custom)
 }
 
+pub(crate) fn deserialize_required_leased_at<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<OffsetDateTime, D::Error> {
+    let value = String::deserialize(deserializer)
+        .map_err(|error| serde::de::Error::custom(format!("leased_at: {error}")))?;
+    parse_leased_at(&value).map_err(|error| serde::de::Error::custom(format!("leased_at: {error}")))
+}
+
 pub(crate) fn parse_leased_at(value: &str) -> Result<OffsetDateTime, &'static str> {
     // The RFC 3339 parser accepts some spellings that would lose precision.
     if !valid_leased_at_format(value.as_bytes()) {

@@ -16,8 +16,8 @@ const DEFAULT_SERVICE_PORT: u16 = 7201;
 pub(super) const PROJECT: &str = "troll";
 pub(super) const SERVICE: &str = "troll serve";
 
-pub(super) fn parse_range(answer: &str) -> Result<RangeInclusive<u16>, CliError> {
-    let invalid = || CliError::InvalidInit("enter the lease range as FIRST-LAST".into());
+pub(super) fn parse_range(answer: &str, name: &str) -> Result<RangeInclusive<u16>, CliError> {
+    let invalid = || CliError::InvalidInit(format!("enter the {name} range as FIRST-LAST"));
     let (first, last) = answer.split_once('-').ok_or_else(invalid)?;
     let first = first.trim().parse().map_err(|_| invalid())?;
     let last = last.trim().parse().map_err(|_| invalid())?;
@@ -172,6 +172,10 @@ impl<'a> Ports<'a> {
         self.running_service
             .filter(|service| service.matches_registry == Some(false))
             .map(|service| service.port)
+    }
+
+    pub(super) fn zone_for(&self, port: u16) -> Option<&str> {
+        self.registry.zone_for(port)
     }
 
     fn reserved(&self, port: u16) -> bool {

@@ -1,3 +1,4 @@
+use serde::{Deserialize, Deserializer};
 use time::SignedDuration;
 use troll_core::{Permanent, PermanentChanges, Refused, SystemClock, edit_lease, edit_permanent};
 
@@ -13,6 +14,13 @@ use super::Context;
 pub(crate) struct EditChanges {
     pub(crate) fields: PermanentChanges,
     pub(crate) web: WebArgs,
+}
+
+/// Field omitted keeps the current value, explicit null clears it.
+pub(crate) fn deserialize_nullable_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 impl TryFrom<EditArgs> for EditChanges {
@@ -44,7 +52,11 @@ impl TryFrom<EditArgs> for EditChanges {
                 } else {
                     args.used_by
                 },
-                container: args.container,
+                container: if args.clear_container {
+                    Some(None)
+                } else {
+                    args.container.map(Some)
+                },
                 web: args.no_web.then_some(None),
                 component: if args.no_component {
                     Some(None)

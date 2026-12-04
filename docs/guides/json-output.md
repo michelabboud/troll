@@ -5,7 +5,7 @@ newline on standard output for registry and inspection commands. Each JSON
 reply has `"schema": 1`, including errors. See [`with`](#with) for its
 standard-error stream.
 Ports and process IDs are integers. A `bind` is an IPv4 or IPv6 address as a
-string. Lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
+string. Stored lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
 set is an array with no elements. Help and version flags print plain text.
 
 ## First-run setup
@@ -13,21 +13,36 @@ set is an array with no elements. Help and version flags print plain text.
 ### `init`
 
 `troll init --yes --json` takes the defaults on a fresh installation and
-returns the configuration path, the permanent claim and any service unit
-it installed. `config.status` is `written`, `kept`, or `skipped`. `claim`
+returns the configuration path, the permanent claim, the well-known ports
+zone if added, and any service unit it installed. `config.status` is `written`, `kept`, or `skipped`. `claim`
 is `null` or includes `status` (`created` or `reused`) and the permanent
-`entry`. `service` is `null` unless unit installation was selected.
+`entry`. `zone` is `null` or an object with the added `zone` and a
+`conflicts` array of existing allocations within its range. Each conflict
+lists the zone `label`, the allocation `tier` (`permanent` or `lease`),
+`port` and `project`. The zone covers
+ports 0–1023 and uses the label `well-known`. Interactive init lists conflicts
+before asking. If they change before the registry update, init returns
+`ZoneConflictsChanged` (exit 3) so you can review them again. With `--yes`,
+a conflict found after the preview causes init to skip adding the zone.
+`service` is `null` unless unit installation was selected.
 Declining to continue interactively returns `cancelled: true` and exits 0.
 
 ```json
-{"schema":1,"cancelled":false,"config":{"path":"/home/demo/.config/troll/config.toml","status":"written"},"claim":{"status":"created","entry":{"port":7201,"bind":"127.0.0.1","project":"troll","service":"troll serve","claimed":"2026-11-30","claimed_by":"demo","role":"service"}},"service":null}
+{"schema":1,"cancelled":false,"config":{"path":"/home/demo/.config/troll/config.toml","status":"written"},"claim":{"status":"created","entry":{"port":7201,"bind":"127.0.0.1","project":"troll","service":"troll serve","claimed":"2026-11-30","claimed_by":"demo","role":"service"}},"zone":{"zone":{"label":"well-known","reason":"system ports","ports":["0-1023"],"enabled":true},"conflicts":[]},"service":null}
 ```
 
-Existing configuration is kept when `--yes` is used. In that case
-`claim` is `null`. Add `--service` to install the unit without activating
+With an existing configuration and `--yes`, both `claim` and `zone` are `null`. Add `--service` to install the unit without activating
 it. With terminal input, `--json` alone leaves prompts on standard error.
 Without terminal input, it returns `Usage` and exits 2 unless `--yes` is
 also present.
+
+If the configuration changed while init was waiting for the registry lock,
+init returns `ConfigChanged` (exit 3) before publishing the claim and zone.
+If publishing `config.toml` fails after the registry commit, `SetupIo`
+(exit 1) identifies the claim, any zone just added, and the commands to
+undo the entries init created. If a saved service port belongs to an enabled
+zone, interactive init names the zone and offers a replacement. `--yes`
+returns `InZone` (exit 3) with the zone name.
 
 Init refuses a lease range containing a running service port verified by
 `serve.status` and listener ownership, even if the registry has no claim.
@@ -170,13 +185,14 @@ and identifies the entry fields. A service with dependents requires
 
 Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
 to release only that lease. It has the same format and refusal behavior as
-[`renew`](#renew). Use `release` without the flag for permanent claims.
+[`renew`](#renew). Pass `--if-tag TAG` with the tag from `troll check` to
+release the confirmed permanent claim. A mismatch returns `Stale` (exit 3).
 
 Registries written by troll 0.0.16 or earlier can hold the same port on
 distinct binds. An operation returns `Ambiguous` when more than one entry
-matches in the tiers it searches. Without `--leased-at`, CLI `release`
-searches permanent claims and leases. Guarded CLI release, lease-only API
-release and `renew` search only leases.
+matches in the tiers it searches. CLI `release` searches both tiers by
+default. `--leased-at` selects leases and `--if-tag` selects permanent
+claims. Lease-only API release and `renew` search leases.
 
 ```json
 {"schema":1,"tier":"permanent","port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"]}
@@ -217,6 +233,18 @@ error can appear alongside troll's diagnostics.
 - `signal_forward_failed` reports a `signal` name and `message` if the
   operating system rejects a forward. troll keeps waiting for the child.
 
+With `--group`, `started` and `finished` report the group ID in
+`group` and a `components` array of `{component, port}` objects.
+`signal_forward_failed` also includes those fields. The child gets
+`TROLL_GROUP` and a `PORT_<COMPONENT>` variable per component. If group
+cleanup fails, `release.leases` contains the original lease entries,
+including their `leased_at` timestamps.
+
+```json
+{"schema":1,"event":"started","group":"g-7f3a1bc84e21","components":[{"component":"web","port":20000},{"component":"db","port":20001}]}
+{"schema":1,"event":"finished","group":"g-7f3a1bc84e21","components":[{"component":"web","port":20000},{"component":"db","port":20001}],"status":{"exit_code":0,"signal":null},"exit_code":0,"release":{"result":"released"}}
+```
+
 The default project uses the nearest Git marker. A `.git` directory must
 contain a regular or symlinked `HEAD`. A `.git` file must start with
 `gitdir:` and point to an existing directory. Relative targets resolve
@@ -236,6 +264,7 @@ With no marker, the default is the current folder.
 
 | Field | Meaning |
 |---|---|
+| `id` | Opaque string identifying the listening socket across observations. |
 | `port`, `bind` | The socket's TCP port and actual listening address. |
 | `project` | Project inferred from the owner's working directory or executable, or `null` when unclassified. |
 | `kind` | Classifier result, one of `ours`, `system`, `third-party` or `unknown`. |
@@ -259,7 +288,7 @@ Each registry entry includes a `tag`. Eligible permanent claims also
 include a `link`. See [Entry tags and web links](#entry-tags-and-web-links).
 
 ```json
-{"schema":1,"port":8123,"verdict":"in use","permanent":[],"lease":[],"listeners":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}
+{"schema":1,"port":8123,"verdict":"in use","permanent":[],"lease":[],"listeners":[{"id":"123456","port":8123,"bind":"127.0.0.1","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}
 ```
 
 ### `list`
@@ -299,7 +328,7 @@ and the entries they overlap. `--role app|service` keeps only permanent entries
 of that role. Filters can be combined.
 
 ```json
-{"schema":1,"complete":true,"skipped_rows":0,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","tag":"<entry tag>","status":"listening","listeners":[{"port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
+{"schema":1,"complete":true,"skipped_rows":0,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","tag":"<entry tag>","status":"listening","listeners":[{"id":"123456","port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
 ```
 
 ### `list --drift`
@@ -339,6 +368,10 @@ repairs the registry file with other troll writers stopped. Agents report
 the duplicate and stop.
 A dangling registry-home link fails the registry check. Doctor leaves an absent
 registry home and registry file absent.
+
+When a legacy lease range overlaps the default app range, the `config` check
+warns if troll selected a replacement for an omitted `app_range`. The same
+notice appears once on standard error and JSON remains on standard output.
 
 Warnings alone exit 0. Failed checks exit 1. If another process holds the
 registry lock through the read timeout, doctor returns the full report with
@@ -490,10 +523,9 @@ and `localhost` are also allowed. An absolute request target's authority
 must be on the same allowlist.
 
 Every `POST`, `PATCH` and `DELETE` requires exactly one `X-Troll-Token`
-header with the current session token. When a mutation includes an
-`Origin` header, it must be a single HTTP origin matching the request's
-`Host`. The port may be omitted on either side for port 80. The two
-allowed hostnames are distinct origins. A local client can omit `Origin`.
+header with the current session token and one `Origin` header matching
+the served HTTP origin for the request's `Host`. The port may be omitted
+on either side for port 80. The two allowed hostnames are distinct origins.
 The service sends no cross-origin resource sharing (CORS) headers.
 
 Read the 64-character token
@@ -555,10 +587,24 @@ body. Send `{}` for a default renewal or sweep. Durations are strings
 such as `"30m"` or `"1h"`. API replies are JSON with `schema: 1`.
 
 Every `PATCH` requires one `If-Match` header with the tag from the last
-read of the entry. Send a bare tag or enclose it in double quotes. Weak
-tags, wildcards, lists and repeated headers return 400. An absent header
-returns 428. A stale tag returns 412. Read the entry again and review
-the intended edit before retrying with its current tag.
+read. Claim, component, app and zone deletions accept the same header
+optionally. Use the app tag from `GET /api/v1/apps/{app}` or
+`GET /api/v1/apps` to confirm the entire app. Send a bare tag or enclose
+it in double quotes. Weak tags, wildcards, lists and repeated headers
+return 400. An absent tag on `PATCH` returns 428. A stale tag returns 412.
+Read the target again and review the intended change before retrying
+with its current tag.
+
+For example, after setting `TOKEN` to the session token and substituting
+the bound port for `<port>`, preview a sweep with these headers.
+
+```sh
+curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
+  -H "Origin: http://127.0.0.1:<port>" \
+  -H "X-Troll-Token: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"dry_run":true}'
+```
 
 #### Read the registry and preview or run a sweep
 
@@ -568,7 +614,14 @@ the intended edit before retrying with its current tag.
 | `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party` and `role=app\|service` | 200, the [list](#list) object, including `complete` and `skipped_rows` |
 | `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object with tagged entries, including for a free port |
 | `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
-| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`) | 200, the [sweep](#sweep) object |
+| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
+
+A scoped sweep removes leases whose port, bind and start time match the
+preview and that are still reclaimable when the registry is locked. The
+`kept` array contains requested identities that were absent or no longer
+reclaimable. The `kept_overdue` and `kept_unknown` arrays cover all leases
+with those states. An empty `leases` array removes nothing. Omitting `leases`
+sweeps all reclaimable leases.
 
 #### Register and edit permanent claims
 
@@ -579,8 +632,9 @@ the intended edit before retrying with its current tag.
 | `DELETE /api/v1/claims/{port}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, the [release](#release) object with `tier: "permanent"`. |
 
 A claim edit keeps the port and project fixed and leaves omitted fields
-intact. Only the `service` role accepts a nonempty `used_by` list. To clear
-the dependents, web link or component label, use its matching boolean and
+intact. Pass `"container": null` to clear the container name. Only the
+`service` role accepts a nonempty `used_by` list. To clear the dependents,
+web link or component label, use its matching boolean and
 omit the fields it clears. Clear a service's dependents in a separate edit
 before changing its role to `app`. Change a component through the claim's
 port with the same `PATCH`.
@@ -633,8 +687,8 @@ Existing allocations stay registered.
 
 | Method and path | Request | Successful reply |
 |---|---|---|
-| `GET /api/v1/apps` | — | 200, an `apps` array of objects with `app` (project name) and `entries` (tagged claims). |
-| `GET /api/v1/apps/{app}` | Project name in the path. | 200, `app` and `entries`. |
+| `GET /api/v1/apps` | — | 200, an `apps` array of objects with `app` (project name), `tag` and `entries` (tagged claims). |
+| `GET /api/v1/apps/{app}` | Project name in the path. | 200, `app`, `tag` and `entries`. |
 | `POST /api/v1/apps` | String `app` and `components` (array of names, optionally suffixed `:service`). Optional IP address string `bind` and `pins` (array of `COMPONENT=PORT` strings). | 201, `app`, the new `entries`, and `contiguous` for the automatic assignments. |
 | `POST /api/v1/apps/{app}/components` | `components`, and optional `bind` and `pins`, as on reservation. The project comes from the path. | 201, `app`, the added `entries`, and `contiguous`. |
 | `DELETE /api/v1/apps/{app}/components/{component}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, `app` and an `entries` array containing the removed component. |
@@ -642,9 +696,10 @@ Existing allocations stay registered.
 
 #### Entry tags and web links
 
-`tag` represents the current contents of a claim, lease or zone. Read it
-from `GET /api/v1/ports/{port}` for claims and leases or `GET /api/v1/zones`
-for zones before editing. An edit returns the resulting tag. Single claim
+`tag` represents the current contents of a claim, lease, zone or app.
+An app tag covers the tags of every permanent entry in the project.
+Read claim and lease tags from `GET /api/v1/ports/{port}` and zone tags from
+`GET /api/v1/zones`. An edit returns the resulting entry tag. Single claim
 and lease releases and whole-stack release return plain removed entries.
 
 The optional `link` in tagged permanent entries from port reads, claim
@@ -664,11 +719,11 @@ codes as the CLI where applicable.
 |---|---|
 | 400 | Usage or `InvalidRequest`, including malformed JSON, invalid proposed changes, invalid path or query parameters, or an invalid `If-Match` header |
 | 401 | `Unauthorized` because the mutation token is missing, repeated or incorrect, with exit code 3 |
-| 403 | `Forbidden` for a missing, repeated or disallowed `Host`, a disallowed request target authority, or a disallowed or repeated mutation `Origin`, with exit code 3 |
+| 403 | `Forbidden` for a missing, repeated or disallowed `Host`, a disallowed request target authority, or a missing, disallowed or repeated mutation `Origin`, with exit code 3 |
 | 404 | Missing claim, lease, stack, app, component or zone, or an unlisted route or method apart from `OPTIONS`. A valid port lookup still returns 200 when the port is free. |
 | 405 | `MethodNotAllowed` for `OPTIONS`, with exit code 2 |
 | 409 | Refused mutation, including `PortTaken`, `InZone`, `SharedService`, `AppHasDependents`, `ConfirmationMismatch`, `NotHolder` or `Changed` |
-| 412 | `Stale` because the edit tag differs from the current tag, with exit code 3 |
+| 412 | `Stale` because the supplied tag differs from the current tag, with exit code 3 |
 | 413 | `PayloadTooLarge` because the body exceeds 64 KiB, with exit code 2 |
 | 415 | `UnsupportedMediaType` for a missing or invalid JSON content type, with exit code 2 |
 | 428 | `PreconditionRequired` because a `PATCH` lacks `If-Match`, with exit code 2 |
@@ -710,8 +765,8 @@ version. Clients using the handshake revision `2025-11-25` can still start with
 | `troll_check` | `port` | | [Check](#check) |
 | `troll_list` | | `kind`, `role`, `drift` | [List](#list) or [drift](#list---drift) |
 | `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind`, `group` | [Lease or stack](#lease) |
-| `troll_renew` | `port`, `leased_at` | `duration` | [Renew](#renew) |
-| `troll_release` | `port`, `leased_at` | | [Release](#release) of a lease |
+| `troll_renew` | `port` and `leased_at`, or `group` | `duration` | Renewed lease or stack |
+| `troll_release` | `port` and `leased_at`, `group`, or `claim` | | Removed lease, stack or permanent claim |
 | `troll_claim` | `port`, `project`, `service` | `role`, `bind`, `container`, `used_by`, `web`, `web_scheme`, `component` | [Claim](#claim) |
 | `troll_edit` | `port`, `tag`, `changes` | | Updated claim with `tag` and any eligible `link` |
 | `troll_lease_edit` | `port`, `tag` | `purpose`, `duration` | Updated lease with `tag` |
@@ -722,22 +777,28 @@ Use `ours`, `system` or `third-party` for `kind` and `app` or `service` for
 `role`. The claim role defaults to `app`. Set the boolean `drift` to `true`
 for the drift report. `duration` is a positive integer followed by `s`, `m`,
 `h` or `d`, and `used_by` is an array of project names. Renew and release
-require the `leased_at` from your own lease reply. If you no longer have it,
-let the lease expire without renewing or releasing it. A stale timestamp
-returns `Changed`.
-Use the command line to release a permanent claim.
-[Timestamp format](#json-endpoints)
+of a single lease require the `leased_at` from your own lease reply. If
+you no longer have it, let the lease expire. A stale timestamp returns
+`Changed`. [Timestamp format](#json-endpoints)
 
-Set `group` to an array of component names to lease a temporary stack.
-Keep the resulting group ID for group renew and release on the command
-line or over HTTP. The MCP renew and release tools act on individual
-leases. The edit tools take the current `tag` from `troll_check`. If you
-get `Stale`, re-read before editing. The `changes` object for a permanent
+Set `group` to an array of component names on `troll_lease` to lease a
+temporary stack. Pass the returned group ID as `group` to `troll_renew`
+or `troll_release`. Both use the server's holder and act on the entire
+stack. To release a permanent claim, pass `claim: {port}` to
+`troll_release`. Include `claim.tag` to release the confirmed version.
+If the service has dependents, confirm them before adding
+`claim.force_shared: true`.
+
+The edit tools take the current `tag` from `troll_check`. If you get
+`Stale`, re-read before editing. The `changes` object for a permanent
 edit uses the same fields as the [claim PATCH body](#register-and-edit-permanent-claims).
 
-For `troll_zone`, the actions are `add`, `list`, `enable`, `disable` and
-`remove`. Supply `label` except for `list`. On `add`, pass `ports` and
-optionally `reason` or `disabled: true`.
+For `troll_zone`, the actions are `add`, `list`, `edit`, `enable`,
+`disable` and `remove`. Supply `label` except for `list`. On `add`, pass
+`ports` and optionally `reason` or `disabled: true`. For `edit`, pass the
+current zone `tag` from `list` and the fields to change. Pass `ports` to
+replace the ranges, and pass `reason: null` to clear the reason.
+Use the same tag optionally on `remove` to remove the confirmed version.
 
 For `troll_app`, the actions are `reserve`, `show`, `add`, `remove`,
 `edit` and `release`. For `reserve` or `add`, pass `components` and
@@ -745,6 +806,10 @@ optionally `bind` or `pins`, as with the HTTP routes. For `remove` or
 `edit`, pass `component`. A shared component removal accepts
 `force_shared: true`. An edit requires `tag` and `changes` as for
 `troll_edit`. To release the app, set `confirm` to its exact name.
+Pass an optional `tag` from `show` to guard either `remove` or
+`release`. Use the component tag for `remove` and the app tag for
+`release`. The CLI equivalents accept `--if-tag TAG`, as does
+`troll zone remove`.
 
 Troll leases the lowest free port in the configured lease range and refuses a
 new lease duration above the configured maximum. Release a lease when you
@@ -789,9 +854,9 @@ its report on check failure or lock timeout.
 | Code | Meaning | Error kinds |
 |---|---|---|
 | 0 | Success | Successful reply with `schema`. |
-| 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `MissingDataHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `Serve`, `SetupIo`, `Unsupported`. |
+| 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `MissingDataHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `WithSetup`, `Serve`, `SetupIo`, `Unsupported`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
-| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `NotFound`, `Changed`, `DurationTooLong`, `Ambiguous`, `ConfigChanged`, `ServiceIdentityUnknown`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `ServiceHasDependents`, `NotFound`, `Changed`, `Stale`, `DurationTooLong`, `Ambiguous`, `AllocationExhausted`, `InZone`, `ZoneExists`, `ZoneNotFound`, `AppAlreadyExists`, `AppNotFound`, `ComponentNotFound`, `ConfirmationMismatch`, `AppHasDependents`, `GroupNotFound`, `ConfigChanged`, `ZoneConflictsChanged`, `ServiceIdentityUnknown`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
 A `CommittedNotDurable` error means the registry update took effect before
@@ -819,6 +884,7 @@ registry_home = "/path/to/registry"
 lease_default = "24h"
 lease_max = "7d"
 lease_range = [20000, 24999]
+app_range = [10000, 19999]
 service_port = 7201
 sweep_interval = "1h"
 project_roots = ["/path/to/projects"]
@@ -830,6 +896,7 @@ third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb
 | `registry_home` | Directory for `registry.toml` and `registry.lock`. Defaults to the config directory. |
 | `lease_default`, `lease_max` | Default and maximum positive durations, using an integer followed by `s`, `m`, `h` or `d`. Defaults are `24h` and `7d`. |
 | `lease_range` | Two integers in an array, inclusive. Defaults to `[20000, 24999]`. A known operating-system ephemeral range must be disjoint from this range. |
+| `app_range` | Two integers in an array, inclusive. Defaults to `[10000, 19999]`. If omitted and the default overlaps `lease_range`, troll uses the largest free span of at least 1,000 ports from port 1024 upward, outside the lease range and any known operating-system ephemeral range. Ties go to the lowest span. If no span qualifies, set a disjoint `app_range` explicitly. |
 | `service_port` | Optional port from 1 to 65535 for `troll serve`. |
 | `sweep_interval` | Positive duration between automatic sweeps. Defaults to `1h`. |
 | `project_roots` | Directories the classifier checks. Defaults to `$HOME/projects` when `HOME` is set. |

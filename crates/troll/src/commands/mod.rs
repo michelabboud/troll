@@ -41,6 +41,11 @@ impl Context {
         };
         let config = Config::parse(config_home, &text, range)
             .map_err(|error| CliError::Config(path, error))?;
+        if range_error.is_none()
+            && let Some(notice) = config.app_range_notice()
+        {
+            eprintln!("{notice}");
+        }
         Ok(Self::from_config(config, probe, range_error))
     }
 

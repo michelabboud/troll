@@ -60,9 +60,13 @@ pub(crate) fn build_zone_edit(
     })
 }
 
-pub(crate) fn build_zone_remove(context: &Context, label: &str) -> Result<ZoneOutput, CliError> {
+pub(crate) fn build_zone_remove(
+    context: &Context,
+    label: &str,
+    expected_tag: Option<&str>,
+) -> Result<ZoneOutput, CliError> {
     context.ensure_registry_home()?;
-    let zone = troll_core::remove_zone(&context.store, label)?;
+    let zone = troll_core::remove_zone(&context.store, label, expected_tag)?;
     Ok(ZoneOutput {
         schema: SCHEMA,
         result: ZoneResult {
@@ -148,7 +152,10 @@ pub(super) fn run(context: &Context, action: ZoneCommand, json: bool) -> Result<
                 },
             )?,
         ),
-        ZoneCommand::Remove { label } => ("Removed", build_zone_remove(context, &label)?),
+        ZoneCommand::Remove { label, if_tag } => (
+            "Removed",
+            build_zone_remove(context, &label, if_tag.as_deref())?,
+        ),
     };
     output::write(json, &result, |out| {
         write!(out, "{verb} zone ")?;

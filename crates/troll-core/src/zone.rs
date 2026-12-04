@@ -188,12 +188,7 @@ fn edit_zone_fields(
     store.update(|registry| {
         let index = zone_index(registry, label)?;
         let zone = &mut registry.zone[index];
-        if expected_tag.is_some_and(|expected| expected != zone.entry_tag()) {
-            return Err(Refused::StaleZone {
-                label: label.into(),
-            }
-            .into());
-        }
+        check_zone_tag(zone, expected_tag)?;
         if let Some(reason) = changes.reason {
             zone.reason = reason;
         }
@@ -210,11 +205,25 @@ fn edit_zone_fields(
 }
 
 /// Remove a zone, leaving its former conflicts alone.
-pub fn remove_zone(store: &Store, label: &str) -> Result<Zone, UpdateError<OperationError>> {
+pub fn remove_zone(
+    store: &Store,
+    label: &str,
+    expected_tag: Option<&str>,
+) -> Result<Zone, UpdateError<OperationError>> {
     store.update(|registry| {
         let index = zone_index(registry, label)?;
+        check_zone_tag(&registry.zone[index], expected_tag)?;
         Ok(registry.zone.remove(index))
     })
+}
+
+fn check_zone_tag(zone: &Zone, expected_tag: Option<&str>) -> Result<(), Refused> {
+    if expected_tag.is_some_and(|expected| expected != zone.entry_tag()) {
+        return Err(Refused::StaleZone {
+            label: zone.label.clone(),
+        });
+    }
+    Ok(())
 }
 
 fn zone_index(registry: &Registry, label: &str) -> Result<usize, Refused> {

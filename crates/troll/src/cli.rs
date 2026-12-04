@@ -111,7 +111,7 @@ pub enum Command {
     /// Remove a permanent claim or a lease
     Release {
         #[command(flatten)]
-        target: LeaseTargetArgs,
+        target: ReleaseTargetArgs,
         /// Release a service even if other projects depend on it
         #[arg(long, conflicts_with = "group")]
         force_shared: bool,
@@ -260,6 +260,9 @@ pub struct EditArgs {
     pub clear_used_by: bool,
     #[arg(long)]
     pub container: Option<String>,
+    /// Clear the container name
+    #[arg(long, conflicts_with = "container")]
+    pub clear_container: bool,
     #[command(flatten)]
     pub web: WebArgs,
     /// Remove the web link
@@ -299,6 +302,15 @@ pub struct LeaseTargetArgs {
     pub leased_at: Option<OffsetDateTime>,
 }
 
+#[derive(Args)]
+pub struct ReleaseTargetArgs {
+    #[command(flatten)]
+    pub lease: LeaseTargetArgs,
+    /// Release a permanent claim only if this entry tag still matches
+    #[arg(long, conflicts_with_all = ["group", "leased_at"])]
+    pub if_tag: Option<String>,
+}
+
 #[derive(Subcommand)]
 pub enum ZoneCommand {
     /// Add a red zone
@@ -328,7 +340,12 @@ pub enum ZoneCommand {
         no_reason: bool,
     },
     /// Remove a zone
-    Remove { label: String },
+    Remove {
+        label: String,
+        /// Require the current zone tag to match
+        #[arg(long)]
+        if_tag: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -348,6 +365,9 @@ pub enum AppCommand {
         /// Release a service even if other projects depend on it
         #[arg(long)]
         force_shared: bool,
+        /// Require the current component tag to match
+        #[arg(long)]
+        if_tag: Option<String>,
     },
     /// Edit a component's port in place
     Edit {
@@ -362,6 +382,9 @@ pub enum AppCommand {
         /// The app name, typed again to confirm release
         #[arg(long)]
         confirm: String,
+        /// Require the current app tag to match
+        #[arg(long)]
+        if_tag: Option<String>,
     },
 }
 
@@ -575,7 +598,7 @@ mod tests {
         let Some(Command::Release { target, .. }) = cli.command else {
             panic!("expected release")
         };
-        assert_eq!(target.group.as_deref(), Some("g-123"));
-        assert!(target.port.is_none());
+        assert_eq!(target.lease.group.as_deref(), Some("g-123"));
+        assert!(target.lease.port.is_none());
     }
 }
