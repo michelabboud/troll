@@ -123,6 +123,18 @@ fn init_yes_json_creates_config_and_claim_then_keeps_config() {
     assert_eq!(result["claim"]["entry"]["project"], "troll");
     assert_eq!(result["claim"]["entry"]["service"], "troll serve");
     assert_eq!(result["claim"]["entry"]["role"], "service");
+    assert_eq!(
+        result["zone"],
+        serde_json::json!({
+            "zone": {
+                "label": "well-known",
+                "reason": "system ports",
+                "ports": ["0-1023"],
+                "enabled": true
+            },
+            "conflicts": []
+        })
+    );
     assert!(result["service"].is_null());
     assert!(!f.unit().exists());
 
@@ -134,6 +146,10 @@ fn init_yes_json_creates_config_and_claim_then_keeps_config() {
     assert_eq!(Some(registry.permanent[0].port), config.service_port);
     assert_eq!(registry.permanent[0].role, Role::Service);
     assert_eq!(registry.permanent[0].claimed_by, "setup-test");
+    assert_eq!(registry.zone.len(), 1);
+    assert_eq!(registry.zone_for(1023), Some("well-known"));
+    assert_eq!(registry.zone_for(1024), None);
+    assert!(!home.join("registry.toml.bak").exists());
     assert_eq!(result["claim"]["entry"]["port"], registry.permanent[0].port);
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -164,12 +180,52 @@ fn concurrent_init_yes_publishes_one_config_and_claim() {
     };
     let (a, b) = (child(), child());
     let results = [a, b].map(|child| json(child.wait_with_output().unwrap(), 0));
-    let mut statuses = results.map(|reply| reply["config"]["status"].as_str().unwrap().to_owned());
+    let mut statuses = results
+        .each_ref()
+        .map(|reply| reply["config"]["status"].as_str().unwrap());
     statuses.sort();
     assert_eq!(statuses, ["kept", "written"]);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|reply| !reply["zone"].is_null())
+            .count(),
+        1
+    );
 
     let registry = Store::new(f.xdg_config().join("troll")).load().unwrap();
     assert_eq!(registry.permanent.len(), 1);
+    assert_eq!(registry.zone.len(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn init_yes_skips_well_known_zone_with_an_existing_low_port_claim() {
+    let f = Fixture::new();
+    let home = f.xdg_config().join("troll");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(
+        home.join("registry.toml"),
+        "\
+schema = 1
+[[permanent]]
+port = 443
+project = 'existing-web'
+service = 'https'
+claimed = '2026-11-29'
+claimed_by = 'test'
+",
+    )
+    .unwrap();
+    let store = Store::new(home);
+    let existing = store.load().unwrap().permanent.remove(0);
+    let result = json(f.run(&["init", "--yes", "--json"]), 0);
+    assert!(result["zone"].is_null());
+    assert_eq!(result["claim"]["status"], "created");
+    let registry = store.load().unwrap();
+    assert!(registry.zone.is_empty());
+    assert_eq!(registry.permanent.len(), 2);
+    assert_eq!(registry.permanent[0], existing);
 }
 
 #[cfg(target_os = "linux")]

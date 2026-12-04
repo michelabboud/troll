@@ -5,7 +5,16 @@ use super::display::{WizardTheme, render_card};
 pub(super) trait Prompter {
     fn ask_text(&mut self, title: &str, detail: &str, default: &str) -> io::Result<Option<String>>;
 
-    fn confirm(&mut self, title: &str, detail: &str) -> io::Result<bool>;
+    fn confirm(&mut self, title: &str, detail: &str) -> io::Result<bool> {
+        self.confirm_with_default(title, detail, false)
+    }
+
+    fn confirm_with_default(
+        &mut self,
+        title: &str,
+        detail: &str,
+        default: bool,
+    ) -> io::Result<bool>;
 }
 
 pub(super) struct Terminal<I, O> {
@@ -50,16 +59,23 @@ impl<I: BufRead, O: Write> Prompter for Terminal<I, O> {
         }))
     }
 
-    fn confirm(&mut self, title: &str, detail: &str) -> io::Result<bool> {
+    fn confirm_with_default(
+        &mut self,
+        title: &str,
+        detail: &str,
+        default: bool,
+    ) -> io::Result<bool> {
         self.show(title, detail)?;
+        let hint = if default { "Y/n" } else { "y/N" };
         loop {
-            match self.read_line(&format!("{title} [y/N]: "))?.as_deref() {
+            match self.read_line(&format!("{title} [{hint}]: "))?.as_deref() {
                 Some(answer)
                     if answer.eq_ignore_ascii_case("yes") || answer.eq_ignore_ascii_case("y") =>
                 {
                     return Ok(true);
                 }
-                None | Some("") => return Ok(false),
+                None => return Ok(false),
+                Some("") => return Ok(default),
                 Some(answer)
                     if answer.eq_ignore_ascii_case("no") || answer.eq_ignore_ascii_case("n") =>
                 {
@@ -85,5 +101,14 @@ impl Prompter for Defaults {
 
     fn confirm(&mut self, _title: &str, _detail: &str) -> io::Result<bool> {
         Ok(true)
+    }
+
+    fn confirm_with_default(
+        &mut self,
+        _title: &str,
+        _detail: &str,
+        default: bool,
+    ) -> io::Result<bool> {
+        Ok(default)
     }
 }

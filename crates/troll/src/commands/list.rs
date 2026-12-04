@@ -1,6 +1,6 @@
 use serde::Serialize;
 use time::OffsetDateTime;
-use troll_core::{DriftCounts, Lease, Role, SilentEntry, drift};
+use troll_core::{DriftCounts, Lease, Role, SilentEntry, ZoneConflict, drift};
 use troll_probe::{Kind, ListenerProbe};
 
 use super::{Context, inspect};
@@ -17,6 +17,7 @@ pub(crate) struct DriftOutput {
     listening_unclaimed: Vec<ListenerOutput>,
     claimed_silent: Vec<SilentEntry>,
     leases_expiring: Vec<Lease>,
+    zone_conflicts: Vec<ZoneConflict>,
     counts: DriftCounts,
 }
 
@@ -51,6 +52,7 @@ pub(crate) fn build_drift(
         listening_unclaimed: unclaimed,
         claimed_silent: report.claimed_silent,
         leases_expiring: report.leases_expiring,
+        zone_conflicts: report.zone_conflicts,
         counts,
     })
 }
@@ -95,6 +97,10 @@ pub(super) fn run(
                 e.project,
                 output::timestamp(e.expires_at)?
             )?;
+        }
+        writeln!(out, "\nZone conflicts")?;
+        for conflict in &result.zone_conflicts {
+            writeln!(out, "  {conflict}")?;
         }
         Ok(())
     })

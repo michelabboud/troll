@@ -8,7 +8,7 @@ use std::{
 use crate::{
     Clock, DEFAULT_BIND, Entry, ListenerCheck, OperationError, Permanent, Policy, Refused,
     Registry, Role, Store, Tier, UpdateError,
-    lease::{allocate_ports, enabled_zone_ranges},
+    lease::allocate_ports,
     ops::{check_port_unheld, check_shared_service, claim_date},
     validate::validate_permanent_fields,
 };
@@ -242,9 +242,7 @@ fn allocate_components(
             }
             .into());
         }
-        if let Some((_, label)) =
-            enabled_zone_ranges(registry).find(|(range, _)| range.contains(&port))
-        {
+        if let Some(label) = registry.zone_for(port) {
             return Err(Refused::InZone {
                 port,
                 label: label.to_owned(),

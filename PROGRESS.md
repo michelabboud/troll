@@ -24,6 +24,7 @@
 | 4W web console | 4.6 console core (schema 2, edits, new fields) | done 2026-12-04; deep review ruled 2026-12-04, blocking finding fixed in 0.0.45 | `checkpoint/0.0.44` |
 | 4W web console | 4.6 fix round 1 (blank zone reason, tag pins, plan example) | done 2026-12-04 | `checkpoint/0.0.45` |
 | 4W web console | 4.7 apps and stacks (core, app range, `with --group`) | done 2026-12-04 | `checkpoint/0.0.46` |
+| 4W web console | 4.8 red-zone enforcement, zone operations, init offer | done 2026-12-04 | `checkpoint/0.0.47` |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |
 | 7 Windows | 7.1 to 7.4 | | |

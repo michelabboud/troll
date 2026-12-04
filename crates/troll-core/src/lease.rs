@@ -16,6 +16,7 @@ use crate::{
     model::utc_timestamp::in_utc,
     ops::{check_holder, check_lease_identity, only_match},
     validate::validate_lease_fields,
+    zone::enabled_zone_ranges,
 };
 
 pub const DEFAULT_LEASE_DURATION: SignedDuration = SignedDuration::hours(24);
@@ -216,25 +217,7 @@ pub(crate) fn allocate_ports(
     }
 }
 
-pub(crate) fn enabled_zone_ranges(
-    registry: &Registry,
-) -> impl Iterator<Item = (RangeInclusive<u16>, &str)> {
-    registry
-        .zone
-        .iter()
-        .filter(|zone| zone.enabled)
-        .flat_map(|zone| {
-            zone.ports.iter().map(|ports| {
-                // The store validates zone ranges before calling a mutation.
-                let (first, last) = ports.split_once('-').unwrap_or((ports, ports));
-                let first = first.parse::<u16>().expect("validated zone start");
-                let last = last.parse::<u16>().expect("validated zone end");
-                (first..=last, zone.label.as_str())
-            })
-        })
-}
-
-/// Lease the lowest unregistered port verified to be silent.
+/// Lease the lowest unregistered, unzoned port verified to be silent.
 /// If none is found, report the first probe failure, if any.
 pub fn lease(
     store: &Store,
@@ -255,11 +238,14 @@ pub fn lease(
         }
 
         let held: HashSet<_> = registry.allocations().map(|(port, _)| port).collect();
+        let zones: Vec<_> = enabled_zone_ranges(registry)
+            .map(|(range, _)| range)
+            .collect();
         let mut first_probe_error = None;
         let port = policy
             .lease_range
             .clone()
-            .filter(|port| !held.contains(port))
+            .filter(|port| !held.contains(port) && !zones.iter().any(|zone| zone.contains(port)))
             .find(|&port| match listeners.is_listening(port) {
                 Ok(listening) => !listening,
                 Err(error) => {

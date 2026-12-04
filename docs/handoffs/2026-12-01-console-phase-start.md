@@ -44,9 +44,13 @@ Instructions for the orchestrator:
 - Task 4.7, apps and stacks (core, app range, `troll with --group`), merged
   as **0.0.46**. The `troll app` and `troll env` commands and
   `lease --group` are task 4.9's (the plan lists them there too).
-- **Next: task 4.8, red-zone enforcement** (`ari-sol`). The task 4.9 brief
-  must add a duration to `renew_group`; the task 4.10 brief must carry the
-  HTTP 412 note (both in `BACKLOG.md`).
+- Task 4.8, red-zone enforcement, merged as **0.0.47** (host gate 460 tests).
+- Task 4.11, the console design (gate G3), dispatched to a design lane
+  (`../troll_lanes/4.11-design`); its result goes to the maintainer for
+  approval before task 4.12.
+- **Next: task 4.9, command line and MCP** (`ari-sol`), then 4.10 HTTP on top
+  of 4.9's shared builders (run in sequence, not in parallel: both need the
+  same builders). The 4.10 brief must carry the HTTP 412 note in `BACKLOG.md`.
 
 ## Update 2026-12-04
 

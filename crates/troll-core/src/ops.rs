@@ -32,6 +32,18 @@ pub fn claim(
     store.update(|registry| insert_claim(registry, request, || claim_date(clock)))
 }
 
+impl Registry {
+    /// Insert a permanent claim as part of a caller's locked store update.
+    pub fn insert_claim(
+        &mut self,
+        clock: &dyn Clock,
+        request: ClaimRequest,
+    ) -> Result<Permanent, OperationError> {
+        validate_claim(&request)?;
+        insert_claim(self, request, || claim_date(clock))
+    }
+}
+
 pub(crate) fn claim_date(clock: &dyn Clock) -> Result<Date, OperationError> {
     clock
         .now()
@@ -82,6 +94,15 @@ fn insert_claim(
     claimed: impl FnOnce() -> Result<Date, OperationError>,
 ) -> Result<Permanent, OperationError> {
     let port = request.port;
+    // Permanent edits cannot move the entry to another port, so only a new
+    // claim needs this check.
+    if let Some(label) = registry.zone_for(port) {
+        return Err(Refused::InZone {
+            port,
+            label: label.to_owned(),
+        }
+        .into());
+    }
     check_port_unheld(registry, port)?;
     let permanent = Permanent {
         port,

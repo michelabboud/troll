@@ -1,0 +1,201 @@
+use std::{fmt, ops::RangeInclusive};
+
+use serde::{Serialize, Serializer};
+
+use crate::{OperationError, Refused, Registry, Store, Tier, UpdateError, Zone};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ZoneConflict {
+    pub label: String,
+    pub port: u16,
+    #[serde(serialize_with = "serialize_tier")]
+    pub tier: Tier,
+    pub project: String,
+}
+
+fn tier_name(tier: Tier) -> &'static str {
+    match tier {
+        Tier::Permanent => "permanent",
+        Tier::Lease => "lease",
+    }
+}
+
+fn serialize_tier<S: Serializer>(tier: &Tier, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(tier_name(*tier))
+}
+
+impl fmt::Display for ZoneConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {} ({}) in zone {:?}",
+            self.port,
+            self.project,
+            tier_name(self.tier),
+            self.label
+        )
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ZoneResult {
+    pub zone: Zone,
+    pub conflicts: Vec<ZoneConflict>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ZoneChanges {
+    /// None leaves the reason unchanged. Some(None) clears it.
+    pub reason: Option<Option<String>>,
+    pub ports: Option<Vec<String>>,
+}
+
+impl Registry {
+    /// The first enabled zone containing this port, in registry order.
+    pub fn zone_for(&self, port: u16) -> Option<&str> {
+        enabled_zone_ranges(self).find_map(|(range, label)| range.contains(&port).then_some(label))
+    }
+
+    /// Existing allocations that fall in an enabled zone, sorted by port.
+    /// An allocation in overlapping zones is listed under the first one.
+    pub fn zone_conflicts(&self) -> Vec<ZoneConflict> {
+        let ranges: Vec<_> = enabled_zone_ranges(self).collect();
+        self.conflicts_with(|port| {
+            ranges
+                .iter()
+                .find_map(|(range, label)| range.contains(&port).then_some(*label))
+        })
+    }
+
+    fn conflicts_with<'a>(&self, label_for: impl Fn(u16) -> Option<&'a str>) -> Vec<ZoneConflict> {
+        let permanent = self
+            .permanent
+            .iter()
+            .map(|entry| (entry.port, Tier::Permanent, &entry.project));
+        let leases = self
+            .lease
+            .iter()
+            .map(|entry| (entry.port, Tier::Lease, &entry.project));
+        let mut conflicts: Vec<_> = permanent
+            .chain(leases)
+            .filter_map(|(port, tier, project)| {
+                Some(ZoneConflict {
+                    label: label_for(port)?.to_owned(),
+                    port,
+                    tier,
+                    project: project.clone(),
+                })
+            })
+            .collect();
+        conflicts.sort_by_key(|conflict| conflict.port);
+        conflicts
+    }
+}
+
+impl Zone {
+    fn ranges(&self) -> impl Iterator<Item = RangeInclusive<u16>> {
+        self.ports.iter().filter_map(|ports| {
+            // Store::update validates the registry before publishing any edits.
+            let (first, last) = ports.split_once('-').unwrap_or((ports, ports));
+            Some(first.parse().ok()?..=last.parse().ok()?)
+        })
+    }
+
+    /// Whether the enabled zone contains this port.
+    pub fn contains(&self, port: u16) -> bool {
+        self.enabled && self.ranges().any(|range| range.contains(&port))
+    }
+
+    /// Preview the conflicts for this zone, independently of other zones.
+    pub fn conflicts(&self, registry: &Registry) -> Vec<ZoneConflict> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let ranges: Vec<_> = self.ranges().collect();
+        registry.conflicts_with(|port| {
+            ranges
+                .iter()
+                .any(|range| range.contains(&port))
+                .then_some(self.label.as_str())
+        })
+    }
+}
+
+pub(crate) fn enabled_zone_ranges(
+    registry: &Registry,
+) -> impl Iterator<Item = (RangeInclusive<u16>, &str)> {
+    registry
+        .zone
+        .iter()
+        .filter(|zone| zone.enabled)
+        .flat_map(|zone| zone.ranges().map(|range| (range, zone.label.as_str())))
+}
+
+/// Add a zone and report the existing allocations it covers.
+pub fn add_zone(store: &Store, zone: Zone) -> Result<ZoneResult, UpdateError<OperationError>> {
+    store.update(|registry| {
+        if registry.zone.iter().any(|entry| entry.label == zone.label) {
+            return Err(Refused::ZoneExists { label: zone.label }.into());
+        }
+        let conflicts = zone.conflicts(registry);
+        registry.zone.push(zone.clone());
+        Ok(ZoneResult { zone, conflicts })
+    })
+}
+
+/// Set a zone's enabled flag without changing any allocations.
+pub fn set_zone_enabled(
+    store: &Store,
+    label: &str,
+    enabled: bool,
+) -> Result<ZoneResult, UpdateError<OperationError>> {
+    change_zone(store, label, |zone| zone.enabled = enabled)
+}
+
+/// Edit a zone's reason or replace its port list.
+pub fn edit_zone(
+    store: &Store,
+    label: &str,
+    changes: ZoneChanges,
+) -> Result<ZoneResult, UpdateError<OperationError>> {
+    change_zone(store, label, |zone| {
+        if let Some(reason) = changes.reason {
+            zone.reason = reason;
+        }
+        if let Some(ports) = changes.ports {
+            zone.ports = ports;
+        }
+    })
+}
+
+fn change_zone(
+    store: &Store,
+    label: &str,
+    change: impl FnOnce(&mut Zone),
+) -> Result<ZoneResult, UpdateError<OperationError>> {
+    store.update(|registry| {
+        let index = zone_index(registry, label)?;
+        change(&mut registry.zone[index]);
+        let zone = registry.zone[index].clone();
+        let conflicts = zone.conflicts(registry);
+        Ok(ZoneResult { zone, conflicts })
+    })
+}
+
+/// Remove a zone, leaving its former conflicts alone.
+pub fn remove_zone(store: &Store, label: &str) -> Result<Zone, UpdateError<OperationError>> {
+    store.update(|registry| {
+        let index = zone_index(registry, label)?;
+        Ok(registry.zone.remove(index))
+    })
+}
+
+fn zone_index(registry: &Registry, label: &str) -> Result<usize, Refused> {
+    registry
+        .zone
+        .iter()
+        .position(|zone| zone.label == label)
+        .ok_or_else(|| Refused::ZoneNotFound {
+            label: label.to_owned(),
+        })
+}

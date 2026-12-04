@@ -8,7 +8,9 @@ use std::{
     process::ExitStatus,
 };
 
-use troll_core::{ClaimRequest, DEFAULT_BIND, DEFAULT_LEASE_RANGE, Role, SystemClock, claim};
+use troll_core::{
+    Clock, DEFAULT_BIND, DEFAULT_LEASE_RANGE, Lease, OperationError, Refused, add_zone, claim,
+};
 
 use crate::test_support::TempDir;
 
@@ -81,6 +83,21 @@ impl Fixture {
             },
         )
         .unwrap()
+    }
+
+    fn zone(&self, label: &str, ports: &str, enabled: bool) -> Zone {
+        fs::create_dir_all(self.home()).unwrap();
+        add_zone(
+            &Store::new(self.home()),
+            Zone {
+                label: label.into(),
+                reason: None,
+                ports: vec![ports.into()],
+                enabled,
+            },
+        )
+        .unwrap()
+        .zone
     }
 
     fn listeners(&self, ports: &[u16]) {
@@ -198,10 +215,16 @@ impl Prompter for Script<'_> {
         }
     }
 
-    fn confirm(&mut self, title: &str, detail: &str) -> io::Result<bool> {
+    fn confirm_with_default(
+        &mut self,
+        title: &str,
+        detail: &str,
+        default: bool,
+    ) -> io::Result<bool> {
         match self.answer(title, detail) {
             Yes => Ok(true),
             No => Ok(false),
+            Default => Ok(default),
             _ => panic!("expected a confirmation"),
         }
     }
@@ -230,6 +253,7 @@ fn init_writes_private_config_and_first_service_claim() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", No),
         ("Summary", Yes),
     ]);
@@ -260,6 +284,19 @@ fn init_writes_private_config_and_first_service_claim() {
     let registry = Store::new(f.home()).load().unwrap();
     assert_eq!(registry.permanent, [claim.entry]);
     assert!(registry.lease.is_empty());
+    let zone = result.zone.unwrap();
+    assert!(zone.conflicts.is_empty());
+    assert_eq!(zone.zone.label, "well-known");
+    assert_eq!(zone.zone.reason.as_deref(), Some("system ports"));
+    assert_eq!(zone.zone.ports, ["0-1023"]);
+    assert!(zone.zone.enabled);
+    assert_eq!(registry.zone, [zone.zone]);
+    assert!(
+        script
+            .detail("Summary")
+            .contains("add well-known (ports 0-1023)")
+    );
+
     assert_eq!(
         fs::metadata(f.config()).unwrap().permissions().mode() & 0o777,
         0o600
@@ -275,6 +312,7 @@ fn cancelling_summary_leaves_a_missing_home_absent() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", Yes),
         ("Enable the service now", Yes),
         ("Summary", No),
@@ -332,6 +370,7 @@ fn init_skips_a_claimed_default_service_port() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", No),
         ("Summary", Yes),
     ]);
@@ -347,6 +386,7 @@ fn init_skips_a_listening_default_service_port() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", No),
         ("Summary", Yes),
     ]);
@@ -363,6 +403,7 @@ fn init_skips_claimed_and_listening_ports_in_its_proposal() {
         ("Registry home", Yes),
         ("Lease range", Text("7203-7204")),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", No),
         ("Summary", Yes),
     ]);
@@ -440,6 +481,7 @@ service_port = 8123
             ("Registry home", Yes),
             ("Lease range", Text("23000-24000")),
             ("Service port", Text("8150")),
+            ("Well-known ports", Default),
             ("Background service", No),
             ("Replace existing config.toml", confirmation),
         ]);
@@ -492,10 +534,13 @@ fn init_reuses_its_own_service_claim_on_retry() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", No),
         ("Background service", No),
         ("Summary", Yes),
     ]);
     let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+    assert!(result.zone.is_none());
+    assert!(Store::new(f.home()).load().unwrap().zone.is_empty());
     let reused = result.claim.unwrap();
     assert_eq!(reused.entry, claim);
     assert_eq!(reused.status, "reused");
@@ -537,6 +582,7 @@ fn init_keeps_the_port_of_its_running_service_with_matching_status() {
             ("Registry home", Yes),
             ("Lease range", Default),
             ("Service port", Default),
+            ("Well-known ports", Default),
             ("Background service", No),
             ("Summary", Yes),
         ]);
@@ -637,6 +683,7 @@ fn init_refuses_an_old_service_at_the_configured_port_or_service_claim() {
                 ("Registry home", Yes),
                 ("Lease range", Text("21000-24999")),
                 ("Service port", Default),
+                ("Well-known ports", Default),
                 ("Background service", Yes),
                 ("Enable the service now", Yes),
                 ("Replace existing config.toml", Yes),
@@ -675,6 +722,7 @@ fn init_refuses_an_old_service_detected_at_port_selection_or_apply() {
             ("Registry home", Yes),
             ("Lease range", Default),
             ("Service port", Text("8234")),
+            ("Well-known ports", Default),
             ("Background service", Yes),
             ("Enable the service now", Yes),
             ("Replace existing config.toml", Yes),
@@ -690,7 +738,7 @@ fn init_refuses_an_old_service_detected_at_port_selection_or_apply() {
         let error = f.init().run(&mut script, &mut runner).err().unwrap();
 
         assert_unknown_service(error, running_port);
-        assert_eq!(script.seen.len(), if appears_at_summary { 7 } else { 3 });
+        assert_eq!(script.seen.len(), if appears_at_summary { 8 } else { 3 });
         assert_eq!(fs::read(f.config()).unwrap(), config.as_bytes());
         assert_eq!(fs::read(&registry).unwrap(), before);
         assert_eq!(fs::read(f.unit()).unwrap(), unit_before);
@@ -711,6 +759,7 @@ fn init_refuses_an_old_service_when_no_port_or_claim_is_set() {
             ("Registry home", Yes),
             ("Lease range", Text("21000-24999")),
             ("Service port", Default),
+            ("Well-known ports", Default),
             ("Background service", Yes),
             ("Enable the service now", Yes),
             ("Replace existing config.toml", Yes),
@@ -784,6 +833,7 @@ fn init_refuses_to_reuse_the_running_port_after_copying_and_switching_registries
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", No),
         ("Replace existing config.toml", Yes),
         ("Summary", Yes),
@@ -813,6 +863,7 @@ fn init_checks_the_running_service_before_any_registry_claim_exists() {
             ("Registry home", Yes),
             ("Lease range", range),
             ("Service port", Default),
+            ("Well-known ports", Default),
             ("Background service", No),
             ("Summary", Yes),
         ])
@@ -852,6 +903,7 @@ fn init_refuses_a_lease_range_containing_its_running_service_port() {
             ("Registry home", Yes),
             ("Lease range", Text("8200-8250")),
             ("Service port", Text("8199")),
+            ("Well-known ports", Default),
             ("Background service", No),
             ("Replace existing config.toml", Yes),
             ("Summary", Yes),
@@ -889,6 +941,7 @@ fn init_summary_warns_that_a_running_service_keeps_its_startup_settings() {
             ("Registry home", Yes),
             ("Lease range", range),
             ("Service port", port),
+            ("Well-known ports", Default),
             ("Background service", No),
             ("Replace existing config.toml", Yes),
             ("Summary", No),
@@ -915,6 +968,7 @@ fn init_wraps_from_unavailable_maximum_service_port_to_the_default_range() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", No),
         ("Replace existing config.toml", Yes),
         ("Summary", Yes),
@@ -955,6 +1009,7 @@ fn init_accepts_manual_port_when_the_automatic_search_is_exhausted() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Text("7000")),
+        ("Well-known ports", Default),
         ("Background service", No),
         ("Replace existing config.toml", Yes),
         ("Summary", Yes),
@@ -979,6 +1034,7 @@ fn init_rechecks_registry_and_listeners_after_confirmation() {
             ("Registry home", Yes),
             ("Lease range", Default),
             ("Service port", Text("8199")),
+            ("Well-known ports", Default),
             ("Background service", No),
             ("Summary", Yes),
         ]);
@@ -1015,6 +1071,7 @@ fn init_preserves_config_changed_after_preview() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", No),
         ("Summary", Yes),
     ]);
@@ -1038,6 +1095,7 @@ fn init_installs_and_only_activates_on_its_separate_yes() {
             ("Registry home", Yes),
             ("Lease range", Default),
             ("Service port", Default),
+            ("Well-known ports", Default),
             ("Background service", Yes),
             ("Enable the service now", enable),
             ("Summary", Yes),
@@ -1073,6 +1131,7 @@ fn init_reports_activation_failure_without_failing_written_config() {
         ("Registry home", Yes),
         ("Lease range", Default),
         ("Service port", Default),
+        ("Well-known ports", Default),
         ("Background service", Yes),
         ("Enable the service now", Yes),
         ("Summary", Yes),
@@ -1088,4 +1147,231 @@ fn init_reports_activation_failure_without_failing_written_config() {
     assert_eq!(service["activation"][0]["success"], false);
     assert_eq!(service["next_commands"].as_array().unwrap().len(), 2);
     assert!(f.config().exists() && f.unit().exists());
+}
+
+#[test]
+fn init_skips_zoned_suggestions_and_refuses_an_explicit_zoned_port() {
+    let f = Fixture::new();
+    f.zone("reserved", "7201-7202", true);
+    let before = Store::new(f.home()).load().unwrap();
+    let mut explicit = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Text("7202")),
+    ]);
+    let error = f
+        .init()
+        .run(&mut explicit, &mut Runner::default())
+        .err()
+        .unwrap();
+    assert!(matches!(
+        error,
+        CliError::Operation(OperationError::Refused(Refused::InZone { port: 7202, ref label }))
+            if label == "reserved"
+    ));
+    assert_eq!(error.kind_and_code(), ("InZone", 3));
+    assert_eq!(Store::new(f.home()).load().unwrap(), before);
+    assert!(!f.config().exists());
+
+    let mut automatic = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Well-known ports", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    let result = f
+        .init()
+        .run(&mut automatic, &mut Runner::default())
+        .unwrap();
+    assert_eq!(result.claim.unwrap().entry.port, 7203);
+}
+
+#[test]
+fn init_refuses_a_zoned_port_in_the_existing_config() {
+    let f = Fixture::new();
+    f.zone("reserved", "8123", true);
+    let config = "service_port = 8123\n";
+    f.write_config(config);
+    let before = fs::read(f.home().join("registry.toml")).unwrap();
+
+    for yes in [false, true] {
+        let mut init = f.init();
+        init.yes = yes;
+        let mut script = Script::new([("Registry home", Yes), ("Lease range", Default)]);
+        let error = init.run(&mut script, &mut Runner::default()).err().unwrap();
+        assert_eq!(error.kind_and_code(), ("InZone", 3));
+        assert!(error.to_string().contains("enabled zone \"reserved\""));
+        assert_eq!(fs::read_to_string(f.config()).unwrap(), config);
+        assert_eq!(fs::read(f.home().join("registry.toml")).unwrap(), before);
+    }
+}
+
+#[test]
+fn well_known_offer_lists_existing_allocations_and_defaults_to_no() {
+    for answer in [Default, Yes] {
+        let f = Fixture::new();
+        let claim = f.claim(443, "existing-web", "https", Role::Service);
+        let store = Store::new(f.home());
+        let now = SystemClock.now();
+        let lease = Lease {
+            port: 1023,
+            bind: DEFAULT_BIND,
+            project: "existing-preview".into(),
+            purpose: "preview".into(),
+            holder: "fixture".into(),
+            holder_pid: None,
+            leased_at: now,
+            expires_at: now + time::SignedDuration::hours(1),
+            component: None,
+            group: None,
+        };
+        store
+            .update::<_, OperationError>(|registry| {
+                registry.lease.push(lease.clone());
+                Ok(())
+            })
+            .unwrap();
+
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Default),
+            ("Well-known ports", answer),
+            ("Background service", No),
+            ("Summary", Yes),
+        ]);
+        let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+        let detail = script.detail("Well-known ports");
+        assert!(detail.contains("443 existing-web (permanent)"));
+        assert!(detail.contains("1023 existing-preview (lease)"));
+        let registry = store.load().unwrap();
+        assert_eq!(registry.permanent[0], claim);
+        assert_eq!(registry.lease, [lease]);
+        if matches!(answer, Yes) {
+            let zone = result.zone.unwrap();
+            assert_eq!(zone.conflicts.len(), 2);
+            assert_eq!(registry.zone, [zone.zone]);
+        } else {
+            assert!(result.zone.is_none());
+            assert!(registry.zone.is_empty());
+        }
+    }
+}
+
+#[test]
+fn init_does_not_offer_the_zone_again_when_the_label_exists() {
+    for enabled in [false, true] {
+        let f = Fixture::new();
+        let existing = f.zone("well-known", "80", enabled);
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Default),
+            ("Background service", No),
+            ("Summary", Yes),
+        ]);
+        let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+        assert!(script.answers.is_empty());
+        assert!(result.zone.is_none());
+        assert_eq!(Store::new(f.home()).load().unwrap().zone, [existing]);
+    }
+}
+
+#[test]
+fn init_rechecks_well_known_conflicts_after_confirmation() {
+    for yes in [false, true] {
+        let f = Fixture::new();
+        let mut init = f.init();
+        init.yes = yes;
+        let mut answers = vec![
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Default),
+            ("Well-known ports", Default),
+        ];
+        if !yes {
+            answers.push(("Background service", No));
+        }
+        answers.push(("Summary", Yes));
+        let mut script = Script::new(answers);
+        script.on_summary = Some(Box::new(|| {
+            f.claim(443, "new-web", "https", Role::Service);
+        }));
+        let result = init.run(&mut script, &mut Runner::default());
+        let registry = Store::new(f.home()).load().unwrap();
+        assert!(registry.zone.is_empty());
+        assert_eq!(registry.permanent[0].project, "new-web");
+        if yes {
+            let result = result.unwrap();
+            assert!(result.zone.is_none());
+            assert_eq!(registry.permanent.len(), 2);
+        } else {
+            assert!(matches!(result, Err(CliError::InitZoneConflictsChanged)));
+            assert_eq!(registry.permanent.len(), 1);
+            assert!(!f.config().exists());
+        }
+    }
+}
+
+#[test]
+fn init_rechecks_the_service_port_against_concurrently_added_zones() {
+    let f = Fixture::new();
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Well-known ports", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    script.on_summary = Some(Box::new(|| {
+        f.zone("new-zone", "7201", true);
+    }));
+    let error = f
+        .init()
+        .run(&mut script, &mut Runner::default())
+        .err()
+        .unwrap();
+    assert_eq!(error.kind_and_code(), ("InZone", 3));
+    assert!(error.to_string().contains("new-zone"));
+    let registry = Store::new(f.home()).load().unwrap();
+    assert!(registry.permanent.is_empty());
+    assert_eq!(registry.zone.len(), 1);
+    assert_eq!(registry.zone[0].label, "new-zone");
+    assert!(!f.config().exists());
+}
+
+#[test]
+fn init_cannot_add_the_zone_and_claim_a_service_port_inside_it() {
+    for answer in [Yes, No] {
+        let f = Fixture::new();
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Text("443")),
+            ("Well-known ports", answer),
+            ("Background service", No),
+            ("Summary", Yes),
+        ]);
+        let result = f.init().run(&mut script, &mut Runner::default());
+        assert!(
+            script
+                .detail("Well-known ports")
+                .contains("selected service port 443")
+        );
+        let registry = Store::new(f.home()).load().unwrap();
+        assert!(registry.zone.is_empty());
+        if matches!(answer, Yes) {
+            let error = result.err().unwrap();
+            assert_eq!(error.kind_and_code(), ("InZone", 3));
+            assert!(error.to_string().contains("well-known"));
+            assert!(registry.permanent.is_empty());
+            assert!(!f.config().exists());
+        } else {
+            assert_eq!(result.unwrap().claim.unwrap().entry.port, 443);
+            assert_eq!(registry.permanent[0].port, 443);
+        }
+    }
 }

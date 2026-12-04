@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.47 — 2026-12-04
+
+Red zones are enforced.
+
+- A claim inside an enabled red zone is refused, naming the zone; a lease
+  never lands in one. Existing claims inside a zone are reported, never
+  released.
+- Core operations add, edit, enable, disable and remove a zone, each in one
+  locked update; they report the claims and leases the zone covers (the
+  `troll zone` commands follow with the command-line task).
+- `troll list --drift` and `troll doctor` show zone conflicts.
+- `troll init` skips zoned service ports and offers a `well-known` red zone
+  over ports 0–1023. Its default is yes only when nothing is claimed there,
+  so an unattended run never turns a working claim into a conflict (ADR 0014).
+
 ## 0.0.46 — 2026-12-04
 
 Apps and temporary stacks (the engine; the `troll app` and `troll env`

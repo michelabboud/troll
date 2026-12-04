@@ -48,6 +48,12 @@ pub enum Refused {
         port: u16,
         label: String,
     },
+    ZoneExists {
+        label: String,
+    },
+    ZoneNotFound {
+        label: String,
+    },
     AppAlreadyExists {
         app: String,
     },
@@ -105,6 +111,8 @@ impl fmt::Display for Refused {
                 range.end()
             ),
             Self::InZone { port, label } => write!(f, "port {port} is in enabled zone {label:?}"),
+            Self::ZoneExists { label } => write!(f, "zone {label:?} already exists"),
+            Self::ZoneNotFound { label } => write!(f, "no zone matches label {label:?}"),
             Self::AppAlreadyExists { app } => {
                 write!(f, "app {app:?} already exists (use `troll app add`)")
             }
