@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use serde::Serialize;
 use time::{OffsetDateTime, SignedDuration};
 
-use crate::{Lease, Permanent, Registry, binds_overlap};
+use crate::{Lease, Permanent, Registry, ZoneConflict, binds_overlap};
 
 /// The fixed horizon for leases needing attention.
 pub const DRIFT_EXPIRY_WINDOW: SignedDuration = SignedDuration::hours(2);
@@ -13,6 +13,7 @@ pub struct DriftCounts {
     pub listening_unclaimed: usize,
     pub claimed_silent: usize,
     pub leases_expiring: usize,
+    pub zone_conflicts: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -27,6 +28,7 @@ pub struct DriftReport {
     pub listening_unclaimed: Vec<(u16, IpAddr)>,
     pub claimed_silent: Vec<SilentEntry>,
     pub leases_expiring: Vec<Lease>,
+    pub zone_conflicts: Vec<ZoneConflict>,
 }
 
 impl DriftReport {
@@ -35,6 +37,7 @@ impl DriftReport {
             listening_unclaimed: self.listening_unclaimed.len(),
             claimed_silent: self.claimed_silent.len(),
             leases_expiring: self.leases_expiring.len(),
+            zone_conflicts: self.zone_conflicts.len(),
         }
     }
 }
@@ -82,6 +85,7 @@ pub fn drift(registry: &Registry, listeners: &[(u16, IpAddr)], now: OffsetDateTi
         listening_unclaimed,
         claimed_silent,
         leases_expiring,
+        zone_conflicts: registry.zone_conflicts(),
     }
 }
 

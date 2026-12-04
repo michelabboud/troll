@@ -38,6 +38,23 @@ pub(super) fn validate_range(
         .map_err(|error| CliError::InvalidInit(format!("invalid lease range: {error}")))
 }
 
+pub(super) fn check_zone(registry: &Registry, port: u16) -> Result<(), CliError> {
+    if let Some(label) = registry.zone_for(port) {
+        return Err(zone_refusal(port, label));
+    }
+    Ok(())
+}
+
+pub(super) fn zone_refusal(port: u16, label: &str) -> CliError {
+    CliError::Operation(
+        Refused::InZone {
+            port,
+            label: label.to_owned(),
+        }
+        .into(),
+    )
+}
+
 fn is_service(entry: &Permanent) -> bool {
     entry.project == PROJECT
         && entry.service == SERVICE
@@ -202,7 +219,7 @@ impl<'a> Ports<'a> {
                 CliError::ServicePortListening(_)
                 | CliError::OtherRegistryServicePort(_)
                 | CliError::Operation(OperationError::Refused(
-                    Refused::PortTaken { .. } | Refused::Ambiguous { .. },
+                    Refused::PortTaken { .. } | Refused::Ambiguous { .. } | Refused::InZone { .. },
                 )),
             ) => Ok(false),
             Err(error) => Err(error),
@@ -210,6 +227,7 @@ impl<'a> Ports<'a> {
     }
 
     pub(super) fn check(&self, port: u16) -> Result<AvailablePort<'_>, CliError> {
+        check_zone(self.registry, port)?;
         if let Some(service) = self.running_service.filter(|service| service.port == port)
             && let Some(error) = service.unknown_identity()
         {

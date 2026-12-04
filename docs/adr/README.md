@@ -15,3 +15,4 @@
 | [0011](0011-red-zones-and-registry-schema-two.md) | Store red zones in registry schema 2 | accepted 2026-12-01 |
 | [0012](0012-build-web-links-from-claim-fields.md) | Build web links from permanent claim fields | accepted 2026-12-01 |
 | [0013](0013-apps-are-project-groups.md) | Apps are project groups | accepted 2026-12-01 |
+| [0014](0014-init-offers-the-well-known-zone.md) | Init offers the well-known zone with a default based on existing allocations | accepted 2026-12-04 |

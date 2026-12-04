@@ -14,6 +14,7 @@ mod probe;
 mod store;
 mod sweep;
 mod validate;
+mod zone;
 
 pub use app::{
     AppEnv, AppRequest, AppReservation, ComponentSpec, add_components, component_env_name,
@@ -37,3 +38,6 @@ pub use probe::{Clock, ListenerCheck, ProbeError, ProcessCheck, SystemClock};
 pub use store::{DEFAULT_LOCK_TIMEOUT, Store};
 pub use sweep::{SweepReport, list_leases, sweep};
 pub use validate::{Entry, TextField, Tier, ValidationError, binds_overlap, validate};
+pub use zone::{
+    ZoneChanges, ZoneConflict, ZoneResult, add_zone, edit_zone, remove_zone, set_zone_enabled,
+};

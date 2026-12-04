@@ -1289,7 +1289,7 @@ fn doctor_exits_four_after_the_registry_lock_timeout_then_recovers() {
     let start = Instant::now();
     let reply = doctor_report(fixture.run(&["doctor", "--json"]), 4);
     assert!(start.elapsed() >= DEFAULT_LOCK_TIMEOUT);
-    assert_eq!(reply["checks"].as_array().unwrap().len(), 8);
+    assert_eq!(reply["checks"].as_array().unwrap().len(), 9);
     assert_eq!(
         doctor_check(&reply, "registry readable")["status"],
         "failed"
@@ -1313,7 +1313,7 @@ fn doctor_exits_four_after_the_registry_lock_timeout_then_recovers() {
 fn doctor_healthy_missing_home_and_recovery() {
     let fixture = Fixture::new();
     let reply = success(fixture.run(&["doctor", "--json"]));
-    assert_eq!(reply["checks"].as_array().unwrap().len(), 8);
+    assert_eq!(reply["checks"].as_array().unwrap().len(), 9);
     assert!(
         reply["checks"]
             .as_array()
@@ -1599,7 +1599,7 @@ fn doctor_invalid_config_fails_with_rows() {
     fixture.config("unexpected = true");
     let reply = doctor_report(fixture.run(&["doctor", "--json"]), 1);
     assert_eq!(reply["checks"][0]["status"], "failed");
-    assert_eq!(reply["checks"].as_array().unwrap().len(), 8);
+    assert_eq!(reply["checks"].as_array().unwrap().len(), 9);
 }
 
 #[cfg(target_os = "linux")]
@@ -1618,7 +1618,7 @@ fn live_drift_and_doctor_share_counts() {
     drop(lease_socket);
     let now = OffsetDateTime::now_utc();
     let ts = |v: OffsetDateTime| v.format(&Rfc3339).unwrap();
-    fs::write(fixture.registry_home().join("registry.toml"), format!("schema = 1\n[[permanent]]\nport = {silent_port}\nbind = '127.0.0.1'\nproject = 'test'\nservice = 'web'\nclaimed = '2026-11-29'\nclaimed_by = 'test'\nrole = 'app'\n[[lease]]\nport = {lease_port}\nbind = '127.0.0.1'\nproject = 'test'\npurpose = 'preview'\nholder = 'test'\nleased_at = '{}'\nexpires_at = '{}'\n", ts(now), ts(now + Duration::hours(1)))).unwrap();
+    fs::write(fixture.registry_home().join("registry.toml"), format!("schema = 2\n[[permanent]]\nport = {silent_port}\nbind = '127.0.0.1'\nproject = 'test'\nservice = 'web'\nclaimed = '2026-11-29'\nclaimed_by = 'test'\nrole = 'app'\n[[lease]]\nport = {lease_port}\nbind = '127.0.0.1'\nproject = 'test'\npurpose = 'preview'\nholder = 'test'\nleased_at = '{}'\nexpires_at = '{}'\n[[zone]]\nlabel = 'reserved'\nports = ['{silent_port}']\nenabled = true\n", ts(now), ts(now + Duration::hours(1)))).unwrap();
     let list = success(fixture.run(&["list", "--drift", "--json"]));
     assert!(
         list["listening_unclaimed"]
@@ -1641,7 +1641,28 @@ fn live_drift_and_doctor_share_counts() {
             .iter()
             .any(|s| s["port"] == lease_port)
     );
+    assert_eq!(
+        list["zone_conflicts"],
+        serde_json::json!([
+            {"label": "reserved", "port": silent_port, "tier": "permanent", "project": "test"}
+        ])
+    );
+    assert_eq!(list["counts"]["zone_conflicts"], 1);
+    let human = fixture.run(&["list", "--drift"]);
+    assert!(human.status.success());
+    assert!(String::from_utf8_lossy(&human.stdout).contains(&format!(
+        "Zone conflicts\n  {silent_port} test (permanent) in zone \"reserved\""
+    )));
     let doctor = success(fixture.run(&["doctor", "--json"]));
+    assert_eq!(doctor["counts"]["zone_conflicts"], 1);
+    let row = doctor_check(&doctor, "zone conflicts");
+    assert_eq!(row["status"], "warning");
+    assert!(
+        row["detail"]
+            .as_str()
+            .unwrap()
+            .contains("troll list --drift")
+    );
     assert_eq!(
         list["counts"]["claimed_silent"],
         doctor["counts"]["claimed_silent"]

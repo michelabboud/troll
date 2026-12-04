@@ -204,6 +204,11 @@ fn build_report() -> (DoctorOutput, i32) {
             )
         }
     });
+    let zone_conflicts = counts
+        .as_ref()
+        .map(|counts| counts.zone_conflicts)
+        .or_else(|| registry.as_ref().map(|r| r.zone_conflicts().len()));
+    checks.push(zone_conflicts_row(zone_conflicts));
     let failed = checks.iter().any(|r| r.status == "failed");
     let result = DoctorOutput {
         schema: SCHEMA,
@@ -211,6 +216,22 @@ fn build_report() -> (DoctorOutput, i32) {
         counts,
     };
     (result, if lock_timed_out { 4 } else { i32::from(failed) })
+}
+
+fn zone_conflicts_row(count: Option<usize>) -> Row {
+    match count {
+        Some(0) => Row::new("zone conflicts", "ok", "no allocations in enabled zones"),
+        Some(count) => Row::new(
+            "zone conflicts",
+            "warning",
+            format!("{count} conflicting allocations; see troll list --drift"),
+        ),
+        None => Row::new(
+            "zone conflicts",
+            "warning",
+            "registry unavailable; check skipped",
+        ),
+    }
 }
 
 pub(super) fn run(json: bool) -> Result<i32, CliError> {
@@ -307,5 +328,22 @@ fn hard_links(home: &Path) -> io::Result<()> {
         let remove_source = fs::remove_file(&source);
         linked.and(remove_target).and(remove_source)?;
         return Ok(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zone_check_warns_with_count_and_is_ok_when_clean() {
+        let clean = zone_conflicts_row(Some(0));
+        assert_eq!(clean.name, "zone conflicts");
+        assert_eq!(clean.status, "ok");
+
+        let conflicts = zone_conflicts_row(Some(2));
+        assert_eq!(conflicts.status, "warning");
+        assert!(conflicts.detail.contains("2 conflicting allocations"));
+        assert!(conflicts.detail.contains("troll list --drift"));
     }
 }

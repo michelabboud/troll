@@ -9,18 +9,21 @@ mod prompt;
 mod tests;
 
 use std::{
+    env, fs,
     io::{self, IsTerminal, Write},
     ops::RangeInclusive,
     path::{Path, PathBuf},
 };
 
 use serde::Serialize;
-use troll_core::{Config, Permanent, ProbeError, Registry, Store};
+use troll_core::{
+    ClaimRequest, Config, Permanent, ProbeError, Registry, Role, Store, SystemClock, UpdateError,
+    Zone, ZoneResult,
+};
 use troll_probe::{LinuxProbe, ListenerProbe};
 
 use crate::{
-    cli::{ClaimArgs, Color, RoleArg},
-    commands::{Context, registry::build_claim},
+    cli::Color,
     error::CliError,
     output, platform,
     setup::{ServiceResult, Systemctl, SystemctlProcess, Unit},
@@ -33,6 +36,14 @@ use self::{
 };
 
 type EphemeralRange = Option<RangeInclusive<u16>>;
+
+const WELL_KNOWN_LABEL: &str = "well-known";
+const WELL_KNOWN_PORTS: &str = "0-1023";
+
+struct RegistryChanges {
+    port: u16,
+    zone: Option<ZoneResult>,
+}
 
 pub(crate) fn run(yes: bool, service: bool, json: bool, color: Color) -> Result<(), CliError> {
     if !yes && !io::stdin().is_terminal() {
@@ -81,7 +92,7 @@ impl Init<'_> {
         let path = self.config_home.join(config::FILE_NAME);
         let mut result = InitResult::new(&path);
         if self.yes && config::exists(&path)? {
-            self.check_kept_config_service(&path)?;
+            self.check_kept_config(&path)?;
             result.config.status = "kept";
             if let Some(unit) = self.choose_unit(prompter)? {
                 result.service = Some(unit.install(false)?);
@@ -121,6 +132,9 @@ impl Init<'_> {
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
 
         let registry = Store::new(&config.registry_home).load()?;
+        if let Some(port) = config.service_port {
+            ports::check_zone(&registry, port)?;
+        }
         let choices = self.service_ports(&config, &registry, ephemeral.as_ref())?;
         let Some(port) = self.choose_service_port(&choices, config.service_port, prompter)? else {
             return Ok(result.cancelled());
@@ -134,6 +148,12 @@ impl Init<'_> {
             AvailablePort::Free => "create permanent claim",
         };
         let service_port = Some(port);
+        let zone = Self::choose_well_known_zone(&registry, port, prompter)?;
+        if let Some(proposal) = &zone
+            && proposal.zone.contains(port)
+        {
+            return Err(ports::zone_refusal(port, &proposal.zone.label));
+        }
 
         let unit = self.choose_unit(prompter)?;
         let enable = unit.is_some()
@@ -175,6 +195,13 @@ impl Init<'_> {
                 "The running service on port {running} keeps its startup settings until it is restarted.\n"
             ));
         }
+        if let Some(proposal) = &zone {
+            summary.push_str(&format!(
+                "Red zone: add {} (ports {}).\n",
+                proposal.zone.label,
+                proposal.zone.ports.join(", ")
+            ));
+        }
         summary.push_str("Apply these settings?");
         if !prompter.confirm("Summary", &summary)? {
             return Ok(result.cancelled());
@@ -184,8 +211,8 @@ impl Init<'_> {
             &path,
             previous.as_deref(),
             updated.as_deref(),
-            config,
-            port,
+            &config,
+            RegistryChanges { port, zone },
             &mut result,
         )?;
         if let Some(unit) = unit {
@@ -198,29 +225,103 @@ impl Init<'_> {
         Ok(result)
     }
 
-    fn check_kept_config_service(&self, path: &Path) -> Result<(), CliError> {
-        // A keep still may install a unit. Verify an older listener before
-        // doing so, without parsing existing config on the ordinary keep path.
-        let Some(service) = RunningService::read(&self.state_home, &self.config_home, &self.probe)
-        else {
-            return Ok(());
+    fn check_kept_config(&self, path: &Path) -> Result<(), CliError> {
+        let legacy = RunningService::read(&self.state_home, &self.config_home, &self.probe)
+            .and_then(|service| service.unknown_identity().map(|error| (service, error)));
+        let legacy = match legacy {
+            Some((service, error)) if service.owns_listeners(&self.probe.report()?) => {
+                Some((service, error))
+            }
+            _ => None,
         };
-        let Some(error) = service.unknown_identity() else {
-            return Ok(());
-        };
-        if !service.owns_listeners(&self.probe.report()?) {
-            return Ok(());
-        }
 
-        let text = config::read(path)?.unwrap_or_default();
-        let config = Config::parse(&self.config_home, &text, None)
-            .map_err(|error| CliError::Config(path.to_owned(), error))?;
-        if config.service_port.is_none_or(|port| port == service.port)
-            || service.has_claim(&Store::new(config.registry_home).load()?)
+        let config = config::read(path).and_then(|text| {
+            Config::parse(&self.config_home, text.as_deref().unwrap_or_default(), None)
+                .map_err(|error| CliError::Config(path.to_owned(), error))
+        });
+        let config = match config {
+            Ok(config) => config,
+            // Keep unreadable or future config unless we need to identify
+            // an older running service before installing a unit.
+            Err(_) if legacy.is_none() => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let store = Store::new(config.registry_home);
+        if let Some((service, error)) = legacy
+            && (config.service_port.is_none_or(|port| port == service.port)
+                || service.has_claim(&store.load()?))
         {
             return Err(error);
         }
+        if let Some(port) = config.service_port {
+            ports::check_zone(&store.load()?, port)?;
+        }
         Ok(())
+    }
+
+    fn choose_well_known_zone(
+        registry: &Registry,
+        port: u16,
+        prompter: &mut dyn Prompter,
+    ) -> Result<Option<ZoneResult>, CliError> {
+        if registry
+            .zone
+            .iter()
+            .any(|zone| zone.label == WELL_KNOWN_LABEL)
+        {
+            return Ok(None);
+        }
+        let zone = Zone {
+            label: WELL_KNOWN_LABEL.into(),
+            reason: Some("system ports".into()),
+            ports: vec![WELL_KNOWN_PORTS.into()],
+            enabled: true,
+        };
+        let conflicts = zone.conflicts(registry);
+        let mut detail = format!(
+            "Reserve ports {WELL_KNOWN_PORTS} for system use in the {WELL_KNOWN_LABEL} red zone?"
+        );
+        if !conflicts.is_empty() {
+            detail.push_str(
+                "\nThese allocations will stay in the registry and appear in drift reporting:",
+            );
+            for conflict in &conflicts {
+                detail.push_str(&format!("\n  {conflict}"));
+            }
+        }
+        if zone.contains(port) {
+            detail.push_str(&format!(
+                "\nDecline the zone to use your selected service port {port}."
+            ));
+        }
+        let accepted =
+            prompter.confirm_with_default("Well-known ports", &detail, conflicts.is_empty())?;
+        Ok(accepted.then_some(ZoneResult { zone, conflicts }))
+    }
+
+    fn stage_well_known_zone(
+        &self,
+        registry: &mut Registry,
+        proposal: Option<ZoneResult>,
+    ) -> Result<Option<ZoneResult>, CliError> {
+        let Some(proposal) = proposal else {
+            return Ok(None);
+        };
+        if registry
+            .zone
+            .iter()
+            .any(|zone| zone.label == proposal.zone.label)
+        {
+            return Ok(None);
+        }
+        if proposal.zone.conflicts(registry) != proposal.conflicts {
+            if self.yes {
+                return Ok(None);
+            }
+            return Err(CliError::InitZoneConflictsChanged);
+        }
+        registry.zone.push(proposal.zone.clone());
+        Ok(Some(proposal))
     }
 
     fn ephemeral_range(&self) -> Result<EphemeralRange, CliError> {
@@ -289,8 +390,8 @@ impl Init<'_> {
         path: &Path,
         previous: Option<&str>,
         updated: Option<&str>,
-        config: Config,
-        port: u16,
+        config: &Config,
+        changes: RegistryChanges,
         result: &mut InitResult,
     ) -> Result<(), CliError> {
         let _lock = platform::lock_setup_dir(&self.config_home).map_err(|error| {
@@ -303,7 +404,7 @@ impl Init<'_> {
         if self.yes && config::exists(path)? {
             // Another init or an editor wrote config after preview. --yes is
             // still a keep operation and must not create a different claim.
-            self.check_kept_config_service(path)?;
+            self.check_kept_config(path)?;
             result.config.status = "kept";
             return Ok(());
         }
@@ -313,37 +414,35 @@ impl Init<'_> {
 
         let ephemeral = self.ephemeral_range()?;
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
-        let registry = Store::new(&config.registry_home).load()?;
-        let ports = self.service_ports(&config, &registry, ephemeral.as_ref())?;
-        result.claim = Some(match ports.check(port)? {
-            AvailablePort::Claimed { entry, running } => ClaimResult {
-                status: "reused",
-                entry: entry.clone(),
-                running,
-            },
-            AvailablePort::Free => {
-                // The normal claim operation rechecks registry ownership
-                // under its store lock before making any registry changes.
-                let context = Context::from_config(config, self.probe.clone(), None);
-                let claim = build_claim(
-                    &context,
-                    ClaimArgs {
-                        port,
-                        project: ports::PROJECT.into(),
-                        service: ports::SERVICE.into(),
-                        bind: None,
-                        role: RoleArg::Service,
-                        container: None,
-                        used_by: None,
+        let home = &config.registry_home;
+        fs::create_dir_all(home).map_err(|error| CliError::RegistryHome(home.clone(), error))?;
+        let (claim, zone) = Store::new(home)
+            .update(|registry| -> Result<_, CliError> {
+                let zone = self.stage_well_known_zone(registry, changes.zone)?;
+                let ports = self.service_ports(config, registry, ephemeral.as_ref())?;
+                let port = changes.port;
+                let claim = match ports.check(port)? {
+                    AvailablePort::Claimed { entry, running } => ClaimResult {
+                        status: "reused",
+                        entry: entry.clone(),
+                        running,
                     },
-                )?;
-                ClaimResult {
-                    status: "created",
-                    entry: claim.entry,
-                    running: false,
-                }
-            }
-        });
+                    AvailablePort::Free => ClaimResult {
+                        status: "created",
+                        entry: registry
+                            .insert_claim(&SystemClock, service_claim_request(port))
+                            .map_err(CliError::Operation)?,
+                        running: false,
+                    },
+                };
+                Ok((claim, zone))
+            })
+            .map_err(|error| match error {
+                UpdateError::Store(error) => CliError::from(error),
+                UpdateError::Operation(error) => error,
+            })?;
+        result.claim = Some(claim);
+        result.zone = zone;
 
         if let Some(text) = updated {
             if config::read(path)?.as_deref() != previous {
@@ -368,12 +467,31 @@ impl Init<'_> {
     }
 }
 
+fn service_claim_request(port: u16) -> ClaimRequest {
+    let claimed_by = env::var("TROLL_HOLDER")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| env::var("USER").ok().filter(|value| !value.is_empty()))
+        .unwrap_or_else(|| "unknown".into());
+    ClaimRequest {
+        port,
+        bind: None,
+        project: ports::PROJECT.into(),
+        service: ports::SERVICE.into(),
+        claimed_by,
+        role: Role::Service,
+        container: None,
+        used_by: None,
+    }
+}
+
 #[derive(Serialize)]
 struct InitResult {
     schema: u32,
     cancelled: bool,
     config: ConfigResult,
     claim: Option<ClaimResult>,
+    zone: Option<ZoneResult>,
     service: Option<ServiceResult>,
 }
 
@@ -401,6 +519,7 @@ impl InitResult {
                 status: "skipped",
             },
             claim: None,
+            zone: None,
             service: None,
         }
     }
@@ -431,6 +550,17 @@ impl InitResult {
                     "The running service keeps serving port {}.",
                     claim.entry.port
                 )?;
+            }
+        }
+        if let Some(zone) = &self.zone {
+            writeln!(
+                out,
+                "Red zone {}: added for ports {}.",
+                zone.zone.label,
+                zone.zone.ports.join(", ")
+            )?;
+            for conflict in &zone.conflicts {
+                writeln!(out, "  {conflict}")?;
             }
         }
         if let Some(service) = &self.service {

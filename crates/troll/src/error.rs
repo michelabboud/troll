@@ -27,6 +27,7 @@ pub enum CliError {
     InitRequiresTerminal,
     InvalidInit(String),
     InitConfigChanged(PathBuf),
+    InitZoneConflictsChanged,
     ServicePortListening(u16),
     OtherRegistryServicePort(u16),
     ServiceIdentityUnknown { port: u16, pid: u32 },
@@ -93,6 +94,9 @@ impl fmt::Display for CliError {
                 f,
                 "configuration {:?} changed during init; review it and rerun `troll init`",
                 path
+            ),
+            Self::InitZoneConflictsChanged => f.write_str(
+                "well-known zone conflicts changed during init; rerun `troll init` to review them",
             ),
             Self::ServicePortListening(port) => write!(f, "port {port} is already listening"),
             Self::OtherRegistryServicePort(port) => write!(
@@ -231,6 +235,8 @@ impl CliError {
                         Refused::Ambiguous { .. } => "Ambiguous",
                         Refused::AllocationExhausted { .. } => "AllocationExhausted",
                         Refused::InZone { .. } => "InZone",
+                        Refused::ZoneExists { .. } => "ZoneExists",
+                        Refused::ZoneNotFound { .. } => "ZoneNotFound",
                         Refused::AppAlreadyExists { .. } => "AppAlreadyExists",
                         Refused::AppNotFound { .. } => "AppNotFound",
                         Refused::ComponentNotFound { .. } => "ComponentNotFound",
@@ -253,6 +259,7 @@ impl CliError {
             Self::InitRequiresTerminal => ("Usage", 2),
             Self::InvalidInit(..) => ("InvalidRequest", 2),
             Self::InitConfigChanged(..) => ("ConfigChanged", 3),
+            Self::InitZoneConflictsChanged => ("ZoneConflictsChanged", 3),
             Self::ServicePortListening(..) | Self::OtherRegistryServicePort(..) => ("PortTaken", 3),
             Self::ServiceIdentityUnknown { .. } => ("ServiceIdentityUnknown", 3),
             Self::NoServicePort(..) => ("NoServicePort", 3),
@@ -369,6 +376,18 @@ mod tests {
                     label: "zone".into(),
                 },
                 "InZone",
+            ),
+            (
+                Refused::ZoneExists {
+                    label: "zone".into(),
+                },
+                "ZoneExists",
+            ),
+            (
+                Refused::ZoneNotFound {
+                    label: "zone".into(),
+                },
+                "ZoneNotFound",
             ),
             (
                 Refused::AppAlreadyExists { app: "app".into() },
