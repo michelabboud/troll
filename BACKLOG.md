@@ -66,3 +66,4 @@
 | 2026-12-04 | batch D focused review (test gap) | No browser fixture covers the page's endpoint join for drift filters; the guide embedding test checks only a heading. | open |
 | 2026-12-04 | batch E deep review (test gap) | Console asset tests assert on source strings and would be better as behavioural checks in the browser suite. | open |
 | 2026-12-04 | batch E mechanical review (test gap) | The palette test reads only the first `:root` and the first dark block, so a later override of a checked token would not be measured. | open |
+| 2026-12-04 | console redesign (direction approved) | Apply the approved redesign to `crates/troll/web/`: port cards in sections, the Cards/List switch, icon actions with a confirmed release, and six colour themes. Needs a plan — where an explicit theme choice is stored, and how the palette contrast test covers six palettes instead of one. Reference: `docs/design/console-redesign/`. | open |

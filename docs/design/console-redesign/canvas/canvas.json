@@ -1,0 +1,54 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-04T12:00:00Z" },
+  "title": "Troll Console — Modern Redesign",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1360,
+      "h": 1160,
+      "title": "Console",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 16
+    },
+    "Apps.dc.html": {
+      "x": 1440,
+      "y": 0,
+      "w": 1360,
+      "h": 1560,
+      "title": "Apps and local ports",
+      "expand": "fill",
+      "is_interactive": true,
+      "radius": 16
+    }
+  },
+  "order": ["Main.dc.html", "Apps.dc.html"],
+  "notes": {
+    "title": {
+      "x": 0,
+      "y": -300,
+      "text": "Troll console — modern redesign",
+      "kind": "title1",
+      "maxW": 2800
+    },
+    "n1": {
+      "x": 0,
+      "y": 1260,
+      "w": 420,
+      "text": "Press Play: the filters, the search box, the Cards / List switch, the theme picker and the release confirmation all work. Six colour themes, three dark and three light, each checked so text clears 4.5:1 and the operable boundary clears 3:1.",
+      "fill": "blue"
+    },
+    "n2": {
+      "x": 1440,
+      "y": 1640,
+      "w": 420,
+      "text": "One section per app, because an app usually owns several ports. The Cards / List switch is on both screens and is a real control, not an editor tweak — the shipped console should carry it.",
+      "fill": "teal"
+    }
+  },
+  "designSystems": []
+}

@@ -1,0 +1,107 @@
+# The console redesign — approved direction, 2026-12-04
+
+The maintainer approved the direction of this redesign on 2026-12-04. It is the
+intended look and behaviour of the web console; it has **not** been applied to
+`crates/troll/web/` yet.
+
+The source of truth is a canvas in Claude Design. Its two artboards are copied
+here under `canvas/` so the direction survives in version control and can be
+read without the design tool. The canvas's own address is in the maintainer's
+local notes, not in this repository.
+
+| File | What it is |
+|---|---|
+| `canvas/Main.dc.html` | the console: registry, filters, actions, the release confirmation |
+| `canvas/Apps.dc.html` | apps and local ports, one section per app |
+| `canvas/canvas.json` | the canvas index — frames, titles and the notes on each |
+
+## What the redesign is
+
+- **Cards, not a table.** Every port is its own card. Cards are grouped into
+  sections: on the console by how the port is held (Claims, Leases, Listening
+  with no claim), on the apps screen by the app that owns it.
+- **A Cards / List switch** on both screens. Cards for a machine with a handful
+  of ports, the list for one with a hundred. In the shipped page this must be
+  one set of nodes and a class on the container, not two copies of the markup.
+- **Depth from CSS 3D.** Cards sit on a shared `perspective` and lift flat on
+  hover; the wordmark is a three-face cube built with `preserve-3d`; the claims
+  tile carries an isometric rack of slabs. All decorative, all `aria-hidden`.
+- **Actions are icons**, labelled for assistive technology, with release the
+  only red one. A port with no claim offers **Claim** and no release at all,
+  which a single action column could not express.
+- **Lease cards carry a countdown meter** that turns warm under five minutes, so
+  what is urgent is visible without reading a column of timestamps.
+- **Six colour themes** behind a picker, three dark and three light.
+
+## Two details that are plan conformance, not taste
+
+Both must survive any revision of this design.
+
+- **The release confirmation says, in words, that the process keeps running.**
+  Decision 7 forbids troll from stopping or signalling a process, and the word
+  "Release" implies otherwise to a reader who does not know that.
+- **The listener filter has three states**, not two: Listening, Silent and
+  Listener unknown. The socket scan reports `unknown` when a row cannot be read
+  (`commands/inspect.rs`, `bind_status`), and folding that into "not listening"
+  was a blocking finding of the batch E deep review.
+
+## The themes, measured
+
+Every palette was checked with the WCAG 2.x relative-luminance formula before
+it was drawn. Text pairs clear 4.5:1; `control` — the operable boundary on a
+button, input or select — clears 3:1 against both the page and a card, the same
+rule the shipped console's `--control` token follows.
+
+| Theme | Kind | ink/card | muted/card | accent/card | accent/aSoft | ok/okBg | warn/card | danger/card | fill ink/fill | control/page | control/card |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Slate | dark | 13.98 | 6.42 | 6.81 | 6.64 | 8.23 | 8.59 | 6.71 | 5.61 | 5.55 | 4.69 |
+| Graphite | dark | 14.54 | 6.90 | 7.47 | 6.84 | 8.65 | 9.01 | 7.09 | 5.44 | 5.82 | 5.12 |
+| Harbor | dark | 13.73 | 7.16 | 8.00 | 7.31 | 8.54 | 8.35 | 6.80 | 5.65 | 6.79 | 5.67 |
+| Daylight | light | 15.85 | 6.58 | 7.47 | 6.49 | 4.77 | 5.93 | 6.54 | 6.54 | 3.38 | 3.66 |
+| Meridian | light | 17.46 | 7.36 | 6.16 | 5.20 | 5.15 | 6.75 | 7.31 | 7.31 | 3.47 | 3.90 |
+| Parchment | light | 16.09 | 7.53 | 5.88 | 4.95 | 5.66 | 6.26 | 6.57 | 6.57 | 3.48 | 3.82 |
+
+Lowest text ratio across all six: **4.77:1**. Lowest operable boundary:
+**3.38:1**.
+
+Two notes on how those numbers were reached, because both are easy to get
+wrong:
+
+- A card's 1px edge is **not** held to 3:1. WCAG 1.4.11 covers boundaries a
+  person operates, not every divider. The first check treated the card edge as
+  a control boundary, failed all six themes at around 1.3:1, and was wrong to
+  do so — the token held to 3:1 is `control`, as in the shipped stylesheet.
+- The three light themes did fail the real check, at **2.85–2.95:1**, and were
+  darkened. That is the same defect the shipped console fixed in 0.0.55, which
+  measured 2.84:1.
+
+A filled destructive button needs its own pair. `danger` is a light red on a
+dark theme, so a button filled with it would carry pale text on a pale ground;
+each theme therefore carries `dFill` and its own `dFillInk`.
+
+## Translating it: what cannot be copied
+
+The artboards are a mockup in the Design canvas format. Four things in them are
+impossible in the shipped page, which is plain HTML, CSS and JavaScript embedded
+in the binary (decision 9) and served under a strict Content-Security-Policy:
+
+| In the mockup | In the page |
+|---|---|
+| a Google Fonts `<link>` | the existing system font stack; `font-src` is not granted |
+| a `<style>` block and inline `style=` attributes | classes in `style.css`; the CSP grants `'self'` styles only |
+| `onClick` attribute bindings | listeners in `actions.js` |
+| `{{hole}}` template bindings | the existing DOM-building helpers — `innerHTML` is forbidden by the asset-safety test |
+
+Icons become inline `<svg>` in the markup for the same reason. The theme
+palettes translate directly, because they are already custom properties: the
+mockup sets them on one root element, and the page can set them in `style.css`
+under a `data-theme` attribute.
+
+## Still open
+
+Choosing a theme is a new kind of state for this page: the shipped console
+follows `prefers-color-scheme` and stores nothing. Where an explicit choice
+lives — the browser only, or troll's own configuration so every browser on the
+machine agrees — is a decision for the plan that applies this design, along with
+how `palette_meets_contrast_minimums` grows to cover six palettes instead of
+one.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.58 — 2026-12-04
+
+Documentation only; no code and no pixel changes.
+
+- The approved direction for the console's redesign is saved under
+  `docs/design/console-redesign/`: both artboards, the measured contrast of all
+  six colour themes, the two details in it that the plan requires rather than
+  taste, and what in the mockup cannot be copied into a page served under the
+  console's Content-Security-Policy. The page itself is unchanged.
+
 ## 0.0.57 — 2026-12-04
 
 - Repeated rapid **Refresh now** clicks can no longer make an action report a
