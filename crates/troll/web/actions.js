@@ -3,6 +3,15 @@
 class InputError extends Error {}
 
 const AMBIGUOUS_PORT = Symbol("ambiguous port");
+const MAX_ACTION_REFRESH_ATTEMPTS = 4;
+
+async function refreshForAction(options) {
+  let result = await refresh(options);
+  for (let attempt = 1; result === null && attempt < MAX_ACTION_REFRESH_ATTEMPTS; attempt++) {
+    result = refreshRequest ? await refreshRequest.promise : !stale;
+  }
+  return result === true;
+}
 
 async function startAction(opener, open, target) {
   if (active || opener.disabled || !canWrite()) return;
@@ -10,7 +19,7 @@ async function startAction(opener, open, target) {
     node: opener, heading: opener.closest("section")?.getAttribute("aria-labelledby"),
   };
   try {
-    if (stale && !await refresh()) {
+    if (stale && !await refreshForAction()) {
       throw new Error("Could not open this action: the registry could not be refreshed. Retry, then try again.");
     }
     if (!active && canWrite()) open(returnFocus, target);
@@ -250,7 +259,7 @@ function setPending(session, pending) {
 }
 
 async function readForAction(session) {
-  if (await refresh({ fresh: true })) return true;
+  if (await refreshForAction({ fresh: true })) return true;
   session.recover = async () => {
     if (await readForAction(session)) showDialogStatus("Registry refreshed. Review the form before submitting.");
   };

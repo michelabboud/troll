@@ -23,6 +23,7 @@ weakest is `muted` on `soft` at 5.88:1 — still a third above the bar.
 | `accent` on `canvas` | 6.91 | 10.39 |
 | `accent` on `accent-soft` | 6.49 | 6.70 |
 | `accent-text` on `accent-fill` | 7.47 | 8.50 |
+| `accent-text` on `accent-hover` | 9.37 | 9.79 |
 | `danger` on `surface` | 7.07 | 9.91 |
 
 That `muted` holds above 5.8:1 everywhere is the single best thing about this

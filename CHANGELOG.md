@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.0.56 — 2026-12-04
+
+The two controls added in 0.0.55 were reviewed and both had a defect. This
+fixes them.
+
+- **Refresh now** could make an action report a failure that had not happened.
+  Pressing it cancelled the registry read an action was waiting on, and the
+  cancelled read was reported as a failed one — so the page said it could not
+  read the registry while the replacement read was succeeding behind it. Both
+  places this could happen, opening a dialog and submitting one, now follow
+  whichever read actually finishes.
+- The **Listener** filter claimed to know more than troll does. It offered
+  listening and *not* listening, and put ports whose listener state could not
+  be determined — an unreadable row in the socket table — under "not
+  listening". It now offers **Listening**, **Silent** and **Listener
+  unknown**, and every port falls under exactly one of them.
+- The saved design system described the header as it was before 0.0.55, and
+  one contrast figure in it was wrong. Both corrected. The contrast test now
+  covers every pair the accessibility table lists, the primary button's hover
+  among them, and the zero-count check can no longer pass with its condition
+  inverted.
+
 ## 0.0.55 — 2026-12-04
 
 Console accessibility fixes, and two controls the page was missing.

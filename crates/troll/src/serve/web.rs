@@ -160,7 +160,9 @@ mod tests {
             ("muted", "soft", TEXT_MINIMUM),
             ("accent", "surface", TEXT_MINIMUM),
             ("accent", "canvas", TEXT_MINIMUM),
+            ("accent", "accent-soft", TEXT_MINIMUM),
             ("accent-text", "accent-fill", TEXT_MINIMUM),
+            ("accent-text", "accent-hover", TEXT_MINIMUM),
             ("danger", "surface", TEXT_MINIMUM),
             ("live", "live-bg", TEXT_MINIMUM),
             ("quiet", "quiet-bg", TEXT_MINIMUM),
@@ -199,7 +201,7 @@ mod tests {
         assert!(ACTIONS.contains("element(\"small\", options.hint)"));
         assert!(!INDEX.contains("expire-ink"));
         assert!(!INDEX.contains("conflict-ink"));
-        assert!(SCRIPT.contains("DRIFT_INK"));
+        assert!(SCRIPT.contains("if (ink) count.classList.toggle(ink, Boolean(snapshot && snapshot.drift.counts[key] > 0));"));
     }
 
     #[test]

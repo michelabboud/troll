@@ -64,3 +64,5 @@
 | 2026-12-04 | batch D focused review (hardening) | The derived app range's 1024 floor assumes Linux's default `ip_unprivileged_port_start`; read the setting instead. | open |
 | 2026-12-04 | batch D focused review (minor) | The full guide's init advice needs a qualifier when only low ports are free (keeping the saved lease range ends the wizard before an app-range prompt; editing `config.toml` works). | open |
 | 2026-12-04 | batch D focused review (test gap) | No browser fixture covers the page's endpoint join for drift filters; the guide embedding test checks only a heading. | open |
+| 2026-12-04 | batch E deep review (test gap) | Console asset tests assert on source strings and would be better as behavioural checks in the browser suite. | open |
+| 2026-12-04 | batch E mechanical review (test gap) | The palette test reads only the first `:root` and the first dark block, so a later override of a checked token would not be measured. | open |

@@ -16,7 +16,7 @@ have two troll instances open, and `127.0.0.1:7201` is how they know which
 machine's registry they are reading. It is monospace, muted, and separated from
 the wordmark by a 1px `rule` divider rather than by space alone.
 
-**The refresh control** is a plain secondary button that toggles its own label
+**The pause control** is a plain secondary button that toggles its own label
 between *Pause refresh* and *Resume refresh*. It ships `disabled` and is enabled
 once the first snapshot lands, so it cannot be pressed before there is anything
 to pause.
@@ -31,7 +31,8 @@ the value outranks its label. It reads `Never` until the first refresh.
   application rather than as a panel.
 - The address is machine text: `mono`, and never abbreviated. Do not drop the
   port because it looks repetitive.
-- Keep the right side to status plus at most one control. Everything that acts
-  on the registry belongs in a section header, not up here.
+- Keep the refresh status and two controls on the right: *Refresh now* forces an
+  immediate refresh, and *Pause refresh* stops the automatic cycle (then
+  *Resume refresh* starts it again). Manual refresh works while paused.
 - `min-height: 4rem` (56px) holds the bar steady while the timestamp changes
   width.

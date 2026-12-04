@@ -193,7 +193,7 @@ async function loadRegistry(request) {
       requestJson(PORTS_URL, options), requestJson(DRIFT_URL, options),
       requestJson(APPS_URL, options), requestJson(ZONES_URL, options),
     ]);
-    if (request !== refreshRequest) return false;
+    if (request !== refreshRequest) return null;
 
     snapshot = registrySnapshot(ports, drift, apps, zones);
     stale = false;
@@ -212,7 +212,7 @@ async function loadRegistry(request) {
     updateOpenScope();
     return true;
   } catch (error) {
-    if (request !== refreshRequest) return false;
+    if (request !== refreshRequest) return null;
     stale = true;
     registryRows.classList.add("stale");
     byId("fetch-error").hidden = false;
@@ -362,9 +362,10 @@ function matchingRows(now) {
     now,
     filtered: Boolean(driftKeys) || kind !== "all" || listener !== "all",
     matches(tier, row) {
-      const listening = tier === "unregistered" || row.status === "listening";
+      const state = tier === "unregistered" ? "listening" :
+        (row.status === "listening" || row.status === "silent" ? row.status : "unknown");
       return (!driftKeys || driftKeys.has(driftKey(tier, row))) &&
-        (listener === "all" || (listener === "listening" ? listening : !listening)) &&
+        (listener === "all" || listener === state) &&
         (kind === "all" || listenerKinds(tier === "unregistered" ? [row] : row.listeners).includes(kind));
     },
   };
