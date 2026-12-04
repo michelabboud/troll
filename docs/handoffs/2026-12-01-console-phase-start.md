@@ -30,6 +30,16 @@ Instructions for the orchestrator:
   without a vetting note, never put platform code in `troll-core`, never put
   anything machine-specific or private in tracked files.
 
+## Update 2026-12-04
+
+- Task 4.6 harvested, gated (host `just ci` green, 419 tests), merged as
+  **0.0.44** (`9e71832`, `checkpoint/0.0.44`); its worktree and branch are
+  removed. Its **deep review is running** (review folder
+  `../troll_lanes/reviews/4.6-core-9e71832/`, writes `review.md`). Next:
+  rule on it; then task 4.7, apps and stacks.
+- Disk is at 99% (about 15 GB free) from growth outside troll; clean every
+  build output right after its gate.
+
 ## Repository state
 
 - Branch `main`, last commit `2f7a2ae` ("web console phase approved"),
