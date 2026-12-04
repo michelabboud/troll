@@ -14,6 +14,7 @@ const ACCESS_MESSAGE = "Page access token unavailable. Reload the console.";
 const API_ROOT = "/api/v1";
 const PORTS_URL = "/api/v1/ports";
 const DRIFT_URL = "/api/v1/drift";
+const DRIFT_INK = { leases_expiring: "expire-ink", zone_conflicts: "conflict-ink" };
 const APPS_URL = "/api/v1/apps";
 const ZONES_URL = "/api/v1/zones";
 const SWEEP_URL = "/api/v1/sweep";
@@ -29,6 +30,7 @@ const byId = id => document.getElementById(id);
 const token = document.querySelector('meta[name="troll-token"]')?.content;
 const refreshToggle = byId("refresh-toggle");
 const kindSelect = byId("kind-filter");
+const listenerSelect = byId("listener-filter");
 const driftButtons = document.querySelectorAll("#drift-filters [data-drift]");
 const registryRows = byId("registry-rows");
 const dialog = byId("action-dialog");
@@ -337,6 +339,7 @@ function registrySnapshot(ports, drift, apps, zones) {
 function matchingRows(now) {
   const { drift, permanent, ports } = snapshot;
   const kind = kindSelect.value;
+  const listener = listenerSelect.value;
   let keys;
   if (driftFilter === "listening_unclaimed") {
     keys = drift.listening_unclaimed.map(row => driftKey("unregistered", row));
@@ -357,9 +360,11 @@ function matchingRows(now) {
   const driftKeys = keys && new Set(keys);
   return {
     now,
-    filtered: Boolean(driftKeys) || kind !== "all",
+    filtered: Boolean(driftKeys) || kind !== "all" || listener !== "all",
     matches(tier, row) {
+      const listening = tier === "unregistered" || row.status === "listening";
       return (!driftKeys || driftKeys.has(driftKey(tier, row))) &&
+        (listener === "all" || (listener === "listening" ? listening : !listening)) &&
         (kind === "all" || listenerKinds(tier === "unregistered" ? [row] : row.listeners).includes(kind));
     },
   };
@@ -393,7 +398,10 @@ function renderRegistry(now = Date.now()) {
   for (const node of driftButtons) {
     const key = node.dataset.drift;
     node.setAttribute("aria-pressed", String(driftFilter === key));
-    setText(node.querySelector("[data-count]"), snapshot ? String(snapshot.drift.counts[key]) : "—");
+    const count = node.querySelector("[data-count]");
+    setText(count, snapshot ? String(snapshot.drift.counts[key]) : "—");
+    const ink = DRIFT_INK[key];
+    if (ink) count.classList.toggle(ink, Boolean(snapshot && snapshot.drift.counts[key] > 0));
     node.disabled = !snapshot;
   }
   if (!snapshot) return;
@@ -718,6 +726,7 @@ function jumpLink(label, id, originId, className) {
     if (!byId(id)) {
       driftFilter = null;
       kindSelect.value = "all";
+      listenerSelect.value = "all";
       renderRegistry();
     }
     const target = byId(id);

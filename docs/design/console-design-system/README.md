@@ -61,16 +61,25 @@ To change a colour, edit `crates/troll/web/style.css` and update
 that drift becomes a problem, generating `style.css` from `tokens.json` at
 build time is the fix, and it is a backlog item, not a thing this folder does.
 
-## Known issues recorded here
+## Issues recorded here
 
-`project/README.md` ends with five open questions found while building this.
-Three are defects with fixes agreed on 2026-12-04:
+Building this turned up five things the stylesheet had not settled. Three were
+defects and were fixed in 0.0.55 — the `--control` contrast failure, the
+`.field .small` rule that matched no element, and the zero count that still
+took its state ink. These files describe the console **after** those fixes.
 
-1. `--control` measures 2.84:1 against `--canvas` in the light theme, below the
-   3:1 minimum for a non-text boundary.
-2. `.field .small` matches no element on the live page, so dialog field hints
-   render at label weight in full ink.
-3. A drift count of `0` still takes its warning or danger ink.
+Two remain open, both cosmetic: `radius-md` and `radius-button` differ by
+0.01rem, and `accent` and `accent-fill` hold the same value in both themes.
 
-The other two are open: `radius-md` and `radius-button` differ by 0.01rem, and
-`accent` and `accent-fill` hold the same value in both themes.
+## Keeping this in step with the code
+
+There is no generator. When a colour, a radius or a component rule changes in
+`crates/troll/web/`, update `project/tokens.json` or
+`project/components/bundle.css` in the same commit, and republish the artifact
+from these files.
+
+One thing does guard the most important half: `palette_meets_contrast_minimums`
+in `crates/troll/src/serve/web.rs` reads the colours out of the shipped
+stylesheet and fails the build if any pair listed in
+`project/accessibility.md` drops below its minimum, in either theme. The
+contrast table cannot quietly become a lie; the rest of these files still can.

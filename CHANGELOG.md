@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.55 — 2026-12-04
+
+Console accessibility fixes, and two controls the page was missing.
+
+- The border around a button, input or select was too faint to see in the
+  light theme: it measured 2.84:1 against the page, below the 3:1 a visible
+  control boundary needs. It is darker now, and a test computes the contrast
+  of every colour pair the console uses, in both themes, so this cannot come
+  back unnoticed.
+- A hint under a dialog field was drawn in full-strength text at the same
+  weight as its label, so the two competed. Hints are muted again, as they
+  were meant to be.
+- A count of zero no longer takes its warning or danger colour: on a machine
+  with nothing expiring and no conflicts, the two calmest numbers on the page
+  were the two loudest.
+- A **Listener** filter shows only the ports that are listening, or only
+  those that are not.
+- A **Refresh now** button refreshes the registry without waiting for the
+  five-second cycle, and works while refreshing is paused.
+
 ## 0.0.54 — 2026-12-04
 
 Documentation only; no code and no pixel changes.

@@ -38,19 +38,20 @@ because names are long and ports are four digits. Port inputs are `mono`.
 - Validation failures appear in the dialog's error **Inset**, not under the
   field. The form keeps everything that was typed.
 
-## Known issue — visible on this card
+## Both hint forms, one style
 
-The two hints in the top row are rendered differently on purpose, because this
-is what the shipped page does.
+The two hints in the top row are written differently on purpose: the left field
+uses `span.small`, the right one a bare `<small>`. They render identically, and
+that is the point of the card — the rule covers both.
 
-The stylesheet carries
-`.field .small { font-weight: 400; color: var(--muted) }`, but the dialog
-builds its hints as bare `<small>` elements, so that rule never matches and the
-hint inherits `.field`'s weight 650 in full `text` ink. Measured on the running
-console: the hint under *App name* computes to **weight 650 in `#edf1f8`**,
-while the fieldset's `p.small` computes to **weight 400 in `#a8b5c9`**. On the
-live page, `.field .small` matches zero elements.
+It did not until 0.0.55. The stylesheet carried
+`.field .small { font-weight: 400; color: var(--muted) }`, a class selector,
+while the dialog builds every field hint as a bare `<small>`
+(`element("small", options.hint)` in `actions.js`). So the rule matched
+**nothing** on the live page, and hints inherited `.field`'s weight 650 in full
+`text` ink, competing with the label above them.
 
-The left field above uses `span.small` and the right field uses `<small>` — the
-difference you can see between them is the bug. The fix is one selector:
-`.field :is(.small, small)`.
+The selector is `.field :is(.small, small)` now. Measured in a browser against
+a running console: a dialog hint computes to **weight 400 in `#505e73`**, where
+it was **650 in `#edf1f8`**. A test asserts both the rule and that the dialog
+still creates `small` hints, so the two cannot drift apart again.

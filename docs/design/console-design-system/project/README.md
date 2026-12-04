@@ -143,21 +143,23 @@ design system that hides its own loose ends is just a screenshot.
 
 1. **`radius-md` is 0.35rem and `radius-button` is 0.36rem.** A 0.14px
    difference nobody chose. One of them should go.
-2. **A zero count still takes its state ink.** On the live console, "Leases
-   expiring within 2 h: 0" renders the `0` in `warning`, and "Zone conflicts: 0"
-   renders it in `danger`. The two calmest numbers on the page are drawn as the
-   two loudest. The ink should follow the value, not the column.
-3. **Field hints render at label weight.** The stylesheet has
-   `.field .small { font-weight: 400; color: var(--muted) }`, but the dialog
-   builds its hints as bare `<small>` elements, so that rule matches nothing and
-   the hints inherit `.field`'s 650 weight in full `text` ink. Measured on the
-   running console: the hint under *App name* computes to weight 650 in
-   `#edf1f8`, while the fieldset's own hint computes to 400 in `#a8b5c9`. Two
-   rules for one role; only one fires.
-4. **`control` is below the non-text minimum on `canvas`.** 2.84:1 where 3:1 is
-   required. See the Accessibility section.
-5. **`accent` and `accent-fill` are the same value in both themes.** Either the
+2. **`accent` and `accent-fill` are the same value in both themes.** Either the
    split is real and they should diverge, or it is not and one should go.
+
+### Settled in 0.0.55
+
+Three more were open when this system was first written. All three are fixed,
+and the first is now enforced by a test.
+
+- **`control` fell below the non-text minimum.** It was `#8794a9`: 2.84:1 on
+  `canvas`, where 3:1 is required. It is `#7a8699` now, and
+  `palette_meets_contrast_minimums` fails the build if any pair on the
+  Accessibility page regresses.
+- **Field hints rendered at label weight.** `.field .small` matched no element,
+  because the dialog builds hints as bare `<small>`. The selector is
+  `.field :is(.small, small)` now; a hint computes to weight 400 in `muted`.
+- **A zero count took its state ink.** The ink is applied by script now, only
+  when the count is above zero.
 
 ## How to read the rest of this system
 

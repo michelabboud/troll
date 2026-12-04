@@ -90,6 +90,134 @@ mod tests {
     use super::*;
 
     #[test]
+    fn palette_meets_contrast_minimums() {
+        use std::collections::HashMap;
+
+        const TEXT_MINIMUM: f64 = 4.5;
+        const NON_TEXT_MINIMUM: f64 = 3.0;
+
+        fn properties(block: &str) -> HashMap<&str, &str> {
+            block
+                .lines()
+                .filter_map(|line| {
+                    let (name, value) = line.trim().split_once(':')?;
+                    Some((name.strip_prefix("--")?, value.trim().trim_end_matches(';')))
+                })
+                .collect()
+        }
+
+        fn luminance(value: &str) -> f64 {
+            let hex = value.strip_prefix('#').expect("expected a hex colour");
+            assert!(
+                matches!(hex.len(), 3 | 6) && hex.is_ascii(),
+                "invalid hex colour: {value}"
+            );
+            let channel = |index: usize| {
+                let digits = if hex.len() == 3 {
+                    hex[index..index + 1].repeat(2)
+                } else {
+                    hex[index * 2..index * 2 + 2].to_owned()
+                };
+                let c =
+                    f64::from(u8::from_str_radix(&digits, 16).expect("invalid hex colour")) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2)
+        }
+
+        let light_block = STYLE
+            .split_once(":root {")
+            .expect("missing light root")
+            .1
+            .split_once('}')
+            .expect("unclosed light root")
+            .0;
+        let dark_block = STYLE
+            .split_once("@media (prefers-color-scheme: dark)")
+            .expect("missing dark media")
+            .1
+            .split_once(":root {")
+            .expect("missing dark root")
+            .1
+            .split_once('}')
+            .expect("unclosed dark root")
+            .0;
+        let light = properties(light_block);
+        let mut dark = light.clone();
+        dark.extend(properties(dark_block));
+        let pairs = [
+            ("text", "surface", TEXT_MINIMUM),
+            ("text", "canvas", TEXT_MINIMUM),
+            ("text", "band", TEXT_MINIMUM),
+            ("text", "accent-soft", TEXT_MINIMUM),
+            ("muted", "surface", TEXT_MINIMUM),
+            ("muted", "canvas", TEXT_MINIMUM),
+            ("muted", "band", TEXT_MINIMUM),
+            ("muted", "soft", TEXT_MINIMUM),
+            ("accent", "surface", TEXT_MINIMUM),
+            ("accent", "canvas", TEXT_MINIMUM),
+            ("accent-text", "accent-fill", TEXT_MINIMUM),
+            ("danger", "surface", TEXT_MINIMUM),
+            ("live", "live-bg", TEXT_MINIMUM),
+            ("quiet", "quiet-bg", TEXT_MINIMUM),
+            ("warning", "warning-bg", TEXT_MINIMUM),
+            ("danger", "danger-bg", TEXT_MINIMUM),
+            ("control", "surface", NON_TEXT_MINIMUM),
+            ("control", "canvas", NON_TEXT_MINIMUM),
+            ("control", "band", NON_TEXT_MINIMUM),
+            ("control", "soft", NON_TEXT_MINIMUM),
+            ("focus", "surface", NON_TEXT_MINIMUM),
+            ("focus", "canvas", NON_TEXT_MINIMUM),
+        ];
+        for (theme, palette) in [("light", &light), ("dark", &dark)] {
+            for (foreground, background, minimum) in pairs {
+                let get = |name| {
+                    luminance(
+                        palette
+                            .get(name)
+                            .unwrap_or_else(|| panic!("missing {theme} token --{name}")),
+                    )
+                };
+                let a = get(foreground);
+                let b = get(background);
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(
+                    ratio >= minimum,
+                    "{theme}: --{foreground} on --{background} has contrast {ratio:.3}:1, minimum {minimum}:1"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn field_hints_and_drift_ink_match_their_markup() {
+        assert!(STYLE.contains(".field :is(.small, small), .component-list legend + p { font-weight: 400; color: var(--muted); }"));
+        assert!(ACTIONS.contains("element(\"small\", options.hint)"));
+        assert!(!INDEX.contains("expire-ink"));
+        assert!(!INDEX.contains("conflict-ink"));
+        assert!(SCRIPT.contains("DRIFT_INK"));
+    }
+
+    #[test]
+    fn console_controls_are_wired_to_scripts() {
+        for id in ["listener-filter", "refresh-now"] {
+            assert!(
+                INDEX.contains(&format!("id=\"{id}\"")),
+                "missing {id} markup"
+            );
+            let reference = format!("\"{id}\"");
+            assert!(
+                SCRIPT.contains(&reference) || ACTIONS.contains(&reference),
+                "missing {id} script reference"
+            );
+        }
+    }
+
+    #[test]
     fn page_inserts_and_escapes_the_meta_token() {
         let html = render_index("ab0123", 8123);
         assert!(html.contains(r#"<meta name="troll-token" content="ab0123">"#));

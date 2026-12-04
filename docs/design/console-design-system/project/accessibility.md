@@ -45,27 +45,32 @@ The four are also separable without colour. Each carries a dot in
 conflict* — and the inks differ in lightness, not only hue. Nothing in this
 system asks a reader to tell red from green.
 
-## Non-text contrast — one finding
+## Non-text contrast
 
 Borders, form-control edges and other meaningful non-text boundaries need 3:1.
+Every pair clears it in both themes.
 
 | Boundary | Light | Dark |
 |---|---|---|
-| `control` on `surface` | **3.07** | 4.74 |
-| `control` on `canvas` | **2.84** ✗ | 5.31 |
+| `control` on `surface` | 3.69 | 4.74 |
+| `control` on `canvas` | 3.41 | 5.31 |
+| `control` on `band` | 3.50 | 4.46 |
+| `control` on `soft` | 3.29 | 4.07 |
 | `focus` on `canvas` | 5.23 | 10.39 |
 | `focus` on `surface` | 5.65 | 9.27 |
 
-**`control` on `canvas` is 2.84:1, below the 3:1 minimum.** This is the real
-case, not a hypothetical one: the *Pause refresh* button in the masthead, the
-toolbar's process-kind select, and every secondary button in a section header
-sit with their `control` border against `canvas` or `surface` at roughly these
-ratios. In light mode the outline of an interactive control is at or just under
-the threshold.
+`control` was `#8794a9` until 0.0.55, which measured **2.84:1 on `canvas`** and
+2.74:1 on `soft` — below the minimum. That was the real case, not a
+hypothetical: the *Pause refresh* button in the masthead, the toolbar selects
+and every secondary button in a section header sit with a `control` border
+against `canvas`. It is `#7a8699` now, and the dark theme was already passing
+and is unchanged.
 
-Dark mode is fine at 4.74 and 5.31. The fix, if it is taken, is to darken
-`control` in the light theme only — around `#7a8699` would bring it to about
-3.6:1 on canvas without changing anything else.
+**A test enforces this table.** `palette_meets_contrast_minimums` in
+`crates/troll/src/serve/web.rs` parses the two `:root` blocks out of the
+shipped stylesheet, computes the WCAG ratio for every pair on this page in both
+themes, and fails with the pair, the theme and the measured ratio. A colour
+cannot be changed into a contrast failure without the build saying so.
 
 `rule` is 1.34:1 in light and 1.59:1 in dark. That is correct and not a finding:
 `rule` is a decorative divider, and the system's own guidance says a boundary

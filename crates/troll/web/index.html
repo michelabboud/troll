@@ -22,6 +22,7 @@
       </div>
       <div class="header-tools">
         <span class="muted small">Last refreshed <time id="last-refresh">Never</time></span>
+        <button id="refresh-now" class="button" type="button" disabled>Refresh now</button>
         <button id="refresh-toggle" class="button" type="button" disabled>Pause refresh</button>
       </div>
     </div>
@@ -40,11 +41,11 @@
       </button>
       <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
         <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
-        <strong class="count expire-ink" data-count>—</strong>
+        <strong class="count" data-count>—</strong>
       </button>
       <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false" disabled>
         <span class="metric-label" id="conflicts-label">Zone conflicts</span>
-        <strong class="count conflict-ink" data-count>—</strong>
+        <strong class="count" data-count>—</strong>
       </button>
     </div>
 
@@ -56,6 +57,12 @@
         <option value="system">System</option>
         <option value="third-party">Third-party</option>
         <option value="unknown">Unknown</option>
+      </select>
+      <label for="listener-filter">Listener</label>
+      <select id="listener-filter">
+        <option value="all">Any listener state</option>
+        <option value="listening">Listening</option>
+        <option value="silent">Not listening</option>
       </select>
     </div>
 

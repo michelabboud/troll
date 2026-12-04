@@ -1180,6 +1180,7 @@ for (const node of driftButtons) {
   });
 }
 kindSelect.addEventListener("change", () => renderRegistry());
+listenerSelect.addEventListener("change", () => renderRegistry());
 
 for (const [id, open, target] of [
   ["claim-port", openClaimCreate], ["reserve-app", openAppAllocation],
@@ -1190,6 +1191,7 @@ for (const [id, open, target] of [
   node.addEventListener("click", () => startAction(node, open, target));
 }
 
+byId("refresh-now").addEventListener("click", () => void refresh({ fresh: true }));
 refreshToggle.addEventListener("click", () => {
   paused = !paused;
   refreshToggle.textContent = paused ? "Resume refresh" : "Pause refresh";
@@ -1224,6 +1226,7 @@ dialog.addEventListener("cancel", event => {
 
 renderAccess();
 refreshToggle.disabled = false;
+byId("refresh-now").disabled = false;
 document.addEventListener("visibilitychange", refreshIfRunning);
 setInterval(refreshIfRunning, REFRESH_INTERVAL_MS);
 void refresh();

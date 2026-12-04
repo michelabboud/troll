@@ -9,7 +9,7 @@
   --text: #192237;
   --muted: #505e73;
   --rule: #d9dfe9;
-  --control: #8794a9;
+  --control: #7a8699;
   --accent: #294eb0;
   --accent-fill: #294eb0;
   --accent-text: #fff;
@@ -184,7 +184,7 @@ tbody tr { border-block-start: 1px solid var(--rule); }
 
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
 .field { display: grid; align-content: start; gap: .25rem; font-weight: 650; min-width: 0; }
-.field .small, .component-list legend + p { font-weight: 400; color: var(--muted); }
+.field :is(.small, small), .component-list legend + p { font-weight: 400; color: var(--muted); }
 input:not([type="checkbox"]), .field select {
   width: 100%;
   min-height: 2.45rem;

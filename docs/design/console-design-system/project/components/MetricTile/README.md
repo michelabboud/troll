@@ -38,9 +38,12 @@ lines.
 - Keep it to four. The grid is fixed at four columns and a fifth tile would
   wrap to a second row, which breaks the one-glance reading the bar exists for.
 
-## Known issue
+## The ink follows the value, not the column
 
-The state ink is applied to the column, not to the value, so a count of `0`
-still renders in `warning` or `danger`. On a healthy machine the two calmest
-numbers on the page are drawn as the two loudest. The ink should be dropped
-when the count is zero.
+Until 0.0.55 the two right-hand tiles carried `expire-ink` and `conflict-ink`
+in the markup, so a count of `0` rendered in warning or danger: on a healthy
+machine the two calmest numbers on the page were drawn as the two loudest.
+
+The ink is applied by script now, from a `DRIFT_INK` map, and only when the
+count is above zero. The `—` shown before the first snapshot carries none
+either — unknown and zero must not look alike, and neither should look alarming.
