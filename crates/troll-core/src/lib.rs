@@ -32,7 +32,8 @@ pub use lease::{
 };
 pub use model::{DEFAULT_BIND, Lease, Permanent, Registry, Role, SCHEMA_VERSION, Web, Zone};
 pub use ops::{
-    ClaimRequest, Released, claim, claim_batch, duplicate_ports, release, release_lease,
+    ClaimRequest, Released, claim, claim_batch, duplicate_ports, release, release_claim,
+    release_lease,
 };
 pub use probe::{Clock, ListenerCheck, ProbeError, ProcessCheck, SystemClock};
 pub use store::{DEFAULT_LOCK_TIMEOUT, Store};

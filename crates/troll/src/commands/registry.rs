@@ -230,6 +230,19 @@ pub(crate) fn build_release(
     })
 }
 
+pub(crate) fn build_release_claim(
+    context: &Context,
+    port: u16,
+    force_shared: bool,
+) -> Result<ReleaseOutput, CliError> {
+    context.ensure_registry_home()?;
+    let entry = troll_core::release_claim(&context.store, port, force_shared)?;
+    Ok(ReleaseOutput {
+        schema: SCHEMA,
+        entry: ReleasedEntry::Permanent(entry),
+    })
+}
+
 pub(crate) fn build_release_lease(
     context: &Context,
     port: u16,

@@ -55,7 +55,8 @@ pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log:
         )
         .route(
             "/api/v1/claims/{port}",
-            patch(edit_claim).route_layer(middleware::from_fn(require_json)),
+            delete(release_claim)
+                .merge(patch(edit_claim).route_layer(middleware::from_fn(require_json))),
         )
         .route(
             "/api/v1/leases",
@@ -411,6 +412,20 @@ async fn edit_claim(
     };
     let result = blocking(context, move |context| {
         edit::build_edit(context, port, Some(&tag), args.try_into()?)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
+}
+
+async fn release_claim(
+    State(context): State<Arc<Context>>,
+    port: Result<Path<u16>, PathRejection>,
+    uri: Uri,
+) -> Result<Response, ApiError> {
+    let port = path_port(port)?;
+    let force_shared = force_shared(uri.query())?;
+    let result = blocking(context, move |context| {
+        registry::build_release_claim(context, port, force_shared)
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -1390,6 +1405,7 @@ mod tests {
         for (method, path) in [
             (Method::POST, "/api/v1/claims"),
             (Method::PATCH, "/api/v1/claims/8123"),
+            (Method::DELETE, "/api/v1/claims/8123"),
             (Method::DELETE, "/api/v1/zones/guarded"),
         ] {
             let request = || {
@@ -1584,6 +1600,112 @@ mod tests {
             .await;
         assert_eq!(check["permanent"][0]["service"], "Updated frontend");
         assert_eq!(check["permanent"][0]["tag"], edit["tag"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn delete_claim_releases_the_claim_and_returns_its_entry() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({"port": 8123, "project": "demo", "service": "Frontend"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let released = console
+            .call(Method::DELETE, "/claims/8123", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(released["tier"], "permanent");
+        assert_eq!(released["port"], 8123);
+        assert_eq!(released["project"], "demo");
+        assert_eq!(released["service"], "Frontend");
+
+        let checked = console
+            .call(Method::GET, "/ports/8123", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(checked["permanent"], json!([]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn delete_claim_requires_force_for_a_shared_service() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({
+                    "port": 8123, "project": "cache", "service": "Redis",
+                    "role": "service", "used_by": ["consumer"]
+                })),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let refused = console
+            .call(
+                Method::DELETE,
+                "/claims/8123",
+                None,
+                None,
+                StatusCode::CONFLICT,
+            )
+            .await;
+        assert_eq!(refused["error"]["kind"], "SharedService");
+
+        let released = console
+            .call(
+                Method::DELETE,
+                "/claims/8123?force_shared=true",
+                None,
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(released["role"], "service");
+        assert_eq!(released["used_by"], json!(["consumer"]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn delete_claim_refuses_a_lease_only_port_and_preserves_the_lease() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        let lease = console
+            .call(
+                Method::POST,
+                "/leases",
+                Some(json!({"project": "demo", "purpose": "Preview"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let port = lease["port"].as_u64().unwrap();
+        let check_path = format!("/ports/{port}");
+        let before = console
+            .call(Method::GET, &check_path, None, None, StatusCode::OK)
+            .await;
+        assert_eq!(before["lease"].as_array().unwrap().len(), 1);
+
+        let refused = console
+            .call(
+                Method::DELETE,
+                &format!("/claims/{port}"),
+                None,
+                None,
+                StatusCode::NOT_FOUND,
+            )
+            .await;
+        assert_eq!(refused["error"]["kind"], "NotFound");
+        let after = console
+            .call(Method::GET, &check_path, None, None, StatusCode::OK)
+            .await;
+        assert_eq!(after["lease"], before["lease"]);
     }
 
     #[cfg(target_os = "linux")]
