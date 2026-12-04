@@ -33,6 +33,6 @@
 | 4W web console | batch D review (tasks 4.6–4.13 and 0.0.42), three slices, mechanical and deep; four fix rounds | ruled 2026-12-04 | `checkpoint/0.0.53` |
 | maintainer request | console design system saved to the repository (`docs/design/console-design-system/`); three console defects recorded | done 2026-12-04 | `checkpoint/0.0.54` |
 | maintainer request | console contrast, field-hint and zero-ink fixes; listener filter and manual refresh (batch E) | done 2026-12-04; **batch E ruled 2026-12-05** after four fix rounds, the last at `checkpoint/0.0.59` | `checkpoint/0.0.55` |
-| 5 release | 5.1 to 5.2 | | |
+| 5 release | 5.1 to 5.2 | 5.1 done 2026-12-05 (`checkpoint/0.0.60`): `RUNBOOK.md`, the command-line guide, the README quick start and three architecture corrections, verified on the host; opens batch F, whose mechanical and deep reviews are owed before gate G2. Letters 4.4 and 4.5 remain with their owners: 4.4 is with the playbook session and the maintainer, 4.5 is acknowledged and waiting on its registry-folder check to 2026-12-11 | `checkpoint/0.0.60` |
 | 6 macOS | 6.1 to 6.3 | | |
 | 7 Windows | 7.1 to 7.4 | | |

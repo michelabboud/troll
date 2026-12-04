@@ -4,8 +4,8 @@
 
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
-> **Status** — The Linux command line supports `claim`, `lease`, `check`,
-> `list`, `renew`, `release`, `sweep`, `with`, `doctor`, `serve`, `mcp` and `--llm-guide`.
+> **Status** — The Linux command line manages claims, leases, apps and red zones,
+> inspects drift, and provides `doctor`, `serve`, `mcp` and `--llm-guide`.
 > `troll serve` serves the local HTTP API and browser dashboard.
 > `troll mcp` serves the Model Context Protocol over standard input and output.
 > `troll init` configures the registry and `troll setup service` writes a user unit.
@@ -66,15 +66,15 @@ troll lease --project demo --purpose preview --json  # Lease a port and get its 
 troll with -- sh -c 'python3 -m http.server "$PORT"'  # Run a command with a leased port
 troll check 20017  # Check a port
 troll list  # List ports and their owners
-troll renew 20017 --leased-at "$LEASED_AT"  # Extend your lease
-troll release 20017 --leased-at "$LEASED_AT"  # Release a lease using its original leased_at
+troll renew "$LEASE_PORT" --leased-at "$LEASED_AT"  # Extend your lease
+troll release "$LEASE_PORT" --leased-at "$LEASED_AT"  # Release a lease using its original leased_at
 troll release 8123  # Release a permanent claim without --leased-at
 troll sweep --dry-run  # Preview reclaimable leases
 troll doctor  # Diagnose configuration, registry and probe problems
 troll --llm-guide  # Print the guide for AI agents
 ```
 
-Set `LEASED_AT` to the `leased_at` value from your own `troll lease --json` reply.
+Set `LEASE_PORT` and `LEASED_AT` to the `port` and `leased_at` values from your own `troll lease --json` reply. Releasing a registry entry leaves its process running.
 
 Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
@@ -162,18 +162,37 @@ These are troll's promises:
 
 ## Quick start (Linux)
 
-Linux is the supported runtime today. From a Troll checkout, install the binary with the pinned Rust toolchain (1.98.1):
+Linux is the supported runtime today. Install [rustup](https://rustup.rs/) and
+ensure Cargo's bin directory (`~/.cargo/bin` by default) is on your `PATH`.
+From the root of a fresh checkout, rustup selects the pinned Rust 1.98.1
+toolchain. Install the binary and configure troll:
 
 ```sh
 cargo install --path crates/troll --locked
 troll init
-troll check 8200
-troll claim 8200 --project demo --service web
-troll list
-troll release 8200
 ```
 
-Check the port first: `claim` refuses a port that is already registered, and `troll check` also shows whether something is listening there. `troll init` configures the local registry and claims a free port for the dashboard, using 7201 when it is free. On other operating systems, listener probing is not supported yet.
+Follow the prompts and confirm the summary. On a fresh installation, init
+selects a service port, starting at 7201 when free, and claims it in the registry. Installing or
+starting the optional systemd service is not required to use the command line.
+Now take a lease:
+
+```sh
+troll lease --project myapp --purpose preview --json
+```
+
+The reply contains the assigned `port` and `leased_at` at the top level.
+Use that port in your application. Record both values from your own reply;
+when finished, substitute them in the command below:
+
+```sh
+troll release <port> --leased-at <leased_at>
+```
+
+Replace the angle-bracketed placeholders with the actual values, without the
+brackets. Releasing the lease removes its registry entry; the process using
+the port keeps running. See the [command-line guide](docs/guides/command-line.md)
+for claims, renewals and more. Listener probing is currently supported on Linux.
 
 ## Build from source
 
@@ -189,6 +208,9 @@ just ci
 - [Plan](docs/plans/2026-11-29-troll-plan.md): the design and task list.
 - [Feature ideas](docs/ideas/port-management-improvements.md): exploratory follow-up ideas for diagnosis, leases and local history.
 - [Architecture](ARCHITECTURE.md): the shape of the code.
+- [Runbook](RUNBOOK.md): service operation, recovery and teardown.
+- [Command-line guide](docs/guides/command-line.md): everyday port management.
+- [JSON and API reference](docs/guides/json-output.md): machine output, HTTP and MCP.
 - [Console guide](docs/guides/console.md) for managing the registry from your browser.
 - [Decision records](docs/adr/): decisions and alternatives considered.
 - [Security](SECURITY.md): how to report a vulnerability.

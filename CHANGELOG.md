@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.60 — 2026-12-05
+
+Documentation only; no code and no pixel changes.
+
+- A new `RUNBOOK.md` covers running the local service: how to start and stop it
+  in a terminal or as a systemd user service, which port it uses and how one is
+  chosen, what to check after a reboot, seven failure modes with their fixes,
+  and how to tear the whole thing down.
+- A new [command-line guide](docs/guides/command-line.md) walks through claiming
+  a port, taking and renewing a lease, running a child with `troll with`, seeing
+  drift, sweeping, editing an entry, reserving an app's ports together, and
+  blocking a range.
+- The quick start in `README.md` now takes you from a fresh checkout to a live
+  lease without assuming a port number the lease may not hand you.
+- `ARCHITECTURE.md` had fallen behind the code in three places: the MCP server
+  has ten tools rather than six, the console can do far more than release and
+  sweep, and the HTTP API and MCP do not treat a missing lease identity the
+  same way.
+
 ## 0.0.59 — 2026-12-04
 
 - When a console action needs to refresh the registry, repeated **Refresh now**

@@ -34,9 +34,10 @@
   embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes
   the fields and exit codes. `troll with` leases a port, starts a child with
   inherited standard streams, and releases that lease after waiting for it.
-  `troll mcp` uses rmcp over standard input and output. Its six tools call
+  `troll mcp` uses rmcp over standard input and output. Its ten tools call
   the same registry and inspection builders as the command line on Tokio's
-  blocking pool. The HTTP API and MCP share strict lease identity validation.
+  blocking pool. The HTTP API validates any supplied lease identity; MCP requires one for
+  single-lease renewals and releases.
   [MCP JSON reference](docs/guides/json-output.md#mcp)
 
 ## First-run setup
@@ -62,8 +63,8 @@ which is injected in tests.
 ## HTTP service
 
 `crates/troll/src/serve` runs the Axum HTTP/1.1 API on IPv4 loopback. Its
-middleware checks the exact `Host` on every request, authenticates
-mutations with a startup token, checks the media type for routes with
+middleware checks the exact `Host` on every request, requires a matching
+HTTP `Origin` and startup token for mutations, checks the media type for routes with
 bodies, and logs the method, path, status and duration. The token lives in a
 private state directory, where startup publishes it using an atomic
 replacement. The service emits no cross-origin resource sharing headers.
@@ -81,14 +82,16 @@ let a sweep in progress finish before exit.
 `crates/troll/web` at compile time. The page and assets pass through the same
 `Host` check as the API. The HTML response carries the current session token
 in a meta tag and uses `Cache-Control: no-store`. A Content Security Policy
-restricts scripts, styles and API requests to the same origin.
+restricts scripts, styles and API requests to the same origin, permits local
+and data images, and disallows framing, form submission and a base URL.
 
 The browser reads the existing ports and drift endpoints every five seconds
 and retains the last successful view on a fetch error. It renders process
-names as text. Its two mutations are release and sweep. Release sends the
-confirmed lease's full creation timestamp, and sweep previews removals with
-a dry run before asking the user to run it. Both requests use the session
-token header. [Service reference](docs/guides/json-output.md#service)
+names as text. The console can create and edit claims, apps, leases, stacks and red zones,
+release entries, and preview and run a sweep. Guarded edits use entry tags;
+lease release sends the confirmed lease's full creation timestamp. Releasing
+an entry leaves the process running. Mutations
+use the session token header and a matching origin. [Service reference](docs/guides/json-output.md#service)
 
 ## Invariants
 
@@ -109,7 +112,7 @@ token header. [Service reference](docs/guides/json-output.md#service)
 4. **Nothing platform-specific in the core.** It goes behind a trait in
    `troll-probe` or a `platform` module in the binary.
 5. **The service binds 127.0.0.1.** Every request is checked against a `Host`
-   allowlist; every mutating request carries a token.
+   allowlist; every mutating request carries a token and a matching HTTP origin.
 
 ## Version
 
