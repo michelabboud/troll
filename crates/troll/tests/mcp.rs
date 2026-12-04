@@ -1056,6 +1056,47 @@ fn zone_tool_reports_conflicts_and_preserves_existing_claims() {
 }
 
 #[test]
+fn zone_list_reports_overlapping_conflicts() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    client.call(
+        "troll_claim",
+        json!({"port": CLAIM_PORT, "project": "demo", "service": "web"}),
+        false,
+    );
+    let mut conflicts = Vec::new();
+    for (label, ports) in [("development", "8120-8130"), ("restricted", "8123")] {
+        let result = client.call(
+            "troll_zone",
+            json!({"action": "add", "label": label, "ports": [ports]}),
+            false,
+        );
+        assert_eq!(result["conflicts"][0]["port"], CLAIM_PORT);
+        conflicts.push(result["conflicts"][0].clone());
+    }
+    let listed = client.call("troll_zone", json!({"action": "list"}), false);
+    assert_eq!(listed["conflicts"], json!(conflicts));
+    assert_eq!(listed["conflict_count"], 1);
+    client.finish();
+}
+
+#[test]
+fn zone_add_rejects_dot_segment_labels() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    for label in [".", ".."] {
+        let error = client.call(
+            "troll_zone",
+            json!({"action": "add", "label": label, "ports": ["8123"]}),
+            true,
+        );
+        assert_error(&error, "InvalidRequest", 2);
+    }
+    assert!(fixture.registry().is_none());
+    client.finish();
+}
+
+#[test]
 fn app_tool_reserves_and_releases_the_app_with_confirmation() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);

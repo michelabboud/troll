@@ -134,6 +134,12 @@ pub(crate) fn enabled_zone_ranges(
 /// Add a zone and report the existing allocations it covers.
 pub fn add_zone(store: &Store, zone: Zone) -> Result<ZoneResult, UpdateError<OperationError>> {
     store.update(|registry| {
+        if matches!(zone.label.as_str(), "." | "..") {
+            return Err(OperationError::InvalidRequest(format!(
+                "zone label {:?} is a reserved URL path segment",
+                zone.label
+            )));
+        }
         if registry.zone.iter().any(|entry| entry.label == zone.label) {
             return Err(Refused::ZoneExists { label: zone.label }.into());
         }

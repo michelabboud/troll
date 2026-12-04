@@ -2124,6 +2124,66 @@ fn zone_commands_report_conflicts_and_leave_allocations_intact() {
 
 #[cfg(all(target_os = "linux", debug_assertions))]
 #[test]
+fn zone_list_reports_overlapping_conflicts() {
+    let fixture = Fixture::with_tcp_rows("");
+    human(fixture.claim(8123));
+    for (label, ports) in [("development", "8120-8130"), ("restricted", "8123")] {
+        human(fixture.run(&["zone", "add", label, "--ports", ports]));
+    }
+
+    let listed = success(fixture.run(&["zone", "list", "--json"]));
+    assert_eq!(
+        listed["conflicts"],
+        json!([
+            {"label": "development", "port": 8123, "tier": "permanent", "project": "test"},
+            {"label": "restricted", "port": 8123, "tier": "permanent", "project": "test"}
+        ])
+    );
+    assert_eq!(listed["conflict_count"], 1);
+
+    let text = human(fixture.run(&["zone", "list"]));
+    for (label, ports) in [("development", "8120-8130"), ("restricted", "8123")] {
+        assert!(text.contains(&format!(
+            "{label} (enabled)  {ports}\n  8123 test (permanent) in zone {label:?}\n"
+        )));
+    }
+    assert!(text.contains("Conflicts (1)"));
+}
+
+#[test]
+fn existing_dot_segment_zone_labels_are_editable_and_removable() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.registry_home()).unwrap();
+    let registry = fixture.registry_home().join("registry.toml");
+    fs::write(
+        registry,
+        "schema = 2\n[[zone]]\nlabel = '.'\nports = ['8123']\nenabled = true\n\
+         [[zone]]\nlabel = '..'\nports = ['8124']\nenabled = true\n",
+    )
+    .unwrap();
+
+    let listed = success(fixture.run(&["zone", "list", "--json"]));
+    assert_eq!(listed["zones"][0]["label"], ".");
+    assert_eq!(listed["zones"][1]["label"], "..");
+    for label in [".", ".."] {
+        let edited = success(fixture.run(&["zone", "edit", label, "--reason", "legacy", "--json"]));
+        assert_eq!(edited["zone"]["reason"], "legacy");
+        let removed = success(fixture.run(&["zone", "remove", label, "--json"]));
+        assert_eq!(removed["zone"]["label"], label);
+        failure(
+            fixture.run(&["zone", "add", label, "--ports", "8123", "--json"]),
+            2,
+            "InvalidRequest",
+        );
+    }
+    assert_eq!(
+        success(fixture.run(&["zone", "list", "--json"]))["zones"],
+        json!([])
+    );
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
 fn app_commands_manage_components_and_environment_output() {
     let fixture = Fixture::with_tcp_rows("");
     let reserved = success(fixture.run(&[

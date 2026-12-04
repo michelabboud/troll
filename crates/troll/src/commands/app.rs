@@ -83,13 +83,13 @@ fn build_allocation(
     } else {
         troll_core::add_components
     };
-    let result = context.mutation_result(allocate(
+    let result = allocate(
         &context.store,
         &context.config.policy,
         probe,
         &SystemClock,
         request,
-    ))?;
+    )?;
     Ok(AppAllocationOutput {
         schema: SCHEMA,
         app: app_entries(args.app, result.entries),

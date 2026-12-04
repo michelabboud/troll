@@ -41,8 +41,7 @@ pub(crate) fn build_claim(context: &Context, args: ClaimArgs) -> Result<ClaimOut
         component: args.component,
     };
     context.ensure_registry_home()?;
-    let entry =
-        context.mutation_result(troll_core::claim(&context.store, &SystemClock, request))?;
+    let entry = troll_core::claim(&context.store, &SystemClock, request)?;
     Ok(ClaimOutput {
         schema: SCHEMA,
         tag: entry.entry_tag(),

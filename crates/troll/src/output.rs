@@ -78,6 +78,8 @@ pub(crate) struct ZoneListOutput {
     #[serde(serialize_with = "serialize_zones")]
     pub zones: Vec<Zone>,
     pub conflicts: Vec<ZoneConflict>,
+    /// Number of affected allocations, counting overlaps only once per allocation.
+    pub conflict_count: usize,
 }
 
 #[derive(Serialize)]

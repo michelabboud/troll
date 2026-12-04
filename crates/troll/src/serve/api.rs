@@ -1887,6 +1887,61 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
+    async fn zone_list_reports_overlapping_conflicts() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({"port": 8123, "project": "demo", "service": "web"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let mut conflicts = Vec::new();
+        for (label, ports) in [("development", "8120-8130"), ("restricted", "8123")] {
+            let created = console
+                .call(
+                    Method::POST,
+                    "/zones",
+                    Some(json!({"label": label, "ports": [ports]})),
+                    None,
+                    StatusCode::CREATED,
+                )
+                .await;
+            assert_eq!(created["conflicts"][0]["port"], 8123);
+            conflicts.push(created["conflicts"][0].clone());
+        }
+        let zones = console
+            .call(Method::GET, "/zones", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(zones["conflicts"], json!(conflicts));
+        assert_eq!(zones["conflict_count"], 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn zone_add_rejects_dot_segment_labels() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        for label in [".", ".."] {
+            let error = console
+                .call(
+                    Method::POST,
+                    "/zones",
+                    Some(json!({"label": label, "ports": ["8123"]})),
+                    None,
+                    StatusCode::BAD_REQUEST,
+                )
+                .await;
+            assert_eq!(error["error"]["kind"], "InvalidRequest");
+            assert_eq!(error["error"]["exit_code"], 2);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     async fn app_routes_require_confirmation_and_preserve_shared_services_until_forced() {
         let fixture = crate::test_support::TempDir::new();
         let console = Console::new(&fixture);

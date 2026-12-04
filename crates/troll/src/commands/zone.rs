@@ -12,7 +12,7 @@ use super::Context;
 
 pub(crate) fn build_zone_add(context: &Context, zone: Zone) -> Result<ZoneOutput, CliError> {
     context.ensure_registry_home()?;
-    let result = context.mutation_result(troll_core::add_zone(&context.store, zone))?;
+    let result = troll_core::add_zone(&context.store, zone)?;
     Ok(ZoneOutput {
         schema: SCHEMA,
         result,
@@ -21,9 +21,15 @@ pub(crate) fn build_zone_add(context: &Context, zone: Zone) -> Result<ZoneOutput
 
 pub(crate) fn build_zone_list(context: &Context) -> Result<ZoneListOutput, CliError> {
     let registry = context.store.load()?;
+    let conflicts = registry
+        .zone
+        .iter()
+        .flat_map(|zone| zone.conflicts(&registry))
+        .collect();
     Ok(ZoneListOutput {
         schema: SCHEMA,
-        conflicts: registry.zone_conflicts(),
+        conflicts,
+        conflict_count: registry.zone_conflicts().len(),
         zones: registry.zone,
     })
 }
@@ -47,7 +53,7 @@ pub(crate) fn build_zone_edit(
     changes: ZoneChanges,
 ) -> Result<ZoneOutput, CliError> {
     context.ensure_registry_home()?;
-    let result = context.mutation_result(troll_core::edit_zone(&context.store, label, changes))?;
+    let result = troll_core::edit_zone(&context.store, label, changes)?;
     Ok(ZoneOutput {
         schema: SCHEMA,
         result,
@@ -108,8 +114,16 @@ pub(super) fn run(context: &Context, action: ZoneCommand, json: bool) -> Result<
                 }
                 for zone in &result.zones {
                     print_zone(out, zone)?;
+                    for conflict in result
+                        .conflicts
+                        .iter()
+                        .filter(|row| row.label == zone.label)
+                    {
+                        writeln!(out, "  {conflict}")?;
+                    }
                 }
-                print_conflicts(out, &result.conflicts)
+                writeln!(out, "Conflicts ({})", result.conflict_count)?;
+                Ok(())
             });
         }
         ZoneCommand::Enable { label } => ("Enabled", build_zone_enabled(context, &label, true)?),
