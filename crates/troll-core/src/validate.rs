@@ -239,7 +239,7 @@ impl fmt::Display for ValidationError {
             }
             Self::ZoneReason { index } => write!(
                 f,
-                "zone[{index}].reason must be {MIN_NAME_CHARS}–{MAX_ZONE_REASON_CHARS} characters with no control characters"
+                "zone[{index}].reason must be at most {MAX_ZONE_REASON_CHARS} characters with no control characters"
             ),
             Self::ZonePorts { index } => {
                 write!(
@@ -431,8 +431,7 @@ fn validate_zones(zones: &[Zone]) -> Result<(), ValidationError> {
             return Err(ValidationError::DuplicateZoneLabel { index });
         }
         if zone.reason.as_ref().is_some_and(|reason| {
-            !(MIN_NAME_CHARS..=MAX_ZONE_REASON_CHARS).contains(&reason.chars().count())
-                || reason.chars().any(char::is_control)
+            reason.chars().count() > MAX_ZONE_REASON_CHARS || reason.chars().any(char::is_control)
         }) {
             return Err(ValidationError::ZoneReason { index });
         }

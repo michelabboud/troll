@@ -1,7 +1,7 @@
 # Troll — the port manager: design and executable plan
 
 - **Status:** approved 2026-11-29 by Michel Abboud ("OK agree, go ahead"). Public from its first commit at his word of the same day. Written with Claude (Anthropic) at his request.
-- **Revision 2026-12-01 — the web console (phase 4W, tasks 4.6–4.13): DRAFT at the maintainer's gate.** Michel asked the same day: "redesign the webui"; "add feature where we remove/update type/modify leases/add ports/add red zones/add apps"; "our apps that have a webui, should have links we can click and a new webpage would open". Michel added app groups the same day: "treat apps, not just ports, like reserve ports for app X, ports for frontend, backend, PGDB and Redis, so i should recieve 4 ports from troll, and i could run actions on apps which will affect that app/group ports at once". This revision supersedes D10 with D14 and adds D15, D16 and D17. No lane starts on phase 4W until he approves it.
+- **Revision 2026-12-01 — the web console (phase 4W, tasks 4.6–4.13): approved 2026-12-01 by Michel ("approve 4W").** Michel asked the same day: "redesign the webui"; "add feature where we remove/update type/modify leases/add ports/add red zones/add apps"; "our apps that have a webui, should have links we can click and a new webpage would open". Michel added app groups the same day: "treat apps, not just ports, like reserve ports for app X, ports for frontend, backend, PGDB and Redis, so i should recieve 4 ports from troll, and i could run actions on apps which will affect that app/group ports at once". This revision supersedes D10 with D14 and adds D15, D16 and D17. He approved the whole revision, app groups included, on 2026-12-01.
 - **Dev mode:** mvp (the default for a new project; only the maintainer changes it).
 - **Name:** `troll`, the bridge troll: nothing crosses without paying the toll. Repository `michelabboud/troll`, binary `troll`. `troll` is free on crates.io and Homebrew; it is taken on npm and PyPI by abandoned packages, which do not matter for a Rust binary.
 - **Licence:** MIT, from the first commit.
@@ -82,7 +82,7 @@ On a development machine shared by many coding agents, each project kept its por
 
 ```toml
 # registry.toml — managed by troll. Do not edit by hand; use `troll`.
-schema = 1
+schema = 2                      # this example uses schema-2 fields
 
 [[permanent]]
 port = 8123
@@ -125,7 +125,7 @@ ports = ["0-1023"]               # single ports or inclusive ranges
 enabled = true
 ```
 
-With zones the file says `schema = 2`. Every entry's tag for `If-Match` is computed (a hash of the entry's canonical form), never stored.
+Any schema-2 field (`[[zone]]`, `web`, `component`, `group`) means the file says `schema = 2`; a schema-1 file carries none of them, and a file that mixes `schema = 1` with a schema-2 field is refused as mixed-schema. Every entry's tag for `If-Match` is computed (a hash of the entry's canonical form), never stored.
 
 Lease states, computed and never stored: **active** (not expired), **overdue** (expired, port still listening), **reclaimable** (expired and silent, or `holder_pid` set, dead and the port silent). The sweep deletes only reclaimable leases.
 
@@ -219,7 +219,7 @@ Each task ends with the full close-out chain (tests shown, docs, `VERSION`, one 
 
 **Batch B review** runs against the 4.2 commit.
 
-### Phase 4W — the web console (batch D; revision 2026-12-01, draft at the maintainer's gate)
+### Phase 4W — the web console (batch D; revision 2026-12-01, approved the same day)
 
 Runs before phase 5, so the one `v0.1.0` release review covers the console once. Order: 4.6 → 4.7 → 4.8 → 4.9 and 4.10 (parallel lanes, separate files) → 4.12 → 4.13. Task 4.11 is design only and may start at once; 4.12 waits for gate G3.
 

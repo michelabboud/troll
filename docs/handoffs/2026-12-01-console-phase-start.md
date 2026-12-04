@@ -30,6 +30,20 @@ Instructions for the orchestrator:
   without a vetting note, never put platform code in `troll-core`, never put
   anything machine-specific or private in tracked files.
 
+## Update 2026-12-04, later
+
+- Task 4.6's deep review ruled **Does not hold** on one finding: a blank
+  optional zone reason made the whole registry unreadable (the coordinator's
+  brief had said 1–120 characters; the plan says optional, 120 max). Fixed in
+  fix round 1 and merged as **0.0.45** with the planner's plan patch (console
+  phase marked approved; example registry says `schema = 2`). Host `just ci`
+  green, 422 tests. Rulings: `docs/reviews/2026-12-04-task-4.6-deep-review.md`.
+- Michel's order of 2026-12-04 (relayed on the roundtable): Claude
+  orchestrates only, all dev and review on `ari-*` profiles through hexe; run
+  hygiene before starting; builds wait for 40 GB free disk.
+- **Next: task 4.7, apps and stacks** (development lane on `ari-sol`). The
+  task 4.10 brief must carry the backlog note on HTTP 412 for a stale tag.
+
 ## Update 2026-12-04
 
 - Task 4.6 harvested, gated (host `just ci` green, 419 tests), merged as

@@ -21,7 +21,8 @@
 | 3–4 | batch B review (3.1–3.4, 4.1, 4.2) | reviews returned 2026-11-30; ruled by the maintainer 2026-11-30 after seven fix rounds | `checkpoint/0.0.33`, `0.0.35`–`0.0.41` |
 | 4 skills, migration, rules | 4.3 to 4.5 | 4.3 done 2026-11-30 (gate G1, maintainer rollout); 4.4 and 4.5 next | — |
 | maintainer request | default service port 7201 (ADR 0009) | done 2026-11-30, batch C | `checkpoint/0.0.42` |
-| 4W web console | 4.6 console core (schema 2, edits, new fields) | done 2026-12-04, deep review next | `checkpoint/0.0.44` |
+| 4W web console | 4.6 console core (schema 2, edits, new fields) | done 2026-12-04; deep review ruled 2026-12-04, blocking finding fixed in 0.0.45 | `checkpoint/0.0.44` |
+| 4W web console | 4.6 fix round 1 (blank zone reason, tag pins, plan example) | done 2026-12-04 | `checkpoint/0.0.45` |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |
 | 7 Windows | 7.1 to 7.4 | | |

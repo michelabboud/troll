@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.45 — 2026-12-04
+
+Fix round for the console core, from its deep review.
+
+- A red zone with a blank reason (`reason = ""`) no longer makes troll refuse
+  the whole registry. The reason is optional and capped at 120 characters, as
+  the plan says; troll keeps it exactly as written.
+- Entry tag tests now pin a reference tag for a permanent claim and a lease,
+  and check that field boundaries cannot collide.
+- Plan: the console phase is marked approved (2026-12-01), and the example
+  registry now says `schema = 2`, with the rule that a schema-1 file carrying
+  a schema-2 field is refused.
+- Review record: `docs/reviews/2026-12-04-task-4.6-deep-review.md`.
+
 ## 0.0.44 — 2026-12-04
 
 First task of the web console phase: the registry groundwork.
