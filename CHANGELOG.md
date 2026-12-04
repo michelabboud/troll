@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.0.51 — 2026-12-04
+
+The console page, built from the design the maintainer approved (gate G3).
+
+- One page shows apps (grouped with their components), services and single
+  claims, leases and temporary stacks (grouped), unregistered listeners and
+  red zones with their conflicts, under the four summary counts.
+- Every console action works in the page: claim, edit and release a port
+  (a shared service needs a named confirmation); reserve an app, add or
+  remove components, release the whole app by typing its name; take, edit,
+  renew and release a lease or a stack; add, edit, enable, disable and remove
+  a red zone; sweep with a preview.
+- Edits send the entry's tag; when someone else changed the entry first, the
+  page shows the server's message, the current values beside the draft, and
+  lets the operator resume on the fresh version. A replaced entry is reported
+  as gone, never edited in its place.
+- The five-second refresh never disturbs an open form. A failed refresh keeps
+  the last rows, marked stale, with Retry.
+- Registry text is always shown as text; web links open only on loopback
+  (`127.0.0.1`, or `[::1]` for IPv6) in a new tab.
+- Browser check: `docs/reviews/2026-12-04-task-4.12-browser-check.md`. Deep
+  review: `docs/reviews/2026-12-04-task-4.12-deep-review.md`.
+
 ## 0.0.50 — 2026-12-04
 
 The console's HTTP routes.

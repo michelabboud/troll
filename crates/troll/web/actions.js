@@ -1,0 +1,1173 @@
+"use strict";
+
+class InputError extends Error {}
+
+const AMBIGUOUS_PORT = Symbol("ambiguous port");
+
+async function startAction(opener, open, target) {
+  if (active || opener.disabled || !canWrite()) return;
+  const returnFocus = captureRowFocus(opener) ?? {
+    node: opener, heading: opener.closest("section")?.getAttribute("aria-labelledby"),
+  };
+  try {
+    if (stale && !await refresh()) {
+      throw new Error("Could not open this action: the registry could not be refreshed. Retry, then try again.");
+    }
+    if (!active && canWrite()) open(returnFocus, target);
+  } catch (error) {
+    setText(byId("action-result"), error.message);
+    restoreFocus(returnFocus);
+  }
+}
+
+function openAction(opener, spec) {
+  const session = {
+    opener, spec, base: spec.base, tag: spec.base?.tag, pending: false,
+    scope: spec.scope?.(), scopeChanged: false, candidate: undefined, recover: null,
+  };
+  session.reviewedScope = session.scope;
+  if (spec.scope && !session.scope) {
+    throw new Error("The target is gone. Refresh the registry to choose another entry.");
+  }
+  active = session;
+
+  setContent(byId("dialog-title"), spec.title);
+  setContent(byId("dialog-description"), spec.description ?? "");
+  setText(byId("action-result"), "");
+  showDialogError("");
+  showDialogStatus("");
+  showCurrent(null);
+  renderScope(session);
+  renderFields(session);
+  dialogSubmit.textContent = spec.submit;
+  dialogSubmit.className = spec.danger ? "button danger" : "button primary";
+  updateDialogControls();
+
+  dialog.showModal();
+  const initial = spec.typed ? form.elements.namedItem("confirm_name") :
+    (spec.scope ? dialogCancel : fields.querySelector("input:not([readonly]), select") ?? dialogCancel);
+  initial.focus();
+  return session;
+}
+
+function renderFields(session) {
+  fields.replaceChildren(...(session.spec.renderFields?.(session.base) ?? []));
+  if (session.spec.typed) {
+    const label = ["Type ", isolatedText(session.spec.typed), " to confirm"];
+    fields.append(textField("confirm_name", label, { required: true }));
+  }
+}
+
+function updateDialogControls() {
+  if (!active) return;
+  const { spec, scopeChanged, scope, pending, candidate, recover } = active;
+  const typed = spec.typed && form.elements.namedItem("confirm_name")?.value;
+  const awaitingReview = scopeChanged || candidate !== undefined;
+  dialogCancel.disabled = pending;
+  // Leave the draft's controls alone during polls and while reporting errors.
+  dialogSubmit.hidden = !spec.submit;
+  dialogSubmit.disabled = pending || !canWrite() || Boolean(recover) || awaitingReview ||
+    (spec.typed ? typed !== spec.typed : false);
+  dialogRecover.hidden = !recover;
+  dialogRecover.disabled = pending || !canWrite();
+  dialogUseCurrent.hidden = !candidate || !spec.renderFields || Boolean(spec.scope);
+  dialogUseCurrent.disabled = pending || !canWrite();
+  dialogReview.hidden = !(candidate || (scopeChanged && scope && candidate === undefined));
+  dialogReview.disabled = pending || !canWrite() || Boolean(recover);
+  if (!dialogReview.hidden) {
+    setText(dialogReview, candidate ? "Review draft on current version" : "Review updated details");
+  }
+}
+
+function showDialogError(message) {
+  setText(byId("dialog-error"), message);
+  byId("dialog-error-box").hidden = !message;
+}
+
+function showDialogStatus(message) {
+  showMessage("dialog-status", message);
+}
+
+function showCurrent(details, title = "Current values") {
+  const node = byId("dialog-current");
+  node.replaceChildren();
+  node.hidden = !details;
+  if (!details) return;
+  node.append(element("strong", title));
+  if (typeof details === "string") {
+    node.append(element("p", details));
+    return;
+  }
+  if (details instanceof HTMLElement) {
+    node.append(details);
+    return;
+  }
+  const list = element("dl", undefined, "pairs");
+  for (const [label, value] of details) {
+    const content = Array.isArray(value) ? value : [isolatedText(value ?? "—")];
+    list.append(element("dt", label), element("dd", content));
+  }
+  node.append(list);
+}
+
+function renderScope(session) {
+  const node = byId("dialog-scope");
+  node.replaceChildren();
+  node.hidden = !session.spec.scope;
+  if (!session.spec.scope) return;
+  if (session.scope) {
+    appendScope(node, session.spec.describeScope(session.scope));
+  } else {
+    node.append(element("p", "The target is gone. Your draft is still available."));
+  }
+  if (session.scopeChanged && session.reviewedScope && !session.spec.review) {
+    const previous = element("details", undefined, "previous-scope");
+    previous.append(element("summary", "Previously reviewed details"));
+    appendScope(previous, session.spec.describeScope(session.reviewedScope));
+    node.append(previous);
+  }
+}
+
+function appendScope(node, { text, items }) {
+  node.append(element("p", text));
+  if (items?.length) {
+    const list = element("ul");
+    for (const item of items) list.append(element("li", item));
+    node.append(list);
+  }
+}
+
+function updateOpenScope() {
+  const session = active;
+  if (!session?.spec.scope || session.sending) return;
+  const current = session.spec.scope();
+  if (JSON.stringify(current) === JSON.stringify(session.scope)) return;
+  session.scope = current;
+  session.previewChanged = false;
+  session.scopeChanged = true;
+  renderScope(session);
+  showDialogStatus(current ? "The details changed. Review the updated scope before submitting." :
+    "The target is gone. Your draft is still in the form.");
+  updateDialogControls();
+}
+
+function closeAction() {
+  const { opener } = active;
+  active = null;
+  dialog.close();
+  renderAccess();
+  restoreFocus(opener);
+}
+
+function formValues(formNode) {
+  return Object.fromEntries(new FormData(formNode));
+}
+
+function dismissOrReviewFocus() {
+  const target = [dialogRecover, dialogReview, byId("dialog-reload"), dialogSubmit]
+    .find(node => !node.hidden && !node.disabled && !node.closest("[hidden]"));
+  (target ?? dialogCancel).focus({ preventScroll: true });
+}
+
+async function submitAction(event) {
+  event.preventDefault();
+  const session = active;
+  if (!session || dialogSubmit.disabled || !session.spec.request) return;
+  const { spec } = session;
+  const focusBeforeSubmit = document.activeElement;
+  let mutationSent = false;
+  setPending(session, true);
+  showDialogError("");
+  showDialogStatus("");
+  try {
+    if ((spec.scope || stale) && !await readForAction(session)) return;
+    if (session.scopeChanged) return;
+
+    if (spec.verify && !await spec.verify(session)) return;
+    if (session.scopeChanged) return;
+    // The preflight can take time. Read and validate the still-live draft again.
+    const values = formValues(form);
+    if (spec.typed && values.confirm_name !== spec.typed) return;
+    if (!form.reportValidity()) return;
+    const { path, ...options } = spec.request(values, session);
+    if (options.method === "PATCH" && !options.tag) {
+      throw new Error("The entry tag is missing. Refresh the registry and reopen this action.");
+    }
+    session.attemptedValues = values;
+    mutationSent = true;
+    session.sending = true;
+    const result = await requestJson(path, options);
+    mutationSent = false;
+    showDialogStatus("Action completed. Refreshing the registry…");
+    await refresh({ fresh: true });
+    const message = spec.result(result, options.body);
+    if (spec.editFocus) session.opener.key = spec.editFocus(result);
+    closeAction();
+    setContent(byId("action-result"), message);
+  } catch (error) {
+    if (mutationSent && error.kind === "CommittedNotDurable") {
+      const notice = "The change was saved but may not be durable yet.";
+      showDialogStatus(`${notice} Refreshing the registry…`);
+      const refreshed = await refresh({ fresh: true });
+      closeAction();
+      const registryStatus = refreshed ? "The registry has been refreshed." : "The registry could not be refreshed.";
+      setContent(byId("action-result"), [isolatedText(error.message), ` ${notice} ${registryStatus}`]);
+    } else {
+      session.sending = false;
+      showDialogError(error.message);
+      if (mutationSent && canWrite()) await recoverFromRefusal(session, error);
+    }
+  } finally {
+    if (active === session) {
+      setPending(session, false);
+      if (!dialog.contains(document.activeElement)) {
+        if (fields.contains(focusBeforeSubmit)) focusBeforeSubmit.focus({ preventScroll: true });
+        else dismissOrReviewFocus();
+      }
+    }
+  }
+}
+
+function setPending(session, pending) {
+  session.pending = pending;
+  form.setAttribute("aria-busy", String(pending));
+  updateDialogControls();
+}
+
+async function readForAction(session) {
+  if (await refresh({ fresh: true })) return true;
+  session.recover = async () => {
+    if (await readForAction(session)) showDialogStatus("Registry refreshed. Review the form before submitting.");
+  };
+  showDialogStatus("Could not read the current registry. Retry the read before submitting.");
+  return false;
+}
+
+async function recoverFromRefusal(session, error) {
+  const { spec } = session;
+  if (spec.reload && (error.status === 412 || error.status === 404)) {
+    await reloadPatchTarget(session, true);
+    return;
+  }
+  if (spec.scope && (error.kind === "SharedService" || error.status === 404 || error.status === 409)) {
+    await readForAction(session);
+    if (error.kind === "SharedService" && session.scope) {
+      session.scopeChanged = true;
+      showDialogStatus("Review the current dependent projects before confirming again.");
+    }
+    return;
+  }
+  if (error instanceof ApiError) return;
+
+  // A connection failure does not tell us whether the write took effect.
+  await recoverUncertainWrite(session);
+}
+
+async function recoverUncertainWrite(session) {
+  if (!await readForAction(session)) {
+    session.recover = () => recoverUncertainWrite(session);
+    showDialogStatus("The request outcome is uncertain. Retry the read before trying the action again.");
+    return;
+  }
+  if (session.spec.reload) {
+    await reloadPatchTarget(session, false);
+    if (session.recover || session.candidate !== undefined) return;
+  }
+  if (session.spec.observed) {
+    showCurrent(session.spec.observed(session.attemptedValues), "Registry after the request");
+  }
+  showDialogStatus("The request outcome is uncertain. Current registry data has been reloaded. Review it before trying again.");
+}
+
+async function reloadPatchTarget(session, mustReview) {
+  const { spec } = session;
+  session.candidate = null;
+  try {
+    const current = await spec.reload();
+    if (current === null || current === AMBIGUOUS_PORT) {
+      const detail = current === AMBIGUOUS_PORT ? "The port now identifies more than one entry." : "The entry is gone.";
+      showCurrent(`${detail} Your draft is still in the form.`);
+      return;
+    }
+    if (mustReview || current.tag !== session.tag) {
+      session.candidate = current;
+      showCurrent(spec.currentValues(current));
+      showDialogStatus("Compare these values with your draft, then review the draft on the current version to resume.");
+    } else {
+      session.candidate = undefined;
+      showCurrent(spec.currentValues(current));
+    }
+  } catch (error) {
+    session.recover = () => reloadPatchTarget(session, mustReview);
+    showCurrent(`Could not reload the entry. ${error.message}`);
+    showDialogStatus("Retry the read to compare the current entry with your draft.");
+  }
+}
+
+function acceptCurrentVersion(session, discardDraft) {
+  const current = session.candidate;
+  session.candidate = undefined;
+  session.base = current;
+  session.tag = current.tag;
+  if (discardDraft) {
+    renderFields(session);
+    session.spec.resetDraft?.(current);
+  }
+  if (session.spec.scope) acceptScope(session);
+  showDialogStatus("Current version reviewed. Save to submit the draft.");
+  showCurrent(null);
+}
+
+async function reviewScope() {
+  const session = active;
+  if (!session || dialogReview.disabled) return;
+  if (session.candidate) {
+    acceptCurrentVersion(session, false);
+  } else if (session.spec.review) {
+    setPending(session, true);
+    try {
+      await session.spec.review(session);
+    } finally {
+      setPending(session, false);
+    }
+  } else {
+    acceptScope(session);
+    showDialogStatus("Updated details reviewed. Confirm to submit.");
+  }
+  updateDialogControls();
+  dismissOrReviewFocus();
+}
+
+function acceptScope(session) {
+  session.scopeChanged = false;
+  session.reviewedScope = session.scope;
+  renderScope(session);
+}
+
+async function retryRead() {
+  const session = active;
+  if (!session?.recover || dialogRecover.disabled) return;
+  const recover = session.recover;
+  session.recover = null;
+  setPending(session, true);
+  try {
+    await recover();
+  } finally {
+    setPending(session, false);
+    dismissOrReviewFocus();
+  }
+}
+
+function textField(name, label, options = {}) {
+  const node = element("label", undefined, options.wide ? "field wide" : "field");
+  node.append(element("span", label));
+  const input = element("input");
+  input.name = name;
+  input.id = `field-${name}`;
+  input.value = options.value ?? "";
+  input.required = Boolean(options.required);
+  input.readOnly = Boolean(options.readOnly);
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  if (options.pattern) input.pattern = options.pattern;
+  if (options.numeric) input.inputMode = "numeric";
+  if (options.hint) {
+    const hint = element("small", options.hint);
+    hint.id = `${input.id}-hint`;
+    input.setAttribute("aria-describedby", hint.id);
+    node.append(input, hint);
+  } else {
+    node.append(input);
+  }
+  return node;
+}
+
+function selectField(name, label, choices, value) {
+  const node = element("label", undefined, "field");
+  node.append(element("span", label));
+  const select = element("select");
+  select.name = name;
+  select.id = `field-${name}`;
+  for (const [key, text] of choices) {
+    const option = element("option", text);
+    option.value = key;
+    select.append(option);
+  }
+  select.value = value;
+  node.append(select);
+  return node;
+}
+
+function checkField(name, label, checked = false) {
+  const node = element("label", undefined, "check-field wide");
+  const input = element("input");
+  input.type = "checkbox";
+  input.name = name;
+  input.id = `field-${name}`;
+  input.checked = checked;
+  node.append(input, element("span", label));
+  return node;
+}
+
+function formGrid(...children) {
+  const grid = element("div", undefined, "form-grid");
+  grid.append(...children);
+  return grid;
+}
+
+function decimal(value, min, max, field) {
+  if (!/^[0-9]+$/.test(value) || Number(value) < min || Number(value) > max) {
+    throw new InputError(`${field} must be a whole number from ${min} through ${max}.`);
+  }
+  return Number(value);
+}
+
+function parseDuration(value) {
+  if (!value) return undefined;
+  const parts = /^([0-9]+)([smhd])$/.exec(value);
+  if (!parts) throw new InputError("Duration must be a positive integer followed by s, m, h or d.");
+  const count = BigInt(parts[1]);
+  if (count === 0n) throw new InputError("Duration must be positive.");
+  if (count * BigInt(DURATION_UNITS.get(parts[2])) > MAX_DURATION_SECONDS) {
+    throw new InputError("Duration is too large.");
+  }
+  return value;
+}
+
+function rangeBounds(value) {
+  const [first, last = first] = value.split("-");
+  return [Number(first), Number(last)];
+}
+
+function parseRanges(value) {
+  const ports = value.split(",").map(item => item.trim());
+  for (const port of ports) {
+    if (!/^[0-9]+(?:-[0-9]+)?$/.test(port)) {
+      throw new InputError("Enter comma-separated ports or inclusive ranges, such as 21000-21049, 21100.");
+    }
+    const [first, last] = rangeBounds(port);
+    if (first > last || last > MAX_PORT) {
+      throw new InputError("Zone ranges must be ordered and use ports from 0 through 65535.");
+    }
+  }
+  return ports;
+}
+
+function registryText(value, label, { optional = false } = {}) {
+  if (optional && !value) return undefined;
+  if (!value || [...value].length > 120 || /\p{Cc}/u.test(value)) {
+    throw new InputError(`${label} must contain 1 to 120 characters without control characters.`);
+  }
+  return value;
+}
+
+function listValues(value) {
+  return value ? value.split(",").map(item => item.trim()) : [];
+}
+
+function projectField(name = "project", label = "Project", value = "", readOnly = false) {
+  return textField(name, label, { value, readOnly, required: true, pattern: LABEL_PATTERN,
+    hint: readOnly ? "" : "Use 1–64 lowercase letters, digits, dots, underscores or hyphens." });
+}
+
+function bindField(value = "", required = false) {
+  return textField("bind", "Bind address", { value, required,
+    hint: required ? "An IPv4 or IPv6 address." : "Optional IPv4 or IPv6 address. Defaults to 127.0.0.1." });
+}
+
+function durationField(label = "Duration", hint = "Optional. Use a positive number followed by s, m, h or d.") {
+  return textField("duration", label, { hint, pattern: "[0-9]+[smhd]" });
+}
+
+function portField(value, readOnly) {
+  return textField("port", "Port", { value, readOnly, required: true, numeric: true, pattern: "[0-9]+",
+    hint: readOnly ? "" : "Use a port from 1 through 65535." });
+}
+
+const DEPENDENTS_HINT = "Service only. Separate dependent project names with commas.";
+const WEB_HINT = "Optional. Starts with / and uses letters, digits, . _ ~ / or -. Up to 128 characters.";
+
+function claimForm(entry, editing) {
+  const grid = formGrid(
+    portField(entry.port, editing), projectField("project", "Project", entry.project, editing),
+    textField("service", "Service description", { value: entry.service, required: true, wide: true }),
+    selectField("role", "Role", [["app", "App"], ["service", "Service"]], entry.role ?? "app"),
+    bindField(entry.bind, editing),
+    textField("used_by", "Dependent projects", { value: entry.used_by?.join(", "),
+      hint: editing ? DEPENDENTS_HINT + " Clear and save this field before changing a shared service to App." : DEPENDENTS_HINT }),
+    textField("container", "Container", { value: entry.container, pattern: CONTAINER_PATTERN,
+      hint: editing ? "Enter a new name to replace the container. Leave blank to keep it." : "Optional container name." }),
+    selectField("web_scheme", "Web scheme", [["http", "HTTP"], ["https", "HTTPS"]], entry.web?.scheme ?? "http"),
+    textField("web", "Web path", { value: entry.web?.path,
+      hint: editing ? WEB_HINT + " An empty path on an existing link uses /." : WEB_HINT }),
+  );
+  if (editing) {
+    grid.append(checkField("no_web", "Clear web link"));
+    if (entry.component) {
+      grid.append(textField("component", "Component label", {
+        value: entry.component, pattern: COMPONENT_PATTERN,
+        hint: "Use 1–32 lowercase letters, digits or hyphens. Clear to remove the label.",
+      }));
+    }
+    const fixed = ["port", "project"];
+    for (const name of fixed) grid.querySelector(`#field-${name}`).setAttribute("aria-readonly", "true");
+  }
+  const clear = grid.querySelector("#field-no_web");
+  if (clear) clear.addEventListener("change", () => {
+    grid.querySelector("#field-web").disabled = clear.checked;
+    grid.querySelector("#field-web_scheme").disabled = clear.checked;
+  });
+  return [grid];
+}
+
+function claimBody(values, original = null) {
+  const { role, bind, container, web, web_scheme: scheme } = values;
+  const service = registryText(values.service, "Service description");
+  const dependents = listValues(values.used_by);
+  if (web && (!WEB_PATH.test(web) || /\s/.test(web))) throw new InputError("Enter a valid absolute web path.");
+  if (!original) {
+    return {
+      port: decimal(values.port, 1, MAX_PORT, "Port"), project: values.project, service,
+      role, bind: bind || undefined, container: container || undefined,
+      used_by: dependents.length ? dependents : undefined,
+      web: web || undefined, web_scheme: web || scheme === "https" ? scheme : undefined,
+    };
+  }
+
+  // Send fields changed against the opening values so a resumed draft does
+  // not overwrite unrelated changes made by another operator.
+  const body = {};
+  if (service !== original.service) body.service = service;
+  if (role !== original.role) body.role = role;
+  if (bind !== original.bind) body.bind = bind;
+  if (container && container !== original.container) body.container = container;
+  if (JSON.stringify(dependents) !== JSON.stringify(original.used_by ?? [])) {
+    if (dependents.length) body.used_by = dependents;
+    else body.clear_used_by = true;
+  }
+  if (values.no_web) body.no_web = true;
+  else {
+    const path = web || (original.web ? "/" : undefined);
+    if (path && path !== original.web?.path) body.web = path;
+    if (scheme && scheme !== (original.web?.scheme ?? "http")) body.web_scheme = scheme;
+  }
+  if (values.component !== undefined && values.component !== original.component) {
+    if (values.component) body.component = values.component;
+    else body.no_component = true;
+  }
+  return body;
+}
+
+function currentClaimValues(row) {
+  return [
+    ["Port", row.port], ["Project", row.project], ["Service description", row.service],
+    ["Role", row.role], ["Bind address", row.bind], ["Dependent projects", row.used_by && isolatedNames(row.used_by)],
+    ["Container", row.container], ["Web scheme", row.web?.scheme], ["Web path", row.web?.path],
+    ["Component label", row.component],
+  ];
+}
+
+function currentLeaseValues(row) {
+  return [
+    ["Port", row.port], ["Project", row.project], ["Purpose", row.purpose], ["Bind address", row.bind],
+    ["Holder", row.holder], ["Holder process ID", row.holder_pid], ["Leased at", row.leased_at],
+    ["Expires at", row.expires_at], ["Stack", row.group], ["Component", row.component],
+  ];
+}
+
+function currentZoneValues(zone) {
+  return [
+    ["Label", zone.label], ["Reason", zone.reason], ["Ports and inclusive ranges", zone.ports.join(", ")],
+    ["State", zone.enabled ? "Enabled" : "Disabled"],
+  ];
+}
+
+function permanentIdentity(row) {
+  return JSON.stringify([row.port, row.bind, row.project, row.component, row.claimed, row.claimed_by]);
+}
+
+function selectedClaim(row) {
+  const identity = permanentIdentity(row);
+  return snapshot.permanent.find(entry => permanentIdentity(entry) === identity);
+}
+
+function selectedLease(row) {
+  return snapshot.ports.leases.find(entry =>
+    rowKey("lease", entry) === rowKey("lease", row) && entry.project === row.project);
+}
+
+function selectedZone(label) {
+  return snapshot.zones.find(zone => zone.label === label);
+}
+
+async function reloadPort(tier, original) {
+  const result = await requestJson(endpoint("ports", original.port));
+  if (result.permanent.length + result.lease.length > 1) return AMBIGUOUS_PORT;
+  const row = result[tier][0];
+  if (!row) return null;
+  if (tier === "lease") return row.leased_at === original.leased_at ? row : null;
+  return permanentIdentity(row) === permanentIdentity(original) ? row : null;
+}
+
+async function reloadZone(label) {
+  const result = await requestJson(ZONES_URL);
+  return result.zones.find(zone => zone.label === label) ?? null;
+}
+
+function claimSummary(row) {
+  const parts = allocationSummary(row);
+  parts.push(" · ", isolatedText(row.service));
+  if (row.used_by?.length) parts.push(" · Used by ", ...isolatedNames(row.used_by));
+  return parts;
+}
+
+function claimResult(row, message) {
+  const web = row.web ? ` · Web ${row.web.scheme} ${row.web.path}` : "";
+  return [`${message} `, ...claimSummary(row), ` · ${row.role}${web}`];
+}
+
+function allocationSummary(row) {
+  const parts = [`Port ${row.port} (${row.bind}) · `, isolatedText(row.project)];
+  if (row.component) parts.push(" · ", isolatedText(row.component));
+  return parts;
+}
+
+function leaseSummary(row) {
+  return [...allocationSummary(row), " · ", isolatedText(row.purpose)];
+}
+
+function leaseWithExpiry(row) {
+  return [...leaseSummary(row), ` · Expires ${row.expires_at}`];
+}
+
+function summaryLines(lines) {
+  return lines.flatMap((line, index) => index ? ["\n", ...line] : line);
+}
+
+function creationRead(rows, describe) {
+  return rows.length ? element("p", summaryLines(rows.map(describe))) : "No matching entry is currently registered.";
+}
+
+function openClaimCreate(opener, listener) {
+  if (listener && !snapshot.ports.unregistered.some(row =>
+    rowKey("unregistered", row) === rowKey("unregistered", listener))) {
+    throw new Error("This listener is no longer unregistered. Check the current registry before claiming it.");
+  }
+  openAction(opener, {
+    title: "Claim port", submit: "Claim port",
+    renderFields: () => claimForm({ port: listener?.port, bind: listener?.bind }, false),
+    request: values => ({ path: endpoint("claims"), method: "POST", body: claimBody(values) }),
+    result: row => claimResult(row, "Claim registered."),
+    observed: values => creationRead(snapshot.permanent.filter(row => row.port === Number(values.port)), claimSummary),
+  });
+}
+
+function openClaimEdit(opener, target) {
+  const entry = selectedClaim(target);
+  if (!entry) throw new Error("This claim is gone. Open a current row to edit a claim.");
+  let original = entry;
+  const title = entry.component ? ["Edit ", isolatedText(entry.component)] : "Edit claim";
+  openAction(opener, {
+    title, description: [isolatedText(entry.project), ` · Port ${entry.port}`], submit: "Save claim", base: entry,
+    renderFields: row => claimForm(row, true),
+    resetDraft: current => { original = current; },
+    reload: () => reloadPort("permanent", entry), currentValues: currentClaimValues,
+    editFocus: row => `edit-${rowId("permanent", row)}`,
+    request: (values, session) => ({
+      path: endpoint("claims", entry.port), method: "PATCH", tag: session.tag,
+      body: claimBody(values, original),
+    }),
+    result: row => claimResult(row, "Claim updated."),
+  });
+}
+
+function claimScope(row) {
+  if (!row) return null;
+  const { tag, port, bind, project, service, component, used_by } = row;
+  return { tag, port, bind, project, service, component, used_by };
+}
+
+function openClaimRelease(opener, entry) {
+  const label = entry.component ? "Remove component" : "Release port";
+  openAction(opener, {
+    title: label, submit: label, danger: true,
+    scope: () => claimScope(selectedClaim(entry)),
+    describeScope: row => ({
+      text: row.used_by?.length ? "Confirm removal of this shared service and review its dependent projects." :
+        "Confirm removal of this claim from the registry.",
+      items: [claimSummary(row)],
+    }),
+    request: (_, session) => {
+      const row = session.scope;
+      const path = row.component ? endpoint("apps", row.project, "components", row.component) :
+        endpoint("claims", row.port);
+      return {
+        path: row.used_by?.length ? withQuery(path, { force_shared: "true" }) : path,
+        method: "DELETE",
+      };
+    },
+    result: reply => [
+      label === "Remove component" ? "Component removed. " : "Claim released. ",
+      ...claimSummary(reply.entries?.[0] ?? reply),
+    ],
+  });
+}
+
+function componentFields() {
+  const list = element("fieldset", undefined, "component-list");
+  list.append(element("legend", "Components"), element("p",
+    "Use a name or add :service for the service role. Leave the port blank for automatic allocation.", "small"));
+  const rows = element("div");
+  let nextIndex = 1;
+
+  function appendRow(focus) {
+    const index = nextIndex++;
+    const row = element("div", undefined, "component-fields");
+    row.append(
+      textField(`component_${index}`, `Component ${index}`, {
+        required: true, pattern: `${COMPONENT_PATTERN}(?::service)?`,
+      }),
+      textField(`pin_${index}`, `Pinned port ${index}`, { numeric: true, pattern: "[0-9]+" }),
+    );
+    row.append(button("Remove row", () => {
+      row.remove();
+      updateRemoveButtons();
+      add.focus();
+    }, { name: `Remove component row ${index}` }));
+    rows.append(row);
+    updateRemoveButtons();
+    if (focus) row.querySelector("input").focus();
+  }
+
+  function updateRemoveButtons() {
+    for (const remove of rows.querySelectorAll("button")) remove.disabled = rows.children.length === 1;
+  }
+
+  const add = button("Add component", () => appendRow(true));
+  list.append(rows, add);
+  appendRow(false);
+  return list;
+}
+
+function allocationBody(values, reserving) {
+  const components = [];
+  const pins = [];
+  for (const [key, spec] of Object.entries(values)) {
+    if (!key.startsWith("component_")) continue;
+    components.push(spec);
+    const pin = values[`pin_${key.slice("component_".length)}`];
+    if (pin) pins.push(`${spec.split(":")[0]}=${decimal(pin, 1, MAX_PORT, "Pinned port")}`);
+  }
+  return {
+    ...(reserving ? { app: values.app } : {}),
+    components, pins, bind: values.bind || undefined,
+  };
+}
+
+function openAppAllocation(opener, name) {
+  const reserving = name === undefined;
+  if (!reserving && !snapshot.projects.has(name)) throw new Error("This app is gone.");
+  const title = reserving ? "Reserve app" : "Add components";
+  openAction(opener, {
+    title, submit: title,
+    description: "Troll allocates all requested components together. The configured app range defaults to 10000–19999.",
+    renderFields: () => [formGrid(projectField("app", "App name", name, !reserving), bindField()), componentFields()],
+    request: values => ({
+      path: reserving ? APPS_URL : endpoint("apps", name, "components"),
+      method: "POST", body: allocationBody(values, reserving),
+    }),
+    result: (reply, body) => {
+      const pins = new Set(body.pins);
+      const assignments = reply.entries.map(row => [
+        isolatedText(row.component),
+        ` · Port ${row.port} (${row.bind})${pins.has(`${row.component}=${row.port}`) ? " · Pinned" : ""}`,
+      ]);
+      const block = pins.size === reply.entries.length ? "All ports were pinned." :
+        (reply.contiguous ? "Automatic ports form a contiguous block." : "Automatic ports do not form a contiguous block.");
+      return summaryLines([
+        [reserving ? "App reserved for " : "Components added for ", isolatedText(reply.app), `. ${block}`],
+        ...assignments,
+      ]);
+    },
+    observed: values => creationRead(snapshot.projects.get(values.app) ?? [], claimSummary),
+  });
+}
+
+function openAppRelease(opener, name) {
+  openAction(opener, {
+    title: ["Release app ", isolatedText(name)], submit: "Release app", danger: true, typed: name,
+    scope: () => snapshot.projects.get(name)?.map(claimScope) ?? null,
+    describeScope: rows => ({
+      text: [
+        `Remove ${rows.length} ${rows.length === 1 ? "claim" : "claims"} for `, isolatedText(name),
+        " from the registry. Listening processes keep running.",
+      ],
+      items: rows.map(claimSummary),
+    }),
+    request: values => ({
+      path: withQuery(endpoint("apps", name), { confirm: values.confirm_name }), method: "DELETE",
+    }),
+    result: reply => summaryLines([
+      ["Released app ", isolatedText(reply.app), "."], ...reply.entries.map(claimSummary),
+    ]),
+  });
+}
+
+function leaseBody(values, stack) {
+  return {
+    project: values.project,
+    purpose: registryText(values.purpose, "Purpose"),
+    duration: parseDuration(values.duration),
+    pid: values.pid ? decimal(values.pid, 1, MAX_PID, "Holder process ID") : undefined,
+    bind: values.bind || undefined,
+    group: stack ? listValues(values.group) : undefined,
+  };
+}
+
+function openLeaseCreate(opener, stack) {
+  const title = stack ? "Take stack" : "Take lease";
+  openAction(opener, {
+    title, submit: title,
+    renderFields: () => [formGrid(
+      projectField(), textField("purpose", "Purpose", { required: true }),
+      durationField(), textField("pid", "Holder process ID", {
+        numeric: true, pattern: "[0-9]+", hint: "Optional positive process ID.",
+      }),
+      bindField(),
+      ...(stack ? [textField("group", "Stack components", {
+        required: true, wide: true, hint: "Separate names such as frontend, backend with commas. Use 1–32 lowercase letters, digits or hyphens per name.",
+      })] : []),
+    )],
+    request: values => ({ path: endpoint("leases"), method: "POST", body: leaseBody(values, stack) }),
+    result: reply => stack ? summaryLines([
+      ["Stack ", isolatedText(reply.group), " leased."], ...reply.leases.map(leaseWithExpiry),
+    ]) : ["Lease taken. ", ...leaseWithExpiry(reply)],
+    observed: values => creationRead(snapshot.ports.leases.filter(row => row.project === values.project &&
+      row.purpose === values.purpose && Boolean(row.group) === stack), leaseWithExpiry),
+  });
+}
+
+function openLeaseEdit(opener, target) {
+  const entry = selectedLease(target);
+  if (!entry) throw new Error("This lease is gone. Open a current row to edit a lease.");
+  let original = entry;
+  openAction(opener, {
+    title: `Edit lease on port ${entry.port}`, description: leaseWithExpiry(entry), submit: "Save lease", base: entry,
+    renderFields: row => [formGrid(
+      textField("purpose", "Purpose", { value: row.purpose, required: true, wide: true }),
+      durationField("Expires in", "Optional. A duration resets expiry from now. Leave blank to keep the current expiry."),
+    )],
+    resetDraft: current => { original = current; },
+    reload: () => reloadPort("lease", entry), currentValues: currentLeaseValues,
+    request: (values, session) => ({
+      path: endpoint("leases", entry.port), method: "PATCH", tag: session.tag,
+      body: {
+        purpose: values.purpose !== original.purpose ? registryText(values.purpose, "Purpose") : undefined,
+        duration: parseDuration(values.duration),
+      },
+    }),
+    result: row => ["Lease updated. ", ...leaseWithExpiry(row)],
+  });
+}
+
+function leaseScope(row) {
+  if (!row) return null;
+  const { tag, port, bind, project, purpose, group, component, holder, leased_at, expires_at } = row;
+  return { tag, port, bind, project, purpose, group, component, holder, leased_at, expires_at };
+}
+
+function openLeaseRenew(opener, entry) {
+  openAction(opener, {
+    title: `Renew lease on port ${entry.port}`, submit: "Renew lease",
+    scope: () => leaseScope(selectedLease(entry)),
+    describeScope: row => ({ text: leaseWithExpiry(row) }),
+    renderFields: () => [durationField()],
+    request: (values, session) => ({
+      path: endpoint("leases", entry.port, "renew"), method: "POST",
+      body: { leased_at: session.scope.leased_at, duration: parseDuration(values.duration) },
+    }),
+    result: row => ["Lease renewed. ", ...leaseWithExpiry(row)],
+  });
+}
+
+function openLeaseRelease(opener, entry) {
+  openAction(opener, {
+    title: `Release lease on port ${entry.port}`, submit: "Release lease", danger: true,
+    scope: () => leaseScope(selectedLease(entry)),
+    describeScope: row => ({ text: "Remove this lease from the registry.", items: [leaseSummary(row)] }),
+    request: (_, session) => ({
+      path: withQuery(endpoint("leases", entry.port), { leased_at: session.scope.leased_at }), method: "DELETE",
+    }),
+    result: row => ["Lease released. ", ...leaseSummary(row)],
+  });
+}
+
+function openStackRenew(opener, group) {
+  openAction(opener, {
+    title: ["Renew stack ", isolatedText(group)], submit: "Renew stack",
+    scope: () => snapshot.stacks.get(group)?.map(leaseScope) ?? null,
+    describeScope: rows => ({
+      text: ["Renew all leases in ", isolatedText(group), " using the configured default duration."],
+      items: rows.map(leaseWithExpiry),
+    }),
+    request: () => ({ path: endpoint("lease-groups", group, "renew"), method: "POST", body: {} }),
+    result: reply => summaryLines([
+      ["Stack ", isolatedText(reply.group), " renewed."], ...reply.leases.map(leaseWithExpiry),
+    ]),
+  });
+}
+
+function openStackRelease(opener, group) {
+  openAction(opener, {
+    title: ["Release stack ", isolatedText(group)], submit: "Release stack", danger: true,
+    scope: () => snapshot.stacks.get(group)?.map(leaseScope) ?? null,
+    describeScope: rows => ({
+      text: ["Remove all leases in ", isolatedText(group), " from the registry."],
+      items: rows.map(leaseSummary),
+    }),
+    request: () => ({ path: endpoint("lease-groups", group), method: "DELETE" }),
+    result: reply => summaryLines([
+      ["Stack ", isolatedText(reply.group), " released."], ...reply.leases.map(leaseSummary),
+    ]),
+  });
+}
+
+function zoneForm(zone, editing) {
+  return [formGrid(
+    projectField("label", "Label", zone.label, editing),
+    textField("ports", "Ports and inclusive ranges", {
+      value: zone.ports?.join(", "), required: true, hint: "For example, 21000-21049, 21100. Use bounds from 0 through 65535.",
+    }),
+    textField("reason", "Reason", { value: zone.reason, wide: true, hint: "Optional. Up to 120 characters." }),
+    ...(editing ? [] : [checkField("enabled", "Enabled", true)]),
+  )];
+}
+
+function zoneBody(values, original = null) {
+  const reason = registryText(values.reason, "Reason", { optional: true });
+  const ports = parseRanges(values.ports);
+  if (!original) return { label: values.label, reason, ports, enabled: Boolean(values.enabled) };
+  return {
+    reason: (reason ?? "") !== (original.reason ?? "") ? (reason ?? null) : undefined,
+    ports: JSON.stringify(ports) !== JSON.stringify(original.ports) ? ports : undefined,
+  };
+}
+
+function zoneResult(reply, verb) {
+  const { zone, conflicts } = reply;
+  const state = zone.enabled ? "Enabled" : "Disabled";
+  const conflictLines = conflicts.map(row => [
+    `Port ${row.port} · `, isolatedText(row.project), row.tier === "lease" ? " lease" : " claim",
+  ]);
+  const count = `${conflicts.length} ${conflicts.length === 1 ? "conflict" : "conflicts"}`;
+  return summaryLines([
+    [`${verb} zone `, isolatedText(zone.label), ` · ${state} · ${zone.ports.join(", ")} · ${count}`],
+    ...conflictLines,
+  ]);
+}
+
+function openZoneCreate(opener) {
+  openAction(opener, {
+    title: "Add red zone", submit: "Add zone", renderFields: () => zoneForm({}, false),
+    request: values => ({ path: ZONES_URL, method: "POST", body: zoneBody(values) }),
+    result: reply => zoneResult(reply, "Added"),
+    observed: values => selectedZone(values.label) ? currentZoneValues(selectedZone(values.label)) :
+      "No zone with this label is currently registered.",
+  });
+}
+
+function openZoneEdit(opener, target) {
+  const entry = selectedZone(target.label);
+  if (!entry) throw new Error("This zone is gone. Open a current row to edit a zone.");
+  let original = entry;
+  openAction(opener, {
+    title: ["Edit zone ", isolatedText(entry.label)], submit: "Save zone", base: entry,
+    renderFields: zone => zoneForm(zone, true),
+    resetDraft: current => { original = current; },
+    reload: () => reloadZone(entry.label), currentValues: currentZoneValues,
+    request: (values, session) => ({
+      path: endpoint("zones", entry.label), method: "PATCH", tag: session.tag, body: zoneBody(values, original),
+    }),
+    result: reply => zoneResult(reply, "Updated"),
+  });
+}
+
+function zoneScope(label) {
+  const zone = selectedZone(label);
+  if (!zone) return null;
+  const affected = (snapshot.conflictsByZone.get(label) ?? []).map(({ tier, row }) => {
+    const { port, bind, project, component, purpose, service, used_by } = row;
+    // Keep only the facts the confirmation displays for each allocation.
+    const details = tier === "lease" ? { purpose } : { service, used_by };
+    return { tier, row: { port, bind, project, component, ...details } };
+  });
+  return { zone, affected };
+}
+
+function describeZoneScope({ zone, affected }, action) {
+  const enabled = zone.enabled ? "Enabled" : "Disabled";
+  return {
+    text: [`${action} `, isolatedText(zone.label), ` · ${enabled} · Ports ${zone.ports.join(", ")}`],
+    items: affected.map(({ tier, row }) => tier === "lease" ? leaseSummary(row) : claimSummary(row)),
+  };
+}
+
+function openZoneToggle(opener, target) {
+  const enabled = !target.enabled;
+  const verb = enabled ? "Enable" : "Disable";
+  const scope = () => zoneScope(target.label);
+  const base = scope()?.zone;
+  if (!base || base.enabled === enabled) throw new Error("The zone state changed. Choose an action from its current row.");
+  openAction(opener, {
+    title: [`${verb} zone `, isolatedText(target.label)], submit: `${verb} zone`, danger: !enabled, base, scope,
+    describeScope: data => describeZoneScope(data, verb),
+    reload: () => reloadZone(target.label), currentValues: currentZoneValues,
+    request: (_, session) => ({
+      path: endpoint("zones", target.label), method: "PATCH", tag: session.tag, body: { enabled },
+    }),
+    result: reply => zoneResult(reply, enabled ? "Enabled" : "Disabled"),
+  });
+}
+
+function openZoneRemove(opener, target) {
+  openAction(opener, {
+    title: ["Remove zone ", isolatedText(target.label)], submit: "Remove zone", danger: true,
+    scope: () => zoneScope(target.label), describeScope: data => describeZoneScope(data, "Remove"),
+    request: () => ({ path: endpoint("zones", target.label), method: "DELETE" }),
+    result: reply => ["Removed zone ", isolatedText(reply.zone.label), ` · ${reply.zone.ports.join(", ")}`],
+  });
+}
+
+function sweepScopeFromRows() {
+  const leases = snapshot.ports.leases;
+  return {
+    removed: leases.filter(row => row.state === "reclaimable").map(sweepLease),
+    overdue: leases.filter(row => row.state === "overdue").length,
+    unknown: leases.filter(row => row.state === "unknown").length,
+  };
+}
+
+function sweepLease(row) {
+  const { port, bind, project, purpose, leased_at } = row;
+  return { port, bind, project, purpose, leased_at };
+}
+
+function sweepScopeFromReply(reply) {
+  return {
+    removed: reply.removed.map(sweepLease),
+    overdue: reply.kept_overdue.length,
+    unknown: reply.kept_unknown.length,
+  };
+}
+
+function sweepCounts(scope, label) {
+  const count = scope.removed.length;
+  return `${label} ${count} ${count === 1 ? "lease" : "leases"} · ${scope.overdue} overdue kept · ${scope.unknown} unknown kept`;
+}
+
+async function previewSweep(session, reviewing) {
+  try {
+    const result = await requestJson(SWEEP_URL, { method: "POST", body: { dry_run: true } });
+    session.preview = sweepScopeFromReply(result);
+    session.scope = sweepScopeFromRows();
+    session.previewChanged = false;
+    acceptScope(session);
+    showDialogStatus(reviewing ? "Updated preview reviewed. Confirm to run the sweep." : "");
+    return true;
+  } catch (error) {
+    showDialogError(error.message);
+    if (canWrite()) session.recover = () => previewSweep(session, reviewing);
+    return false;
+  }
+}
+
+async function verifySweep(session) {
+  const previous = session.preview;
+  const result = await requestJson(SWEEP_URL, { method: "POST", body: { dry_run: true } });
+  const latest = sweepScopeFromReply(result);
+  if (JSON.stringify(latest) === JSON.stringify(previous)) return true;
+  session.preview = latest;
+  session.previewChanged = true;
+  session.scopeChanged = true;
+  renderScope(session);
+  showDialogStatus("The sweep preview changed. Review the updated leases before running the sweep.");
+  return false;
+}
+
+function openSweep(opener) {
+  const session = openAction(opener, {
+    title: "Sweep leases", submit: "Run sweep", danger: true,
+    scope: sweepScopeFromRows,
+    describeScope: scope => {
+      const preview = active.scopeChanged && !active.previewChanged ? scope : active.preview;
+      if (!preview) return { text: "Checking for reclaimable leases…" };
+      return { text: sweepCounts(preview, "Would remove"), items: preview.removed.map(leaseSummary) };
+    },
+    review: session => previewSweep(session, true),
+    verify: verifySweep,
+    request: () => ({ path: SWEEP_URL, method: "POST", body: { dry_run: false } }),
+    result: reply => summaryLines([
+      [sweepCounts(sweepScopeFromReply(reply), "Removed")], ...reply.removed.map(leaseSummary),
+    ]),
+  });
+  setPending(session, true);
+  void previewSweep(session, false).finally(() => {
+    setPending(session, false);
+    dialogCancel.focus({ preventScroll: true });
+  });
+}
+
+for (const node of driftButtons) {
+  node.addEventListener("click", () => {
+    driftFilter = driftFilter === node.dataset.drift ? null : node.dataset.drift;
+    renderRegistry();
+  });
+}
+kindSelect.addEventListener("change", () => renderRegistry());
+
+for (const [id, open, target] of [
+  ["claim-port", openClaimCreate], ["reserve-app", openAppAllocation],
+  ["take-lease", openLeaseCreate, false], ["take-stack", openLeaseCreate, true],
+  ["add-zone", openZoneCreate], ["sweep-button", openSweep],
+]) {
+  const node = byId(id);
+  node.addEventListener("click", () => startAction(node, open, target));
+}
+
+refreshToggle.addEventListener("click", () => {
+  paused = !paused;
+  refreshToggle.textContent = paused ? "Resume refresh" : "Pause refresh";
+  if (!paused) {
+    refreshIfRunning();
+  } else if (refreshRequest?.automatic) {
+    refreshRequest.controller.abort();
+    refreshRequest = null;
+    byId("retry-refresh").disabled = false;
+  }
+});
+byId("retry-refresh").addEventListener("click", () => void refresh());
+for (const id of ["reload-console", "dialog-reload"]) {
+  byId(id).addEventListener("click", () => window.location.reload());
+}
+
+form.addEventListener("submit", submitAction);
+form.addEventListener("input", updateDialogControls);
+dialogCancel.addEventListener("click", closeAction);
+dialogReview.addEventListener("click", reviewScope);
+dialogRecover.addEventListener("click", retryRead);
+dialogUseCurrent.addEventListener("click", () => {
+  acceptCurrentVersion(active, true);
+  updateDialogControls();
+  const input = fields.querySelector("input:not([readonly]), select");
+  (input ?? dialogSubmit).focus();
+});
+dialog.addEventListener("cancel", event => {
+  event.preventDefault();
+  if (!active.pending) closeAction();
+});
+
+renderAccess();
+refreshToggle.disabled = false;
+document.addEventListener("visibilitychange", refreshIfRunning);
+setInterval(refreshIfRunning, REFRESH_INTERVAL_MS);
+void refresh();

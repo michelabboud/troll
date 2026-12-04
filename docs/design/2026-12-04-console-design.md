@@ -63,6 +63,8 @@ Render every registry string and refusal through `textContent` for display. Set 
 2. **Shared component removal.** Section 3.5 documents the force query for claim release, and the core's component removal takes the same force decision. Give the component-removal route the same query parameter after the named shared-service confirmation.
 3. **IPv6 link example.** The lane brief gives the IPv4 URL template. D16 and its decision record give an explicit IPv6 mapping. Retain `[::1]` for IPv6 loopback and wildcard binds and cover it in the browser check.
 
+**Gate G3: approved by the maintainer on 2026-12-04 ("approve G3"), with the three recommendations below as rulings.**
+
 ## Coordinator's recommendations on the G3 questions (2026-12-04)
 
 1. **Stack mutations:** add the two group routes the core already supports and

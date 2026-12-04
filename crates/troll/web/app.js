@@ -2,245 +2,538 @@
 
 const REFRESH_INTERVAL_MS = 5_000;
 const REQUEST_TIMEOUT_MS = 10_000;
-const SECTIONS = [
-  { name: "services", tier: "permanent" },
-  { name: "apps", tier: "permanent" },
-  { name: "leases", tier: "lease" },
-  { name: "unregistered", tier: "unregistered" },
-];
-const RELATIVE_UNITS = [
-  ["day", 86_400],
-  ["hour", 3_600],
-  ["minute", 60],
-  ["second", 1],
-];
+const MAX_PORT = 65_535;
+const MAX_PID = 4_294_967_295;
+const DURATION_UNITS = new Map([["d", 86_400], ["h", 3_600], ["m", 60], ["s", 1]]);
+const MAX_DURATION_SECONDS = 9_223_372_036_854_775_807n;
+const WEB_PATH = /^\/[A-Za-z0-9._~/-]{0,127}$/;
+const LABEL_PATTERN = "(?!\\.{1,2}$)[a-z0-9._\\-]{1,64}";
+const COMPONENT_PATTERN = "[a-z0-9\\-]{1,32}";
+const CONTAINER_PATTERN = "[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,127}";
+const ACCESS_MESSAGE = "Page access token unavailable. Reload the console.";
+const API_ROOT = "/api/v1";
+const PORTS_URL = "/api/v1/ports";
+const DRIFT_URL = "/api/v1/drift";
+const APPS_URL = "/api/v1/apps";
+const ZONES_URL = "/api/v1/zones";
+const SWEEP_URL = "/api/v1/sweep";
+const HEADINGS = {
+  "app-groups": "apps-heading",
+  "single-claim-rows": "services-heading",
+  "lease-rows": "leases-heading",
+  "unregistered-rows": "unregistered-heading",
+  "zone-rows": "zones-heading",
+};
+
+const byId = id => document.getElementById(id);
+const token = document.querySelector('meta[name="troll-token"]')?.content;
+const refreshToggle = byId("refresh-toggle");
+const kindSelect = byId("kind-filter");
+const driftButtons = document.querySelectorAll("#drift-filters [data-drift]");
+const registryRows = byId("registry-rows");
+const dialog = byId("action-dialog");
+const form = byId("action-form");
+const fields = byId("dialog-fields");
+const dialogCancel = byId("dialog-cancel");
+const dialogSubmit = byId("dialog-submit");
+const dialogReview = byId("dialog-review");
+const dialogRecover = byId("dialog-recover");
+const dialogUseCurrent = byId("dialog-use-current");
 const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
 const localTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 
-const token = document.querySelector('meta[name="troll-token"]').content;
-const refreshToggle = document.getElementById("refresh-toggle");
-const lastRefresh = document.getElementById("last-refresh");
-const fetchError = document.getElementById("fetch-error");
-const scanWarning = document.getElementById("scan-warning");
-const actionResult = document.getElementById("action-result");
-const sweepButton = document.getElementById("sweep-button");
-const kindButtons = document.querySelectorAll("#kind-filters [data-kind]");
-const driftButtons = document.querySelectorAll("#drift-filters [data-drift]");
-const leasesHeading = document.getElementById("leases-heading");
-const dialog = document.getElementById("confirmation-dialog");
-const dialogTitle = document.getElementById("confirmation-title");
-const dialogMessage = document.getElementById("confirmation-message");
-const dialogLeases = document.getElementById("confirmation-leases");
-const dialogCancel = document.getElementById("confirmation-cancel");
-const dialogSubmit = document.getElementById("confirmation-submit");
-
 let snapshot = null;
-let kindFilter = "all";
+let refreshRequest = null;
+let stale = false;
+let paused = false;
 let driftFilter = null;
-let autoPaused = false;
-let refreshController = null;
-let confirmation = null;
+let tokenRejected = null;
+let active = null;
 
-function element(tag, text, className) {
+function element(tag, content, className) {
   const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
+  setContent(node, content);
   if (className) node.className = className;
   return node;
 }
 
-function setBanner(banner, message) {
-  if (banner.textContent !== message) banner.textContent = message;
-  banner.hidden = message === "";
+function setContent(node, content) {
+  if (Array.isArray(content)) node.replaceChildren(...content);
+  else if (content !== undefined) node.textContent = content;
 }
 
-async function requestJson(path, options = {}, controller = new AbortController()) {
+function isolatedText(value) {
+  const node = element("bdi", value, "isolated-text");
+  node.dir = "auto";
+  return node;
+}
+
+function isolatedNames(names) {
+  return names.flatMap((name, index) => index ? [", ", isolatedText(name)] : [isolatedText(name)]);
+}
+
+function setText(node, message) {
+  if (node.textContent !== message) node.textContent = message;
+}
+
+function showMessage(id, message) {
+  const node = byId(id);
+  setText(node, message);
+  node.hidden = !message;
+}
+
+function button(label, handle, { className = "button", name, key } = {}) {
+  const node = element("button", label, className);
+  node.type = "button";
+  if (name) node.ariaLabel = name;
+  if (key) node.dataset.focusKey = key;
+  node.addEventListener("click", handle);
+  return node;
+}
+
+function endpoint(collection, ...segments) {
+  const encoded = segments.map(segment => encodeURIComponent(segment));
+  if (encoded.some(segment => segment === "." || segment === "..")) {
+    throw new Error("The entry name is a reserved URL path segment.");
+  }
+  return [API_ROOT, collection, ...encoded].join("/");
+}
+
+function withQuery(path, values) {
+  return path + "?" + new URLSearchParams(values);
+}
+
+class ApiError extends Error {
+  constructor(status, problem) {
+    super(typeof problem?.message === "string" ? problem.message : `HTTP ${status}`);
+    this.status = status;
+    this.kind = problem?.kind;
+  }
+}
+
+async function requestJson(path, { method = "GET", tag, body, signal } = {}) {
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal.reason);
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
   const timeout = setTimeout(() => {
     controller.abort(new DOMException("Request timed out.", "TimeoutError"));
   }, REQUEST_TIMEOUT_MS);
+
+  const headers = {};
+  if (method !== "GET") {
+    if (!canWrite()) {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      throw new Error(ACCESS_MESSAGE);
+    }
+    headers["X-Troll-Token"] = token;
+  }
+  if (tag !== undefined) headers["If-Match"] = tag;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+
   try {
     const response = await fetch(path, {
-      mode: "same-origin",
-      cache: "no-store",
-      ...options,
-      signal: controller.signal,
+      method, headers, signal: controller.signal,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      mode: "same-origin", redirect: "error", cache: "no-store",
     });
     if (!response.ok) {
-      if (response.status === 401 && ["POST", "DELETE"].includes(options.method)) {
-        const error = new Error("This page's access token is no longer valid (the service restarted). Reload the page and try again.");
-        error.status = response.status;
-        throw error;
+      const json = await response.json().catch(() => null);
+      const error = new ApiError(response.status, json?.error);
+      if (response.status === 401 && method !== "GET") {
+        tokenRejected = error.message;
+        renderAccess();
       }
-      let problem;
-      if (response.headers.get("content-type")?.startsWith("application/json")) {
-        problem = (await response.json()).error;
-      }
-      const error = new Error(problem?.message || `HTTP ${response.status}`);
-      error.status = response.status;
-      error.kind = problem?.kind;
       throw error;
     }
     return await response.json();
   } finally {
+    signal?.removeEventListener("abort", abort);
     clearTimeout(timeout);
   }
 }
 
-function canAutoRefresh() {
-  return !autoPaused && !document.hidden && !confirmation;
+function canWrite() {
+  return Boolean(token) && tokenRejected === null;
 }
 
-function cancelRefresh() {
-  refreshController?.abort();
-  refreshController = null;
+function renderAccess() {
+  byId("access-warning").hidden = canWrite();
+  setText(byId("access-message"), canWrite() ? "" : ACCESS_MESSAGE);
+  // The dialog announces the refusal while it is open.
+  setText(byId("rejected-token-message"), active ? "" : (tokenRejected ?? ""));
+  byId("dialog-access").hidden = canWrite();
+  for (const node of document.querySelectorAll("[data-write]")) {
+    node.disabled = !canWrite() || !snapshot;
+  }
+  updateDialogControls();
 }
 
-async function refresh(manual = false) {
-  if (refreshController || (!manual && !canAutoRefresh())) return;
+function refresh({ fresh = false, automatic = false } = {}) {
+  if (refreshRequest && !fresh) return refreshRequest.promise;
+  refreshRequest?.controller.abort();
   const controller = new AbortController();
-  refreshController = controller;
+  const request = { controller, automatic };
+  refreshRequest = request;
+  request.promise = loadRegistry(request);
+  return request.promise;
+}
+
+async function loadRegistry(request) {
+  const { controller } = request;
+  const options = { signal: controller.signal };
+  byId("retry-refresh").disabled = true;
   try {
-    const [ports, drift] = await Promise.all([
-      requestJson("/api/v1/ports", {}, controller),
-      requestJson("/api/v1/drift", {}, controller),
+    const [ports, drift, apps, zones] = await Promise.all([
+      requestJson(PORTS_URL, options), requestJson(DRIFT_URL, options),
+      requestJson(APPS_URL, options), requestJson(ZONES_URL, options),
     ]);
-    if (controller !== refreshController) return;
-    snapshot = { ports, drift };
-    render();
+    if (request !== refreshRequest) return false;
+
+    snapshot = registrySnapshot(ports, drift, apps, zones);
+    stale = false;
+    registryRows.classList.remove("stale");
+    byId("fetch-error").hidden = true;
+    setText(byId("fetch-error-message"), "");
     const skipped = Math.max(ports.skipped_rows, drift.skipped_rows);
-    const rows = skipped === 1 ? "row" : "rows";
-    setBanner(scanWarning, ports.complete && drift.complete
-      ? ""
-      : `Listener scan incomplete: up to ${skipped} ${rows} per scan could not be read, so this view may be missing ports or owners.`);
-    setBanner(fetchError, "");
+    showMessage("scan-warning", ports.complete && drift.complete ? "" :
+      `Listener scan incomplete: up to ${skipped} ${skipped === 1 ? "row" : "rows"} per scan could not be read. Ports or owners may be missing.`);
     const now = new Date();
+    const lastRefresh = byId("last-refresh");
     lastRefresh.dateTime = now.toISOString();
     lastRefresh.textContent = localTime.format(now);
+
+    renderRegistry(now.getTime());
+    updateOpenScope();
+    return true;
   } catch (error) {
-    if (controller === refreshController) {
-      setBanner(fetchError, `Could not refresh the registry. ${error.message}`);
-    }
+    if (request !== refreshRequest) return false;
+    stale = true;
+    registryRows.classList.add("stale");
+    byId("fetch-error").hidden = false;
+    let message = "Could not refresh the registry.";
+    const detail = error.message.trim();
+    if (detail) message += ` ${detail}${/[\p{Sentence_Terminal}…]$/u.test(detail) ? "" : "."}`;
+    if (snapshot) message += " Showing stale data from the last successful refresh.";
+    setText(byId("fetch-error-message"), message);
+    return false;
   } finally {
-    // If either request failed, cancel its peer before the next refresh.
     controller.abort();
-    if (controller === refreshController) refreshController = null;
+    if (request === refreshRequest) {
+      refreshRequest = null;
+      byId("loading-status").hidden = true;
+      byId("retry-refresh").disabled = false;
+    }
   }
+}
+
+function refreshIfRunning() {
+  if (!paused && !document.hidden) void refresh({ automatic: true });
 }
 
 function rowKey(tier, row) {
   return JSON.stringify([tier, row.port, row.bind, row.leased_at ?? null]);
 }
 
-function activeDriftKeys(drift) {
-  switch (driftFilter) {
-    case "listening_unclaimed":
-      return new Set(drift.listening_unclaimed.map(row => rowKey("unregistered", row)));
-    case "claimed_silent":
-      return new Set(drift.claimed_silent.map(row => rowKey(row.tier, row)));
-    case "leases_expiring":
-      return new Set(drift.leases_expiring.map(row => rowKey("lease", row)));
-    default:
-      return null;
+function rowId(tier, row) {
+  const bind = String(row.bind).replaceAll(":", "_").replaceAll(".", "-");
+  const leaseStart = tier === "lease" ? `-${row.leased_at}` : "";
+  return `${tier}-port-${row.port}-${bind}${leaseStart}`;
+}
+
+function zoneId(zone) {
+  return `zone-row-${zone.label}`;
+}
+
+function groupBy(rows, field) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = row[field];
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return groups;
+}
+
+function sortPorts(rows) {
+  return rows.sort((a, b) => a.port - b.port || a.bind.localeCompare(b.bind));
+}
+
+function projectMembership(permanent, apps) {
+  const unmatched = new Map(permanent.map(row => [rowKey("permanent", row), row]));
+  const projects = new Map();
+  for (const { app, entries } of apps) {
+    const members = [];
+    for (const entry of entries) {
+      const key = rowKey("permanent", entry);
+      const observed = unmatched.get(key);
+      if (observed?.project !== app) continue;
+      members.push(observed);
+      unmatched.delete(key);
+    }
+    if (members.length) projects.set(app, sortPorts(members));
+  }
+  // Registry writes between the reads can introduce a row before the
+  // membership response includes it. Keep the allocation from /ports visible.
+  for (const [project, rows] of groupBy(unmatched.values(), "project")) {
+    projects.set(project, sortPorts([...(projects.get(project) ?? []), ...rows]));
+  }
+  return projects;
+}
+
+function allocationKey(tier, row) {
+  return JSON.stringify([tier, row.port, row.project]);
+}
+
+function zoneConflicts(zones, permanent, leases) {
+  const enabled = new Map(zones.zones.filter(zone => zone.enabled).map(zone => [zone.label, zone]));
+  const labelsByAllocation = new Map();
+  for (const conflict of zones.conflicts) {
+    if (!enabled.has(conflict.label)) continue;
+    const key = allocationKey(conflict.tier, conflict);
+    if (!labelsByAllocation.has(key)) labelsByAllocation.set(key, new Set());
+    labelsByAllocation.get(key).add(conflict.label);
+  }
+  const conflictsByZone = new Map();
+  const zonesByRow = new Map();
+  // Conflict replies identify the tier, port and project. Join to the
+  // allocation rows for each bind and for the link targets.
+  for (const [tier, rows] of [["permanent", permanent], ["lease", leases]]) {
+    for (const row of rows) {
+      const labels = labelsByAllocation.get(allocationKey(tier, row));
+      if (!labels) continue;
+      zonesByRow.set(rowKey(tier, row), [...labels].map(label => enabled.get(label)));
+      for (const label of labels) {
+        if (!conflictsByZone.has(label)) conflictsByZone.set(label, []);
+        conflictsByZone.get(label).push({ tier, row });
+      }
+    }
+  }
+  return { conflictsByZone, zonesByRow };
+}
+
+function registrySnapshot(ports, drift, apps, zones) {
+  const permanent = sortPorts([...ports.apps, ...ports.services]);
+  const projects = projectMembership(permanent, apps.apps);
+  const appGroups = [...projects.values()].filter(rows => rows.length > 1 || rows[0].component);
+  const singles = permanent.filter(row => projects.get(row.project).length === 1 && !row.component);
+  const stacks = groupBy(ports.leases.filter(row => row.group), "group");
+  const conflicts = zoneConflicts(zones, permanent, ports.leases);
+  return { ports, drift, zones: zones.zones, permanent, projects, appGroups, singles, stacks, ...conflicts };
+}
+
+function matchingRows(now) {
+  const { drift, permanent, ports } = snapshot;
+  const kind = kindSelect.value;
+  let keys;
+  if (driftFilter === "listening_unclaimed") {
+    keys = drift.listening_unclaimed.map(row => rowKey("unregistered", row));
+  } else if (driftFilter === "claimed_silent") {
+    keys = drift.claimed_silent.map(row => rowKey(row.tier, row));
+  } else if (driftFilter === "leases_expiring") {
+    keys = drift.leases_expiring.map(row => rowKey("lease", row));
+  } else if (driftFilter === "zone_conflicts") {
+    const conflicted = new Set(drift.zone_conflicts.map(conflict =>
+      allocationKey(conflict.tier, conflict)));
+    keys = [
+      ...permanent.filter(row => conflicted.has(allocationKey("permanent", row)))
+        .map(row => rowKey("permanent", row)),
+      ...ports.leases.filter(row => conflicted.has(allocationKey("lease", row)))
+        .map(row => rowKey("lease", row)),
+    ];
+  }
+  const driftKeys = keys && new Set(keys);
+  return {
+    now,
+    filtered: Boolean(driftKeys) || kind !== "all",
+    matches(tier, row) {
+      return (!driftKeys || driftKeys.has(rowKey(tier, row))) &&
+        (kind === "all" || listenerKinds(tier === "unregistered" ? [row] : row.listeners).includes(kind));
+    },
+  };
+}
+
+function listenerKinds(listeners) {
+  return listeners.length ? [...new Set(listeners.map(listener => listener.kind))] : ["unknown"];
+}
+
+function captureRowFocus(node) {
+  if (!registryRows.contains(node)) return null;
+  const section = node.closest("section");
+  return { node, key: node.dataset.focusKey, heading: section?.getAttribute("aria-labelledby") };
+}
+
+function restoreFocus(target) {
+  if (!target) return;
+  const replacement = target.key && [...registryRows.querySelectorAll("[data-focus-key]")]
+    .find(node => node.dataset.focusKey === target.key);
+  const next = target.node.isConnected ? target.node : replacement;
+  if (next && !next.disabled) {
+    const menu = next.closest("details");
+    if (menu && next !== menu.querySelector("summary")) menu.open = true;
+    next.focus({ preventScroll: true });
+  } else if (target.heading) {
+    byId(target.heading).focus({ preventScroll: true });
   }
 }
 
-function rowKinds(listeners) {
-  const kinds = [...new Set(listeners.map(listener => listener.kind))];
-  return kinds.length ? kinds : ["unknown"];
-}
-
-function render() {
-  for (const button of kindButtons) {
-    button.setAttribute("aria-pressed", String(button.dataset.kind === kindFilter));
-  }
-  for (const button of driftButtons) {
-    const key = button.dataset.drift;
-    button.setAttribute("aria-pressed", String(key === driftFilter));
-    button.querySelector("[data-count]").textContent = snapshot ? snapshot.drift.counts[key] : "—";
-    button.disabled = !snapshot;
+function renderRegistry(now = Date.now()) {
+  for (const node of driftButtons) {
+    const key = node.dataset.drift;
+    node.setAttribute("aria-pressed", String(driftFilter === key));
+    setText(node.querySelector("[data-count]"), snapshot ? String(snapshot.drift.counts[key]) : "—");
+    node.disabled = !snapshot;
   }
   if (!snapshot) return;
 
-  const focusedRelease = document.activeElement?.closest("[data-release]");
-  const driftKeys = activeDriftKeys(snapshot.drift);
-  const now = Date.now();
-  for (const { name, tier } of SECTIONS) {
-    const rows = [];
-    for (const entry of snapshot.ports[name]) {
-      const listeners = tier === "unregistered" ? [entry] : entry.listeners;
-      const kinds = rowKinds(listeners);
-      if (kindFilter !== "all" && !kinds.includes(kindFilter)) continue;
-      if (driftKeys && !driftKeys.has(rowKey(tier, entry))) continue;
-      rows.push(portRow(tier, entry, listeners, kinds, now));
-    }
-    if (!rows.length) {
-      const filtered = kindFilter !== "all" || driftFilter;
-      const incomplete = !snapshot.ports.complete || !snapshot.drift.complete;
-      const empty = filtered ? "No matching ports" : "No ports found";
-      const message = incomplete ? `${empty} — scan incomplete.` : (filtered ? "No matching ports." : "No ports.");
-      const cell = element("td", message, "empty");
-      cell.colSpan = tier === "lease" ? 8 : 7;
-      const row = element("tr");
-      row.append(cell);
-      rows.push(row);
-    }
-    document.querySelector(`#${name}-table tbody`).replaceChildren(...rows);
+  const focused = captureRowFocus(document.activeElement);
+  const openMenus = new Set([...registryRows.querySelectorAll("details[open]")].map(node => node.dataset.menu));
+  const scrolls = new Map([...registryRows.querySelectorAll(".table-scroll")]
+    .map(node => [node.dataset.focusKey, node.scrollLeft]));
+  const match = matchingRows(now);
+  const { appGroups, singles, stacks, ports, zones } = snapshot;
+  const apps = appGroups.filter(rows => rows.some(row => match.matches("permanent", row)))
+    .map(rows => appPanel(rows, match));
+  const singleRows = singles.filter(row => match.matches("permanent", row))
+    .map(row => permanentRow(row, false, match));
+  const leasePanels = [...stacks.values()]
+    .filter(rows => rows.some(row => match.matches("lease", row)))
+    .map(rows => stackPanel(rows, match));
+  const soloLeases = ports.leases.filter(row => !row.group && match.matches("lease", row))
+    .map(row => leaseRow(row, false, match));
+  if (soloLeases.length) leasePanels.push(table(
+    "standalone-leases-table", "Standalone leases", LEASE_COLUMNS, soloLeases, true));
+  const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerRow);
+  const zoneRows = zones.filter(zone => !match.filtered || (snapshot.conflictsByZone.get(zone.label) ?? [])
+    .some(({ tier, row }) => match.matches(tier, row))).map(zoneRow);
+
+  panels("app-groups", apps, match, "No apps. Reserve an app to allocate its component ports.");
+  panels("single-claim-rows", singleRows.length ? [
+    table("services-table", "Services and single claims", CLAIM_COLUMNS, singleRows, true),
+  ] : [], match, "No single claims. Claim a port to register it.");
+  panels("lease-rows", leasePanels, match, "No leases. Take a lease or stack to reserve temporary ports.");
+  panels("unregistered-rows", unregistered.length ? [
+    table("unregistered-table", "Unregistered listeners", LISTENER_COLUMNS, unregistered, true),
+  ] : [], match, "No unregistered listeners.");
+  panels("zone-rows", zoneRows.length ? [
+    table("zone-table", "Red zones", ZONE_COLUMNS, zoneRows, true),
+  ] : [], match, "No red zones. Add a zone to block allocation in its ranges.");
+
+  for (const node of registryRows.querySelectorAll("details")) {
+    if (openMenus.has(node.dataset.menu)) node.open = true;
   }
-  if (focusedRelease && !confirmation) restoreFocus(focusedRelease);
+  for (const node of registryRows.querySelectorAll(".table-scroll")) {
+    node.scrollLeft = scrolls.get(node.dataset.focusKey) ?? 0;
+  }
+  renderAccess();
+  if (!active) restoreFocus(focused);
 }
 
-function portRow(tier, entry, listeners, kinds, now) {
-  const row = element("tr");
-  row.dataset.port = entry.port;
-  row.dataset.bind = entry.bind;
+const CLAIM_COLUMNS = ["Project", "Port / bind", "Listener", "Web page / dependencies", "Actions"];
+const LEASE_COLUMNS = ["Project", "Port / bind", "Listener", "Expires", "Actions"];
+const LISTENER_COLUMNS = ["Port / bind", "Process", "Kind", "Actions"];
+const ZONE_COLUMNS = ["Zone", "Ports and ranges", "State / conflicts", "Actions"];
 
-  const port = element("th", undefined, "port numeric");
-  port.scope = "row";
-  port.append(element("span", entry.port), element("span", entry.bind, "bind"));
-
-  const status = element("td");
-  const bindStatus = tier === "unregistered" ? "listening" : entry.status;
-  status.append(element("span", bindStatus, `pill ${bindStatus}`));
-  if (tier === "lease" && entry.state !== "active" && entry.state !== bindStatus) {
-    status.append(element("span", entry.state, `pill ${entry.state}`));
-  }
-
-  row.append(
-    port,
-    status,
-    claimCell(tier, entry),
-    ownerCell(listeners),
-    element("td", kinds.join(", ")),
-    element("td", tier),
-    expiryCell(entry.expires_at, now),
-  );
-  if (tier === "lease") {
-    const action = element("td", undefined, "row-action");
-    const button = element("button", "Release");
-    button.type = "button";
-    button.dataset.release = rowKey(tier, entry);
-    button.setAttribute("aria-label", `Release lease on port ${entry.port}`);
-    button.addEventListener("click", () => askToRelease(entry, button));
-    action.append(button);
-    row.append(action);
-  }
-  return row;
+function panels(id, children, match, empty) {
+  const message = match.filtered ? "No matching entries." : empty;
+  byId(id).replaceChildren(...(children.length ? children : [element("p", message, "panel empty")]));
 }
 
-function claimCell(tier, entry) {
-  const cell = element("td");
-  if (tier === "unregistered") {
-    cell.textContent = "—";
-    return cell;
+function table(id, label, headings, rows, standalone = false) {
+  const container = element("div", undefined, standalone ? "panel table-scroll" : "table-scroll");
+  container.tabIndex = 0;
+  container.setAttribute("role", "region");
+  container.ariaLabel = label;
+  container.dataset.focusKey = id;
+  const grid = element("table");
+  grid.id = id;
+  const headingsRow = grid.createTHead().insertRow();
+  for (const heading of headings) {
+    const cell = element("th", heading);
+    cell.scope = "col";
+    if (heading === "Actions") cell.className = "row-actions";
+    headingsRow.append(cell);
   }
-  const description = tier === "lease" ? entry.purpose : entry.service;
-  const secondary = tier === "lease" ? entry.holder : entry.container;
-  cell.append(element("bdi", `${entry.project} · ${description}`));
-  if (secondary) cell.append(element("span", secondary, "bind"));
+  grid.createTBody().append(...rows);
+  container.append(grid);
+  return container;
+}
+
+function groupPanel(title, details, actions, contents, id) {
+  const panel = element("article", undefined, "panel");
+  const header = element("header", undefined, "group-head");
+  const heading = element("h3", [isolatedText(title)]);
+  heading.id = id;
+  panel.ariaLabel = title;
+  const identity = element("div", undefined, "group-title");
+  identity.append(heading, element("span", details, "small"));
+  const controls = element("div", undefined, "actions");
+  controls.append(...actions);
+  header.append(identity, controls);
+  panel.append(header, contents);
+  return panel;
+}
+
+function appPanel(rows, match) {
+  const { project } = rows[0];
+  const id = `app-group-${project}`;
+  const listening = rows.filter(row => row.status === "listening").length;
+  const count = rows.length === 1 ? "1 port" : `${rows.length} ports`;
+  return groupPanel(project, `${count} · ${listening} listening`, [
+    writeButton("Add components", `Add components to ${project}`, `add-${id}`, openAppAllocation, project),
+    writeButton("Release app", `Release app ${project}`, `release-${id}`, openAppRelease, project, true),
+  ], table(`app-table-${project}`, `${project} component ports`,
+    ["Component", ...CLAIM_COLUMNS.slice(1)], rows.map(row => permanentRow(row, true, match))), id);
+}
+
+function stackPanel(rows, match) {
+  const { project, group } = rows[0];
+  const id = `stack-group-${group}`;
+  return groupPanel(project, [isolatedText(group)], [
+    writeButton("Renew stack", `Renew stack ${group}`, `renew-${id}`, openStackRenew, group),
+    writeButton("Release stack", `Release stack ${group}`, `release-${id}`, openStackRelease, group, true),
+  ], table(`stack-table-${group}`, `${project} stack ${group} leases`,
+    ["Component", ...LEASE_COLUMNS.slice(1)], rows.map(row => leaseRow(row, true, match))), id);
+}
+
+function writeButton(label, name, key, open, target, danger = false) {
+  const node = button(label, () => startAction(node, open, target), {
+    name, key, className: danger ? "button danger" : "button",
+  });
+  node.dataset.write = "";
+  return node;
+}
+
+function portCell(row, header = false) {
+  const cell = element(header ? "th" : "td");
+  if (header) cell.scope = "row";
+  cell.append(element("span", row.port, "port"), element("code", row.bind, "bind"));
   return cell;
 }
 
-function ownerCell(listeners) {
+function pill(label, style) {
+  return element("span", label, `state ${style}`);
+}
+
+function listenerCell(tier, row) {
   const cell = element("td");
+  const status = element("div", undefined, "state-line");
+  if (row.status === "listening") status.append(pill("Listening", "live"));
+  else if (row.status === "silent") status.append(pill("Silent", "quiet"));
+  else status.append(pill("Listener unknown", "quiet"));
+
+  const zones = snapshot.zonesByRow.get(rowKey(tier, row)) ?? [];
+  if (zones.length) status.append(pill("Zone conflict", "conflict"));
+  cell.append(status);
+  appendOwners(cell, row.listeners);
+  for (const zone of zones) {
+    cell.append(jumpLink([isolatedText(zone.label)], zoneId(zone), rowId(tier, row), "row-note"));
+  }
+  return cell;
+}
+
+function appendOwners(cell, listeners) {
   const owners = new Map();
   for (const listener of listeners) {
     for (const owner of listener.owners) {
@@ -248,211 +541,213 @@ function ownerCell(listeners) {
     }
   }
   for (const [pid, name] of owners) {
-    const owner = element("span", undefined, "owner");
-    owner.append(element("bdi", name || "Unknown process"), element("span", ` · PID ${pid}`, "pid numeric"));
+    const owner = element("span", undefined, "row-note");
+    owner.append(isolatedText(name || "Unknown process"), ` · PID ${pid}`);
     cell.append(owner);
   }
-  if (!owners.size) cell.textContent = "—";
+  return owners.size;
+}
+
+function claimLink(entry) {
+  if (!entry.web || !Number.isInteger(entry.port) || entry.port < 1 || entry.port > MAX_PORT) return null;
+  const { scheme = "http", path = "/" } = entry.web;
+  if ((scheme !== "http" && scheme !== "https") || typeof path !== "string" ||
+      path.length > 128 || !WEB_PATH.test(path) || /\s/.test(path)) return null;
+  let host;
+  if (entry.bind === "127.0.0.1" || entry.bind === "0.0.0.0") host = "127.0.0.1";
+  else if (entry.bind === "::1" || entry.bind === "::") host = "[::1]";
+  else return null;
+  return scheme + "://" + host + ":" + entry.port + path;
+}
+
+function permanentDetails(row) {
+  const cell = element("td");
+  const href = claimLink(row);
+  if (href) {
+    const name = row.component || row.project;
+    const link = element("a", ["Open ", isolatedText(name), " ↗"], "web-link");
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.dataset.focusKey = `web-${rowId("permanent", row)}`;
+    link.ariaLabel = `Open ${name} on port ${row.port} (opens in a new tab)`;
+    cell.append(link, element("code", href, "link-target"));
+  }
+  if (row.used_by?.length) cell.append(element("span", ["Used by ", ...isolatedNames(row.used_by)], "row-note"));
+  if (row.container) cell.append(element("span", ["Container ", isolatedText(row.container)], "row-note"));
+  if (!cell.hasChildNodes()) cell.append(element("span", "—", "muted"));
   return cell;
 }
 
-function expiryCell(expiresAt, now) {
-  const cell = element("td", undefined, "expiry numeric");
-  if (!expiresAt) {
-    cell.textContent = "—";
+function actionsCell(actions, id, name, menu) {
+  const cell = element("td", undefined, "row-actions");
+  if (!menu) {
+    const controls = element("div", undefined, "actions");
+    controls.append(...actions);
+    cell.append(controls);
     return cell;
   }
-  // Display needs only milliseconds. Lease identities retain the full timestamp.
-  const date = Date.parse(expiresAt.replace(/(\.\d{3})\d+/, "$1"));
-  const seconds = (date - now) / 1_000;
-  const [unit, size] = RELATIVE_UNITS.find(([, secondsPerUnit]) =>
-    Math.abs(seconds) >= secondsPerUnit) || RELATIVE_UNITS.at(-1);
-  const rounded = seconds > 0 ? Math.ceil(seconds / size) : Math.floor(seconds / size);
-  const time = element("time", Number.isFinite(rounded) ? relativeTime.format(rounded, unit) : expiresAt);
-  time.dateTime = expiresAt;
-  time.title = expiresAt;
+  const details = element("details", undefined, "menu");
+  details.dataset.menu = id;
+  const summary = element("summary", "Actions ▾");
+  summary.dataset.focusKey = `actions-${id}`;
+  summary.ariaLabel = `Actions for ${name}`;
+  const controls = element("div", undefined, "menu-items");
+  controls.append(...actions);
+  details.append(summary, controls);
+  cell.append(details);
+  return cell;
+}
+
+function markMatch(row, heading, matched) {
+  if (!matched) return;
+  row.classList.add("match");
+  heading.append(element("span", "Matches filter", "row-note"));
+}
+
+function permanentRow(row, grouped, match) {
+  const id = rowId("permanent", row);
+  const tableRow = element("tr");
+  tableRow.id = id;
+  tableRow.tabIndex = -1;
+  const heading = element("th");
+  heading.scope = "row";
+  const role = row.role === "service" ? "Service" : "App";
+  heading.append(isolatedText(grouped ? (row.component || row.service) : row.project));
+  const description = !grouped || row.component ? [isolatedText(row.service), ` · ${role}`] : role;
+  heading.append(element("span", description, "row-note"),
+    element("span", ["Claimed by ", isolatedText(row.claimed_by)], "row-note"));
+  markMatch(tableRow, heading, grouped && match.filtered && match.matches("permanent", row));
+
+  const target = row.component ? `${row.project} component ${row.component} on port ${row.port}` :
+    `${row.project} on port ${row.port}`;
+  const release = row.component ? "Remove component" : "Release port";
+  const actions = [
+    writeButton("Edit", `Edit ${target}`, `edit-${id}`, openClaimEdit, row),
+    writeButton(release, row.component ? `Remove component ${target}` : `Release ${target}`,
+      `release-${id}`, openClaimRelease, row, true),
+  ];
+  if (!grouped) {
+    const label = element("span", ["Add components to ", isolatedText(row.project)]);
+    actions.push(writeButton([label], `Add components to ${row.project}`, `add-${id}`, openAppAllocation, row.project));
+  }
+  tableRow.append(heading, portCell(row), listenerCell("permanent", row), permanentDetails(row),
+    actionsCell(actions, id, target, grouped));
+  return tableRow;
+}
+
+function leaseRow(row, grouped, match) {
+  const id = rowId("lease", row);
+  const tableRow = element("tr");
+  tableRow.id = id;
+  tableRow.tabIndex = -1;
+  const heading = element("th");
+  heading.scope = "row";
+  const holder = [isolatedText(row.holder)];
+  if (row.holder_pid) holder.push(` · PID ${row.holder_pid}`);
+  heading.append(isolatedText(grouped ? row.component : row.project),
+    element("span", [isolatedText(row.purpose)], "row-note"), element("span", holder, "row-note"));
+  markMatch(tableRow, heading, grouped && match.filtered && match.matches("lease", row));
+
+  const name = `lease on port ${row.port}`;
+  tableRow.append(heading, portCell(row), listenerCell("lease", row), expiryCell(row, match.now),
+    actionsCell([
+      writeButton("Edit lease", `Edit ${name}`, `edit-${id}`, openLeaseEdit, row),
+      writeButton("Renew lease", `Renew ${name}`, `renew-${id}`, openLeaseRenew, row),
+      writeButton("Release lease", `Release ${name}`, `release-${id}`, openLeaseRelease, row, true),
+    ], id, name, true));
+  return tableRow;
+}
+
+function expiryCell(row, now) {
+  const cell = element("td", undefined, "expiry");
+  const expires = Date.parse(row.expires_at.replace(/(\.\d{3})\d+/, "$1"));
+  const seconds = (expires - now) / 1_000;
+  const [unit, size] = RELATIVE_EXPIRY_UNITS.find(([, size]) => Math.abs(seconds) >= size) ??
+    RELATIVE_EXPIRY_UNITS.at(-1);
+  const relative = Number.isFinite(seconds) ? relativeTime.format(
+    seconds < 0 ? Math.floor(seconds / size) : Math.ceil(seconds / size), unit) : "";
+  if (row.state === "overdue") cell.append(pill("Overdue", "warning"));
+  else if (row.state === "reclaimable") cell.append(pill("Reclaimable", "conflict"));
+  else if (row.state === "unknown") cell.append(pill("Lease state unknown", "quiet"));
+  else if (seconds > 0 && seconds <= EXPIRING_WINDOW_SECONDS) cell.append(pill("Expiring soon", "warning"));
+  if (relative) cell.append(element("div", relative));
+  const time = element("time", row.expires_at, "row-note");
+  time.dateTime = row.expires_at;
   cell.append(time);
   return cell;
 }
 
-function restoreFocus(opener) {
-  if (opener.isConnected) {
-    opener.focus({ preventScroll: true });
-    return;
-  }
-  const replacement = [...document.querySelectorAll("[data-release]")].find(
-    button => button.dataset.release === opener.dataset.release,
-  );
-  (replacement || leasesHeading).focus({ preventScroll: true });
+const EXPIRING_WINDOW_SECONDS = 2 * DURATION_UNITS.get("h");
+const RELATIVE_EXPIRY_UNITS = [
+  ["day", DURATION_UNITS.get("d")], ["hour", DURATION_UNITS.get("h")],
+  ["minute", DURATION_UNITS.get("m")], ["second", DURATION_UNITS.get("s")],
+];
+
+function listenerRow(row) {
+  const id = rowId("unregistered", row);
+  const tableRow = element("tr");
+  tableRow.id = id;
+  tableRow.tabIndex = -1;
+  const owners = element("td");
+  if (!appendOwners(owners, [row])) owners.textContent = "Unknown process";
+  const kinds = new Map([["ours", "Ours"], ["system", "System"], ["third-party", "Third-party"]]);
+  tableRow.append(portCell(row, true), owners, element("td", kinds.get(row.kind) ?? "Unknown"),
+    actionsCell([writeButton("Claim port", `Claim unregistered port ${row.port} on ${row.bind}`,
+      `claim-${id}`, openClaimCreate, row)], id, "", false));
+  return tableRow;
 }
 
-function openDialog(opener, title, message) {
-  cancelRefresh();
-  actionResult.textContent = "";
-  confirmation = { opener, action: null, preview: null, running: false };
-  dialogTitle.textContent = title;
-  dialogMessage.textContent = message;
-  dialogLeases.replaceChildren();
-  dialogLeases.hidden = true;
-  dialogSubmit.hidden = true;
-  dialogSubmit.disabled = true;
-  dialogCancel.disabled = false;
-  dialogCancel.textContent = "Cancel";
-  dialog.showModal();
-  return confirmation;
-}
-
-function closeDialog() {
-  const { opener, preview } = confirmation;
-  preview?.abort();
-  confirmation = null;
-  dialog.close();
-  restoreFocus(opener);
-}
-
-function offerAction(label, workingMessage, execute, closeOnSuccess = false) {
-  confirmation.action = { workingMessage, execute, closeOnSuccess };
-  dialogSubmit.textContent = label;
-  dialogSubmit.disabled = false;
-  dialogSubmit.hidden = false;
-}
-
-function showResult(message) {
-  dialogMessage.textContent = message;
-  dialogCancel.textContent = "Close";
-}
-
-async function askToSweep() {
-  const current = openDialog(sweepButton, "Sweep leases", "Checking for reclaimable leases…");
-  current.preview = new AbortController();
-  try {
-    const result = await sweep(true, current.preview);
-    if (confirmation !== current) return;
-    dialogMessage.textContent = `${sweepCounts(result, "Would remove")}. The sweep checks again when you confirm.`;
-    for (const row of result.removed) {
-      dialogLeases.append(element("li", describeLease(row)));
+function jumpLink(label, id, originId, className) {
+  const link = element("a", label, className);
+  link.href = "#" + encodeURIComponent(id);
+  link.dataset.focusKey = JSON.stringify(["jump", originId, id]);
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    if (!byId(id)) {
+      driftFilter = null;
+      kindSelect.value = "all";
+      renderRegistry();
     }
-    dialogLeases.hidden = result.removed.length === 0;
-    offerAction("Run sweep", "Running sweep…", async () => {
-      const result = await sweep(false);
-      removeLeases(result.removed);
-      return `${sweepCounts(result, "Removed")}.`;
-    });
-  } catch (error) {
-    if (confirmation === current) {
-      showResult(error.status === 401 ? error.message : `Could not preview the sweep. ${error.message}`);
-    }
-  } finally {
-    current.preview = null;
-  }
-}
-
-function sweep(dryRun, controller) {
-  return requestJson("/api/v1/sweep", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Troll-Token": token },
-    body: JSON.stringify({ dry_run: dryRun }),
-  }, controller);
-}
-
-function sweepCounts(result, removedLabel) {
-  const count = result.removed.length;
-  const leases = count === 1 ? "lease" : "leases";
-  return `${removedLabel} ${count} ${leases} · ${result.kept_overdue.length} overdue kept · ${result.kept_unknown.length} unknown kept`;
-}
-
-function describeLease(row) {
-  return `Port ${row.port} · ${row.project} · ${row.purpose}`;
-}
-
-function askToRelease(row, button) {
-  openDialog(button, "Release lease", describeLease(row));
-  offerAction("Release lease", "Releasing lease…", async () => {
-    const path = `/api/v1/leases/${row.port}?leased_at=${encodeURIComponent(row.leased_at)}`;
-    await requestJson(path, { method: "DELETE", headers: { "X-Troll-Token": token } });
-    removeLeases([row]);
-    return `Released the lease on port ${row.port}.`;
-  }, true);
-}
-
-function removeLeases(removed) {
-  if (!snapshot || !removed.length) return;
-  const keys = new Set(removed.map(row => rowKey("lease", row)));
-  const keep = row => !keys.has(rowKey("lease", row));
-  const { ports, drift } = snapshot;
-  ports.leases = ports.leases.filter(keep);
-  for (const bucket of ["claimed_silent", "leases_expiring"]) {
-    const remaining = drift[bucket].filter(row => row.tier === "permanent" || keep(row));
-    drift.counts[bucket] -= drift[bucket].length - remaining.length;
-    drift[bucket] = remaining;
-  }
-  render();
-}
-
-async function runAction() {
-  const current = confirmation;
-  const { action } = current;
-  current.running = true;
-  dialogMessage.textContent = action.workingMessage;
-  dialogMessage.focus();
-  dialogLeases.hidden = true;
-  dialogSubmit.disabled = true;
-  dialogSubmit.hidden = true;
-  dialogCancel.disabled = true;
-  try {
-    const message = await action.execute();
-    if (action.closeOnSuccess) {
-      closeDialog();
-      actionResult.textContent = message;
-    } else {
-      showResult(message);
-    }
-  } catch (error) {
-    if (action.closeOnSuccess && error.status === 409 && error.kind === "Changed") {
-      showResult("The lease changed. Review the refreshed row before releasing it.");
-    } else {
-      showResult(error.message);
-    }
-  } finally {
-    current.running = false;
-    dialogCancel.disabled = false;
-    if (confirmation === current) dialogCancel.focus();
-    // Reconcile with the registry even if the server committed before an error.
-    void refresh(true);
-  }
-}
-
-for (const button of kindButtons) {
-  button.addEventListener("click", () => {
-    kindFilter = button.dataset.kind;
-    render();
+    const target = byId(id);
+    target?.scrollIntoView({ block: "nearest" });
+    target?.focus({ preventScroll: true });
   });
+  return link;
 }
-for (const button of driftButtons) {
-  button.addEventListener("click", () => {
-    driftFilter = driftFilter === button.dataset.drift ? null : button.dataset.drift;
-    render();
-  });
-}
-refreshToggle.addEventListener("click", () => {
-  autoPaused = !autoPaused;
-  refreshToggle.textContent = autoPaused ? "Resume refresh" : "Pause refresh";
-  if (autoPaused) cancelRefresh();
-  else void refresh();
-});
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden && !confirmation) cancelRefresh();
-  else void refresh();
-});
-sweepButton.addEventListener("click", askToSweep);
-dialogSubmit.addEventListener("click", runAction);
-dialogCancel.addEventListener("click", closeDialog);
-dialog.addEventListener("cancel", event => {
-  event.preventDefault();
-  if (!confirmation.running) closeDialog();
-});
 
-refreshToggle.disabled = false;
-sweepButton.disabled = false;
-setInterval(() => void refresh(), REFRESH_INTERVAL_MS);
-void refresh();
+function zoneRow(zone) {
+  const id = zoneId(zone);
+  const row = element("tr");
+  row.id = id;
+  row.tabIndex = -1;
+  const title = element("th");
+  title.scope = "row";
+  title.append(isolatedText(zone.label));
+  if (zone.reason) title.append(element("span", [isolatedText(zone.reason)], "row-note"));
+  const ranges = element("td");
+  ranges.append(element("code", zone.ports.join(", ")));
+  const status = element("td");
+  status.append(zone.enabled ? pill("Enabled", "warning") : pill("Disabled", "quiet"));
+  const conflicts = snapshot.conflictsByZone.get(zone.label) ?? [];
+  if (conflicts.length) {
+    const list = element("ul", undefined, "zone-conflicts");
+    for (const { tier, row: allocation } of conflicts) {
+      const type = tier === "permanent" ? "claim" : "lease";
+      const item = element("li");
+      const label = [`Port ${allocation.port} · `, isolatedText(allocation.project), ` ${type}`];
+      item.append(jumpLink(label, rowId(tier, allocation), id));
+      list.append(item);
+    }
+    status.append(list);
+  } else if (zone.enabled) {
+    status.append(element("span", "No conflicts", "row-note"));
+  }
+  const verb = zone.enabled ? "Disable" : "Enable";
+  row.append(title, ranges, status, actionsCell([
+    writeButton("Edit", `Edit zone ${zone.label}`, `edit-${id}`, openZoneEdit, zone),
+    writeButton(verb, `${verb} zone ${zone.label}`, `toggle-${id}`, openZoneToggle, zone, zone.enabled),
+    writeButton("Remove", `Remove zone ${zone.label}`, `remove-${id}`, openZoneRemove, zone, true),
+  ], id, `zone ${zone.label}`, false));
+  return row;
+}

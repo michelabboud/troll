@@ -11,6 +11,7 @@ use super::SessionToken;
 
 const INDEX: &str = include_str!("../../web/index.html");
 const SCRIPT: &str = include_str!("../../web/app.js");
+const ACTIONS: &str = include_str!("../../web/actions.js");
 const STYLE: &str = include_str!("../../web/style.css");
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
                    img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -22,6 +23,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(
     Router::new()
         .route("/", get(index))
         .route("/app.js", get(script))
+        .route("/actions.js", get(actions))
         .route("/style.css", get(style))
         .with_state(Bytes::from(render_index(token.as_str(), port)))
 }
@@ -54,9 +56,17 @@ async fn index(State(page): State<Bytes>) -> impl IntoResponse {
 }
 
 async fn script() -> impl IntoResponse {
+    javascript(SCRIPT)
+}
+
+async fn actions() -> impl IntoResponse {
+    javascript(ACTIONS)
+}
+
+fn javascript(source: &'static str) -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        SCRIPT,
+        source,
     )
 }
 
@@ -92,29 +102,56 @@ mod tests {
 
     #[test]
     fn embedded_page_uses_only_local_assets_and_safe_dom_apis() {
-        for (asset, source) in [
-            ("index.html", INDEX),
-            ("app.js", SCRIPT),
-            ("style.css", STYLE),
-        ] {
+        for (asset, source) in [("app.js", SCRIPT), ("actions.js", ACTIONS)] {
+            let script: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
             for forbidden in [
-                "http://",
-                "https://",
                 "innerHTML",
-                "insertAdjacentHTML",
                 "outerHTML",
+                "insertAdjacentHTML",
                 "document.write",
-                "eval(",
-                "new Function",
+                r#"document["write"#,
+                "document['write",
+                "document[`write",
+                "newFunction",
                 "alert(",
                 "confirm(",
                 "prompt(",
             ] {
-                assert!(!source.contains(forbidden), "{asset} contains {forbidden}");
+                assert!(!script.contains(forbidden), "{asset} contains {forbidden}");
+            }
+            for name in source.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')) {
+                assert_ne!(name, "eval", "{asset} contains eval");
+            }
+            for timer in ["setTimeout(", "setInterval("] {
+                for arguments in script.split(timer).skip(1) {
+                    let arguments = arguments.trim_start_matches('(');
+                    assert!(
+                        !arguments.starts_with(['\'', '"', '`']),
+                        "{asset} passes a string to {timer}",
+                    );
+                }
             }
         }
 
+        let css: String = STYLE
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect();
+        assert!(!css.contains("@import"), "style.css imports a resource");
+        for arguments in css.split("url(").skip(1) {
+            assert!(
+                !arguments
+                    .trim_start_matches(['\'', '"'])
+                    .starts_with("http"),
+                "style.css contains a remote resource URL",
+            );
+        }
+
         let html = INDEX.to_ascii_lowercase();
+        for protocol in ["http:", "https:"] {
+            assert!(!html.contains(protocol), "index.html contains {protocol}");
+        }
         let icons: Vec<_> = html.split("<link rel=\"icon\"").skip(1).collect();
         assert!(!icons.is_empty(), "missing favicon link");
         for icon in icons {
@@ -146,16 +183,14 @@ mod tests {
                 "found an HTML event-handler attribute"
             );
         }
-        assert_eq!(
-            html.matches("<script").count(),
-            1,
-            "expected one script tag"
-        );
-        for script in html.split("<script").skip(1) {
+        let mut scripts = html.split("<script").skip(1);
+        for expected in ["/app.js", "/actions.js"] {
+            let script = scripts.next().expect("missing external script");
             let (attributes, rest) = script.split_once('>').unwrap();
             let (body, _) = rest.split_once("</script>").unwrap();
-            assert_eq!(attributes.trim(), r#"src="/app.js" defer"#);
+            assert_eq!(attributes.trim(), format!(r#"src="{expected}" defer"#));
             assert!(body.trim().is_empty(), "found inline script content");
         }
+        assert!(scripts.next().is_none(), "found an unexpected script tag");
     }
 }
