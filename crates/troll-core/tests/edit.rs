@@ -264,6 +264,7 @@ fn lease_edit_changes_purpose_and_caps_expiry_from_now_like_renew() {
     let original = store.load().unwrap().lease.remove(0);
     let clock = FixedClock(original.leased_at + SignedDuration::minutes(10));
     let policy = Policy {
+        app_range: troll_core::DEFAULT_APP_RANGE,
         lease_max: SignedDuration::hours(36),
         ..Policy::default()
     };

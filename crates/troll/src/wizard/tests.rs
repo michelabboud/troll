@@ -243,7 +243,9 @@ fn init_writes_private_config_and_first_service_claim() {
     );
     assert_eq!(result.config.status, "written");
     assert!(!result.cancelled);
-    let config = Config::parse(&f.home(), &fs::read_to_string(f.config()).unwrap(), None).unwrap();
+    let text = fs::read_to_string(f.config()).unwrap();
+    assert!(!text.contains("app_range"));
+    let config = Config::parse(&f.home(), &text, None).unwrap();
     assert_eq!(config.policy.lease_range, DEFAULT_LEASE_RANGE);
     let port = config.service_port.unwrap();
     assert_eq!(port, 7201);
@@ -295,6 +297,7 @@ fn init_refuses_invalid_or_ephemeral_lease_ranges_before_writing() {
         ("9001-9000", "at least one port"),
         ("1023-9000", "1024"),
         ("32000-32768", "ephemeral range"),
+        ("19999-20020", "app range"),
     ] {
         let f = Fixture::new();
         let mut script = Script::new([("Registry home", Yes), ("Lease range", Text(range))]);
@@ -926,7 +929,7 @@ fn exhausted_service_port_search_reports_the_default_lower_bound() {
     let f = Fixture::new();
     let config = Config::parse(
         &f.home(),
-        "service_port = 65535\nlease_range = [7201, 32767]\n",
+        "service_port = 65535\nlease_range = [7201, 32767]\napp_range = [7001, 7002]\n",
         None,
     )
     .unwrap();
@@ -945,7 +948,7 @@ fn exhausted_service_port_search_reports_the_default_lower_bound() {
 #[test]
 fn init_accepts_manual_port_when_the_automatic_search_is_exhausted() {
     let f = Fixture::new();
-    f.write_config("service_port = 65535\nlease_range = [7201, 32767]\n");
+    f.write_config("service_port = 65535\nlease_range = [7201, 32767]\napp_range = [7001, 7002]\n");
     let mut init = f.init();
     init.read_range = &|| Ok(Some(32768..=65535));
     let mut script = Script::new([
@@ -958,6 +961,9 @@ fn init_accepts_manual_port_when_the_automatic_search_is_exhausted() {
     ]);
     let result = init.run(&mut script, &mut Runner::default()).unwrap();
     assert_eq!(result.claim.unwrap().entry.port, 7000);
+    let text = fs::read_to_string(f.config()).unwrap();
+    let config = Config::parse(&f.home(), &text, Some(32768..=65535)).unwrap();
+    assert_eq!(config.policy.app_range, 7001..=7002);
     assert!(
         script
             .detail("Service port")

@@ -29,15 +29,15 @@ pub fn claim(
     request: ClaimRequest,
 ) -> Result<Permanent, UpdateError<OperationError>> {
     validate_claim(&request).map_err(UpdateError::Operation)?;
-    store.update(|registry| {
-        insert_claim(registry, request, || {
-            clock
-                .now()
-                .checked_to_offset(UtcOffset::UTC)
-                .map(OffsetDateTime::date)
-                .ok_or(OperationError::TimestampOutOfRange)
-        })
-    })
+    store.update(|registry| insert_claim(registry, request, || claim_date(clock)))
+}
+
+pub(crate) fn claim_date(clock: &dyn Clock) -> Result<Date, OperationError> {
+    clock
+        .now()
+        .checked_to_offset(UtcOffset::UTC)
+        .map(OffsetDateTime::date)
+        .ok_or(OperationError::TimestampOutOfRange)
 }
 
 /// Register dated permanent claims in one update. A refusal leaves the entire batch unwritten.
@@ -82,13 +82,7 @@ fn insert_claim(
     claimed: impl FnOnce() -> Result<Date, OperationError>,
 ) -> Result<Permanent, OperationError> {
     let port = request.port;
-    if let Some((_, project)) = registry.allocations().find(|&(number, _)| number == port) {
-        return Err(Refused::PortTaken {
-            port,
-            by: project.to_owned(),
-        }
-        .into());
-    }
+    check_port_unheld(registry, port)?;
     let permanent = Permanent {
         port,
         bind: request.bind.unwrap_or(DEFAULT_BIND),
@@ -104,6 +98,33 @@ fn insert_claim(
     };
     registry.permanent.push(permanent.clone());
     Ok(permanent)
+}
+
+pub(crate) fn check_port_unheld(registry: &Registry, port: u16) -> Result<(), Refused> {
+    if let Some((_, project)) = registry.allocations().find(|&(number, _)| number == port) {
+        return Err(Refused::PortTaken {
+            port,
+            by: project.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn check_shared_service(
+    permanent: &Permanent,
+    force_shared: bool,
+) -> Result<(), Refused> {
+    if !force_shared
+        && permanent.role == Role::Service
+        && let Some(used_by) = &permanent.used_by
+        && !used_by.is_empty()
+    {
+        return Err(Refused::SharedService {
+            port: permanent.port,
+            used_by: used_by.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// Return the sorted port numbers held by more than one registry entry.
@@ -149,18 +170,7 @@ pub fn release(
 
         match tier {
             Tier::Permanent => {
-                let permanent = &registry.permanent[index];
-                if !force_shared
-                    && permanent.role == Role::Service
-                    && let Some(used_by) = &permanent.used_by
-                    && !used_by.is_empty()
-                {
-                    return Err(Refused::SharedService {
-                        port,
-                        used_by: used_by.clone(),
-                    }
-                    .into());
-                }
+                check_shared_service(&registry.permanent[index], force_shared)?;
                 Ok(Released::Permanent(registry.permanent.remove(index)))
             }
             Tier::Lease => {

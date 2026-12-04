@@ -1,6 +1,6 @@
 use std::{fs, io, path::Path};
 
-use troll_core::Config;
+use troll_core::{Config, DEFAULT_APP_RANGE};
 
 use crate::error::CliError;
 
@@ -46,6 +46,14 @@ pub(super) fn render(home: &Path, config: &Config, port: Option<u16>) -> Result<
         duration(policy.lease_max.unsigned_abs().as_secs()),
         duration(config.sweep_interval.as_secs()),
     );
+    // Preserve a hand-configured app range when replacing an existing file.
+    if policy.app_range != DEFAULT_APP_RANGE {
+        text.push_str(&format!(
+            "app_range = [{}, {}]\n",
+            policy.app_range.start(),
+            policy.app_range.end(),
+        ));
+    }
     if config.registry_home != home {
         text.push_str(&format!(
             "registry_home = {}\n",

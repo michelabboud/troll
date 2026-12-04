@@ -40,6 +40,15 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+#[derive(Args)]
+pub struct WithCommand {
+    /// Lease a temporary stack for comma-separated component names
+    #[arg(long, value_name = "COMPONENTS", value_delimiter = ',')]
+    pub group: Option<Vec<String>>,
+    #[arg(last = true, required = true, value_name = "COMMAND", num_args = 1..)]
+    pub arguments: Vec<OsString>,
+}
+
 #[derive(Subcommand)]
 pub enum Command {
     /// Configure the lease range and claim troll's service port
@@ -89,8 +98,8 @@ pub enum Command {
         project: Option<String>,
         #[arg(long)]
         purpose: Option<String>,
-        #[arg(last = true, required = true, value_name = "COMMAND", num_args = 1..)]
-        command: Vec<OsString>,
+        #[command(flatten)]
+        command: WithCommand,
     },
     /// Check whether a port is listening, claimed or free
     Check {

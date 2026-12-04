@@ -76,6 +76,7 @@ fn lease_request() -> LeaseRequest {
 
 fn policy_for(range: RangeInclusive<u16>) -> Policy {
     Policy {
+        app_range: troll_core::DEFAULT_APP_RANGE,
         lease_range: range,
         ..Policy::default()
     }
@@ -278,6 +279,7 @@ fn policy_validates_ranges_durations_and_ephemeral_overlap() {
     );
     assert_eq!(
         Policy {
+            app_range: troll_core::DEFAULT_APP_RANGE,
             lease_default: SignedDuration::days(8),
             ..default.clone()
         }
@@ -286,6 +288,7 @@ fn policy_validates_ranges_durations_and_ephemeral_overlap() {
     );
     assert_eq!(
         Policy {
+            app_range: troll_core::DEFAULT_APP_RANGE,
             lease_max: SignedDuration::ZERO,
             ..default
         }
@@ -404,6 +407,7 @@ fn lease_respects_custom_duration_bind_and_policy_default() {
     let home = TestHome::new();
     let store = home.store();
     let policy = Policy {
+        app_range: troll_core::DEFAULT_APP_RANGE,
         lease_default: SignedDuration::hours(2),
         ..Policy::default()
     };

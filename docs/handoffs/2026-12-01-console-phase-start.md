@@ -41,8 +41,12 @@ Instructions for the orchestrator:
 - Michel's order of 2026-12-04 (relayed on the roundtable): Claude
   orchestrates only, all dev and review on `ari-*` profiles through hexe; run
   hygiene before starting; builds wait for 40 GB free disk.
-- **Next: task 4.7, apps and stacks** (development lane on `ari-sol`). The
-  task 4.10 brief must carry the backlog note on HTTP 412 for a stale tag.
+- Task 4.7, apps and stacks (core, app range, `troll with --group`), merged
+  as **0.0.46**. The `troll app` and `troll env` commands and
+  `lease --group` are task 4.9's (the plan lists them there too).
+- **Next: task 4.8, red-zone enforcement** (`ari-sol`). The task 4.9 brief
+  must add a duration to `renew_group`; the task 4.10 brief must carry the
+  HTTP 412 note (both in `BACKLOG.md`).
 
 ## Update 2026-12-04
 

@@ -14,3 +14,4 @@
 | [0010](0010-in-place-edits-use-entry-tags.md) | Edit registry entries in place with an entry tag | accepted 2026-12-01 |
 | [0011](0011-red-zones-and-registry-schema-two.md) | Store red zones in registry schema 2 | accepted 2026-12-01 |
 | [0012](0012-build-web-links-from-claim-fields.md) | Build web links from permanent claim fields | accepted 2026-12-01 |
+| [0013](0013-apps-are-project-groups.md) | Apps are project groups | accepted 2026-12-01 |

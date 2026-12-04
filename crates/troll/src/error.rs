@@ -229,6 +229,14 @@ impl CliError {
                         Refused::Stale { .. } => "Stale",
                         Refused::DurationTooLong { .. } => "DurationTooLong",
                         Refused::Ambiguous { .. } => "Ambiguous",
+                        Refused::AllocationExhausted { .. } => "AllocationExhausted",
+                        Refused::InZone { .. } => "InZone",
+                        Refused::AppAlreadyExists { .. } => "AppAlreadyExists",
+                        Refused::AppNotFound { .. } => "AppNotFound",
+                        Refused::ComponentNotFound { .. } => "ComponentNotFound",
+                        Refused::ConfirmationMismatch { .. } => "ConfirmationMismatch",
+                        Refused::AppHasDependents { .. } => "AppHasDependents",
+                        Refused::GroupNotFound { .. } => "GroupNotFound",
                     };
                     (kind, 3)
                 }
@@ -343,6 +351,55 @@ mod tests {
                 "DurationTooLong",
             ),
             (Refused::Ambiguous { port }, "Ambiguous"),
+            (
+                Refused::ServiceHasDependents { port },
+                "ServiceHasDependents",
+            ),
+            (Refused::Stale { port }, "Stale"),
+            (
+                Refused::AllocationExhausted {
+                    range: 10000..=10001,
+                    wanted: 3,
+                },
+                "AllocationExhausted",
+            ),
+            (
+                Refused::InZone {
+                    port,
+                    label: "zone".into(),
+                },
+                "InZone",
+            ),
+            (
+                Refused::AppAlreadyExists { app: "app".into() },
+                "AppAlreadyExists",
+            ),
+            (Refused::AppNotFound { app: "app".into() }, "AppNotFound"),
+            (
+                Refused::ComponentNotFound {
+                    app: "app".into(),
+                    component: "api".into(),
+                },
+                "ComponentNotFound",
+            ),
+            (
+                Refused::ConfirmationMismatch { app: "app".into() },
+                "ConfirmationMismatch",
+            ),
+            (
+                Refused::AppHasDependents {
+                    app: "app".into(),
+                    port,
+                    used_by: vec!["other".into()],
+                },
+                "AppHasDependents",
+            ),
+            (
+                Refused::GroupNotFound {
+                    group: "g-example".into(),
+                },
+                "GroupNotFound",
+            ),
         ];
         for (refusal, name) in refusals {
             assert_mapping(

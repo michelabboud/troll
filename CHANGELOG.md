@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.0.46 — 2026-12-04
+
+Apps and temporary stacks (the engine; the `troll app` and `troll env`
+commands follow with the command-line task).
+
+- An app is every permanent claim of one project, each port labelled by a
+  component such as `frontend`, `backend`, `pgdb` or `redis`. Reserving an
+  app takes one free port per component under one lock, all or nothing, from
+  a separate app range (10000–19999 by default, `app_range` in the config;
+  troll refuses a range that overlaps the lease range or the system's
+  ephemeral range). It prefers the lowest run of adjacent free ports and skips
+  claimed, listening and red-zone ports. Components can be added and removed;
+  releasing a whole app needs its name typed back and is refused while
+  another project depends on one of its ports (ADR 0013).
+- Lease groups: one temporary port per component with a shared group id,
+  renewed and released together.
+- `troll with --group frontend,backend -- <command>` gives the command
+  `PORT_FRONTEND`, `PORT_BACKEND` and `TROLL_GROUP`, and releases exactly
+  those leases when it exits, fails or is stopped.
+- The setup wizard refuses a lease range that overlaps the app range, and
+  keeps a hand-set `app_range` when it rewrites the config.
+- Plan: the lease `group` format is stated in the data model.
+
 ## 0.0.45 — 2026-12-04
 
 Fix round for the console core, from its deep review.
