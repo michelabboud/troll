@@ -71,10 +71,18 @@ Instructions for the orchestrator:
   focused reviews; **ruled 2026-12-04** and merged as **0.0.53**
   (`docs/reviews/2026-12-04-batch-D-review.md`). The planner's section 3.5
   patch is applied with it.
-- Next: the letters (4.4, 4.5), docs (5.1) and the release gate (5.2). The
-  maintainer's installed troll is still 0.0.42; installing 0.0.53 migrates
-  the live registry to schema 2 on its first write (a backup is kept) and
-  needs the maintainer's yes.
+- Letters sent 2026-12-04: task 4.4 (ports rule text) on `pub:foxy-roundtable`
+  to the playbook sessions (`1796392966313-0`); task 4.5 to
+  `dm:claude@telefox-gateway` (`1796392971692-0`) and, for jobseek-ai (no
+  bridge address found), on the roundtable (`1796392976369-0`). Each closes on
+  an acknowledgement to `dm:coordinator@troll`; 4.5 also needs a week with no
+  new claim files.
+- 0.0.53 installed on the maintainer's machine on his yes (2026-12-04): user
+  service restarted, health 200, `troll doctor` all ok, page and Origin rule
+  checked. The live registry is still schema 1 and migrates on its first
+  write (a `.bak` is kept; a pre-install copy is in the lanes' reports folder).
+- Next: task 5.1 (docs), then 5.2 (release gate G2: the maintainer's high
+  deep review, then `v0.1.0`).
 
 ## Update 2026-12-04
 
