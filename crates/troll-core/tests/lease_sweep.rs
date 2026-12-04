@@ -36,6 +36,8 @@ fn lease_at(port: u16, expires_at: OffsetDateTime, holder_pid: Option<u32>) -> L
         holder_pid,
         leased_at: clock().now() - SignedDuration::days(1),
         expires_at,
+        component: None,
+        group: None,
     }
 }
 

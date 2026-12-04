@@ -102,6 +102,8 @@ mod tests {
             role: Role::App,
             container: None,
             used_by: None,
+            web: None,
+            component: None,
         }
     }
     fn lease(port: u16, now: OffsetDateTime, minutes: i64) -> Lease {
@@ -114,6 +116,8 @@ mod tests {
             holder_pid: None,
             leased_at: now - SignedDuration::hours(1),
             expires_at: now + SignedDuration::minutes(minutes),
+            component: None,
+            group: None,
         }
     }
     #[test]
@@ -129,6 +133,7 @@ mod tests {
                 lease(8005, now, 120),
                 lease(8006, now, 0),
             ],
+            zone: Vec::new(),
         };
         let listeners = [
             (8000, "::".parse().unwrap()),

@@ -223,8 +223,10 @@ impl CliError {
                         Refused::RangeExhausted { .. } => "RangeExhausted",
                         Refused::NotHolder { .. } => "NotHolder",
                         Refused::SharedService { .. } => "SharedService",
+                        Refused::ServiceHasDependents { .. } => "ServiceHasDependents",
                         Refused::NotFound { .. } => "NotFound",
                         Refused::Changed { .. } => "Changed",
+                        Refused::Stale { .. } => "Stale",
                         Refused::DurationTooLong { .. } => "DurationTooLong",
                         Refused::Ambiguous { .. } => "Ambiguous",
                     };
@@ -396,6 +398,8 @@ mod tests {
                     holder_pid: None,
                     leased_at,
                     expires_at: leased_at + SignedDuration::hours(1),
+                    component: None,
+                    group: None,
                 });
                 Ok(())
             })

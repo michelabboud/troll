@@ -151,6 +151,8 @@ pub fn lease(
             holder_pid: request.holder_pid,
             leased_at,
             expires_at,
+            component: None,
+            group: None,
         };
         registry.lease.push(lease.clone());
         Ok(lease)
@@ -175,11 +177,19 @@ pub fn renew(
         )?;
         check_lease_identity(lease, expected_leased_at)?;
         check_holder(lease, holder)?;
-        let duration = requested_duration(policy, duration)?.min(policy.lease_max);
-        let (_, expires_at) = lease_times(clock, duration)?;
-        lease.expires_at = expires_at;
+        lease.expires_at = capped_expiry(policy, clock, duration)?;
         Ok(lease.clone())
     })
+}
+
+pub(crate) fn capped_expiry(
+    policy: &Policy,
+    clock: &dyn Clock,
+    duration: Option<SignedDuration>,
+) -> Result<OffsetDateTime, OperationError> {
+    let duration = requested_duration(policy, duration)?.min(policy.lease_max);
+    let (_, expiry) = lease_times(clock, duration)?;
+    Ok(expiry)
 }
 
 fn requested_duration(
