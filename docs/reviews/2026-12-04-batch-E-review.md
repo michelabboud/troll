@@ -93,3 +93,58 @@ Static review only: build and test execution was unavailable in this lane. I fou
 4. **Informational — manual refresh can make an action preflight report a false failure** ([actions.js](/home/michel/projects/troll/crates/troll/web/actions.js:1194)). The button calls `refresh({ fresh: true })`, which aborts the prior request. If an action is awaiting that request in `startAction` or `readForAction`, its old promise resolves `false` after being superseded, and the action reports that its registry read failed even if the replacement refresh succeeds. The request identity checks prevent the old request from overwriting the snapshot or raising the global fetch-error banner.
 
 5. **Minor — design token contrast figure conflicts with its table** ([tokens.json](/home/michel/projects/troll/docs/design/console-design-system/project/tokens.json:29)). It says `--control` is `3.29:1 on band and soft`, while the accessibility table reports `3.50:1` on band and `3.29:1` on soft.
+
+---
+
+## Focused re-review of the fixes — Ari `gpt-6.2-sol` at xhigh, verbatim
+
+**Target:** `ba5b833` (the batch E fixes) · **Base for the fixes:** `4ad3a52`
+· success · 787,209 in / 14,830 out · 400 s · hexe profile `ari-sol-deep`
+
+Run under rule 3.5: a batch is ruled only once a focused review of the pinned
+target plus its fix commits, at the depth of the review that found the defect,
+has returned and been validated. The coordinator's gate on `ba5b833` was given
+to it as evidence: 537 tests passed, 0 failed, formatting and lint clean.
+
+**Outcome: batch E stays open.** Findings 2, 3 and 4 are resolved. Finding 1 is
+**not** resolved: the bounded retry the coordinator's own brief asked for is
+reachable by four successive **Refresh now** clicks, which brings the false
+failure message back. The coordinator validated that against source — the loop
+re-awaits three times after the initial read, so a fourth supersession leaves
+`result === null` and the throw fires — and owns the defect, since the
+instruction to fall back to the error message at the bound was its own.
+
+Findings 7 and 8 are new. The coordinator recomputed finding 7's figures
+independently and confirms them: `muted` on `accent-soft` is 5.7231:1 light and
+5.6812:1 dark, so the accessibility page's claim that the weakest pair is 5.88:1
+is wrong. `text` on `soft` measures 14.1468:1 light and 12.3719:1 dark.
+
+Round three addresses findings 1, 6, 7 and 8. Finding 5 is accepted as recorded.
+
+**Keep batch E open.** At `ba5b833`, four successive **Refresh now** clicks can still make an action report a failed registry read while the newest read succeeds.
+
+1. **Not resolved — Blocking. Manual refresh can still report a false action failure.** `refreshForAction` counts the initial read plus three replacements, then returns `result === true`. In a mocked run of the committed scripts, one and three replacements let the action open. Four replacements left the dialog closed and displayed “Could not open this action: the registry could not be refreshed.” The newest read then succeeded and cleared the fetch banner. The masthead button stays enabled during this preflight. [actions.js:6](/home/michel/projects/troll/crates/troll/web/actions.js:6) · [actions.js:1203](/home/michel/projects/troll/crates/troll/web/actions.js:1203)
+
+   The loop is bounded. `if (request !== refreshRequest) return null` means the request that just returned `null` has already lost ownership. JavaScript reads `refreshRequest` and `.promise` synchronously before yielding at `await`. Replacement aborts the captured request, and each fetch and body read has a 10-second abort timer. On normal completion, the current read sets `stale` before `finally` clears `refreshRequest`, so `!stale` reflects the completed result. **Pause refresh** can also clear a cancelled automatic read, leaving the previous `stale` value. With a stale snapshot, this preserves the existing failure message on cancellation. [app.js:116](/home/michel/projects/troll/crates/troll/web/app.js:116) · [app.js:177](/home/michel/projects/troll/crates/troll/web/app.js:177) · [app.js:225](/home/michel/projects/troll/crates/troll/web/app.js:225) · [actions.js:1209](/home/michel/projects/troll/crates/troll/web/actions.js:1209)
+
+   The automatic cycle, page Retry and post-success refresh discard the return value. The `CommittedNotDurable` branch still treats a falsy result as a refresh failure, but its fresh read runs inside the modal, where the masthead is inert and automatic polling joins the current read. `recoverFromRefusal` and `reloadConfirmation` inherit `readForAction`’s helper, while `reloadPatchTarget` uses a separate entity read. A failed preflight still installs `session.recover`. Clicking **Retry read** clears that callback before invoking it, and another failure can install it again. I found no additional reachable supersession error in these callers. [app.js:235](/home/michel/projects/troll/crates/troll/web/app.js:235) · [actions.js:226](/home/michel/projects/troll/crates/troll/web/actions.js:226) · [actions.js:261](/home/michel/projects/troll/crates/troll/web/actions.js:261) · [actions.js:318](/home/michel/projects/troll/crates/troll/web/actions.js:318) · [actions.js:387](/home/michel/projects/troll/crates/troll/web/actions.js:387)
+
+2. **Resolved — Listener state.** `listener === "all" || listener === state` gives permanent claims and leases exactly one state. Missing, null and unexpected statuses map to **Listener unknown**. Unregistered rows map to **Listening** because they are observed sockets, and their table has no listener-state pill. The three select labels match the registered-row pills, with **Any listener state** clearing this filter. The predicate selected exactly one state in all 18 mocked tier/status cases. `filtered` still drives “No matching entries,” and apps and stacks use `rows.some(...)` for visibility, then render every member and mark each match. Red zones remain visible when a conflict matches. [app.js:363](/home/michel/projects/troll/crates/troll/web/app.js:363) · [app.js:416](/home/michel/projects/troll/crates/troll/web/app.js:416) · [app.js:498](/home/michel/projects/troll/crates/troll/web/app.js:498) · [app.js:539](/home/michel/projects/troll/crates/troll/web/app.js:539) · [index.html:62](/home/michel/projects/troll/crates/troll/web/index.html:62)
+
+3. **Resolved — Contrast table coverage.** The Rust guard and the accessibility table name the same 24 pairs. I recomputed every published value from the shipped CSS and matched all 48 figures to two decimal places. `accent-text` on `accent-hover` measures **9.3662:1 light** and **9.7933:1 dark**. Actual stylesheet coverage is wider than the table, as finding 7 shows. [web.rs:152](/home/michel/projects/troll/crates/troll/src/serve/web.rs:152) · [accessibility.md:12](/home/michel/projects/troll/docs/design/console-design-system/project/accessibility.md:12)
+
+4. **Resolved — Recorded design-system discrepancies.** The Masthead card and preview now show the timestamp, **Refresh now** and **Pause refresh**, in shipped order. The `control` note correctly gives **3.41:1** on canvas, **3.69:1** on surface, **3.50:1** on band and **3.29:1** on soft in the light theme. The card still has a separate startup timing error, in finding 8. [Masthead card](/home/michel/projects/troll/docs/design/console-design-system/project/components/Masthead/README.md:34) · [Masthead preview](/home/michel/projects/troll/docs/design/console-design-system/project/components/Masthead/preview.html:9) · [index.html:23](/home/michel/projects/troll/crates/troll/web/index.html:23) · [tokens.json:29](/home/michel/projects/troll/docs/design/console-design-system/project/tokens.json:29)
+
+5. **Not resolved — Informational. The asset tests still depend on source strings.** Requiring the toggle statement with `snapshot.drift.counts[key] > 0` is a narrow net improvement. It catches a direct inversion that `contains("DRIFT_INK")` would miss, at the cost of failing on equivalent reformatting. The control check still accepts any occurrence of an ID in either script. Both backlog entries accurately record the remaining gaps, including the palette parser’s inability to see later overrides. [web.rs:132](/home/michel/projects/troll/crates/troll/src/serve/web.rs:132) · [web.rs:199](/home/michel/projects/troll/crates/troll/src/serve/web.rs:199) · [BACKLOG.md:67](/home/michel/projects/troll/BACKLOG.md:67)
+
+6. **Minor — The 0.0.56 changelog overstates refresh recovery.** “Now follow whichever read actually finishes” promises behavior the four-read cap does not deliver. The other 0.0.56 claims hold for the recorded fixes, and the published 0.0.55 entry was preserved. [CHANGELOG.md:12](/home/michel/projects/troll/CHANGELOG.md:12)
+
+7. **Minor — The accessibility prose overstates contrast coverage.** A pressed summary tile combines `.metric-label { color: var(--muted); }` with `background: var(--accent-soft)`. That unguarded pair measures **5.72:1 light** and **5.68:1 dark**, below the prose’s claimed weakest value of 5.88:1. Secondary-button hover also uses an unguarded `text` on `soft` pair. Both pass 4.5:1 today, but either can regress without the palette test failing. [accessibility.md:8](/home/michel/projects/troll/docs/design/console-design-system/project/accessibility.md:8) · [accessibility.md:70](/home/michel/projects/troll/docs/design/console-design-system/project/accessibility.md:70) · [style.css:105](/home/michel/projects/troll/crates/troll/web/style.css:105) · [style.css:130](/home/michel/projects/troll/crates/troll/web/style.css:130) · [style.css:232](/home/michel/projects/troll/crates/troll/web/style.css:232)
+
+8. **Minor — The Masthead card misstates when Pause becomes available.** It says the button is enabled “once the first snapshot lands.” Startup runs `refreshToggle.disabled = false` before `void refresh()`, so the operator can pause the automatic cycle before any snapshot arrives. [Masthead card](/home/michel/projects/troll/docs/design/console-design-system/project/components/Masthead/README.md:19) · [actions.js:1236](/home/michel/projects/troll/crates/troll/web/actions.js:1236)
+
+**Scope and version.** Production changes are confined to the console assets. The Rust change is test-only, and the range contains no core, HTTP route, registry or dependency changes. `VERSION`, the workspace version, all three workspace entries in `Cargo.lock` and the three versioned plugin manifests agree on `0.0.56`.
+
+**Verification.** `git diff --check`, syntax checks on both pinned scripts, the mocked JavaScript checks and the independent palette calculation passed. **Unavailable in this lane** were `just ci`, the Rust tests, formatting and lint checks, and live-browser checks for click timing, modal recovery, grouped rendering and visual contrast. The coordinator reported 537 tests, zero failures, and clean formatting and lint on `ba5b833`.
+
+The [cold-read note](/home/michel/projects/troll/target/tmp/review-E-refix-coldread.md) was saved before opening other review material. I ran `git check-ignore` on the note path, which can consult worktree ignore rules. All review evidence came from the pinned Git objects.
