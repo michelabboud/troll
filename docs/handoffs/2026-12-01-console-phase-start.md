@@ -53,9 +53,13 @@ Instructions for the orchestrator:
   (group renew and release routes, no stack edit; `force_shared` on component
   removal; `[::1]` links).
 - Task 4.9, command line and MCP, merged as **0.0.49** (host gate 477 tests).
-- **Next: task 4.10, HTTP routes** (`ari-sol`; security floor, so a deep
-  review on `ari-sol-deep` follows its merge). Then 4.12 the page, once the
-  maintainer approves the design (gate G3), then 4.13 docs and batch D.
+- Task 4.10, HTTP routes, deep-reviewed (Does not hold; two findings fixed,
+  rulings in `docs/reviews/2026-12-04-task-4.10-deep-review.md`) and merged
+  as **0.0.50**.
+- **Waiting on the maintainer: gate G3** (the console design; private page
+  link in the local notes). Then task 4.12, the page (`ari-sol`), then 4.13
+  docs and skills (including the HTTP guide note in `BACKLOG.md`), then the
+  batch D reviews.
 
 ## Update 2026-12-04
 

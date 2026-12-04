@@ -89,8 +89,7 @@ pub(super) fn edit_snapshot(
     }
     // A change after the snapshot, including a component move, is checked by
     // the core under the registry lock before the port can be edited.
-    let entry =
-        context.mutation_result(edit_permanent(&context.store, port, &tag, changes.fields))?;
+    let entry = edit_permanent(&context.store, port, &tag, changes.fields)?;
     Ok(EditOutput {
         schema: SCHEMA,
         claim: entry.into(),
@@ -119,7 +118,7 @@ pub(crate) fn build_lease_edit(
     };
     // A missing home is equivalent to an empty registry for reads.
     context.ensure_registry_home()?;
-    let entry = context.mutation_result(edit_lease(
+    let entry = edit_lease(
         &context.store,
         &context.config.policy,
         &SystemClock,
@@ -127,7 +126,7 @@ pub(crate) fn build_lease_edit(
         expected_tag,
         purpose,
         duration,
-    ))?;
+    )?;
     Ok(LeaseEditOutput {
         schema: SCHEMA,
         lease: entry.into(),

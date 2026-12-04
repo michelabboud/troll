@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.50 — 2026-12-04
+
+The console's HTTP routes.
+
+- Routes for the web page: create, edit and release permanent claims; edit
+  leases; red zones (list, add, edit, enable, disable, remove); apps
+  (list, show, reserve, add and remove components, release with the app's
+  name as confirmation); temporary stacks (lease, renew and release by group
+  id). Reads and the replies to changes carry each entry's tag and web link.
+- Guards: the page token on every change, now including `PATCH`; a request
+  from another site's page (a foreign, `null` or repeated `Origin`) is
+  refused; every edit needs the entry's current tag in `If-Match` (428 when
+  missing, 412 when stale); request bodies are capped at 64 KiB.
+- An edit that would break the registry's rules is now reported as an
+  invalid request (exit 2, HTTP 400), never as a corrupt registry.
+- Each red zone lists all of its own conflicts, also where zones overlap.
+  New zones cannot be named `.` or `..`.
+- Deep review record: `docs/reviews/2026-12-04-task-4.10-deep-review.md`.
+
 ## 0.0.49 — 2026-12-04
 
 The console's command line and MCP tools.

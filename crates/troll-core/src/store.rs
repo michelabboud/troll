@@ -110,6 +110,7 @@ impl Store {
     /// The registry home must exist.
     ///
     /// A closure error or invalid registry leaves the registry and backup intact.
+    /// Validation failures after the closure return [`StoreError::InvalidChange`].
     /// A successful update of a schema-1 file writes the current schema.
     /// An identical serialized body leaves both files intact. The closure must not
     /// re-enter the store for the same home. If the final directory sync fails,
@@ -129,7 +130,7 @@ impl Store {
         if registry.schema == LEGACY_SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
         }
-        validate(&registry).map_err(|source| validation_error(&path, source))?;
+        validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
         self.write(&path, &backup, &registry, previous.as_ref())?;
         Ok(result)
     }

@@ -134,6 +134,12 @@ pub(crate) fn enabled_zone_ranges(
 /// Add a zone and report the existing allocations it covers.
 pub fn add_zone(store: &Store, zone: Zone) -> Result<ZoneResult, UpdateError<OperationError>> {
     store.update(|registry| {
+        if matches!(zone.label.as_str(), "." | "..") {
+            return Err(OperationError::InvalidRequest(format!(
+                "zone label {:?} is a reserved URL path segment",
+                zone.label
+            )));
+        }
         if registry.zone.iter().any(|entry| entry.label == zone.label) {
             return Err(Refused::ZoneExists { label: zone.label }.into());
         }
@@ -149,7 +155,7 @@ pub fn set_zone_enabled(
     label: &str,
     enabled: bool,
 ) -> Result<ZoneResult, UpdateError<OperationError>> {
-    change_zone(store, label, |zone| zone.enabled = enabled)
+    edit_zone_fields(store, label, None, ZoneChanges::default(), Some(enabled))
 }
 
 /// Edit a zone's reason or replace its port list.
@@ -158,25 +164,46 @@ pub fn edit_zone(
     label: &str,
     changes: ZoneChanges,
 ) -> Result<ZoneResult, UpdateError<OperationError>> {
-    change_zone(store, label, |zone| {
+    edit_zone_fields(store, label, None, changes, None)
+}
+
+/// Edit zone fields and enabled state together if the tag matches under the lock.
+pub fn edit_zone_if_match(
+    store: &Store,
+    label: &str,
+    expected_tag: &str,
+    changes: ZoneChanges,
+    enabled: Option<bool>,
+) -> Result<ZoneResult, UpdateError<OperationError>> {
+    edit_zone_fields(store, label, Some(expected_tag), changes, enabled)
+}
+
+fn edit_zone_fields(
+    store: &Store,
+    label: &str,
+    expected_tag: Option<&str>,
+    changes: ZoneChanges,
+    enabled: Option<bool>,
+) -> Result<ZoneResult, UpdateError<OperationError>> {
+    store.update(|registry| {
+        let index = zone_index(registry, label)?;
+        let zone = &mut registry.zone[index];
+        if expected_tag.is_some_and(|expected| expected != zone.entry_tag()) {
+            return Err(Refused::StaleZone {
+                label: label.into(),
+            }
+            .into());
+        }
         if let Some(reason) = changes.reason {
             zone.reason = reason;
         }
         if let Some(ports) = changes.ports {
             zone.ports = ports;
         }
-    })
-}
-
-fn change_zone(
-    store: &Store,
-    label: &str,
-    change: impl FnOnce(&mut Zone),
-) -> Result<ZoneResult, UpdateError<OperationError>> {
-    store.update(|registry| {
-        let index = zone_index(registry, label)?;
-        change(&mut registry.zone[index]);
-        let zone = registry.zone[index].clone();
+        if let Some(enabled) = enabled {
+            zone.enabled = enabled;
+        }
+        let zone = zone.clone();
         let conflicts = zone.conflicts(registry);
         Ok(ZoneResult { zone, conflicts })
     })

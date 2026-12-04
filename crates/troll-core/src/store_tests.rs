@@ -662,10 +662,9 @@ fn invalid_closure_result_preserves_registry_and_backup() {
     });
     assert!(matches!(
         result,
-        Err(UpdateError::Store(StoreError::Invalid {
-            path,
+        Err(UpdateError::Store(StoreError::InvalidChange {
             source: ValidationError::Project { entry },
-        })) if path == home.registry() && entry.port == 8123
+        })) if entry.port == 8123
     ));
     home.assert_seed_intact(INITIAL_REGISTRY.as_bytes());
 }

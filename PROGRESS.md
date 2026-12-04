@@ -27,6 +27,7 @@
 | 4W web console | 4.8 red-zone enforcement, zone operations, init offer | done 2026-12-04 | `checkpoint/0.0.47` |
 | 4W web console | 4.11 console design (brief and mockup) | done 2026-12-04, **awaiting gate G3** (maintainer approves) | `checkpoint/0.0.48` |
 | 4W web console | 4.9 command line and MCP parity | done 2026-12-04 | `checkpoint/0.0.49` |
+| 4W web console | 4.10 HTTP routes and guards; deep review ruled, fixes in | done 2026-12-04 | `checkpoint/0.0.50` |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |
 | 7 Windows | 7.1 to 7.4 | | |

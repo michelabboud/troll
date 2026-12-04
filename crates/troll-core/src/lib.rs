@@ -32,12 +32,14 @@ pub use lease::{
 };
 pub use model::{DEFAULT_BIND, Lease, Permanent, Registry, Role, SCHEMA_VERSION, Web, Zone};
 pub use ops::{
-    ClaimRequest, Released, claim, claim_batch, duplicate_ports, release, release_lease,
+    ClaimRequest, Released, claim, claim_batch, duplicate_ports, release, release_claim,
+    release_lease,
 };
 pub use probe::{Clock, ListenerCheck, ProbeError, ProcessCheck, SystemClock};
 pub use store::{DEFAULT_LOCK_TIMEOUT, Store};
 pub use sweep::{SweepReport, list_leases, sweep};
 pub use validate::{Entry, TextField, Tier, ValidationError, binds_overlap, validate};
 pub use zone::{
-    ZoneChanges, ZoneConflict, ZoneResult, add_zone, edit_zone, remove_zone, set_zone_enabled,
+    ZoneChanges, ZoneConflict, ZoneResult, add_zone, edit_zone, edit_zone_if_match, remove_zone,
+    set_zone_enabled,
 };

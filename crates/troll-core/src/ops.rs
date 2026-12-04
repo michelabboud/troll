@@ -204,6 +204,28 @@ pub fn release(
     })
 }
 
+/// Release the sole permanent claim on a port, with confirmation for shared services.
+/// A port held only by a lease returns [`Refused::NotFound`].
+pub fn release_claim(
+    store: &Store,
+    port: u16,
+    force_shared: bool,
+) -> Result<Permanent, UpdateError<OperationError>> {
+    store.update(|registry| {
+        let index = only_match(
+            port,
+            registry
+                .permanent
+                .iter()
+                .enumerate()
+                .filter(|(_, claim)| claim.port == port)
+                .map(|(index, _)| index),
+        )?;
+        check_shared_service(&registry.permanent[index], force_shared)?;
+        Ok(registry.permanent.remove(index))
+    })
+}
+
 /// Release the sole lease on a port after checking any supplied holder and start time.
 /// Permanent claims are excluded from the match.
 pub fn release_lease(

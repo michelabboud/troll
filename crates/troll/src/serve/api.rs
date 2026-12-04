@@ -1,15 +1,16 @@
-use std::{fmt, marker::PhantomData, net::IpAddr, sync::Arc, time::Instant};
+use std::{fmt, marker::PhantomData, net::IpAddr, num::NonZeroU16, sync::Arc, time::Instant};
 
 use axum::{
     Json, Router,
+    body::{Body, Bytes, HttpBody},
     extract::{
-        Path, Request, State,
+        DefaultBodyLimit, FromRequest, Path, Request, State,
         rejection::{JsonRejection, PathRejection},
     },
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
 };
 use clap::ValueEnum;
 use serde::{
@@ -18,13 +19,16 @@ use serde::{
 };
 use time::{OffsetDateTime, SignedDuration};
 use tokio::task::spawn_blocking;
-use troll_core::parse_duration;
+use troll_core::{Role, Zone, ZoneChanges, parse_duration};
 
 use crate::{
-    cli::{KindArg, LeaseArgs, RoleArg},
+    cli::{
+        AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, RoleArg, WebArgs, WebScheme,
+    },
     commands::{
-        Context, inspect, list, registry,
+        Context, app, edit, inspect, list, registry,
         timestamp::{deserialize_leased_at, parse_leased_at},
+        zone,
     },
     error::{CliError, ErrorOutput},
     output::SCHEMA,
@@ -34,6 +38,7 @@ use super::{SessionToken, log::Logger, web};
 
 const TOKEN_HEADER: &str = "x-troll-token";
 const JSON_TYPE: &str = "application/json";
+const MAX_BODY_BYTES: usize = 64 * 1024;
 const DEFAULT_HTTP_PORT: u16 = 80;
 const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 
@@ -45,6 +50,15 @@ pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log:
         .route("/api/v1/ports/{port}", get(check))
         .route("/api/v1/drift", get(drift))
         .route(
+            "/api/v1/claims",
+            post(claim).route_layer(middleware::from_fn(require_json)),
+        )
+        .route(
+            "/api/v1/claims/{port}",
+            delete(release_claim)
+                .merge(patch(edit_claim).route_layer(middleware::from_fn(require_json))),
+        )
+        .route(
             "/api/v1/leases",
             post(lease).route_layer(middleware::from_fn(require_json)),
         )
@@ -52,7 +66,37 @@ pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log:
             "/api/v1/leases/{port}/renew",
             post(renew).route_layer(middleware::from_fn(require_json)),
         )
-        .route("/api/v1/leases/{port}", delete(release))
+        .route(
+            "/api/v1/leases/{port}",
+            delete(release).merge(patch(edit_lease).route_layer(middleware::from_fn(require_json))),
+        )
+        .route(
+            "/api/v1/lease-groups/{group}/renew",
+            post(renew_group).route_layer(middleware::from_fn(require_json)),
+        )
+        .route("/api/v1/lease-groups/{group}", delete(release_group))
+        .route(
+            "/api/v1/zones",
+            get(zones).merge(post(add_zone).route_layer(middleware::from_fn(require_json))),
+        )
+        .route(
+            "/api/v1/zones/{label}",
+            delete(remove_zone)
+                .merge(patch(edit_zone).route_layer(middleware::from_fn(require_json))),
+        )
+        .route(
+            "/api/v1/apps",
+            get(apps).merge(post(reserve_app).route_layer(middleware::from_fn(require_json))),
+        )
+        .route("/api/v1/apps/{app}", get(show_app).delete(release_app))
+        .route(
+            "/api/v1/apps/{app}/components",
+            post(add_components).route_layer(middleware::from_fn(require_json)),
+        )
+        .route(
+            "/api/v1/apps/{app}/components/{component}",
+            delete(remove_component),
+        )
         .route(
             "/api/v1/sweep",
             post(sweep).route_layer(middleware::from_fn(require_json)),
@@ -85,16 +129,18 @@ impl Access {
     }
 
     fn check(&self, request: &Request) -> Result<(), ApiError> {
-        let allowed_host = single_header(request.headers(), header::HOST)
-            .is_some_and(|host| self.allows_host(host.as_bytes()));
-        if !allowed_host {
+        let headers = request.headers();
+        let Some(host) = single_header(headers, header::HOST)
+            .map(HeaderValue::as_bytes)
+            .filter(|host| self.allows_host(host))
+        else {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "Forbidden",
                 "Host is not allowed",
                 3,
             ));
-        }
+        };
         if request
             .uri()
             .authority()
@@ -107,18 +153,42 @@ impl Access {
                 3,
             ));
         }
-        if matches!(*request.method(), Method::POST | Method::DELETE)
-            && !single_header(request.headers(), TOKEN_HEADER)
+        if matches!(
+            *request.method(),
+            Method::POST | Method::PATCH | Method::DELETE
+        ) {
+            // Browsers provide Origin. Local clients may authenticate with the token alone.
+            if headers.contains_key(header::ORIGIN) && !self.is_same_origin(headers, host) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "Forbidden",
+                    "Origin is not allowed",
+                    3,
+                ));
+            }
+            if !single_header(headers, TOKEN_HEADER)
                 .is_some_and(|token| self.token.matches(token.as_bytes()))
-        {
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "Unauthorized",
-                "a valid X-Troll-Token is required",
-                3,
-            ));
+            {
+                return Err(ApiError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "Unauthorized",
+                    "a valid X-Troll-Token is required",
+                    3,
+                ));
+            }
         }
         Ok(())
+    }
+
+    fn is_same_origin(&self, headers: &HeaderMap, host: &[u8]) -> bool {
+        let authority = single_header(headers, header::ORIGIN)
+            .and_then(|origin| origin.as_bytes().strip_prefix(b"http://"));
+        authority.is_some_and(|authority| {
+            self.allows_host(authority)
+                && (authority == host
+                    || authority.strip_suffix(b":80") == Some(host)
+                    || host.strip_suffix(b":80") == Some(authority))
+        })
     }
 }
 
@@ -152,7 +222,10 @@ async fn guard_request(
         .into_response(),
         // Axum otherwise maps HEAD to GET automatically.
         Ok(()) if method == Method::HEAD => not_found().await.into_response(),
-        Ok(()) => next.run(request).await,
+        Ok(()) => match buffer_request(request).await {
+            Ok(request) => next.run(request).await,
+            Err(error) => error.into_response(),
+        },
     };
     web::apply_browser_headers(response.headers_mut());
     log.line(format_args!(
@@ -163,6 +236,31 @@ async fn guard_request(
         started.elapsed().as_millis(),
     ));
     response
+}
+
+async fn buffer_request(request: Request) -> Result<Request, ApiError> {
+    // Enforce the limit even on routes whose handlers ignore the body.
+    if request.body().is_end_stream() {
+        return Ok(request);
+    }
+    let (parts, body) = request.into_parts();
+    let mut body_request = Request::new(body);
+    DefaultBodyLimit::max(MAX_BODY_BYTES).apply(&mut body_request);
+    let bytes = Bytes::from_request(body_request, &())
+        .await
+        .map_err(|error| {
+            if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiError::new(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "PayloadTooLarge",
+                    "request body exceeds 64 KiB",
+                    2,
+                )
+            } else {
+                ApiError::bad_request("could not read request body")
+            }
+        })?;
+    Ok(Request::from_parts(parts, Body::from(bytes)))
 }
 
 async fn require_json(request: Request, next: Next) -> Response {
@@ -210,12 +308,126 @@ async fn check(
     port: Result<Path<u16>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let port = path_port(port)?;
-    let result = blocking(context, move |context| inspect::build_check(context, port)).await?;
+    let result = blocking(context, move |context| {
+        inspect::build_tagged_check(context, port)
+    })
+    .await?;
     reply(StatusCode::OK, result)
 }
 
 async fn drift(State(context): State<Arc<Context>>) -> Result<Response, ApiError> {
     let result = blocking(context, |context| list::build_drift(context, None, None)).await?;
+    reply(StatusCode::OK, result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimBody {
+    port: NonZeroU16,
+    project: String,
+    service: String,
+    bind: Option<IpAddr>,
+    #[serde(default)]
+    role: Role,
+    container: Option<String>,
+    used_by: Option<Vec<String>>,
+    web: Option<String>,
+    web_scheme: Option<WebScheme>,
+    component: Option<String>,
+}
+
+async fn claim(
+    State(context): State<Arc<Context>>,
+    body: Result<Json<JsonObject<ClaimBody>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let body = json_body(body)?;
+    let args = ClaimArgs {
+        port: body.port.get(),
+        project: body.project,
+        service: body.service,
+        bind: body.bind,
+        role: role_arg(body.role),
+        container: body.container,
+        used_by: body.used_by,
+        web: WebArgs {
+            web: body.web,
+            web_scheme: body.web_scheme,
+        },
+        component: body.component,
+    };
+    let result = blocking(context, move |context| registry::build_claim(context, args)).await?;
+    reply(StatusCode::CREATED, result)
+}
+
+fn role_arg(role: Role) -> RoleArg {
+    match role {
+        Role::App => RoleArg::App,
+        Role::Service => RoleArg::Service,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimEditBody {
+    service: Option<String>,
+    role: Option<Role>,
+    bind: Option<IpAddr>,
+    used_by: Option<Vec<String>>,
+    #[serde(default)]
+    clear_used_by: bool,
+    container: Option<String>,
+    web: Option<String>,
+    web_scheme: Option<WebScheme>,
+    #[serde(default)]
+    no_web: bool,
+    component: Option<String>,
+    #[serde(default)]
+    no_component: bool,
+}
+
+async fn edit_claim(
+    State(context): State<Arc<Context>>,
+    port: Result<Path<u16>, PathRejection>,
+    headers: HeaderMap,
+    body: Result<Json<JsonObject<ClaimEditBody>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let tag = if_match(&headers)?;
+    let port = path_port(port)?;
+    let body = json_body(body)?;
+    let args = EditArgs {
+        tag: None,
+        service: body.service,
+        role: body.role.map(role_arg),
+        bind: body.bind,
+        used_by: body.used_by,
+        clear_used_by: body.clear_used_by,
+        container: body.container,
+        web: WebArgs {
+            web: body.web,
+            web_scheme: body.web_scheme,
+        },
+        no_web: body.no_web,
+        component: body.component,
+        no_component: body.no_component,
+    };
+    let result = blocking(context, move |context| {
+        edit::build_edit(context, port, Some(&tag), args.try_into()?)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
+}
+
+async fn release_claim(
+    State(context): State<Arc<Context>>,
+    port: Result<Path<u16>, PathRejection>,
+    uri: Uri,
+) -> Result<Response, ApiError> {
+    let port = path_port(port)?;
+    let force_shared = force_shared(uri.query())?;
+    let result = blocking(context, move |context| {
+        registry::build_release_claim(context, port, force_shared)
+    })
+    .await?;
     reply(StatusCode::OK, result)
 }
 
@@ -227,6 +439,7 @@ struct LeaseBody {
     duration: Option<String>,
     pid: Option<u32>,
     bind: Option<IpAddr>,
+    group: Option<Vec<String>>,
 }
 
 async fn lease(
@@ -241,8 +454,39 @@ async fn lease(
         pid: body.pid,
         bind: body.bind,
     };
+    if let Some(components) = body.group {
+        let result = blocking(context, move |context| {
+            registry::build_lease_group(context, args, components)
+        })
+        .await?;
+        return reply(StatusCode::CREATED, result);
+    }
     let result = blocking(context, move |context| registry::build_lease(context, args)).await?;
     reply(StatusCode::CREATED, result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaseEditBody {
+    purpose: Option<String>,
+    duration: Option<String>,
+}
+
+async fn edit_lease(
+    State(context): State<Arc<Context>>,
+    port: Result<Path<u16>, PathRejection>,
+    headers: HeaderMap,
+    body: Result<Json<JsonObject<LeaseEditBody>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let tag = if_match(&headers)?;
+    let port = path_port(port)?;
+    let body = json_body(body)?;
+    let duration = duration(body.duration.as_deref())?;
+    let result = blocking(context, move |context| {
+        edit::build_lease_edit(context, port, Some(&tag), body.purpose, duration)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
 }
 
 #[derive(Deserialize)]
@@ -282,7 +526,47 @@ async fn release(
     reply(StatusCode::OK, result)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupRenewBody {
+    duration: Option<String>,
+}
+
+async fn renew_group(
+    State(context): State<Arc<Context>>,
+    group: Result<Path<String>, PathRejection>,
+    body: Result<Json<JsonObject<GroupRenewBody>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let group = path_value(group)?;
+    let duration = duration(json_body(body)?.duration.as_deref())?;
+    let result = blocking(context, move |context| {
+        registry::build_renew_group(context, group, duration)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
+}
+
+async fn release_group(
+    State(context): State<Arc<Context>>,
+    group: Result<Path<String>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let group = path_value(group)?;
+    let result = blocking(context, move |context| {
+        registry::build_release_group(context, group)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
+}
+
 fn release_leased_at(query: Option<&str>) -> Result<Option<OffsetDateTime>, ApiError> {
+    release_query(query, "leased_at")?
+        .as_deref()
+        .map(parse_leased_at)
+        .transpose()
+        .map_err(ApiError::bad_request)
+}
+
+fn release_query(query: Option<&str>, expected: &str) -> Result<Option<String>, ApiError> {
     let mut fields = query
         .unwrap_or_default()
         .split('&')
@@ -291,14 +575,196 @@ fn release_leased_at(query: Option<&str>) -> Result<Option<OffsetDateTime>, ApiE
         return Ok(None);
     };
     let (name, value) = field.split_once('=').unwrap_or((field, ""));
-    if decode_query(name)? != "leased_at" || fields.next().is_some() {
+    if decode_query(name)? != expected || fields.next().is_some() {
         return Err(ApiError::bad_request(
             "unknown or repeated release query field",
         ));
     }
-    parse_leased_at(&decode_query(value)?)
-        .map(Some)
-        .map_err(ApiError::bad_request)
+    decode_query(value).map(Some)
+}
+
+async fn zones(State(context): State<Arc<Context>>) -> Result<Response, ApiError> {
+    let result = blocking(context, zone::build_zone_list).await?;
+    reply(StatusCode::OK, result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZoneBody {
+    label: String,
+    reason: Option<String>,
+    ports: Vec<String>,
+    enabled: Option<bool>,
+}
+
+async fn add_zone(
+    State(context): State<Arc<Context>>,
+    body: Result<Json<JsonObject<ZoneBody>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let body = json_body(body)?;
+    let zone = Zone {
+        label: body.label,
+        reason: body.reason,
+        ports: body.ports,
+        enabled: body.enabled.unwrap_or(true),
+    };
+    let result = blocking(context, move |context| zone::build_zone_add(context, zone)).await?;
+    reply(StatusCode::CREATED, result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZoneEditBody {
+    #[serde(default, deserialize_with = "zone_reason")]
+    reason: Option<Option<String>>,
+    ports: Option<Vec<String>>,
+    enabled: Option<bool>,
+}
+
+fn zone_reason<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+async fn edit_zone(
+    State(context): State<Arc<Context>>,
+    label: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+    body: Result<Json<JsonObject<ZoneEditBody>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let tag = if_match(&headers)?;
+    let label = path_value(label)?;
+    let body = json_body(body)?;
+    let changes = ZoneChanges {
+        reason: body.reason,
+        ports: body.ports,
+    };
+    let result = blocking(context, move |context| {
+        zone::build_zone_edit_if_match(context, &label, &tag, changes, body.enabled)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
+}
+
+async fn remove_zone(
+    State(context): State<Arc<Context>>,
+    label: Result<Path<String>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let label = path_value(label)?;
+    let result = blocking(context, move |context| {
+        zone::build_zone_remove(context, &label)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
+}
+
+async fn apps(State(context): State<Arc<Context>>) -> Result<Response, ApiError> {
+    let result = blocking(context, app::build_app_list).await?;
+    reply(StatusCode::OK, result)
+}
+
+async fn show_app(
+    State(context): State<Arc<Context>>,
+    name: Result<Path<String>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let name = path_value(name)?;
+    let result = blocking(context, move |context| app::build_app_show(context, &name)).await?;
+    reply(StatusCode::OK, result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppBody {
+    app: String,
+    components: Vec<String>,
+    #[serde(default)]
+    pins: Vec<String>,
+    bind: Option<IpAddr>,
+}
+
+async fn reserve_app(
+    State(context): State<Arc<Context>>,
+    body: Result<Json<JsonObject<AppBody>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let body = json_body(body)?;
+    let args = AppAllocationArgs {
+        app: body.app,
+        components: body.components,
+        pins: body.pins,
+        bind: body.bind,
+    };
+    let result = blocking(context, move |context| {
+        app::build_app_reserve(context, args)
+    })
+    .await?;
+    reply(StatusCode::CREATED, result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentsBody {
+    components: Vec<String>,
+    #[serde(default)]
+    pins: Vec<String>,
+    bind: Option<IpAddr>,
+}
+
+async fn add_components(
+    State(context): State<Arc<Context>>,
+    name: Result<Path<String>, PathRejection>,
+    body: Result<Json<JsonObject<ComponentsBody>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let name = path_value(name)?;
+    let body = json_body(body)?;
+    let args = AppAllocationArgs {
+        app: name,
+        components: body.components,
+        pins: body.pins,
+        bind: body.bind,
+    };
+    let result = blocking(context, move |context| app::build_app_add(context, args)).await?;
+    reply(StatusCode::CREATED, result)
+}
+
+async fn remove_component(
+    State(context): State<Arc<Context>>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    uri: Uri,
+) -> Result<Response, ApiError> {
+    let (name, component) = path_value(path)?;
+    let force_shared = force_shared(uri.query())?;
+    let result = blocking(context, move |context| {
+        app::build_app_remove(context, &name, &component, force_shared)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
+}
+
+fn force_shared(query: Option<&str>) -> Result<bool, ApiError> {
+    release_query(query, "force_shared")?
+        .map(|value| {
+            value
+                .parse()
+                .map_err(|_| ApiError::bad_request("force_shared must be true or false"))
+        })
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+async fn release_app(
+    State(context): State<Arc<Context>>,
+    name: Result<Path<String>, PathRejection>,
+    uri: Uri,
+) -> Result<Response, ApiError> {
+    let name = path_value(name)?;
+    let confirm = release_query(uri.query(), "confirm")?
+        .ok_or_else(|| ApiError::bad_request("confirm query field is required"))?;
+    let result = blocking(context, move |context| {
+        app::build_app_release(context, &name, &confirm)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
 }
 
 #[derive(Deserialize)]
@@ -348,6 +814,41 @@ fn path_port(port: Result<Path<u16>, PathRejection>) -> Result<u16, ApiError> {
             "port must be an integer between 1 and 65535",
         )),
     }
+}
+
+fn path_value<T>(path: Result<Path<T>, PathRejection>) -> Result<T, ApiError> {
+    path.map(|Path(value)| value)
+        .map_err(|_| ApiError::bad_request("invalid path parameter"))
+}
+
+fn if_match(headers: &HeaderMap) -> Result<String, ApiError> {
+    if !headers.contains_key(header::IF_MATCH) {
+        return Err(ApiError::new(
+            StatusCode::PRECONDITION_REQUIRED,
+            "PreconditionRequired",
+            "If-Match is required",
+            2,
+        ));
+    }
+    let invalid_tag = || ApiError::bad_request("If-Match must contain one strong entry tag");
+    let value = single_header(headers, header::IF_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(invalid_tag)?;
+    let tag = if let Some(quoted) = value.strip_prefix('"') {
+        quoted.strip_suffix('"').ok_or_else(invalid_tag)?
+    } else {
+        value
+    };
+    if tag.is_empty()
+        || tag == "*"
+        || tag.starts_with("W/")
+        || !tag
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b','))
+    {
+        return Err(invalid_tag());
+    }
+    Ok(tag.to_owned())
 }
 
 // Serde structs can also deserialize from positional arrays. The HTTP
@@ -486,7 +987,11 @@ impl From<CliError> for ApiError {
     fn from(error: CliError) -> Self {
         let (kind, code) = error.kind_and_code();
         let status = match (kind, code) {
-            ("NotFound", _) => StatusCode::NOT_FOUND,
+            (
+                "NotFound" | "AppNotFound" | "ComponentNotFound" | "ZoneNotFound" | "GroupNotFound",
+                _,
+            ) => StatusCode::NOT_FOUND,
+            ("Stale", _) => StatusCode::PRECONDITION_FAILED,
             (_, 2) => StatusCode::BAD_REQUEST,
             (_, 3) => StatusCode::CONFLICT,
             (_, 4) => StatusCode::SERVICE_UNAVAILABLE,
@@ -513,7 +1018,7 @@ impl IntoResponse for ApiError {
 mod tests {
     use std::{io, time::Duration};
 
-    use axum::body::{Body, to_bytes};
+    use axum::body::to_bytes;
     use clap::error::ErrorKind;
     use serde_json::{Value, json};
     use time::format_description::well_known::Rfc3339;
@@ -818,6 +1323,15 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     fn fixture_router(fixture: &crate::test_support::TempDir) -> (Router, String) {
+        let (log, _logs) = Logger::start(io::sink()).unwrap();
+        fixture_router_with_log(fixture, log)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn fixture_router_with_log(
+        fixture: &crate::test_support::TempDir,
+        log: Logger,
+    ) -> (Router, String) {
         use std::fs;
         use troll_probe::LinuxProbe;
 
@@ -836,11 +1350,904 @@ mod tests {
         let context =
             Context::load_from(fixture.path(), LinuxProbe::with_proc_root(proc_root)).unwrap();
         let token = SessionToken::generate().unwrap();
-        let state = fixture.path().join("state");
-        token.write(&state).unwrap();
-        let credential = fs::read_to_string(state.join("serve.token")).unwrap();
-        let (log, _logs) = Logger::start(io::sink()).unwrap();
+        let credential = token.as_str().to_owned();
         (router(Arc::new(context), 8123, token, log), credential)
+    }
+
+    #[cfg(target_os = "linux")]
+    struct Console {
+        router: Router,
+        token: String,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Console {
+        fn new(fixture: &crate::test_support::TempDir) -> Self {
+            let (router, token) = fixture_router(fixture);
+            Self { router, token }
+        }
+
+        async fn call(
+            &self,
+            method: Method,
+            path: &str,
+            body: Option<Value>,
+            tag: Option<&str>,
+            expected: StatusCode,
+        ) -> Value {
+            let mut request = Request::builder()
+                .method(method.clone())
+                .uri(format!("/api/v1{path}"))
+                .header(header::HOST, "localhost:8123")
+                .header(header::ORIGIN, "http://localhost:8123")
+                .header(TOKEN_HEADER, &self.token);
+            if let Some(tag) = tag {
+                request = request.header(header::IF_MATCH, tag);
+            }
+            let body = if let Some(body) = body {
+                request = request.header(header::CONTENT_TYPE, JSON_TYPE);
+                Body::from(body.to_string())
+            } else {
+                Body::empty()
+            };
+            let (status, body) = dispatch(self.router.clone(), request.body(body).unwrap()).await;
+            assert_eq!(status, expected, "{method} {path}: {body}");
+            assert_eq!(body["schema"], SCHEMA);
+            body
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn mutations_require_token_and_reject_foreign_null_and_repeated_origins() {
+        let fixture = crate::test_support::TempDir::new();
+        let Console { router, token } = Console::new(&fixture);
+        for (method, path) in [
+            (Method::POST, "/api/v1/claims"),
+            (Method::PATCH, "/api/v1/claims/8123"),
+            (Method::DELETE, "/api/v1/claims/8123"),
+            (Method::DELETE, "/api/v1/zones/guarded"),
+        ] {
+            let request = || {
+                Request::builder()
+                    .method(method.clone())
+                    .uri(path)
+                    .header(header::HOST, "localhost:8123")
+            };
+            let (status, _) =
+                dispatch(router.clone(), request().body(Body::empty()).unwrap()).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
+            for origins in [
+                &["https://foreign.invalid"][..],
+                &["null"],
+                &["http://127.0.0.1:8123"],
+                &["http://localhost:8124"],
+                &["http://localhost:8123/"],
+                &["http://localhost:8123", "http://localhost:8123"],
+            ] {
+                let mut request = request().header(TOKEN_HEADER, &token);
+                for origin in origins {
+                    request = request.header(header::ORIGIN, *origin);
+                }
+                let (status, body) =
+                    dispatch(router.clone(), request.body(Body::empty()).unwrap()).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{method} {origins:?}");
+                assert_eq!(body["error"]["message"], "Origin is not allowed");
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn patch_requires_one_strong_tag() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        for path in ["/claims/8123", "/leases/20000", "/zones/reserved"] {
+            let body = console
+                .call(
+                    Method::PATCH,
+                    path,
+                    Some(json!({})),
+                    None,
+                    StatusCode::PRECONDITION_REQUIRED,
+                )
+                .await;
+            assert_eq!(body["error"]["kind"], "PreconditionRequired");
+            for tag in [
+                "*",
+                "\"*\"",
+                "W/\"abc\"",
+                "\"abc\", \"def\"",
+                "\"abc",
+                "\"\"",
+            ] {
+                console
+                    .call(
+                        Method::PATCH,
+                        path,
+                        Some(json!({})),
+                        Some(tag),
+                        StatusCode::BAD_REQUEST,
+                    )
+                    .await;
+            }
+        }
+        let mut headers = HeaderMap::new();
+        headers.append(header::IF_MATCH, HeaderValue::from_static("abc"));
+        headers.append(header::IF_MATCH, HeaderValue::from_static("def"));
+        assert_eq!(
+            if_match(&headers).unwrap_err().status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn body_limit_covers_json_and_routes_that_ignore_bodies() {
+        let fixture = crate::test_support::TempDir::new();
+        let Console { router, token } = Console::new(&fixture);
+        for (method, path, length, expected) in [
+            (
+                Method::POST,
+                "/api/v1/sweep",
+                MAX_BODY_BYTES,
+                StatusCode::OK,
+            ),
+            (
+                Method::POST,
+                "/api/v1/sweep",
+                MAX_BODY_BYTES + 1,
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                Method::GET,
+                "/healthz",
+                MAX_BODY_BYTES + 1,
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                Method::DELETE,
+                "/api/v1/zones/reserved",
+                MAX_BODY_BYTES + 1,
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                Method::PATCH,
+                "/api/v1/leases/20000",
+                MAX_BODY_BYTES + 1,
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+        ] {
+            let mut body = b"{}".to_vec();
+            body.resize(length, b' ');
+            let request = Request::builder()
+                .method(method.clone())
+                .uri(path)
+                .header(header::HOST, "localhost:8123")
+                .header(TOKEN_HEADER, &token)
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(Body::from(body))
+                .unwrap();
+            let (status, body) = dispatch(router.clone(), request).await;
+            assert_eq!(status, expected, "{method} {path}: {body}");
+            if expected == StatusCode::PAYLOAD_TOO_LARGE {
+                assert_eq!(body["error"]["kind"], "PayloadTooLarge");
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn claim_create_and_edit_publish_current_tags_and_safe_links() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        let claim = console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({
+                    "port": 8123, "project": "demo", "service": "Frontend", "web": "//admin",
+                    "bind": "::", "web_scheme": "https"
+                })),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(claim["port"], 8123);
+        assert_eq!(claim["role"], "app");
+        let list = console
+            .call(Method::GET, "/ports", None, None, StatusCode::OK)
+            .await;
+        let check = console
+            .call(Method::GET, "/ports/8123", None, None, StatusCode::OK)
+            .await;
+        let tag = check["permanent"][0]["tag"].as_str().unwrap();
+        assert_eq!(list["apps"][0]["tag"], tag);
+        assert_eq!(check["permanent"][0]["link"], "https://[::1]:8123//admin");
+        assert_eq!(list["apps"][0]["link"], check["permanent"][0]["link"]);
+
+        let edit = console
+            .call(
+                Method::PATCH,
+                "/claims/8123",
+                Some(json!({
+                    "service": "Updated frontend", "bind": "0.0.0.0", "web": "/new"
+                })),
+                Some(&format!("\"{tag}\"")),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(edit["service"], "Updated frontend");
+        assert_eq!(edit["link"], "https://127.0.0.1:8123/new");
+        assert_ne!(edit["tag"], tag);
+        let stale = console
+            .call(
+                Method::PATCH,
+                "/claims/8123",
+                Some(json!({
+                    "service": " Stale attempted edit "
+                })),
+                Some(tag),
+                StatusCode::PRECONDITION_FAILED,
+            )
+            .await;
+        assert_eq!(
+            stale["error"]["message"],
+            "entry tag for port 8123 is stale"
+        );
+        let check = console
+            .call(Method::GET, "/ports/8123", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(check["permanent"][0]["service"], "Updated frontend");
+        assert_eq!(check["permanent"][0]["tag"], edit["tag"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn delete_claim_releases_the_claim_and_returns_its_entry() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({"port": 8123, "project": "demo", "service": "Frontend"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let released = console
+            .call(Method::DELETE, "/claims/8123", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(released["tier"], "permanent");
+        assert_eq!(released["port"], 8123);
+        assert_eq!(released["project"], "demo");
+        assert_eq!(released["service"], "Frontend");
+
+        let checked = console
+            .call(Method::GET, "/ports/8123", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(checked["permanent"], json!([]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn delete_claim_requires_force_for_a_shared_service() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({
+                    "port": 8123, "project": "cache", "service": "Redis",
+                    "role": "service", "used_by": ["consumer"]
+                })),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let refused = console
+            .call(
+                Method::DELETE,
+                "/claims/8123",
+                None,
+                None,
+                StatusCode::CONFLICT,
+            )
+            .await;
+        assert_eq!(refused["error"]["kind"], "SharedService");
+
+        let released = console
+            .call(
+                Method::DELETE,
+                "/claims/8123?force_shared=true",
+                None,
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(released["role"], "service");
+        assert_eq!(released["used_by"], json!(["consumer"]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn delete_claim_refuses_a_lease_only_port_and_preserves_the_lease() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        let lease = console
+            .call(
+                Method::POST,
+                "/leases",
+                Some(json!({"project": "demo", "purpose": "Preview"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let port = lease["port"].as_u64().unwrap();
+        let check_path = format!("/ports/{port}");
+        let before = console
+            .call(Method::GET, &check_path, None, None, StatusCode::OK)
+            .await;
+        assert_eq!(before["lease"].as_array().unwrap().len(), 1);
+
+        let refused = console
+            .call(
+                Method::DELETE,
+                &format!("/claims/{port}"),
+                None,
+                None,
+                StatusCode::NOT_FOUND,
+            )
+            .await;
+        assert_eq!(refused["error"]["kind"], "NotFound");
+        let after = console
+            .call(Method::GET, &check_path, None, None, StatusCode::OK)
+            .await;
+        assert_eq!(after["lease"], before["lease"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn invalid_proposed_edits_and_invalid_registry_reads_have_distinct_statuses() {
+        use std::fs;
+
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        for (port, component) in [(8123, "web"), (8124, "api")] {
+            console.call(Method::POST, "/claims", Some(json!({
+                "port": port, "project": "demo", "service": component, "component": component
+            })), None, StatusCode::CREATED).await;
+        }
+        let check = console
+            .call(Method::GET, "/ports/8124", None, None, StatusCode::OK)
+            .await;
+        let tag = check["permanent"][0]["tag"].as_str().unwrap();
+        let registry = fixture.path().join("registry.toml");
+        let backup = fixture.path().join("registry.toml.bak");
+        let saved = fs::read_to_string(&registry).unwrap();
+        let previous = fs::read(&backup).unwrap();
+        for change in [
+            json!({"component": "web"}),
+            json!({"web": "/invalid?query"}),
+        ] {
+            let error = console
+                .call(
+                    Method::PATCH,
+                    "/claims/8124",
+                    Some(change),
+                    Some(tag),
+                    StatusCode::BAD_REQUEST,
+                )
+                .await;
+            assert_eq!(error["error"]["kind"], "InvalidRequest");
+            assert_eq!(error["error"]["exit_code"], 2);
+            assert_eq!(fs::read_to_string(&registry).unwrap(), saved);
+            assert_eq!(fs::read(&backup).unwrap(), previous);
+        }
+
+        for (text, kind) in [
+            (saved.replace("port = 8124", "port = 0"), "InvalidRegistry"),
+            ("not TOML = [".to_owned(), "RegistryParse"),
+        ] {
+            fs::write(&registry, text).unwrap();
+            let error = console
+                .call(
+                    Method::PATCH,
+                    "/claims/8124",
+                    Some(json!({
+                        "service": "still valid input"
+                    })),
+                    Some(tag),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                )
+                .await;
+            assert_eq!(error["error"]["kind"], kind);
+            assert_eq!(error["error"]["exit_code"], 1);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn zones_edit_fields_and_enabled_state_with_current_tag() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({
+                    "port": 8123, "project": "demo", "service": "Frontend"
+                })),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let created = console
+            .call(
+                Method::POST,
+                "/zones",
+                Some(json!({
+                    "label": "reserved", "reason": "Old reason", "ports": ["8080"], "enabled": false
+                })),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(created["zone"]["enabled"], false);
+        assert_eq!(created["conflicts"], json!([]));
+        let zones = console
+            .call(Method::GET, "/zones", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(zones["zones"][0], created["zone"]);
+        let first_tag = zones["zones"][0]["tag"].as_str().unwrap();
+        let edited = console
+            .call(
+                Method::PATCH,
+                "/zones/reserved",
+                Some(json!({
+                    "reason": "Development ports", "ports": ["8120-8130"]
+                })),
+                Some(first_tag),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(edited["zone"]["reason"], "Development ports");
+        assert_eq!(edited["zone"]["ports"], json!(["8120-8130"]));
+        assert_eq!(edited["zone"]["enabled"], false);
+        let edited_tag = edited["zone"]["tag"].as_str().unwrap();
+        assert_ne!(first_tag, edited_tag);
+
+        let stale = console
+            .call(
+                Method::PATCH,
+                "/zones/reserved",
+                Some(json!({"enabled": true})),
+                Some(first_tag),
+                StatusCode::PRECONDITION_FAILED,
+            )
+            .await;
+        assert_eq!(
+            stale["error"]["message"],
+            "entry tag for zone \"reserved\" is stale"
+        );
+        let enabled = console
+            .call(
+                Method::PATCH,
+                "/zones/reserved",
+                Some(json!({"enabled": true})),
+                Some(&format!("\"{edited_tag}\"")),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(enabled["zone"]["enabled"], true);
+        assert_eq!(enabled["conflicts"][0]["port"], 8123);
+        let enabled_tag = enabled["zone"]["tag"].as_str().unwrap();
+        assert_ne!(enabled_tag, edited_tag);
+        let disabled = console
+            .call(
+                Method::PATCH,
+                "/zones/reserved",
+                Some(json!({
+                    "enabled": false, "reason": null
+                })),
+                Some(enabled_tag),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(disabled["zone"]["enabled"], false);
+        assert!(disabled["zone"].get("reason").is_none());
+        assert_eq!(disabled["conflicts"], json!([]));
+        let deleted = console
+            .call(
+                Method::DELETE,
+                "/zones/reserved",
+                None,
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(deleted["zone"], disabled["zone"]);
+        let zones = console
+            .call(Method::GET, "/zones", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(zones["zones"], json!([]));
+        let missing = console
+            .call(
+                Method::DELETE,
+                "/zones/reserved",
+                None,
+                None,
+                StatusCode::NOT_FOUND,
+            )
+            .await;
+        assert_eq!(missing["error"]["kind"], "ZoneNotFound");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn zone_list_reports_overlapping_conflicts() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({"port": 8123, "project": "demo", "service": "web"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let mut conflicts = Vec::new();
+        for (label, ports) in [("development", "8120-8130"), ("restricted", "8123")] {
+            let created = console
+                .call(
+                    Method::POST,
+                    "/zones",
+                    Some(json!({"label": label, "ports": [ports]})),
+                    None,
+                    StatusCode::CREATED,
+                )
+                .await;
+            assert_eq!(created["conflicts"][0]["port"], 8123);
+            conflicts.push(created["conflicts"][0].clone());
+        }
+        let zones = console
+            .call(Method::GET, "/zones", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(zones["conflicts"], json!(conflicts));
+        assert_eq!(zones["conflict_count"], 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn zone_add_rejects_dot_segment_labels() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        for label in [".", ".."] {
+            let error = console
+                .call(
+                    Method::POST,
+                    "/zones",
+                    Some(json!({"label": label, "ports": ["8123"]})),
+                    None,
+                    StatusCode::BAD_REQUEST,
+                )
+                .await;
+            assert_eq!(error["error"]["kind"], "InvalidRequest");
+            assert_eq!(error["error"]["exit_code"], 2);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn app_routes_require_confirmation_and_preserve_shared_services_until_forced() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        let reserved = console
+            .call(
+                Method::POST,
+                "/apps",
+                Some(json!({
+                    "app": "demo", "components": ["web", "db:service"], "pins": ["db=8123"]
+                })),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(reserved["app"], "demo");
+        assert_eq!(reserved["contiguous"], true);
+        let db = &reserved["entries"][1];
+        assert_eq!(db["port"], 8123);
+        assert_eq!(db["role"], "service");
+        let shared = console
+            .call(
+                Method::PATCH,
+                "/claims/8123",
+                Some(json!({
+                    "used_by": ["consumer"]
+                })),
+                db["tag"].as_str(),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(shared["used_by"], json!(["consumer"]));
+
+        let added = console
+            .call(
+                Method::POST,
+                "/apps/demo/components",
+                Some(json!({
+                    "components": ["metrics"], "pins": ["metrics=8124"]
+                })),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(added["entries"][0]["component"], "metrics");
+        let shown = console
+            .call(Method::GET, "/apps/demo", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(shown["entries"].as_array().unwrap().len(), 3);
+        let listed = console
+            .call(Method::GET, "/apps", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(listed["apps"][0]["entries"], shown["entries"]);
+
+        console
+            .call(
+                Method::DELETE,
+                "/apps/demo",
+                None,
+                None,
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        let mismatch = console
+            .call(
+                Method::DELETE,
+                "/apps/demo?confirm=other",
+                None,
+                None,
+                StatusCode::CONFLICT,
+            )
+            .await;
+        assert_eq!(mismatch["error"]["kind"], "ConfirmationMismatch");
+        let held = console
+            .call(
+                Method::DELETE,
+                "/apps/demo?confirm=demo",
+                None,
+                None,
+                StatusCode::CONFLICT,
+            )
+            .await;
+        assert_eq!(held["error"]["kind"], "AppHasDependents");
+
+        let remove = "/apps/demo/components/db";
+        for query in ["", "?force_shared=false"] {
+            let refusal = console
+                .call(
+                    Method::DELETE,
+                    &format!("{remove}{query}"),
+                    None,
+                    None,
+                    StatusCode::CONFLICT,
+                )
+                .await;
+            assert_eq!(refusal["error"]["kind"], "SharedService");
+            assert!(
+                refusal["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("consumer")
+            );
+        }
+        console
+            .call(
+                Method::DELETE,
+                &format!("{remove}?force_shared=true&force_shared=false"),
+                None,
+                None,
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        let removed = console
+            .call(
+                Method::DELETE,
+                &format!("{remove}?force_shared=true"),
+                None,
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(removed["entries"][0]["port"], 8123);
+        let missing = console
+            .call(Method::DELETE, remove, None, None, StatusCode::NOT_FOUND)
+            .await;
+        assert_eq!(missing["error"]["kind"], "ComponentNotFound");
+        let released = console
+            .call(
+                Method::DELETE,
+                "/apps/demo?confirm=demo",
+                None,
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(released["entries"].as_array().unwrap().len(), 2);
+        let missing = console
+            .call(Method::GET, "/apps/demo", None, None, StatusCode::NOT_FOUND)
+            .await;
+        assert_eq!(missing["error"]["kind"], "AppNotFound");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn stack_leases_edit_one_member_and_renew_and_release_as_a_group() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        let created = console.call(Method::POST, "/leases", Some(json!({
+            "project": "demo", "purpose": "Stack preview", "group": ["web", "api"], "duration": "5m"
+        })), None, StatusCode::CREATED).await;
+        let group = created["group"].as_str().unwrap();
+        let group_path = format!("/lease-groups/{group}");
+        let renew_path = format!("{group_path}/renew");
+        let leases = created["leases"].as_array().unwrap();
+        assert_eq!(leases.len(), 2);
+        let port = leases[0]["port"].as_u64().unwrap();
+        let other_port = leases[1]["port"].as_u64().unwrap();
+        assert_ne!(port, other_port);
+        let lease_path = format!("/leases/{port}");
+        let tag = leases[0]["tag"].as_str().unwrap();
+        let checked = console
+            .call(
+                Method::GET,
+                &format!("/ports/{port}"),
+                None,
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(checked["lease"], json!([leases[0]]));
+        let list = console
+            .call(Method::GET, "/ports", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(list["leases"][0]["tag"], tag);
+        let edited = console
+            .call(
+                Method::PATCH,
+                &lease_path,
+                Some(json!({
+                    "purpose": "New purpose", "duration": "15m"
+                })),
+                Some(tag),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(edited["purpose"], "New purpose");
+        assert_ne!(edited["tag"], tag);
+        assert_ne!(edited["expires_at"], leases[0]["expires_at"]);
+        assert_eq!(edited["leased_at"], leases[0]["leased_at"]);
+        let stale = console
+            .call(
+                Method::PATCH,
+                &lease_path,
+                Some(json!({"purpose": "old draft"})),
+                Some(tag),
+                StatusCode::PRECONDITION_FAILED,
+            )
+            .await;
+        assert_eq!(
+            stale["error"]["message"],
+            format!("entry tag for port {port} is stale")
+        );
+        console
+            .call(
+                Method::PATCH,
+                &group_path,
+                Some(json!({})),
+                Some(tag),
+                StatusCode::NOT_FOUND,
+            )
+            .await;
+
+        console
+            .call(
+                Method::POST,
+                &renew_path,
+                Some(json!({})),
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        let lower_bound = OffsetDateTime::now_utc() + troll_core::DEFAULT_LEASE_MAX;
+        let mut renewed = console
+            .call(
+                Method::POST,
+                &renew_path,
+                Some(json!({"duration": "999d"})),
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        let upper_bound = OffsetDateTime::now_utc() + troll_core::DEFAULT_LEASE_MAX;
+        assert_eq!(renewed["group"], group);
+        assert_eq!(renewed["leases"][0]["purpose"], "New purpose");
+        assert_eq!(renewed["leases"][1]["purpose"], "Stack preview");
+        assert_eq!(
+            renewed["leases"][0]["expires_at"],
+            renewed["leases"][1]["expires_at"]
+        );
+        let expiry = OffsetDateTime::parse(
+            renewed["leases"][0]["expires_at"].as_str().unwrap(),
+            &Rfc3339,
+        )
+        .unwrap();
+        assert!((lower_bound..=upper_bound).contains(&expiry));
+
+        let released = console
+            .call(Method::DELETE, &group_path, None, None, StatusCode::OK)
+            .await;
+        for lease in renewed["leases"].as_array_mut().unwrap() {
+            let tag = lease.as_object_mut().unwrap().remove("tag").unwrap();
+            let entry: troll_core::Lease = serde_json::from_value(lease.clone()).unwrap();
+            assert_eq!(tag, entry.entry_tag());
+        }
+        assert_eq!(released["leases"], renewed["leases"]);
+        let missing = console
+            .call(
+                Method::DELETE,
+                &group_path,
+                None,
+                None,
+                StatusCode::NOT_FOUND,
+            )
+            .await;
+        assert_eq!(missing["error"]["kind"], "GroupNotFound");
+        let list = console
+            .call(Method::GET, "/ports", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(list["leases"], json!([]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn request_logs_omit_credentials_from_headers_query_and_body() {
+        use std::fs;
+
+        let fixture = crate::test_support::TempDir::new();
+        let path = fixture.path().join("request.log");
+        let (logger, drain) = Logger::start(fs::File::create(&path).unwrap()).unwrap();
+        let (router, token) = fixture_router_with_log(&fixture, logger);
+        let tag = "private-tag-marker";
+        let request = Request::builder()
+            .method(Method::PATCH)
+            .uri(format!("/api/v1/claims/8123?token={token}"))
+            .header(header::HOST, "localhost:8123")
+            .header(TOKEN_HEADER, &token)
+            .header(header::IF_MATCH, tag)
+            .header(header::CONTENT_TYPE, JSON_TYPE)
+            .body(Body::from(json!({"service": &token}).to_string()))
+            .unwrap();
+        let (status, _) = dispatch(router, request).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        drain.wait();
+        let logs = fs::read_to_string(path).unwrap();
+        assert!(
+            logs.lines()
+                .any(|line| line.starts_with("troll serve PATCH /api/v1/claims/8123 404 "))
+        );
+        assert!(
+            !logs.contains(&token),
+            "request log leaked the session token"
+        );
+        assert!(!logs.contains(tag), "request log leaked the If-Match value");
+        assert!(
+            !logs.contains("?token="),
+            "request log included the query string"
+        );
     }
 
     #[cfg(target_os = "linux")]

@@ -39,7 +39,7 @@ pub(super) fn observe(
         .collect())
 }
 
-pub(crate) fn build_check(context: &Context, port: u16) -> Result<CheckOutput, CliError> {
+fn build_check(context: &Context, port: u16) -> Result<CheckOutput, CliError> {
     let probe = context.probe()?;
     let mut registry = context.store.load()?;
     registry.permanent.retain(|entry| entry.port == port);
@@ -112,8 +112,6 @@ pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliE
     })
 }
 
-// The CLI and MCP expose tags for edits. The existing HTTP endpoint still
-// serves the original check shape until its console routes are wired up.
 pub(crate) fn build_tagged_check(
     context: &Context,
     port: u16,

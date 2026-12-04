@@ -12,7 +12,7 @@ use troll_core::{
     ClaimRequest, Clock, DEFAULT_BIND, DEFAULT_LEASE_RANGE, LeaseRequest, ListenerCheck,
     OperationError, ParseDurationError, Policy, PolicyError, ProbeError, Refused, Released, Role,
     Store, StoreError, UpdateError, claim, duplicate_ports, lease, parse_duration, release,
-    release_lease, renew,
+    release_claim, release_lease, renew,
 };
 
 use common::TestHome;
@@ -94,6 +94,10 @@ fn assert_refusal<T: std::fmt::Debug>(
         }
         other => panic!("expected {expected:?}, got {other:?}"),
     }
+}
+
+fn registry_and_backup_bytes(home: &TestHome) -> [Vec<u8>; 2] {
+    ["registry.toml", "registry.toml.bak"].map(|name| fs::read(home.path().join(name)).unwrap())
 }
 
 #[test]
@@ -684,6 +688,71 @@ fn release_shared_service_requires_force_and_reports_dependents() {
 }
 
 #[test]
+fn release_claim_removes_only_the_selected_claim() {
+    let home = TestHome::new();
+    let store = home.store();
+    let selected = claim(&store, &clock(), claim_request(PORT)).unwrap();
+    let other = claim(&store, &clock(), claim_request(PORT + 1)).unwrap();
+
+    assert_eq!(release_claim(&store, PORT, false).unwrap(), selected);
+    assert_eq!(store.load().unwrap().permanent, [other]);
+}
+
+#[test]
+fn release_claim_refuses_a_lease_only_port_without_writing() {
+    let home = TestHome::new();
+    let store = home.store();
+    claim(&store, &clock(), claim_request(PORT + 1)).unwrap();
+    let entry = lease(
+        &store,
+        &policy_for(PORT..=PORT),
+        &Listeners::default(),
+        &clock(),
+        lease_request(),
+    )
+    .unwrap();
+    let before = registry_and_backup_bytes(&home);
+
+    assert_refusal(
+        release_claim(&store, PORT, true),
+        Refused::NotFound { port: PORT },
+    );
+    assert_eq!(registry_and_backup_bytes(&home), before);
+    assert_eq!(store.load().unwrap().lease, [entry]);
+}
+
+#[test]
+fn release_claim_requires_force_for_a_shared_service_without_writing_on_refusal() {
+    let home = TestHome::new();
+    let store = home.store();
+    let other = claim(&store, &clock(), claim_request(PORT + 1)).unwrap();
+    let used_by = vec!["frontend".into(), "jobs".into()];
+    let shared = claim(
+        &store,
+        &clock(),
+        ClaimRequest {
+            role: Role::Service,
+            used_by: Some(used_by.clone()),
+            ..claim_request(PORT)
+        },
+    )
+    .unwrap();
+    let before = registry_and_backup_bytes(&home);
+
+    assert_refusal(
+        release_claim(&store, PORT, false),
+        Refused::SharedService {
+            port: PORT,
+            used_by,
+        },
+    );
+    assert_eq!(registry_and_backup_bytes(&home), before);
+
+    assert_eq!(release_claim(&store, PORT, true).unwrap(), shared);
+    assert_eq!(store.load().unwrap().permanent, [other]);
+}
+
+#[test]
 fn release_lease_checks_holder_and_removes_the_lease() {
     let home = TestHome::new();
     let store = home.store();
@@ -871,6 +940,14 @@ expires_at = "2026-11-29T22:15:00Z"
         Refused::Ambiguous { port: PORT },
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
+
+    fs::write(home.path().join("registry.toml.bak"), "schema = 1\n").unwrap();
+    let before = registry_and_backup_bytes(&home);
+    assert_refusal(
+        release_claim(&store, claim_port, true),
+        Refused::Ambiguous { port: claim_port },
+    );
+    assert_eq!(registry_and_backup_bytes(&home), before);
 
     let renewed = renew(
         &store,

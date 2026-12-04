@@ -1,6 +1,6 @@
 use std::{fs, io, path::Path};
 
-use troll_core::{Config, OperationError, ProbeError, Store, StoreError, UpdateError};
+use troll_core::{Config, ProbeError, Store};
 use troll_probe::{ClassifierConfig, LinuxProbe};
 
 use crate::{
@@ -79,24 +79,6 @@ impl Context {
     fn ensure_registry_home(&self) -> Result<(), CliError> {
         let home = &self.config.registry_home;
         fs::create_dir_all(home).map_err(|error| CliError::RegistryHome(home.clone(), error))
-    }
-
-    fn mutation_result<T>(
-        &self,
-        result: Result<T, UpdateError<OperationError>>,
-    ) -> Result<T, CliError> {
-        match result {
-            // The store reports both invalid input after a change and invalid
-            // persisted data with the same error. Re-read only on that error.
-            Err(UpdateError::Store(StoreError::Invalid { path, source })) => {
-                if self.store.load().is_ok() {
-                    Err(CliError::invalid_request(source.to_string()))
-                } else {
-                    Err(StoreError::Invalid { path, source }.into())
-                }
-            }
-            result => Ok(result?),
-        }
     }
 
     fn classifier(&self, probe: &LinuxProbe) -> Result<ClassifierConfig, ProbeError> {
@@ -197,4 +179,48 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
         Command::Sweep { dry_run } => registry::sweep(&Context::load()?, dry_run, json),
     }?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use troll_core::{StoreError, UpdateError, Zone};
+
+    use crate::test_support::TempDir;
+
+    use super::*;
+
+    #[test]
+    fn invalid_registry_update_stays_invalid_after_repair() {
+        let home = TempDir::new();
+        let config = Config::parse(home.path(), "", None).unwrap();
+        let context = Context::from_config(config, platform::proc_probe(), None);
+        let path = home.path().join("registry.toml");
+        fs::write(
+            &path,
+            "schema = 2\n[[zone]]\nlabel = 'broken'\nports = []\nenabled = true\n",
+        )
+        .unwrap();
+        let result = troll_core::add_zone(
+            &context.store,
+            Zone {
+                label: "development".into(),
+                reason: None,
+                ports: vec!["8123".into()],
+                enabled: true,
+            },
+        );
+        assert!(matches!(
+            &result,
+            Err(UpdateError::Store(StoreError::Invalid { .. }))
+        ));
+
+        // Repair the registry after the update failed but before mapping its error.
+        fs::write(&path, "schema = 2\n").unwrap();
+        assert!(context.store.load().unwrap().zone.is_empty());
+        let error = CliError::from(result.unwrap_err());
+        assert_eq!(error.kind_and_code(), ("InvalidRegistry", 1));
+        assert!(
+            matches!(error, CliError::Store(StoreError::Invalid { path: reported, .. }) if reported == path)
+        );
+    }
 }

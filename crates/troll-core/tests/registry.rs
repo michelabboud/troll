@@ -651,10 +651,10 @@ fn assert_invalid_schema_two(registry: Registry, message: &str) {
         *target = registry.clone();
         Ok::<_, Infallible>(())
     });
-    let Err(UpdateError::Store(error)) = result else {
-        panic!("expected a store error with {message:?}: {result:?}");
+    let Err(UpdateError::Store(StoreError::InvalidChange { source })) = result else {
+        panic!("expected an invalid change with {message:?}: {result:?}");
     };
-    assert_error(error);
+    assert_eq!(source.to_string(), message);
     assert!(!path.exists());
     assert!(!home.path().join("registry.toml.bak").exists());
 

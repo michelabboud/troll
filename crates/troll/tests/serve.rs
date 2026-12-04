@@ -13,6 +13,7 @@ use std::{
 
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
+use troll_core::Lease;
 use troll_probe::LinuxProbe;
 
 mod support;
@@ -388,7 +389,7 @@ fn live_serve_delivers_the_host_guarded_page_and_assets() {
 }
 
 #[test]
-fn live_serve_guards_requests_and_manages_only_leases() {
+fn live_serve_guards_requests_and_manages_leases() {
     let fixture = Fixture::new("");
     let claim = fixture
         .command()
@@ -500,7 +501,9 @@ fn live_serve_guards_requests_and_manages_only_leases() {
     assert!(ports["complete"].is_boolean());
     assert!(ports["skipped_rows"].is_u64());
     assert_eq!(ports["leases"][0]["port"], port);
-    assert_eq!(server.get(&port_url).success(200)["lease"][0], lease);
+    assert!(lease["tag"].is_string());
+    assert_eq!(ports["leases"][0]["tag"], lease["tag"]);
+    assert_eq!(server.get(&port_url).success(200)["lease"], json!([lease]));
     let apps = server.get(&format!("{PORTS}?role=%61pp")).success(200);
     assert_eq!(apps["apps"][0]["port"], 8123);
     assert_eq!(apps["leases"], json!([]));
@@ -559,6 +562,28 @@ fn live_serve_guards_requests_and_manages_only_leases() {
 }
 
 #[test]
+fn live_serve_rejects_oversized_chunked_bodies_even_on_reads() {
+    let fixture = Fixture::new("");
+    let server = fixture.start(false);
+    let stream = TcpStream::connect_timeout(&server.address, WAIT).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_write_timeout(Some(WAIT)).unwrap();
+    let mut stream = BufReader::new(stream);
+    let data = "a".repeat(32 * 1024);
+    write!(
+        stream.get_mut(),
+        "GET /healthz HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
+         Transfer-Encoding: chunked\r\n\r\n8000\r\n{data}\r\n8000\r\n{data}\r\n1\r\na\r\n0\r\n\r\n",
+        server.address,
+    )
+    .unwrap();
+    let mut status = String::new();
+    stream.read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 413 "), "{status}");
+    server.stop();
+}
+
+#[test]
 fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
     let fixture = Fixture::new("");
     let server = fixture.start(false);
@@ -570,6 +595,10 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
         )
         .success(201);
     lease.as_object_mut().unwrap().remove("schema");
+    let mut entry = lease.clone();
+    let tag = entry.as_object_mut().unwrap().remove("tag").unwrap();
+    let entry: Lease = serde_json::from_value(entry).unwrap();
+    assert_eq!(tag, entry.entry_tag());
     let port = lease["port"].as_u64().unwrap();
     let release = format!("{LEASES}/{port}");
     let renew = format!("{release}/renew");
@@ -597,7 +626,7 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
     );
 
     let leased_at = lease["leased_at"].as_str().unwrap();
-    let renewed = server
+    let mut renewed = server
         .mutate(
             "POST",
             &renew,
@@ -606,6 +635,13 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
         .success(200);
     assert_eq!(renewed["leased_at"], leased_at);
     assert_ne!(renewed["expires_at"], lease["expires_at"]);
+    assert!(renewed["tag"].is_string());
+    assert_ne!(renewed["tag"], tag);
+    renewed.as_object_mut().unwrap().remove("schema");
+    assert_eq!(
+        server.get(&format!("{PORTS}/{port}")).success(200)["lease"],
+        json!([renewed])
+    );
     server
         .mutate("DELETE", &format!("{release}?leased_at={leased_at}"), "")
         .success(200);

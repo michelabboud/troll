@@ -13,7 +13,7 @@ use crate::{
     error::CliError,
     output::{
         self, ClaimOutput, LeaseGroupChangeOutput, LeaseGroupOutput, LeaseOutput, ReleaseOutput,
-        ReleasedEntry, RenewOutput, SCHEMA, SweepOutput,
+        ReleasedEntry, SCHEMA, SweepOutput, TaggedLease,
     },
 };
 
@@ -41,10 +41,10 @@ pub(crate) fn build_claim(context: &Context, args: ClaimArgs) -> Result<ClaimOut
         component: args.component,
     };
     context.ensure_registry_home()?;
-    let entry =
-        context.mutation_result(troll_core::claim(&context.store, &SystemClock, request))?;
+    let entry = troll_core::claim(&context.store, &SystemClock, request)?;
     Ok(ClaimOutput {
         schema: SCHEMA,
+        tag: entry.entry_tag(),
         entry,
     })
 }
@@ -86,7 +86,7 @@ pub(crate) fn build_lease(context: &Context, args: LeaseArgs) -> Result<LeaseOut
     )?;
     Ok(LeaseOutput {
         schema: SCHEMA,
-        entry,
+        lease: entry.into(),
     })
 }
 
@@ -112,7 +112,7 @@ pub(crate) fn build_lease_group(
         schema: SCHEMA,
         group: result.group,
         contiguous: result.contiguous,
-        leases: result.leases,
+        leases: result.leases.into_iter().map(Into::into).collect(),
     })
 }
 
@@ -126,7 +126,8 @@ pub(super) fn lease(
         let result = build_lease_group(context, args, components)?;
         return output::write(json, &result, |out| {
             writeln!(io::stderr().lock(), "Leased group {}.", result.group)?;
-            for lease in &result.leases {
+            for tagged in &result.leases {
+                let lease = &tagged.entry;
                 let component = lease
                     .component
                     .as_deref()
@@ -138,7 +139,7 @@ pub(super) fn lease(
     }
     let result = build_lease(context, args)?;
     output::write(json, &result, |out| {
-        writeln!(out, "{}", result.entry.port)?;
+        writeln!(out, "{}", result.lease.entry.port)?;
         Ok(())
     })
 }
@@ -148,7 +149,7 @@ pub(crate) fn build_renew(
     port: u16,
     duration: Option<SignedDuration>,
     expected_leased_at: Option<OffsetDateTime>,
-) -> Result<RenewOutput, CliError> {
+) -> Result<LeaseOutput, CliError> {
     context.ensure_registry_home()?;
     let entry = troll_core::renew(
         &context.store,
@@ -159,9 +160,9 @@ pub(crate) fn build_renew(
         duration,
         expected_leased_at,
     )?;
-    Ok(RenewOutput {
+    Ok(LeaseOutput {
         schema: SCHEMA,
-        entry,
+        lease: entry.into(),
     })
 }
 
@@ -169,7 +170,7 @@ pub(crate) fn build_renew_group(
     context: &Context,
     group: String,
     duration: Option<SignedDuration>,
-) -> Result<LeaseGroupChangeOutput, CliError> {
+) -> Result<LeaseGroupChangeOutput<TaggedLease>, CliError> {
     context.ensure_registry_home()?;
     let leases = troll_core::renew_group(
         &context.store,
@@ -182,7 +183,7 @@ pub(crate) fn build_renew_group(
     Ok(LeaseGroupChangeOutput {
         schema: SCHEMA,
         group,
-        leases,
+        leases: leases.into_iter().map(Into::into).collect(),
     })
 }
 
@@ -194,7 +195,7 @@ pub(super) fn renew(
 ) -> Result<(), CliError> {
     if let Some(group) = target.group {
         let result = build_renew_group(context, group, duration)?;
-        let expiry = output::timestamp(result.leases[0].expires_at)?;
+        let expiry = output::timestamp(result.leases[0].entry.expires_at)?;
         return output::write(json, &result, |out| {
             writeln!(
                 out,
@@ -208,7 +209,7 @@ pub(super) fn renew(
     let port = target.port.expect("clap requires a port or group");
     let result = build_renew(context, port, duration, target.leased_at)?;
     output::write(json, &result, |out| {
-        let expiry = output::timestamp(result.entry.expires_at)?;
+        let expiry = output::timestamp(result.lease.entry.expires_at)?;
         writeln!(out, "Renewed lease on port {port} until {expiry}.")?;
         Ok(())
     })
@@ -230,6 +231,19 @@ pub(crate) fn build_release(
     })
 }
 
+pub(crate) fn build_release_claim(
+    context: &Context,
+    port: u16,
+    force_shared: bool,
+) -> Result<ReleaseOutput, CliError> {
+    context.ensure_registry_home()?;
+    let entry = troll_core::release_claim(&context.store, port, force_shared)?;
+    Ok(ReleaseOutput {
+        schema: SCHEMA,
+        entry: ReleasedEntry::Permanent(entry),
+    })
+}
+
 pub(crate) fn build_release_lease(
     context: &Context,
     port: u16,
@@ -246,7 +260,7 @@ pub(crate) fn build_release_lease(
 pub(crate) fn build_release_group(
     context: &Context,
     group: String,
-) -> Result<LeaseGroupChangeOutput, CliError> {
+) -> Result<LeaseGroupChangeOutput<Lease>, CliError> {
     context.ensure_registry_home()?;
     let leases = troll_core::release_group(&context.store, &group, &holder(), None)?;
     Ok(LeaseGroupChangeOutput {

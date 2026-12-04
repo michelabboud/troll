@@ -83,6 +83,21 @@ fn snapshot(home: &TestHome) -> [Vec<u8>; 2] {
 }
 
 #[test]
+fn zone_add_rejects_dot_segment_labels() {
+    let home = TestHome::new();
+    let store = home.store();
+    for label in [".", ".."] {
+        let error = add_zone(&store, zone(label, &["8123"], true)).unwrap_err();
+        let UpdateError::Operation(OperationError::InvalidRequest(message)) = error else {
+            panic!("expected an invalid request, got {error:?}");
+        };
+        assert!(message.contains(&format!("zone label {label:?}")));
+        assert!(message.contains("reserved URL path segment"));
+    }
+    assert!(store.load().unwrap().zone.is_empty());
+}
+
+#[test]
 fn leases_skip_zones_and_count_their_ports_as_taken() {
     let home = TestHome::new();
     let store = home.store();
@@ -238,7 +253,7 @@ fn zone_operations_report_conflicts_and_refusals_leave_both_files_intact() {
     assert_eq!(snapshot(&home), before);
     assert!(matches!(
         add_zone(&store, zone("invalid", &["not-a-port"], true)),
-        Err(UpdateError::Store(StoreError::Invalid { .. }))
+        Err(UpdateError::Store(StoreError::InvalidChange { .. }))
     ));
     assert_eq!(snapshot(&home), before);
     assert!(matches!(
@@ -250,7 +265,7 @@ fn zone_operations_report_conflicts_and_refusals_leave_both_files_intact() {
                 ..ZoneChanges::default()
             }
         ),
-        Err(UpdateError::Store(StoreError::Invalid { .. }))
+        Err(UpdateError::Store(StoreError::InvalidChange { .. }))
     ));
     assert_eq!(snapshot(&home), before);
 
