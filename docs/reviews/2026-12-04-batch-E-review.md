@@ -42,17 +42,57 @@ disagreement is ruled, never averaged.
 
 | Finding | Class | Disposition |
 |---|---|---|
-| Deep 1 / Mech 4 — a manual refresh makes an action report a false failure | Blocking | Fixed in part. `startAction` fixed; `readForAction` **still open** — see below |
+| Deep 1 / Mech 4 — a manual refresh makes an action report a false failure | Blocking | **Fixed at `ce09eec`**, on the fourth round. Supersession for an action's read was *removed* rather than recovered from: a read an action awaits carries a flag, and every later caller joins it instead of aborting it. Confirmed resolved by the third focused re-review and validated by the coordinator against source |
 | Deep 2 — "Not listening" matches rows whose listener state is unknown | Blocking | Fixed: the filter now offers Listening, Silent and Listener unknown, and every row falls under exactly one |
-| Deep 3 / Mech 2 — the contrast guard covers fewer pairs than the docs claim | Minor | Fixed in part: `accent` on `accent-soft` added; `accent-text` on `accent-hover` **still open** |
+| Deep 3 / Mech 2 — the contrast guard covers fewer pairs than the docs claim | Minor | Fixed. The guard now asserts **29 pairs**: `accent` on `accent-soft` and `accent-text` on `accent-hover` at `f91da0e`, then `warning` on `accent-soft`, `danger` on `accent-soft` and `danger` on `soft` at `ce09eec`. All 58 values recomputed by the third re-review and by the coordinator, matching the table at its published precision |
+| Re-review 2, finding 5 — the accessibility page overstates the guard | Minor | Fixed at `ce09eec`: the page now says the test reads the first `:root` block and its first dark counterpart and checks the pairs listed there, which is what the code does |
+| Re-review 3, finding 7 — the 0.0.59 changelog entry overpromises | Minor | Fixed in the ruling commit. *"The dialog opens as soon as that read succeeds"* is not always true: a target that vanished during the read is reported instead. Validated against source — `openAction` throws *"The target is gone…"* when the scope is empty |
 | Deep 3 / Mech 5 — the saved token note's contrast figure | Minor | Fixed: band and soft now carry their own figures |
 | Deep 4 — the masthead card describes the old header | Minor | Fixed: the rule and the preview both match the shipped two controls |
 | Deep 5 / Mech 3 — the source-string tests are brittle | Informational | Ink assertion strengthened to include its `> 0` comparison; the brittleness recorded in `BACKLOG.md` |
 | Mech 1 — the contrast parser can miss a later override | Informational | Recorded in `BACKLOG.md`; the parser fails loudly on a non-hex value, which bounds the risk |
 
-**The line is still stopped.** Two items above are open, and the second of them
-was open because the coordinator's fix brief quoted `startAction` and not
-`readForAction`, although both reviews named the latter. Batch E is not ruled.
+## The ruling — batch E is ruled, 2026-12-05
+
+**Ruled.** Every finding has a disposition above, the blocker is fixed, and a
+focused re-review of the pinned target plus its fix commits — at the depth of
+the review that found the defect, the Strong-tier deep seat — has returned and
+been validated against source by the coordinator. The line is no longer stopped.
+
+- **Pinned target:** `4ad3a52` · **base:** `429eaa4` — unchanged, as pinned.
+- **Fix commits, in order:** `ba5b833` (0.0.56) · `f91da0e` (0.0.57) ·
+  `ce09eec` (0.0.59) · and this ruling commit, which carries only the changelog
+  sentence the third re-review found overpromising.
+- **Ruling applies to:** `main`, the only line; every fix is reachable from its
+  tip.
+- **Reviews owed and settled:** deep (`gpt-6.2-sol` at xhigh) · mechanical
+  (`gpt-6-luna` at max) · three focused re-reviews on the deep seat. One
+  instrument failure, recorded with the third re-review and not counted as a
+  miss.
+- **Open, and deliberately not blocking:** the two test-coverage gaps in
+  `BACKLOG.md` — the brittle source-string assertions and the palette parser's
+  blind spot for a later override of a token it checks. The approved console
+  redesign plan replaces that parser rather than extending it
+  ([ADR 0016](../adr/0016-verify-the-shipped-console-palettes.md)).
+
+**What this batch cost, and the lesson worth keeping.** One defect survived
+three fix rounds, and each failure has the same cause: **the coordinator's brief
+prescribed a mechanism.** Round one quoted `startAction` and left
+`readForAction` with the identical defect, although both reviews had named it.
+Round two was told to bound the retry loop and report failure at the bound — the
+bound was reachable by four clicks. Round three was told to use a specific
+fallback expression, which the re-review found false in exactly the case it was
+written for, because at the bound the newest read is still pending. Round four
+was given the requirement, the evidence, explicit latitude to move where
+supersession is handled, and permission to conclude the defect should be
+accepted rather than forced — and it deleted the mechanism instead of patching
+it. A brief that names the mechanism caps the fix at the coordinator's own
+understanding of the bug; a brief that names the requirement does not. Four
+rounds, four reviews, one sentence of brief.
+
+Ledger note for rule 3.5's measurements: batch E was an ad-hoc batch; the line
+carried it alone, never reaching the ceiling of three unruled batches; its deep
+review found 5 findings and its mechanical review 5, of which 4 corresponded.
 
 ---
 
@@ -204,3 +244,81 @@ recorded rather than forced.
 7. **Verification.** The pinned diff check, both JavaScript syntax checks, mocked refresh and submit checks, listener predicate assertions, and palette recomputation ran. **Unavailable in this lane** were `just ci`, Rust tests, `cargo fmt --check`, `cargo clippy -D warnings`, and live-browser checks for click timing, modal interaction, and rendered contrast. The coordinator reported 537 passing tests across 26 suites, zero failures, and clean formatting and lint on `f91da0e`. [Cold-read note](/home/michel/projects/troll/target/tmp/review-E-refix2-coldread.md)
 
 **Batch E cannot be ruled. The refresh blocker remains open.**
+
+---
+
+## Third focused re-review — Ari `gpt-6.2-sol` at xhigh, verbatim
+
+**Target:** `ce09eec` (0.0.59) · **Base:** `f91da0e` (0.0.57) · **Date:** 2026-12-05
+· **Ledger:** 1,048,201 in / 21,053 out · 472 s · hexe profile `ari-sol-deep`,
+dispatched as `gpt-6.2-sol`; the runtime exposed neither provider identity nor
+reasoning effort, so the effort above is the profile's, not a measurement.
+
+Round four was briefed differently from the three before it, and that is the
+reason it worked. The coordinator's earlier briefs each prescribed a mechanism —
+fix this function, bound this loop, use this fallback expression — and each
+produced a fix that satisfied the brief and left the defect reachable. This
+brief gave **the requirement and the evidence only**, named the latitude
+explicitly (including permission to move where supersession is handled, and to
+conclude the defect should be accepted rather than forced), and went up a tier.
+The lane removed supersession for action reads instead of recovering from it.
+
+**An instrument failure before this run, recorded so it is not read as a miss.**
+The first dispatch of this review returned `ESCALATE` after 131k input tokens:
+the brief told it to write its cold-read note to disk, and the hexe lane's
+filesystem is read-only (`Read-only file system`). That is the coordinator's
+error, not the lane's — rule 3.3 provides for a reviewer that cannot write,
+which returns its note through its reply. The brief was corrected to ask for the
+note as the first section of the reply and re-dispatched. The note below is
+therefore in-reply rather than on disk; what it fixes — what the reviewer
+thought before reading anyone else's conclusions — is unchanged.
+
+**Isolation the runtime actually provided:** one hexe lane on the Codex hand,
+sharing no checkout with this session, told to read git objects only. It cannot
+write to the repository, so `just ci`, the Rust suite, formatting, lint and
+every live-browser check are marked *unavailable* and were run by the
+coordinator on the host.
+
+## Cold-read note
+
+I read the supplied brief and the diff from `f91da0e` to `ce09eec`. My first pass used the hunks for `crates/troll/web/app.js`, `crates/troll/web/actions.js`, and `crates/troll/src/serve/web.rs`. The full diff also displayed changelog, backlog, design-document and version hunks. I had opened no separate repository document or commit snapshot.
+
+- The new join rule appears to close the reported four-click and twelve-click race. An action either starts a protected read or marks the one it joins. Subsequent fresh requests return that same promise. The retry loop is gone. I would check all remaining abort paths, because this change protects against replacement and Pause, while request timeout can still be a genuine read failure.
+- Pause now allows an automatic read to finish once an action has joined it. That looks intentional. I would check whether the flag outlives the action's wait and whether a successful action read can still open or submit using data that has since been marked stale.
+- A poll failure during asynchronous sweep verification can make a second read necessary. The new line also puts another await between verification and submission. The question is whether that read invalidates the reviewed scope or changes what the operator can confirm.
+- All three contrast pairs were added to the Rust list at the existing text minimum. The diff alone does not establish the ratios, the complete refresh call graph or which commit owns the extra paths.
+
+## After reading the rest
+
+1. **Refresh defect — resolved.** At `f91da0e`, both four and twelve rapid clicks caused the action to report failure while the replacement read succeeded. At `ce09eec`, both sequences used one read batch and opened the action. `loadRegistry()` has one caller, `refresh()`. Both `null` exits require the request to lose its current slot. Once the action claims that slot, every `refresh()` caller joins it and Pause leaves it in place. A genuine timeout can still abort an individual HTTP request, make the batch return `false` and allow a later read to succeed. I verified that with a stalled response body. [Refresh ownership and settlement](/home/michel/projects/troll/crates/troll/web/app.js:177) · [HTTP timeout](/home/michel/projects/troll/crates/troll/web/app.js:116)
+
+   - **Opening and page controls.** `startAction` marks an existing read or starts a protected one when stale. Submit and its registry-recovery paths use `readForAction`, which starts a fresh protected read unless one is already in flight. Startup and page Retry join an existing read or start one without protection. Interval, visibility changes and Resume use the same join rule with `automatic: true` when polling is enabled and the page is visible. Refresh now replaces an unprotected read and joins a protected one. [Action opener](/home/michel/projects/troll/crates/troll/web/actions.js:7) · [Page refresh controls](/home/michel/projects/troll/crates/troll/web/actions.js:1196) · [Automatic cycle](/home/michel/projects/troll/crates/troll/web/app.js:239)
+   - **After a write or refusal.** Success and `CommittedNotDurable` request a fresh registry read with the default protection setting. Scoped 404, 412 and `SharedService` refusals go through `reloadConfirmation`, which uses a protected read and requires review again. Scoped 409 and uncertain transport outcomes also use protected reads. PATCH 404 and 412 take the `reloadPatchTarget` branch, which performs a separate timed `requestJson()` through `reloadPort` or `reloadZone`. A missing patch target can return `null` on that separate path. Registry supersession has no effect on it. [Post-write paths](/home/michel/projects/troll/crates/troll/web/actions.js:216) · [Refusal recovery](/home/michel/projects/troll/crates/troll/web/actions.js:254) · [Direct target reads](/home/michel/projects/troll/crates/troll/web/actions.js:650)
+
+2. **Termination — yes.** The four registry requests start together, each with a 10-second abort timer covering fetch and body consumption. `Promise.all` settles on success or the first failure. Cleanup aborts any remaining requests and clears the current slot. The action awaits that result once. Recovery callbacks run on an explicit retry, and the automatic interval cannot extend the awaited request. [Timeout and cleanup](/home/michel/projects/troll/crates/troll/web/app.js:116) · [Registry batch](/home/michel/projects/troll/crates/troll/web/app.js:191) · [Dialog retry](/home/michel/projects/troll/crates/troll/web/actions.js:380)
+
+3. **Manual refresh — preserved.** Refresh now still aborts any unprotected automatic poll and starts a new read. Pause cancels an ordinary automatic poll and stops future polls. The bounded exception is an automatic poll already joined by an opener on a stale page. Pause changes the control to **Resume refresh** immediately, and that one read can still finish and open the action. Protection ends when the read settles. I verified both Pause paths. [Pause handler](/home/michel/projects/troll/crates/troll/web/actions.js:1196)
+
+4. **Fail closed — yes.** A stale opener awaits a successful read before invoking the action. On submit, the original `session.scopeChanged` checks after the initial read and after verification are unchanged. A successful registry read still calls `updateOpenScope()` before resolving. A changed scope updates the dialog and sets `scopeChanged` while the action is still in preflight. The new read checks that flag again before dispatch. Both revisions withheld the write when the initial read changed the scope. [Scope update](/home/michel/projects/troll/crates/troll/web/actions.js:147) · [Submit preflight](/home/michel/projects/troll/crates/troll/web/actions.js:187)
+
+5. **Post-verification sweep read — right.** I reproduced the reason for it. At `f91da0e`, an automatic poll failed during sweep verification, and confirmation sent the mutation with `stale === true`. At `ce09eec`, the same sequence adds one registry read. The normal path adds none, and neither path repeats the sweep verification. If the extra read fails, the dialog asks for a retry. If it finds a changed scope, the dialog shows the updated details and requires review. With the same scope, it sends one mutation for the approved lease identities. The server rechecks identity and reclaimability under the registry lock. [Post-verification guard](/home/michel/projects/troll/crates/troll/web/actions.js:201) · [Sweep verification and request](/home/michel/projects/troll/crates/troll/web/actions.js:1138) · [Locked sweep](/home/michel/projects/troll/crates/troll-core/src/sweep.rs:55)
+
+6. **Contrast pairs — all three asserted and documented.** All use the existing 4.5:1 text minimum in both themes. The 3:1 non-text minimum is also unchanged. I recomputed all 58 values from the shipped stylesheet. Every value matches the documentation at its published precision. [Contrast test](/home/michel/projects/troll/crates/troll/src/serve/web.rs:93) · [Accessibility table](/home/michel/projects/troll/docs/design/console-design-system/project/accessibility.md:26)
+
+   | Pair | Light | Dark |
+   |---|---:|---:|
+   | `warning` on `accent-soft` | 5.93153 | 7.87253 |
+   | `danger` on `accent-soft` | 6.14810 | 7.16913 |
+   | `danger` on `soft` | 6.31436 | 8.52079 |
+
+7. **Documentation — one minor finding.** The accessibility correction accurately describes the first light and dark blocks and the listed pairs. The pair list is maintained by hand and currently matches the tables. The `0.0.57` entry now accurately describes its fallback and the failure while the replacement read was pending. The `0.0.59` entry correctly describes request sharing, but “The dialog opens as soon as that read succeeds” overpromises. I verified a successful refresh followed by a vanished-target refusal with the dialog still closed. Change the sentence to “A successful read lets the action continue if its target is still available.” [Accessibility test description](/home/michel/projects/troll/docs/design/console-design-system/project/accessibility.md:75) · [0.0.57 entry](/home/michel/projects/troll/CHANGELOG.md:22) · [0.0.59 finding](/home/michel/projects/troll/CHANGELOG.md:5) · [Vanished-target check](/home/michel/projects/troll/crates/troll/web/actions.js:29)
+
+8. **Scope — round-four implementation within bounds.** The Rust hunk is inside `#[cfg(test)]`. The fix commit also contains version-only changes to the six coordinator-reserved paths: `VERSION`, `Cargo.toml`, `Cargo.lock`, `.claude-plugin/marketplace.json`, and the Claude Code and Codex `plugin.json` files. Git establishes the changed bytes. Authorship of those individual hunks is uncertain. The wider range also contains the separate `5774612` redesign documentation commit, including its backlog entry, and the `e90fb64` review-record commit. [Redesign direction](/home/michel/projects/troll/docs/design/console-redesign/README.md:1) · [Review record](/home/michel/projects/troll/docs/reviews/2026-12-04-batch-E-review.md:154)
+
+9. **Can batch E be ruled? Yes.** The refresh blocker is closed at `ce09eec`. The changelog wording is minor, and the existing browser-test and palette-parser coverage gaps remain recorded. [Backlog](/home/michel/projects/troll/BACKLOG.md:67)
+
+**Checks.** Both Git whitespace checks and all four JavaScript syntax checks exited 0. Twenty in-memory scenarios passed across the two revisions with fetch, timers and the DOM mocked. An initial harness assertion sampled the replacement before its promise callbacks had finished. I corrected that checkpoint and reran the check.
+
+**Unavailable in this lane.** Live-browser checks and the local `just ci` run, including Rust tests, formatting and lint. The three loopback integration tests were unavailable under the reported `PermissionDenied` constraint. The `ce09eec` commit records 537 passed, zero failed, across 26 suites, with formatting and lint clean. That is the coordinator’s recorded result.
+
+**Model.** Hexe dispatched `gpt-6.2-sol` for the Strong-tier review. The runtime did not expose provider identity or reasoning effort.

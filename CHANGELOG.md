@@ -3,8 +3,10 @@
 ## 0.0.59 — 2026-12-04
 
 - When a console action needs to refresh the registry, repeated **Refresh now**
-  clicks share the same read. The dialog opens as soon as that read succeeds.
-  If it fails, the console still asks you to retry.
+  clicks share the same read, so clicking again can no longer make the action
+  report a read failure that did not happen. A successful read lets the action
+  go ahead — or tells you the target is gone, if it disappeared meanwhile. If
+  the read fails, the console still asks you to retry.
 - The contrast check now covers the counts on pressed **Leases expiring within
   2 h** and **Zone conflicts** tiles and the text on hovered danger buttons,
   in both themes.
