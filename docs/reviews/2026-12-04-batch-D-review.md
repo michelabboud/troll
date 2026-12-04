@@ -502,3 +502,61 @@ The comparisons below are against the base behavior or the relevant fix removed 
 | Init publication error | The new exact command assertions reject either old untagged message. The test derives its expected tags from the saved registry. It returns early when the runner can bypass the directory write restriction. [Wizard test](tree/crates/troll/src/wizard/tests.rs#L1149) |
 | Listener JSON and browser focus | The serializer test rejects a missing ID, a numeric JSON value and a constant ID. The two updated join fixtures only supply the new required field. There is no new browser coverage for owner changes, same-endpoint sockets, the split-response drift case, or sweep messages. [Serializer and join fixtures](tree/crates/troll/src/commands/inspect.rs#L413) |
 | Drain deadline and guides | Reverting the new Origin header against the guarded server produces 403 at the former `100 Continue` assertion and prevents the test from reaching its intended shutdown path. This repairs an existing test fixture. The guide changes have source evidence only. [Socket fixture](tree/crates/troll/tests/serve.rs#L745) · [Guard order](tree/crates/troll/src/serve/api.rs#L213) |
+
+## Focused deep review of fix round 3c — batch D ruled
+
+- **Target:** `4ad2ef5`; **base:** `fa3ffd8`. Ari Sol deep (`gpt-6.2-sol`, xhigh) through hexe, cold-read note first. Host gate on `4ad2ef5`: `just ci`, 534 passed, 0 failed.
+- **Verdict as returned:** Holds. No blocking or hardening findings.
+- **Ruling:** batch D is **ruled** on 2026-12-04: every blocking finding of the six batch reviews and the three focused reviews is fixed and the last focused review holds. The fix commits are `2b0477b`, `883eb8f`, `a63ed53`, `fa3ffd8` and `4ad2ef5` on `lane/D-fixes`, merged with 0.0.53.
+
+| Finding | Ruling |
+|---|---|
+| The full guide's init advice needs a qualifier when only low ports are free (keeping the saved lease range ends the wizard before an app-range prompt; editing `config.toml` works) | **Confirmed, minor, backlog** |
+| Tile counts describe the drift read; a reload between the two reads can briefly show a tile without a matching row, or two rows for one | **Informational** (same as the earlier two-read note) |
+| No browser fixture covers the endpoint join; the guide embedding test checks only a heading | **Confirmed, test gap, backlog** |
+
+### Cold-read note (verbatim)
+
+#### Cold read of batch D fix round 3c
+
+Target `4ad2ef5`, base `fa3ffd8`, dev mode MVP. This note uses the brief and `change.diff`.
+
+- **Drift filters.** The diff uses port and bind for unregistered drift membership and leaves row identity and the registered-tier keys alone. A listener replaced on the same endpoint between reads should now match even if its socket ID changes. I will trace how the API supplies the two snapshots and how the page counts and renders matches. Two sockets on the same endpoint and an endpoint present in only one read are the cases most likely to expose a count mismatch.
+- **Full guide and diagnostic.** The guide now distinguishes the 1024 floor for automatic selection from explicit ranges. I will check when the floor and 1,000-port minimum apply, what the search excludes, and whether the no-span suggestions are valid even when there is no existing disjoint range. Both diagnostic assertions look sensitive to the old text. The ordering test may cover only the branch that needs an excluded range to change.
+- **Sweep.** Approving the second bind should expose any implementation that examines only the first lease at a port before checking its bind. The disappearance fixture should catch either a port-only removal of the surviving bind or omission of the disappeared approval from `kept`, and checks that registry bytes stay the same. The diff only changes fixtures here, so the relevant comparison is against reverting the earlier sweep fix while retaining the round 3c tests.
+- **Coverage.** No browser or guide test appears in the diff. I will check whether existing coverage exercises changed socket IDs, counts and focus identity, and whether each touched Rust test distinguishes the corresponding faulty behavior.
+
+### Review (verbatim)
+
+Holds
+
+**CONFIRMED by source inspection.** Target `4ad2ef5`, base `fa3ffd8`, dev mode MVP. All four changed files match the postimage blob prefixes in `change.diff`, and reversing the hunks yields the listed preimage prefixes. The commit IDs are from the lane brief. The receipt records dispatch as `gpt-6.2-sol`. Provider identity and reasoning effort are unverified. I wrote the [cold read](cold-read.md) before opening the extracted tree and consulted the previous round's findings afterwards. Compilation, test execution, and live browser behavior are unverified.
+
+##### Disposition
+
+No blocking or hardening findings in the round 3c changes.
+
+- **Drift filter and focus.** Closed. With All kinds selected, if drift sees socket A on `127.0.0.1:8123` and the ports response sees replacement socket B on that endpoint, the tile shows **1** and filtering keeps B's row visible. Both responses supply the port and IP address in the same representation. A socket bound to a different address on port 8123 does not match this endpoint. Separate live sockets sharing the endpoint keep distinct row IDs and Claim button focus keys. Refresh restores a surviving socket's focused action even when its owners change. If the focused socket disappears, focus falls back to the section heading. Silent claims, expiring leases and zone-conflict filters still match registered rows by tier, port, bind and lease start where applicable. [Listener serialization](tree/crates/troll/src/output.rs#L275) · [Endpoint key](tree/crates/troll/web/app.js#L242) · [Filter](tree/crates/troll/web/app.js#L337) · [Focus restore](tree/crates/troll/web/app.js#L378) · [Listener row](tree/crates/troll/web/app.js#L698)
+- **Embedded guide.** Closed. The bundled text and JSON reference agree on the automatic rule. With a valid saved lease range of 15000–24999 and a known ephemeral range of 32768–60999, the resolver selects 1024–14999. It keeps the lowest span on ties and requires at least 1,000 ports. Explicit ranges can contain nonzero ports below 1024 when disjoint, and overlaps are rejected. A lease range overlapping the known ephemeral range fails validation before fallback. [Full guide](tree/docs/llm-guide-full.md#L269) · [Embedding](tree/crates/troll/src/help.rs#L9) · [JSON reference](tree/docs/guides/json-output.md#L899) · [Resolver](tree/crates/troll-core/src/config.rs#L204) · [Span search](tree/crates/troll-core/src/config.rs#L306) · [Policy validation](tree/crates/troll-core/src/lease.rs#L81)
+- **No-span diagnostic.** Closed. The message names the 1024 floor and puts explicit configuration first. With a lease range of 1024–32767 and an ephemeral range of 32768–65535, the operator can set `app_range = [900, 999]` without changing either excluded range. If there is a shorter free span above the floor, the message still supplies its bounds as an explicit setting. [Diagnostic](tree/crates/troll-core/src/config.rs#L95) · [Policy validation](tree/crates/troll-core/src/lease.rs#L99)
+- **Sweep fixtures.** Closed. The stored vector has the IPv4 loopback bind first and IPv6 loopback second, with the same port and lease start. Both are expired and silent. The first fixture approves only IPv6 and checks that only IPv6 is removed. The second previews both, removes IPv6 between reads, then approves that missing identity. Confirmation reports IPv6 in `kept`, leaves IPv4 registered and preserves the post-removal primary and backup bytes. This matches the locked evaluator and the HTTP contract. [Fixtures](tree/crates/troll-core/tests/lease_sweep.rs#L423) · [Locked evaluation](tree/crates/troll-core/src/sweep.rs#L55) · [HTTP contract](tree/docs/guides/json-output.md#L619)
+
+##### Minor
+
+- **The guide's init advice needs a qualifier when only low ports are free.** In the 1024–32767 lease and 32768–65535 ephemeral example, keeping the saved lease range in interactive init ends the wizard before any App range prompt. The wizard can repair this by changing the lease range. Editing `config.toml` directly preserves both excluded ranges when the operator wants to use low ports. The guide already gives that direct repair. [Full guide](tree/docs/llm-guide-full.md#L269) · [Wizard range selection](tree/crates/troll/src/wizard/mod.rs#L237)
+
+##### Informational
+
+- **Tile counts describe the drift read.** If drift sees one socket and ports sees two sharing its endpoint during a worker reload, the tile shows **1** while the selected filter renders two rows. If the endpoint disappears before the ports read, the tile can show **1** with no matching row. With stable observations and All kinds selected, the unclaimed tile and filtered table agree even with multiple sockets on the same endpoint. Process kind narrows the table independently of the tiles. [Parallel reads](tree/crates/troll/web/app.js#L185) · [Drift count](tree/crates/troll/src/commands/list.rs#L26) · [Tile and row rendering](tree/crates/troll/web/app.js#L392)
+- **The browser regression has source coverage only.** The diff adds no browser fixture and I found none exercising this join. A fixture with the same endpoint and different socket IDs in the two responses would expose the base filter's empty table. The guide's existing embedding test checks the heading, so reverting the range wording would leave that test green. [Filter](tree/crates/troll/web/app.js#L337) · [Embedding test](tree/crates/troll/tests/help.rs#L80)
+
+##### Test sensitivity by inspection
+
+| Changed coverage | What fails with the fix removed |
+|---|---|
+| No qualifying span with a shorter free span | The base message lacks “from port 1024 upward”, so the new assertion fails even though the previous `app_range = [65001, 65535]` suggestion is present. [Test](tree/crates/troll-core/src/config.rs#L399) |
+| Explicit range before adjusting exclusions | The base message lacks the initial explicit-range instruction, so the first `find(...).unwrap()` fails. Moving that instruction after the adjustment would fail the order assertion. [Test](tree/crates/troll-core/src/config.rs#L415) |
+| Approve the second same-port bind | The earlier ambiguity guard would remove neither bind. A bind-blind first-match evaluator would remove IPv4. Both fail the expected IPv6 removal assertion. [Test](tree/crates/troll-core/tests/lease_sweep.rs#L423) |
+| Approved bind disappears | A port/start-only evaluator would remove the surviving IPv4 lease. A report that drops absent approvals would return an empty `kept` array. Both fail the expected report assertion. The byte check verifies the outcome, but an ordinary no-op store update would also preserve these bytes because the preceding removal serialized the primary and the store skips identical bodies. [Test](tree/crates/troll-core/tests/lease_sweep.rs#L449) · [Store write](tree/crates/troll-core/src/store.rs#L224) |
+
+The two sweep fixtures target regressions in the earlier bind-aware evaluator. The round 3c base `fa3ffd8` already contains that evaluator and would satisfy both fixtures by inspection.
