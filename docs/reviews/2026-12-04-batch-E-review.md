@@ -148,3 +148,59 @@ Round three addresses findings 1, 6, 7 and 8. Finding 5 is accepted as recorded.
 **Verification.** `git diff --check`, syntax checks on both pinned scripts, the mocked JavaScript checks and the independent palette calculation passed. **Unavailable in this lane** were `just ci`, the Rust tests, formatting and lint checks, and live-browser checks for click timing, modal recovery, grouped rendering and visual contrast. The coordinator reported 537 tests, zero failures, and clean formatting and lint on `ba5b833`.
 
 The [cold-read note](/home/michel/projects/troll/target/tmp/review-E-refix-coldread.md) was saved before opening other review material. I ran `git check-ignore` on the note path, which can consult worktree ignore rules. All review evidence came from the pinned Git objects.
+
+---
+
+## Second focused re-review — Ari `gpt-6.2-sol` at xhigh, verbatim
+
+**Target:** `f91da0e` (round three, 0.0.57) · **Base:** `ba5b833` (round two)
+· success · 1,532,935 in / 13,746 out · 394 s · hexe profile `ari-sol-deep`
+
+**Outcome: batch E still cannot be ruled.** The refresh defect survives a third
+fix. The fallback added in round three — `Boolean(snapshot) && !stale` at the
+retry bound — is useless in the case it was written for, because at the bound
+the newest read is still *pending*, so `stale` is still true and the fallback
+returns false. The reviewer reproduced the failure at both `ba5b833` and
+`f91da0e`: one or three rapid clicks open the dialog correctly, four or twelve
+leave it closed with a stale error on screen while the newest read succeeds.
+
+Everything else recorded against batch E is resolved: the listener filter (72
+predicate assertions), the contrast pairs added in rounds two and three (52
+values recomputed and matched), the Masthead card, and the token note.
+
+Two claims still overstate the code, and the coordinator confirmed both
+independently. The 0.0.57 changelog says repeated clicks can no longer make an
+action report a read failure, which the fourth-click sequence disproves. The
+accessibility page says a colour cannot be changed into a contrast failure
+without the build saying so, which is not true of a hand-maintained pair list
+read by a parser that sees only the first `:root` and the first dark block; the
+reviewer named three more unguarded pairs, measured by the coordinator at
+`warning` on `accent-soft` 5.93 light / 7.87 dark, `danger` on `accent-soft`
+6.15 / 7.17, and `danger` on `soft` 6.31 / 8.52.
+
+**Why this keeps happening, recorded so it stops.** Every one of the three
+failed rounds was caused by the coordinator's brief prescribing a mechanism:
+round one named only `startAction`; round two was told to bound the loop and
+report failure at the bound; round three was told what the fallback should be.
+Round four is dispatched to the Strong tier (`ari-sol-deep`) with the
+requirement and the evidence only, explicit latitude to move where supersession
+is handled, and permission to conclude that the defect should be accepted and
+recorded rather than forced.
+
+1. **Not resolved · Blocking. The fourth Refresh now click still causes a false failure.** `startAction` enters the preflight through `if (stale && !await refreshForAction())`. If four successive clicks supersede the four awaited reads, `if (result === null) result = Boolean(snapshot) && !stale` still returns `false`. The last successful snapshot is still marked stale while the newest read is pending. In mocked runs at both `ba5b833` and `f91da0e`, three replacements let the dialog open after the read succeeded. With four or twelve clicks, the preflight exited on click four and the dialog stayed closed. The newest read then succeeded and cleared the fetch banner, while “Could not open this action” remained. The loop is bounded at four awaits, and each fetch and body read has a 10-second abort timer. [actions.js:6](/home/michel/projects/troll/crates/troll/web/actions.js:6) · [actions.js:23](/home/michel/projects/troll/crates/troll/web/actions.js:23) · [app.js:116](/home/michel/projects/troll/crates/troll/web/app.js:116) · [app.js:196](/home/michel/projects/troll/crates/troll/web/app.js:196)
+
+   **Pause and submit.** `stale` records a failed read, so Pause can cancel an automatic read and leave an older snapshot with `stale === false`. The opener then skips preflight entirely. I verified that behavior on both commits. During submit, `readForAction` starts a `fresh: true` read. The modal makes the masthead inert, automatic polls join the current request, and the pending controls prevent another dialog action from replacing it. A successful read calls `updateOpenScope()` before returning, and submit then checks `if (session.scopeChanged) return`. The mocked submit sent no write when the scope changed or the read failed. I found no reachable silent submit or scope-review bypass introduced by the fallback. [actions.js:56](/home/michel/projects/troll/crates/troll/web/actions.js:56) · [actions.js:157](/home/michel/projects/troll/crates/troll/web/actions.js:157) · [actions.js:208](/home/michel/projects/troll/crates/troll/web/actions.js:208) · [actions.js:262](/home/michel/projects/troll/crates/troll/web/actions.js:262) · [actions.js:1205](/home/michel/projects/troll/crates/troll/web/actions.js:1205)
+
+2. **Resolved for the two recorded contrast pairs.** The test and table name the same 26 pairs. All 52 values recomputed from the shipped stylesheet match at the published precision. `muted` on `accent-soft` is **5.7231:1 light / 5.6812:1 dark**, and `text` on `soft` is **14.1468:1 light / 12.3719:1 dark**. The corrected weakest-text-pair sentence is accurate for the shipped palette. Coverage gaps remain in item 5. [web.rs:152](/home/michel/projects/troll/crates/troll/src/serve/web.rs:152) · [accessibility.md:8](/home/michel/projects/troll/docs/design/console-design-system/project/accessibility.md:8)
+
+3. **Resolved.** The Masthead card matches startup. The HTML ships Pause disabled, then `refreshToggle.disabled = false` runs before `void refresh()`. The operator can pause polling before the first snapshot arrives. [index.html:26](/home/michel/projects/troll/crates/troll/web/index.html:26) · [actions.js:1237](/home/michel/projects/troll/crates/troll/web/actions.js:1237) · [Masthead README.md:19](/home/michel/projects/troll/docs/design/console-design-system/project/components/Masthead/README.md:19)
+
+4. **Not resolved · Minor.** The edited 0.0.56 sentence accurately describes both callers using a helper that follows up to three replacement reads. The 0.0.57 contrast claim is accurate. Its refresh claim that repeated clicks “can no longer make an action report a read failure” overstates the fix. The fourth-click sequence still leaves a persistent error after the registry refresh succeeds. [CHANGELOG.md:5](/home/michel/projects/troll/CHANGELOG.md:5) · [CHANGELOG.md:15](/home/michel/projects/troll/CHANGELOG.md:15)
+
+5. **New finding · Minor. The accessibility page overstates the contrast guard.** It says, “A colour cannot be changed into a contrast failure without the build saying so.” A positive count on the pressed expiring-leases tile combines `.expire-ink { color: var(--warning); }` with `background: var(--accent-soft)`. That unguarded pair currently measures **5.93:1 light / 7.87:1 dark**. The pressed conflict count also uses unguarded `danger` on `accent-soft`, and hovered danger buttons use unguarded `danger` on `soft`. Those pairs currently pass, but the guard can miss a regression in them. [accessibility.md:72](/home/michel/projects/troll/docs/design/console-design-system/project/accessibility.md:72) · [style.css:107](/home/michel/projects/troll/crates/troll/web/style.css:107) · [style.css:130](/home/michel/projects/troll/crates/troll/web/style.css:130) · [style.css:232](/home/michel/projects/troll/crates/troll/web/style.css:232)
+
+6. **Remaining record and scope.** The listener fix remains resolved, with 72 predicate assertions passing. The Masthead layout and token-note corrections remain resolved. The source-string assertions and the palette parser’s later-override blind spot remain open as accepted informational backlog items. The round-three range touches no core code, HTTP routes, registry logic, or dependencies. `VERSION`, the workspace version, the three workspace lockfile entries, and the three versioned plugin manifests all agree on `0.0.57`. [app.js:363](/home/michel/projects/troll/crates/troll/web/app.js:363) · [BACKLOG.md:67](/home/michel/projects/troll/BACKLOG.md:67) · [VERSION](/home/michel/projects/troll/VERSION)
+
+7. **Verification.** The pinned diff check, both JavaScript syntax checks, mocked refresh and submit checks, listener predicate assertions, and palette recomputation ran. **Unavailable in this lane** were `just ci`, Rust tests, `cargo fmt --check`, `cargo clippy -D warnings`, and live-browser checks for click timing, modal interaction, and rendered contrast. The coordinator reported 537 passing tests across 26 suites, zero failures, and clean formatting and lint on `f91da0e`. [Cold-read note](/home/michel/projects/troll/target/tmp/review-E-refix2-coldread.md)
+
+**Batch E cannot be ruled. The refresh blocker remains open.**
