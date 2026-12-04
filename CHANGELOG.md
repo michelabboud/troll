@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.49 — 2026-12-04
+
+The console's command line and MCP tools.
+
+- New commands: `troll edit` and `troll lease-edit` (in place, checked by the
+  entry's tag; without `--tag` they edit the entry as it is now), `troll zone
+  add|list|enable|disable|edit|remove`, `troll app
+  reserve|list|show|add|remove|edit|release`, and `troll env <app>` for
+  `PORT_<COMPONENT>` lines.
+- `--group` on `troll lease`, `troll renew` and `troll release` for temporary
+  stacks; `--web`, `--web-scheme` and `--component` on `troll claim`.
+- `troll check` and `troll list` show each entry's tag and, where a claim has
+  a web page, its local link.
+- MCP tools `troll_edit` and `troll_lease_edit` (tag required), `troll_zone`,
+  `troll_app`, and a `group` argument on `troll_lease`.
+- Help and both agent guides cover apps, stacks, zones, links and the rule
+  "edit, never release and re-claim".
+
 ## 0.0.48 — 2026-12-04
 
 - Design for the web console redesign, for the maintainer's approval (gate

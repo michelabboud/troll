@@ -482,6 +482,8 @@ fn service_claim_request(port: u16) -> ClaimRequest {
         role: Role::Service,
         container: None,
         used_by: None,
+        web: None,
+        component: None,
     }
 }
 

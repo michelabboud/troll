@@ -1,11 +1,13 @@
 use std::{
     io::{self, Write},
-    net::IpAddr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
 use serde::{Serialize, Serializer};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use troll_core::{Lease, LeaseState, Permanent};
+use troll_core::{
+    DriftCounts, Lease, LeaseState, Permanent, SilentEntry, ZoneConflict, ZoneResult,
+};
 use troll_probe::{Classification, Kind, Listener};
 
 use crate::error::CliError;
@@ -41,6 +43,84 @@ pub struct ReleaseOutput {
 }
 
 #[derive(Serialize)]
+pub(crate) struct LeaseGroupOutput {
+    pub schema: u32,
+    pub group: String,
+    pub contiguous: bool,
+    pub leases: Vec<Lease>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct LeaseGroupChangeOutput {
+    pub schema: u32,
+    pub group: String,
+    pub leases: Vec<Lease>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct EditOutput {
+    pub schema: u32,
+    #[serde(flatten)]
+    pub claim: TaggedPermanent,
+}
+
+#[derive(Serialize)]
+pub(crate) struct LeaseEditOutput {
+    pub schema: u32,
+    #[serde(flatten)]
+    pub lease: TaggedLease,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ZoneOutput {
+    pub schema: u32,
+    #[serde(flatten)]
+    pub result: ZoneResult,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ZoneListOutput {
+    pub schema: u32,
+    pub zones: Vec<troll_core::Zone>,
+    pub conflicts: Vec<ZoneConflict>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct AppOutput {
+    pub schema: u32,
+    #[serde(flatten)]
+    pub app: AppEntries,
+}
+
+#[derive(Serialize)]
+pub(crate) struct AppListOutput {
+    pub schema: u32,
+    pub apps: Vec<AppEntries>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct AppEntries {
+    pub app: String,
+    pub entries: Vec<TaggedPermanent>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct AppAllocationOutput {
+    pub schema: u32,
+    #[serde(flatten)]
+    pub app: AppEntries,
+    pub contiguous: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct EnvOutput {
+    pub schema: u32,
+    pub variables: Vec<(String, u16)>,
+    #[serde(skip)]
+    pub unlabeled: Vec<u16>,
+}
+
+#[derive(Serialize)]
 #[serde(tag = "tier", rename_all = "lowercase")]
 pub enum ReleasedEntry {
     Permanent(Permanent),
@@ -48,12 +128,12 @@ pub enum ReleasedEntry {
 }
 
 #[derive(Serialize)]
-pub struct CheckOutput {
+pub struct CheckOutput<P = Permanent, L = Lease> {
     pub schema: u32,
     pub port: u16,
     pub verdict: &'static str,
-    pub permanent: Vec<Permanent>,
-    pub lease: Vec<Lease>,
+    pub permanent: Vec<P>,
+    pub lease: Vec<L>,
     pub listeners: Vec<ListenerOutput>,
 }
 
@@ -71,7 +151,7 @@ pub struct ListOutput {
 #[derive(Serialize)]
 pub struct PermanentRow {
     #[serde(flatten)]
-    pub entry: Permanent,
+    pub claim: TaggedPermanent,
     pub status: &'static str,
     pub listeners: Vec<ListenerOutput>,
 }
@@ -79,10 +159,82 @@ pub struct PermanentRow {
 #[derive(Serialize)]
 pub struct LeaseRow {
     #[serde(flatten)]
-    pub entry: Lease,
+    pub lease: TaggedLease,
     pub status: &'static str,
     pub state: &'static str,
     pub listeners: Vec<ListenerOutput>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct TaggedPermanent {
+    #[serde(flatten)]
+    pub entry: Permanent,
+    pub tag: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+impl From<Permanent> for TaggedPermanent {
+    fn from(entry: Permanent) -> Self {
+        let tag = entry.entry_tag();
+        let link = web_link(&entry);
+        Self { entry, tag, link }
+    }
+}
+
+fn web_link(entry: &Permanent) -> Option<String> {
+    let web = entry.web.as_ref()?;
+    let host = match entry.bind {
+        IpAddr::V4(Ipv4Addr::LOCALHOST | Ipv4Addr::UNSPECIFIED) => "127.0.0.1",
+        IpAddr::V6(Ipv6Addr::LOCALHOST | Ipv6Addr::UNSPECIFIED) => "[::1]",
+        _ => return None,
+    };
+    Some(format!(
+        "{}://{host}:{}{}",
+        web.scheme, entry.port, web.path
+    ))
+}
+
+#[derive(Serialize)]
+pub(crate) struct TaggedLease {
+    #[serde(flatten)]
+    pub entry: Lease,
+    pub tag: String,
+}
+
+impl From<Lease> for TaggedLease {
+    fn from(entry: Lease) -> Self {
+        let tag = entry.entry_tag();
+        Self { entry, tag }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct DriftOutput {
+    pub schema: u32,
+    pub complete: bool,
+    pub skipped_rows: usize,
+    pub listening_unclaimed: Vec<ListenerOutput>,
+    pub claimed_silent: Vec<TaggedSilentEntry>,
+    pub leases_expiring: Vec<TaggedLease>,
+    pub zone_conflicts: Vec<ZoneConflict>,
+    pub counts: DriftCounts,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "tier", rename_all = "lowercase")]
+pub(crate) enum TaggedSilentEntry {
+    Permanent(TaggedPermanent),
+    Lease(TaggedLease),
+}
+
+impl From<SilentEntry> for TaggedSilentEntry {
+    fn from(entry: SilentEntry) -> Self {
+        match entry {
+            SilentEntry::Permanent(entry) => Self::Permanent(entry.into()),
+            SilentEntry::Lease(entry) => Self::Lease(entry.into()),
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]

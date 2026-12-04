@@ -6,11 +6,17 @@ troll manages TCP port claims and leases on one machine. It also shows live list
 - **Leases.** Use a lease (or `troll with`) for a temporary process that needs its port number before it starts and must be reachable by a person or another process.
 - **Permanent claims.** Make a claim as a project decision for a long-lived app or shared service.
 
+For a new project that needs several permanent ports, use `troll app reserve demo --components frontend,backend,db:service`. Run `troll env demo` for `PORT_<COMPONENT>` assignments. Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stack.
+
 If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 
 Use `troll with -- your-dev-server` to lease a port, set the child's `PORT` and `TROLL_PORT`, and release the lease after the child exits. The child owns standard output. With `--json`, troll writes its diagnostics to standard error. Never hand-write a registry or claim file. Mark shared backend services with `--role service`, record their users with `--used-by`, and release a service with dependents only when appropriate using `--force-shared`. Ordinary apps use the default `app` role.
 
 For manual leases, keep the `leased_at` from your own `troll lease --json` or MCP lease reply. Pass it when renewing or releasing. A port lookup can show someone else's replacement lease. If you no longer have your lease's timestamp, let it expire without renewing or releasing it.
+
+Edit, never release and re-claim. Read the current tag with `troll check`, then pass `--tag` to `troll edit` or `troll lease-edit`. On a stale tag, read again and retry only if the edit still makes sense. Set `--web /path` on a permanent claim to show a local link in `check` and `list`. Run `troll zone list` to see red zones and their conflicts. An enabled zone blocks new allocations and reports existing ones.
+
+Model Context Protocol (MCP) tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to manage an app, `troll_zone` to manage red zones, and the `group` argument on `troll_lease` for a temporary stack.
 
 Use `--json` for machine-readable results (examples use illustrative ports):
 

@@ -659,6 +659,8 @@ fn request(port: u16, project: &str) -> ClaimRequest {
         role: Role::App,
         container: None,
         used_by: None,
+        web: None,
+        component: None,
     }
 }
 

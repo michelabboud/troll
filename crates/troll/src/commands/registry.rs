@@ -1,14 +1,19 @@
-use std::{env, io::Write};
+use std::{
+    env,
+    io::{self, Write},
+};
 
 use time::{OffsetDateTime, SignedDuration};
-use troll_core::{ClaimRequest, Lease, LeaseRequest, Released, SystemClock};
+use troll_core::{
+    ClaimRequest, Lease, LeaseGroupRequest, LeaseRequest, Released, SystemClock, component_env_name,
+};
 
 use crate::{
-    cli::{ClaimArgs, LeaseArgs},
+    cli::{ClaimArgs, LeaseArgs, LeaseTargetArgs},
     error::CliError,
     output::{
-        self, ClaimOutput, LeaseOutput, ReleaseOutput, ReleasedEntry, RenewOutput, SCHEMA,
-        SweepOutput,
+        self, ClaimOutput, LeaseGroupChangeOutput, LeaseGroupOutput, LeaseOutput, ReleaseOutput,
+        ReleasedEntry, RenewOutput, SCHEMA, SweepOutput,
     },
 };
 
@@ -32,9 +37,12 @@ pub(crate) fn build_claim(context: &Context, args: ClaimArgs) -> Result<ClaimOut
         role: args.role.into(),
         container: args.container,
         used_by: args.used_by,
+        web: args.web.apply(None),
+        component: args.component,
     };
     context.ensure_registry_home()?;
-    let entry = troll_core::claim(&context.store, &SystemClock, request)?;
+    let entry =
+        context.mutation_result(troll_core::claim(&context.store, &SystemClock, request))?;
     Ok(ClaimOutput {
         schema: SCHEMA,
         entry,
@@ -54,24 +62,27 @@ pub(super) fn claim(context: &Context, args: ClaimArgs, json: bool) -> Result<()
     })
 }
 
-pub(crate) fn build_lease(context: &Context, args: LeaseArgs) -> Result<LeaseOutput, CliError> {
-    context.require_ephemeral_range()?;
-    let probe = context.probe()?;
-    let request = LeaseRequest {
+fn lease_request(args: LeaseArgs) -> LeaseRequest {
+    LeaseRequest {
         project: args.project,
         purpose: args.purpose,
         holder: holder(),
         holder_pid: args.pid,
         duration: args.duration,
         bind: args.bind,
-    };
+    }
+}
+
+pub(crate) fn build_lease(context: &Context, args: LeaseArgs) -> Result<LeaseOutput, CliError> {
+    context.require_ephemeral_range()?;
+    let probe = context.probe()?;
     context.ensure_registry_home()?;
     let entry = troll_core::lease(
         &context.store,
         &context.config.policy,
         probe,
         &SystemClock,
-        request,
+        lease_request(args),
     )?;
     Ok(LeaseOutput {
         schema: SCHEMA,
@@ -79,7 +90,52 @@ pub(crate) fn build_lease(context: &Context, args: LeaseArgs) -> Result<LeaseOut
     })
 }
 
-pub(super) fn lease(context: &Context, args: LeaseArgs, json: bool) -> Result<(), CliError> {
+pub(crate) fn build_lease_group(
+    context: &Context,
+    args: LeaseArgs,
+    components: Vec<String>,
+) -> Result<LeaseGroupOutput, CliError> {
+    context.require_ephemeral_range()?;
+    let probe = context.probe()?;
+    context.ensure_registry_home()?;
+    let result = troll_core::lease_group(
+        &context.store,
+        &context.config.policy,
+        probe,
+        &SystemClock,
+        LeaseGroupRequest {
+            lease: lease_request(args),
+            components,
+        },
+    )?;
+    Ok(LeaseGroupOutput {
+        schema: SCHEMA,
+        group: result.group,
+        contiguous: result.contiguous,
+        leases: result.leases,
+    })
+}
+
+pub(super) fn lease(
+    context: &Context,
+    args: LeaseArgs,
+    group: Option<Vec<String>>,
+    json: bool,
+) -> Result<(), CliError> {
+    if let Some(components) = group {
+        let result = build_lease_group(context, args, components)?;
+        return output::write(json, &result, |out| {
+            writeln!(io::stderr().lock(), "Leased group {}.", result.group)?;
+            for lease in &result.leases {
+                let component = lease
+                    .component
+                    .as_deref()
+                    .expect("group leases have components");
+                writeln!(out, "{}={}", component_env_name(component), lease.port)?;
+            }
+            Ok(())
+        });
+    }
     let result = build_lease(context, args)?;
     output::write(json, &result, |out| {
         writeln!(out, "{}", result.entry.port)?;
@@ -109,14 +165,48 @@ pub(crate) fn build_renew(
     })
 }
 
+pub(crate) fn build_renew_group(
+    context: &Context,
+    group: String,
+    duration: Option<SignedDuration>,
+) -> Result<LeaseGroupChangeOutput, CliError> {
+    context.ensure_registry_home()?;
+    let leases = troll_core::renew_group(
+        &context.store,
+        &context.config.policy,
+        &SystemClock,
+        &group,
+        &holder(),
+        duration,
+    )?;
+    Ok(LeaseGroupChangeOutput {
+        schema: SCHEMA,
+        group,
+        leases,
+    })
+}
+
 pub(super) fn renew(
     context: &Context,
-    port: u16,
+    target: LeaseTargetArgs,
     duration: Option<SignedDuration>,
-    expected_leased_at: Option<OffsetDateTime>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = build_renew(context, port, duration, expected_leased_at)?;
+    if let Some(group) = target.group {
+        let result = build_renew_group(context, group, duration)?;
+        let expiry = output::timestamp(result.leases[0].expires_at)?;
+        return output::write(json, &result, |out| {
+            writeln!(
+                out,
+                "Renewed {} leases in group {} until {expiry}.",
+                result.leases.len(),
+                result.group
+            )?;
+            Ok(())
+        });
+    }
+    let port = target.port.expect("clap requires a port or group");
+    let result = build_renew(context, port, duration, target.leased_at)?;
     output::write(json, &result, |out| {
         let expiry = output::timestamp(result.entry.expires_at)?;
         writeln!(out, "Renewed lease on port {port} until {expiry}.")?;
@@ -124,7 +214,7 @@ pub(super) fn renew(
     })
 }
 
-fn build_release(
+pub(crate) fn build_release(
     context: &Context,
     port: u16,
     force_shared: bool,
@@ -153,14 +243,39 @@ pub(crate) fn build_release_lease(
     })
 }
 
+pub(crate) fn build_release_group(
+    context: &Context,
+    group: String,
+) -> Result<LeaseGroupChangeOutput, CliError> {
+    context.ensure_registry_home()?;
+    let leases = troll_core::release_group(&context.store, &group, &holder(), None)?;
+    Ok(LeaseGroupChangeOutput {
+        schema: SCHEMA,
+        group,
+        leases,
+    })
+}
+
 pub(super) fn release(
     context: &Context,
-    port: u16,
+    target: LeaseTargetArgs,
     force_shared: bool,
-    expected_leased_at: Option<OffsetDateTime>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = if let Some(leased_at) = expected_leased_at {
+    if let Some(group) = target.group {
+        let result = build_release_group(context, group)?;
+        return output::write(json, &result, |out| {
+            writeln!(
+                out,
+                "Released {} leases in group {}.",
+                result.leases.len(),
+                result.group
+            )?;
+            Ok(())
+        });
+    }
+    let port = target.port.expect("clap requires a port or group");
+    let result = if let Some(leased_at) = target.leased_at {
         build_release_lease(context, port, Some(leased_at))?
     } else {
         build_release(context, port, force_shared)?

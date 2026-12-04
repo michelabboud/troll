@@ -18,13 +18,27 @@ Registry and inspection commands with `--json` return one JSON object with `sche
 
 ## claim
 
-`troll claim <port> --project P --service S [--bind ADDRESS] [--role app|service] [--container C] [--used-by P,...] [--json]` registers a permanent claim. Bind defaults to `127.0.0.1`, role to `app`. Human output confirms the claim; JSON returns the entry. Holder identity comes from nonempty `TROLL_HOLDER`, then `USER`, then `unknown`.
+`troll claim <port> --project P --service S [--bind ADDRESS] [--role app|service] [--container C] [--used-by P,...] [--component NAME] [--web PATH] [--web-scheme http|https] [--json]` registers a permanent claim. Bind defaults to `127.0.0.1`, role to `app`. Human output confirms the claim; JSON returns the entry. Holder identity comes from nonempty `TROLL_HOLDER`, then `USER`, then `unknown`.
+
+Set `--component NAME` to include the port in `troll env PROJECT`. Set `--web PATH` to publish a local link in `check` and `list`. The scheme defaults to `http` and the path to `/` when only a scheme is supplied. The path starts with `/`, contains only ASCII letters, digits and `._~/-`, and has at most 128 characters. Links use `127.0.0.1` for IPv4 loopback and wildcard binds, and `[::1]` for IPv6 loopback and wildcard binds. Other binds omit the link.
+
+## edit
+
+`troll edit <port> [--tag TAG] [--service S] [--role app|service] [--bind ADDRESS] [--used-by P,... | --clear-used-by] [--container C] [--web PATH | --no-web] [--web-scheme http|https] [--component NAME | --no-component]` edits the entry in place. Edit, never release and re-claim.
+
+Use the tag from `troll check` to guard an edit based on an earlier read. Without `--tag`, troll reads the current tag immediately before attempting the edit. A mismatch exits 3 and names the port. Read again and retry only if the change still makes sense. Clear a service's dependents before changing its role to `app`. Changing just the web path or scheme keeps the other field when the entry has a web link.
 
 ## lease
 
-`troll lease --project P --purpose S [--for DURATION] [--pid N] [--bind ADDRESS] [--json]` reserves an available port. Human output is only the port and newline; JSON returns the lease. Bind defaults to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. The optional PID informs lease state; it is not signalled.
+`troll lease --project P --purpose S [--for DURATION] [--pid N] [--bind ADDRESS] [--group a,b,...] [--json]` reserves an available port. For a single lease, human output is the port and newline, and JSON returns the lease. Bind defaults to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. The optional PID informs lease state; it is not signalled.
 
 Keep the `leased_at` from your own `troll lease --json` or MCP lease reply for renew or release. A port lookup shows the current lease, which may belong to someone else. If you no longer have your lease's timestamp, let it expire without renewing or releasing it.
+
+With `--group`, troll acquires one port per component in one update. Human output prints `PORT_<COMPONENT>=N` assignments on standard output and the group ID on standard error. JSON returns the `group` ID, `leases`, and whether the ports are `contiguous`. Keep the returned ID to renew or release the group under the same holder.
+
+## lease-edit
+
+`troll lease-edit <port> [--tag TAG] [--purpose P] [--for DURATION]` edits a lease in place. `--for` resets expiry from now, capped at `lease_max`. Omit it to keep the existing expiry. `--expires-in` is an alias for `--for`. This command uses the same tag rules as `edit`.
 
 ## renew
 
@@ -36,9 +50,13 @@ Keep the `leased_at` from your own `troll lease --json` or MCP lease reply for r
 
 For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease, and release searches claims and leases.
 
+Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` to act on a whole lease group under the original holder. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
+
 ## with
 
-`troll with [--project P] [--purpose S] [--json] -- <command...>` leases an available port before starting the command and makes the port available to it as `PORT` and `TROLL_PORT`. The child inherits all three standard streams. troll sends its diagnostics to standard error, as one JSON object per line when `--json` is set. The JSON guide describes the [lifecycle events](guides/json-output.md#with).
+`troll with [--project P] [--purpose S] [--group a,b,...] [--json] -- <command...>` leases an available port before starting the command and makes the port available to it as `PORT` and `TROLL_PORT`. The child inherits all three standard streams. troll sends its diagnostics to standard error, as one JSON object per line when `--json` is set. The JSON guide describes the [lifecycle events](guides/json-output.md#with).
+
+Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stack. It exports one variable per component, such as `PORT_FRONTEND` and `PORT_BACKEND`, plus `TROLL_GROUP`. troll releases the entire group when the child exits.
 
 The project defaults to the nearest Git marker or to the current folder if none is found. A `.git` directory needs a regular or symlinked `HEAD`, and a `.git` file must point to an existing directory via `gitdir:`. The search checks the current folder and stops before examining any ceiling above it. A ceiling equal to the current folder is ignored. Only absolute ceilings count, and symlinks are resolved for entries before the first empty entry; later entries are compared literally. troll uses the folder's basename, lowercases ASCII letters, replaces characters outside `[a-z0-9._-]` with hyphens and limits it to 64 characters. The purpose defaults to the command's basename, with control characters replaced by spaces and a limit of 120 characters. Missing basenames default to `unknown`. The holder uses `TROLL_HOLDER`, then `USER`, then `unknown`. The lease uses `lease_default` and tracks troll's own process ID.
 
@@ -48,7 +66,7 @@ A release failure prints the original lease's port, bind, holder, holder PID and
 
 ## check
 
-`troll check <port> [--json]` reports claims, leases and observed listeners. The verdict is `free`, `claimed`, or `in use`. Human output describes the verdict and entries, and JSON contains the verdict and arrays. All three verdicts exit 0. A partially readable listener may establish `in use` with no listener details. If unreadable rows prevent a verdict for a port with no known listener, the command reports `Probe` and exits 1.
+`troll check <port> [--json]` reports claims, leases and observed listeners. The verdict is `free`, `claimed`, or `in use`. Human output describes the verdict and entries, and JSON contains the verdict and arrays. Each entry reports its tag. Eligible permanent claims also include a local `link` in JSON and human output. All three verdicts exit 0. A partially readable listener may establish `in use` with no listener details. If unreadable rows prevent a verdict for a port with no known listener, the command reports `Probe` and exits 1.
 
 ## list
 
@@ -56,7 +74,33 @@ A release failure prints the original lease's port, bind, holder, holder PID and
 
 `--drift` shows unclaimed listeners, silent claims and leases whose expiry falls within the next two hours. Its kind filter applies to unclaimed listeners, and its role filter applies to silent permanent entries. Leases remain visible under either filter. Counts describe the filtered lists.
 
-Both forms warn on an incomplete scan and report `complete` and `skipped_rows` in JSON. `skipped_rows` counts malformed TCP table rows before filters. When it is nonzero, `complete` is `false` and the listener lists can omit sockets.
+Registry entries include their tags and any eligible local web links. Both forms warn on an incomplete scan and report `complete` and `skipped_rows` in JSON. `skipped_rows` counts malformed TCP table rows before filters. When it is nonzero, `complete` is `false` and the listener lists can omit sockets.
+
+## zone
+
+Red zones reserve ports in troll's allocation policy. They do not change the system or firewall. Use these commands to manage them.
+
+- `troll zone add LABEL --ports 0-1023,8080 [--reason R] [--disabled]`
+- `troll zone list`
+- `troll zone enable LABEL` or `troll zone disable LABEL`
+- `troll zone edit LABEL [--ports 0-1023,8080] [--reason R | --no-reason]`
+- `troll zone remove LABEL`
+
+A zone accepts single port numbers and inclusive ranges. An enabled zone excludes ports from automatic allocation and refuses a pinned claim by name. The results show conflicts with existing claims and leases, which stay in the registry. Use `list --drift` or `doctor` to see those conflicts again.
+
+## app
+
+An app groups all permanent entries under the same project name, including older claims without a component label. For a new project needing several permanent ports, use `troll app reserve demo --components frontend,backend,pgdb:service,redis:service [--port backend=8100] [--bind ADDRESS]`. Names are 1–32 lowercase ASCII letters, digits or hyphens. The `:service` suffix sets the role. Each `--port COMPONENT=PORT` pins one component. troll reserves every component together and reports whether the automatically assigned ports are contiguous. The default app range is 10000–19999.
+
+- `troll app list` and `troll app show APP` show the ports grouped by project.
+- `troll app add APP --components ...` adds ports using the same allocation options.
+- `troll app edit APP COMPONENT [edit options]` edits the matching permanent entry using the same tag rules as `edit`.
+- `troll app remove APP COMPONENT [--force-shared]` releases one component.
+- `troll app release APP --confirm APP` releases the entire app when the names match and there are no external dependents.
+
+## env
+
+`troll env APP` prints `PORT_<COMPONENT>=N` assignments for a shell or `.env` file. Component names become uppercase and hyphens become underscores. With `--json`, `variables` contains the name and port pairs. Entries without a component are reported on standard error.
 
 ## sweep
 
@@ -165,7 +209,13 @@ identity. Every request carries the version and client capabilities in
 - `troll_lease` picks the lowest free port in the configured lease range. Release it when done. A new lease duration above the maximum is refused. A sweep reclaims silent expired leases and can reclaim a silent lease earlier if its supplied PID has exited. An expired lease on a listening port stays overdue. Tests bind port 0 and never lease.
 - `troll_renew` sets expiry to now plus the duration, which defaults to the configured lease duration and is capped at the configured maximum. A shorter duration can shorten a lease.
 - `troll_release` releases a lease when you finish. Use `troll release` on the command line for permanent claims.
-- `troll_claim` registers a fixed port for a project's long-lived service or app.
+- `troll_claim` registers a fixed port for a project's long-lived service or app. It accepts `component`, `web` (a path), and `web_scheme`.
+- `troll_edit` accepts a `port`, its `tag`, and a `changes` object. Fields are `service`, `role`, `bind`, `used_by`, `clear_used_by`, `container`, `web` (a path), `web_scheme`, `no_web`, `component` and `no_component`.
+- `troll_lease_edit` accepts a `port`, its `tag`, and optional `purpose` and `duration`.
+- `troll_zone` takes an `action` of `add`, `list`, `enable`, `disable` or `remove`. Supply `label` except for `list`. For `add`, supply a `ports` array of strings such as `["0-1023", "8080"]` and optionally `reason` and `disabled`.
+- `troll_app` takes an `app` name and an `action` of `reserve`, `show`, `add`, `remove`, `edit` or `release`. For `reserve` and `add`, supply a `components` array and optionally `bind` and a `pins` array of `COMPONENT=PORT` strings. For `remove` and `edit`, supply `component`. A shared removal can use `force_shared`. An edit requires `tag` and a `changes` object as in `troll_edit`. For `release`, repeat the app name in `confirm`.
+
+Set `group` on `troll_lease` to an array of component names for a temporary stack. Keep the returned ID for CLI group renew and release. For an edit, read the entry's tag with `troll_check` first. On a stale tag, read again and retry only if the change still makes sense. Edit, never release and re-claim.
 
 Renew and release require the `leased_at` from your own lease reply. A port
 lookup shows the current lease, which may be a replacement. If you no longer
@@ -198,12 +248,13 @@ The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CON
 | `lease_default` | `24h`; default lease duration. |
 | `lease_max` | `7d`; maximum lease duration. |
 | `lease_range` | `[20000, 24999]`, inclusive, disjoint from the OS ephemeral range when known. |
+| `app_range` | `[10000, 19999]`, inclusive, disjoint from the lease and OS ephemeral ranges. |
 | `service_port` | No default. Written by `troll init` and used by `troll serve` when `--port` is omitted. |
 | `sweep_interval` | `1h`, maximum `7d`. Interval between automatic sweeps. |
 | `project_roots` | `$HOME/projects` when `HOME` is set. |
 | `third_party` | `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`. |
 
-Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease` and `with` fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check.
+Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease`, `with`, and app allocation commands fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check.
 
 ## Lease states and listener kinds
 

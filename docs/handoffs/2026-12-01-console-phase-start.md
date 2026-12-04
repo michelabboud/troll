@@ -52,9 +52,10 @@ Instructions for the orchestrator:
   recommendations on its three questions are at the end of the design file
   (group renew and release routes, no stack edit; `force_shared` on component
   removal; `[::1]` links).
-- **Next: task 4.9, command line and MCP** (`ari-sol`), then 4.10 HTTP on top
-  of 4.9's shared builders (run in sequence, not in parallel: both need the
-  same builders). The 4.10 brief must carry the HTTP 412 note in `BACKLOG.md`.
+- Task 4.9, command line and MCP, merged as **0.0.49** (host gate 477 tests).
+- **Next: task 4.10, HTTP routes** (`ari-sol`; security floor, so a deep
+  review on `ari-sol-deep` follows its merge). Then 4.12 the page, once the
+  maintainer approves the design (gate G3), then 4.13 docs and batch D.
 
 ## Update 2026-12-04
 

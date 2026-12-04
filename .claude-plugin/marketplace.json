@@ -8,7 +8,7 @@
     {
       "name": "troll",
       "description": "Manage ports with troll and its local MCP server.",
-      "version": "0.0.48",
+      "version": "0.0.49",
       "source": "./integrations/claude-code"
     }
   ]

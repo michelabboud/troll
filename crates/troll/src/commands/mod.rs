@@ -1,6 +1,6 @@
 use std::{fs, io, path::Path};
 
-use troll_core::{Config, ProbeError, Store};
+use troll_core::{Config, OperationError, ProbeError, Store, StoreError, UpdateError};
 use troll_probe::{ClassifierConfig, LinuxProbe};
 
 use crate::{
@@ -9,13 +9,16 @@ use crate::{
     mcp, platform, serve, setup, wizard,
 };
 
+pub(crate) mod app;
 mod doctor;
+pub(crate) mod edit;
 mod import;
 pub(crate) mod inspect;
 pub(crate) mod list;
 pub(crate) mod registry;
 pub(crate) mod timestamp;
 mod with;
+pub(crate) mod zone;
 
 pub(crate) struct Context {
     pub(crate) config: Config,
@@ -78,6 +81,24 @@ impl Context {
         fs::create_dir_all(home).map_err(|error| CliError::RegistryHome(home.clone(), error))
     }
 
+    fn mutation_result<T>(
+        &self,
+        result: Result<T, UpdateError<OperationError>>,
+    ) -> Result<T, CliError> {
+        match result {
+            // The store reports both invalid input after a change and invalid
+            // persisted data with the same error. Re-read only on that error.
+            Err(UpdateError::Store(StoreError::Invalid { path, source })) => {
+                if self.store.load().is_ok() {
+                    Err(CliError::invalid_request(source.to_string()))
+                } else {
+                    Err(StoreError::Invalid { path, source }.into())
+                }
+            }
+            result => Ok(result?),
+        }
+    }
+
     fn classifier(&self, probe: &LinuxProbe) -> Result<ClassifierConfig, ProbeError> {
         let mut classifier = ClassifierConfig::new(probe.current_uid()?);
         if let Some(roots) = &self.config.project_roots {
@@ -137,17 +158,31 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             json,
         ),
         Command::Claim(args) => registry::claim(&Context::load()?, args, json),
-        Command::Lease(args) => registry::lease(&Context::load()?, args, json),
-        Command::Renew {
+        Command::Edit { port, changes } => edit::run_edit(&Context::load()?, port, changes, json),
+        Command::Lease { args, group } => registry::lease(&Context::load()?, args, group, json),
+        Command::LeaseEdit {
             port,
+            tag,
+            purpose,
             duration,
-            leased_at,
-        } => registry::renew(&Context::load()?, port, duration, leased_at, json),
-        Command::Release {
+        } => edit::run_lease_edit(
+            &Context::load()?,
             port,
+            tag.as_deref(),
+            purpose,
+            duration,
+            json,
+        ),
+        Command::Renew { target, duration } => {
+            registry::renew(&Context::load()?, target, duration, json)
+        }
+        Command::Release {
+            target,
             force_shared,
-            leased_at,
-        } => registry::release(&Context::load()?, port, force_shared, leased_at, json),
+        } => registry::release(&Context::load()?, target, force_shared, json),
+        Command::Zone { action } => zone::run(&Context::load()?, action, json),
+        Command::App { action } => app::run(&Context::load()?, action, json),
+        Command::Env { app } => app::env(&Context::load()?, &app, json),
         Command::Check { port } => inspect::check(&Context::load()?, port, json),
         Command::List {
             kind,

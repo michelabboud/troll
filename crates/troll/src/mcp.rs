@@ -23,11 +23,13 @@ use rmcp::{
 use serde::{Deserialize, Deserializer, Serialize};
 use time::{OffsetDateTime, SignedDuration};
 use tokio::{runtime::Builder, task::spawn_blocking};
-use troll_core::parse_duration;
+use troll_core::{Zone, parse_duration};
 
 use crate::{
-    cli::{ClaimArgs, KindArg, LeaseArgs, RoleArg},
-    commands::{Context, inspect, list, registry, timestamp::parse_leased_at},
+    cli::{
+        AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, RoleArg, WebArgs, WebScheme,
+    },
+    commands::{Context, app, edit, inspect, list, registry, timestamp::parse_leased_at, zone},
     error::{CliError, ErrorOutput},
 };
 
@@ -104,6 +106,9 @@ struct LeaseInput {
     pid: Option<NonZeroU32>,
     #[serde(deserialize_with = "deserialize_bind", default)]
     bind: Option<IpAddr>,
+    /// Component names for a temporary stack. Keep the returned group ID for CLI renew and release.
+    #[serde(deserialize_with = "deserialize_group", default)]
+    group: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -149,6 +154,154 @@ struct ClaimInput {
     container: Option<String>,
     #[serde(deserialize_with = "deserialize_used_by", default)]
     used_by: Option<Vec<String>>,
+    /// Local web path, such as /admin.
+    web: Option<String>,
+    web_scheme: Option<WebScheme>,
+    component: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EditInput {
+    #[serde(deserialize_with = "deserialize_port")]
+    port: NonZeroU16,
+    /// The entry tag returned by troll_check.
+    tag: String,
+    changes: EditFields,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EditFields {
+    service: Option<String>,
+    role: Option<PortRole>,
+    bind: Option<IpAddr>,
+    used_by: Option<Vec<String>>,
+    #[serde(default)]
+    clear_used_by: bool,
+    container: Option<String>,
+    /// Local web path, such as /admin.
+    web: Option<String>,
+    web_scheme: Option<WebScheme>,
+    #[serde(default)]
+    no_web: bool,
+    component: Option<String>,
+    #[serde(default)]
+    no_component: bool,
+}
+
+impl TryFrom<EditFields> for edit::EditChanges {
+    type Error = CliError;
+
+    fn try_from(fields: EditFields) -> Result<Self, Self::Error> {
+        EditArgs {
+            tag: None,
+            service: fields.service,
+            role: fields.role.map(Into::into),
+            bind: fields.bind,
+            used_by: fields.used_by,
+            clear_used_by: fields.clear_used_by,
+            container: fields.container,
+            web: WebArgs {
+                web: fields.web,
+                web_scheme: fields.web_scheme,
+            },
+            no_web: fields.no_web,
+            component: fields.component,
+            no_component: fields.no_component,
+        }
+        .try_into()
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LeaseEditInput {
+    #[serde(deserialize_with = "deserialize_port")]
+    port: NonZeroU16,
+    /// The entry tag returned by troll_check.
+    tag: String,
+    purpose: Option<String>,
+    /// Positive integer followed by s, m, h or d, such as 2h. Omit to keep the current expiry.
+    #[serde(default, deserialize_with = "deserialize_duration")]
+    #[schemars(with = "Option<String>", regex(pattern = "^[0-9]*[1-9][0-9]*[smhd]$"))]
+    duration: Option<SignedDuration>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+#[schemars(extend("type" = "object"))]
+enum ZoneInput {
+    Add {
+        label: String,
+        /// Single ports and inclusive ranges, for example ["0-1023", "8080"].
+        ports: Vec<String>,
+        reason: Option<String>,
+        #[serde(default)]
+        disabled: bool,
+    },
+    List {},
+    Enable {
+        label: String,
+    },
+    Disable {
+        label: String,
+    },
+    Remove {
+        label: String,
+    },
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AppAllocationInput {
+    app: String,
+    /// Component names, with :service for supporting services.
+    components: Vec<String>,
+    /// Optional pins in COMPONENT=PORT form.
+    #[serde(default)]
+    pins: Vec<String>,
+    bind: Option<IpAddr>,
+}
+
+impl From<AppAllocationInput> for AppAllocationArgs {
+    fn from(input: AppAllocationInput) -> Self {
+        Self {
+            app: input.app,
+            components: input.components,
+            pins: input.pins,
+            bind: input.bind,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+#[schemars(extend("type" = "object"))]
+enum AppInput {
+    Reserve(AppAllocationInput),
+    Show {
+        app: String,
+    },
+    Add(AppAllocationInput),
+    Remove {
+        app: String,
+        component: String,
+        #[serde(default)]
+        force_shared: bool,
+    },
+    Edit {
+        app: String,
+        component: String,
+        /// The component's entry tag returned by troll_check.
+        tag: String,
+        changes: EditFields,
+    },
+    Release {
+        app: String,
+        /// The app name, typed again to confirm release.
+        confirm: String,
+    },
 }
 
 // Serde's value errors do not identify the field on a JSON object. Add that
@@ -178,6 +331,7 @@ field_deserializer! {
     deserialize_bind => "bind",
     deserialize_container => "container",
     deserialize_used_by => "used_by",
+    deserialize_group => "group",
 }
 
 fn deserialize_duration<'de, D: Deserializer<'de>>(
@@ -213,7 +367,7 @@ impl TrollServer {
         &self,
         Parameters(input): Parameters<CheckInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        run_tool(move |context| inspect::build_check(context, input.port.get())).await
+        run_tool(move |context| inspect::build_tagged_check(context, input.port.get())).await
     }
 
     #[tool(
@@ -233,7 +387,9 @@ impl TrollServer {
     }
 
     #[tool(
-        description = "Lease the lowest free port in the configured range. Keep the leased_at from \
+        description = "Lease the lowest free port in the configured range, or set group to lease one \
+                       port per component. For a group, keep the returned ID to renew or release it \
+                       from the command line. For a single port, keep the leased_at from \
                        your own lease reply to renew or release. If you no longer have it, let the \
                        lease expire. \
                        Durations above the maximum are refused. A sweep reclaims a silent port \
@@ -253,7 +409,11 @@ impl TrollServer {
             pid: input.pid.map(NonZeroU32::get),
             bind: input.bind,
         };
-        run_tool(move |context| registry::build_lease(context, args)).await
+        if let Some(components) = input.group {
+            run_tool(move |context| registry::build_lease_group(context, args, components)).await
+        } else {
+            run_tool(move |context| registry::build_lease(context, args)).await
+        }
     }
 
     #[tool(
@@ -327,8 +487,147 @@ impl TrollServer {
             bind: input.bind,
             container: input.container,
             used_by: input.used_by,
+            web: WebArgs {
+                web: input.web,
+                web_scheme: input.web_scheme,
+            },
+            component: input.component,
         };
         run_tool(move |context| registry::build_claim(context, args)).await
+    }
+
+    #[tool(
+        description = "Edit, never release and re-claim, to change a permanent entry. Read the entry's tag \
+                       with troll_check first. On a stale tag, read again and retry only if the change \
+                       still makes sense. After a timeout or other failure, check the current entry before \
+                       retrying. Tests bind port 0 and never claim."
+    )]
+    async fn troll_edit(
+        &self,
+        Parameters(input): Parameters<EditInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        run_tool(move |context| {
+            edit::build_edit(
+                context,
+                input.port.get(),
+                Some(&input.tag),
+                input.changes.try_into()?,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Edit a lease in place to change its purpose or expiry. Read the entry's tag with \
+                       troll_check first. On a stale tag, read again and retry only if the change still \
+                       makes sense. After a timeout or other failure, check that you still have the same \
+                       lease before retrying. Edit, never release and re-claim. Tests bind port 0 and \
+                       never lease."
+    )]
+    async fn troll_lease_edit(
+        &self,
+        Parameters(input): Parameters<LeaseEditInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        run_tool(move |context| {
+            edit::build_lease_edit(
+                context,
+                input.port.get(),
+                Some(&input.tag),
+                input.purpose,
+                input.duration,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Add, list, enable, disable or remove red zones for future port allocations. \
+                       Review any reported conflicts with existing claims or leases. After a failure, \
+                       list the zones to confirm the current policy before retrying. Tests bind port 0."
+    )]
+    async fn troll_zone(
+        &self,
+        Parameters(input): Parameters<ZoneInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match input {
+            ZoneInput::Add {
+                label,
+                ports,
+                reason,
+                disabled,
+            } => {
+                run_tool(move |context| {
+                    zone::build_zone_add(
+                        context,
+                        Zone {
+                            label,
+                            ports,
+                            reason,
+                            enabled: !disabled,
+                        },
+                    )
+                })
+                .await
+            }
+            ZoneInput::List {} => run_tool(zone::build_zone_list).await,
+            ZoneInput::Enable { label } => {
+                run_tool(move |context| zone::build_zone_enabled(context, &label, true)).await
+            }
+            ZoneInput::Disable { label } => {
+                run_tool(move |context| zone::build_zone_enabled(context, &label, false)).await
+            }
+            ZoneInput::Remove { label } => {
+                run_tool(move |context| zone::build_zone_remove(context, &label)).await
+            }
+        }
+    }
+
+    #[tool(
+        description = "Reserve several permanent ports for a new app, show its entries, or add, remove \
+                       or edit a component. To release the whole app, pass its name again in confirm. \
+                       After a failure, show the app before retrying. Edit, never release and re-claim. \
+                       For an edit, read the entry's tag with troll_check first. On a stale tag, read \
+                       again and retry only if the change still makes sense. Tests bind port 0."
+    )]
+    async fn troll_app(
+        &self,
+        Parameters(input): Parameters<AppInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match input {
+            AppInput::Reserve(args) => {
+                run_tool(move |context| app::build_app_reserve(context, args.into())).await
+            }
+            AppInput::Show { app } => {
+                run_tool(move |context| app::build_app_show(context, &app)).await
+            }
+            AppInput::Add(args) => {
+                run_tool(move |context| app::build_app_add(context, args.into())).await
+            }
+            AppInput::Remove {
+                app,
+                component,
+                force_shared,
+            } => {
+                run_tool(move |context| {
+                    app::build_app_remove(context, &app, &component, force_shared)
+                })
+                .await
+            }
+            AppInput::Edit {
+                app,
+                component,
+                tag,
+                changes,
+            } => {
+                run_tool(move |context| {
+                    app::build_app_edit(context, &app, &component, Some(&tag), changes.try_into()?)
+                })
+                .await
+            }
+            AppInput::Release { app, confirm } => {
+                run_tool(move |context| app::build_app_release(context, &app, &confirm)).await
+            }
+        }
     }
 }
 
@@ -454,4 +753,40 @@ fn service_error(
     error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
 ) -> CliError {
     CliError::Serve(operation, io::Error::other(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn action_tools_publish_object_schemas_and_require_action_specific_fields() {
+        let router = TrollServer::tool_router();
+        for tool in ["troll_app", "troll_zone"] {
+            let schema = &router.map[tool].attr.input_schema;
+            assert_eq!(schema["type"], "object");
+            assert!(schema["oneOf"].is_array());
+        }
+
+        let app: AppInput = serde_json::from_value(json!({
+            "action": "reserve", "app": "demo", "components": ["api", "db:service"],
+        }))
+        .unwrap();
+        assert!(matches!(app, AppInput::Reserve(_)));
+        assert!(
+            serde_json::from_value::<AppInput>(json!({
+                "action": "release", "app": "demo",
+            }))
+            .is_err()
+        );
+        let zone: ZoneInput = serde_json::from_value(json!({"action": "list"})).unwrap();
+        assert!(matches!(zone, ZoneInput::List {}));
+        assert!(
+            serde_json::from_value::<ZoneInput>(json!({
+                "action": "list", "label": "unused",
+            }))
+            .is_err()
+        );
+    }
 }

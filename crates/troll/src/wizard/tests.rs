@@ -80,6 +80,8 @@ impl Fixture {
                 role,
                 container: None,
                 used_by: None,
+                web: None,
+                component: None,
             },
         )
         .unwrap()

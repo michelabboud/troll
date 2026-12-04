@@ -101,6 +101,8 @@ impl Fixture {
                     role: troll_core::Role::App,
                     container: None,
                     used_by: None,
+                    web: None,
+                    component: None,
                 },
             )
             .unwrap();

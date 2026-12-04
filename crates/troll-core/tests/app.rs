@@ -68,6 +68,8 @@ fn claim_request(app: &str, port: u16) -> ClaimRequest {
         role: Role::App,
         container: None,
         used_by: None,
+        web: None,
+        component: None,
     }
 }
 

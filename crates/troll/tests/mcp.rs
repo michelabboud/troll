@@ -217,7 +217,10 @@ fn tool_result(reply: &Value, is_error: bool) -> Value {
     structured.clone()
 }
 
-fn entry_with_schema(mut entry: Value) -> Value {
+fn original_entry_with_schema(mut entry: Value) -> Value {
+    let fields = entry.as_object_mut().unwrap();
+    assert!(fields.remove("tag").unwrap().is_string());
+    fields.remove("link");
     entry["schema"] = json!(1);
     entry
 }
@@ -272,7 +275,7 @@ fn assert_error(value: &Value, kind: &str, exit_code: u8) {
 }
 
 #[test]
-fn lists_exactly_six_tools_with_strict_input_schemas() {
+fn lists_console_tools_with_strict_input_schemas() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);
     let reply = client.request("tools/list", json!({}));
@@ -282,8 +285,21 @@ fn lists_exactly_six_tools_with_strict_input_schemas() {
         let name = tool["name"].as_str().unwrap();
         names.push(name);
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
-        assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
-        assert!(tool["inputSchema"]["properties"].is_object(), "{tool}");
+        if matches!(name, "troll_app" | "troll_zone") {
+            assert!(tool["inputSchema"]["oneOf"].is_array(), "{tool}");
+        } else {
+            assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
+            assert!(tool["inputSchema"]["properties"].is_object(), "{tool}");
+        }
+        if matches!(name, "troll_edit" | "troll_lease_edit") {
+            assert!(
+                tool["inputSchema"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("tag")),
+                "{tool}"
+            );
+        }
         let description = tool["description"].as_str().unwrap();
         if name != "troll_release" {
             assert!(description.contains("port 0"), "{tool}");
@@ -307,12 +323,16 @@ fn lists_exactly_six_tools_with_strict_input_schemas() {
     assert_eq!(
         names,
         [
+            "troll_app",
             "troll_check",
             "troll_claim",
+            "troll_edit",
             "troll_lease",
+            "troll_lease_edit",
             "troll_list",
             "troll_release",
             "troll_renew",
+            "troll_zone",
         ]
     );
     client.finish();
@@ -356,12 +376,16 @@ fn inline_discovery_and_lease_flow_without_initialize() {
     assert_eq!(
         names,
         [
+            "troll_app",
             "troll_check",
             "troll_claim",
+            "troll_edit",
             "troll_lease",
+            "troll_lease_edit",
             "troll_list",
             "troll_release",
-            "troll_renew"
+            "troll_renew",
+            "troll_zone",
         ]
     );
     let reply = client.request_inline(
@@ -386,7 +410,7 @@ fn inline_discovery_and_lease_flow_without_initialize() {
     let port = lease["port"].as_u64().unwrap();
     let check = client.call_inline("troll_check", json!({"port": port}));
     assert_eq!(check["verdict"], "claimed");
-    assert_eq!(lease, entry_with_schema(check["lease"][0].clone()));
+    assert_eq!(lease, original_entry_with_schema(check["lease"][0].clone()));
     let released = client.call_inline(
         "troll_release",
         json!({"port": port, "leased_at": check["lease"][0]["leased_at"]}),
@@ -483,7 +507,7 @@ fn leases_checks_renews_and_releases_with_cli_json() {
     let check = client.call("troll_check", json!({"port": port}), false);
     assert_eq!(check, fixture.check(port));
     assert_eq!(check["verdict"], "claimed");
-    assert_eq!(lease, entry_with_schema(check["lease"][0].clone()));
+    assert_eq!(lease, original_entry_with_schema(check["lease"][0].clone()));
     assert_eq!(lease["holder"], "mcp-test");
     assert_eq!(lease["holder_pid"], std::process::id());
     assert_eq!(lease["bind"], "::1");
@@ -505,7 +529,7 @@ fn leases_checks_renews_and_releases_with_cli_json() {
     assert!(timestamp(&renewed["expires_at"]) > timestamp(&lease["expires_at"]));
     assert_eq!(
         renewed,
-        entry_with_schema(fixture.check(port)["lease"][0].clone())
+        original_entry_with_schema(fixture.check(port)["lease"][0].clone())
     );
 
     let registry_before = fixture.registry();
@@ -556,7 +580,10 @@ fn renew_and_release_require_identity_and_preserve_replacement_lease() {
     assert_eq!(replacement["port"], port);
     assert_ne!(replacement["leased_at"], original_identity);
     let before = fixture.check(port);
-    assert_eq!(replacement, entry_with_schema(before["lease"][0].clone()));
+    assert_eq!(
+        replacement,
+        original_entry_with_schema(before["lease"][0].clone())
+    );
     for name in ["troll_renew", "troll_release"] {
         let registry_before = fixture.registry();
         let error = client.call(name, json!({"port": port}), true);
@@ -615,7 +642,10 @@ fn release_refuses_permanent_claim() {
     assert_error(&error, "NotFound", 3);
     let check = client.call("troll_check", json!({"port": CLAIM_PORT}), false);
     assert_eq!(check, fixture.check(CLAIM_PORT));
-    assert_eq!(claim, entry_with_schema(check["permanent"][0].clone()));
+    assert_eq!(
+        claim,
+        original_entry_with_schema(check["permanent"][0].clone())
+    );
 
     let listed = client.call("troll_list", json!({"role": "service"}), false);
     assert_eq!(listed, fixture.cli(&["list", "--role", "service"], 0));
@@ -862,4 +892,264 @@ fn help_explains_json_and_usage_errors_use_stderr() {
         assert!(error.stdout.is_empty(), "{error:?}");
         assert!(String::from_utf8_lossy(&error.stderr).contains("--bogus"));
     }
+}
+
+#[test]
+fn console_tools_edit_in_place_and_refuse_stale_or_missing_tags() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    client.call(
+        "troll_claim",
+        json!({
+            "port": CLAIM_PORT, "project": "demo", "service": "original",
+            "component": "web", "web": "/old", "web_scheme": "https"
+        }),
+        false,
+    );
+    let checked = client.call("troll_check", json!({"port": CLAIM_PORT}), false);
+    let claim = &checked["permanent"][0];
+    assert_eq!(claim["component"], "web");
+    assert_eq!(claim["link"], "https://127.0.0.1:8123/old");
+    let tag = &claim["tag"];
+    let changed = client.call(
+        "troll_edit",
+        json!({"port": CLAIM_PORT, "tag": tag, "changes": {"service": "updated", "web": "/new"}}),
+        false,
+    );
+    assert_eq!(changed["port"], CLAIM_PORT);
+    assert_eq!(changed["service"], "updated");
+    assert_eq!(changed["link"], "https://127.0.0.1:8123/new");
+    assert_ne!(&changed["tag"], tag);
+    let before = fixture.registry();
+    let stale = client.call(
+        "troll_edit",
+        json!({"port": CLAIM_PORT, "tag": tag, "changes": {"service": "stale"}}),
+        true,
+    );
+    assert_error(&stale, "Stale", 3);
+    assert!(
+        stale["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("entry tag for port 8123")
+    );
+    let missing = client.call(
+        "troll_edit",
+        json!({"port": CLAIM_PORT, "changes": {"service": "unguarded"}}),
+        true,
+    );
+    assert_error(&missing, "InvalidRequest", 2);
+    assert!(
+        missing["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("tag")
+    );
+    assert_eq!(fixture.registry(), before);
+
+    let lease = client.call(
+        "troll_lease",
+        json!({"project": "demo", "purpose": "before"}),
+        false,
+    );
+    let port = &lease["port"];
+    let checked = client.call("troll_check", json!({"port": port}), false);
+    let tag = &checked["lease"][0]["tag"];
+    let edited = client.call(
+        "troll_lease_edit",
+        json!({"port": port, "tag": tag, "purpose": "after", "duration": "2h"}),
+        false,
+    );
+    assert_eq!(edited["purpose"], "after");
+    assert_eq!(edited["leased_at"], lease["leased_at"]);
+    assert_ne!(&edited["tag"], tag);
+    assert_error(
+        &client.call(
+            "troll_lease_edit",
+            json!({"port": port, "tag": tag, "purpose": "stale"}),
+            true,
+        ),
+        "Stale",
+        3,
+    );
+    assert_error(
+        &client.call(
+            "troll_lease_edit",
+            json!({"port": port, "purpose": "unguarded"}),
+            true,
+        ),
+        "InvalidRequest",
+        2,
+    );
+    client.finish();
+}
+
+#[test]
+fn zone_tool_reports_conflicts_and_preserves_existing_claims() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    client.call(
+        "troll_claim",
+        json!({"port": CLAIM_PORT, "project": "demo", "service": "web"}),
+        false,
+    );
+
+    let result = client.call(
+        "troll_zone",
+        json!({
+            "action": "add", "label": "reserved", "ports": ["8123-8124"], "reason": "test zone"
+        }),
+        false,
+    );
+    assert_eq!(result["zone"]["enabled"], true);
+    assert_eq!(
+        result["conflicts"],
+        json!([{
+            "label": "reserved", "tier": "permanent", "project": "demo", "port": CLAIM_PORT
+        }])
+    );
+    let listed = client.call("troll_zone", json!({"action": "list"}), false);
+    assert_eq!(listed["zones"][0], result["zone"]);
+    assert_eq!(listed["conflicts"], result["conflicts"]);
+    let blocked = client.call(
+        "troll_claim",
+        json!({"port": 8124, "project": "other", "service": "web"}),
+        true,
+    );
+    assert_error(&blocked, "InZone", 3);
+    assert!(
+        blocked["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("reserved")
+    );
+
+    let disabled = client.call(
+        "troll_zone",
+        json!({"action": "disable", "label": "reserved"}),
+        false,
+    );
+    assert_eq!(disabled["zone"]["enabled"], false);
+    assert_eq!(disabled["conflicts"], json!([]));
+    let enabled = client.call(
+        "troll_zone",
+        json!({"action": "enable", "label": "reserved"}),
+        false,
+    );
+    assert_eq!(enabled["conflicts"], result["conflicts"]);
+    client.call(
+        "troll_zone",
+        json!({"action": "disable", "label": "reserved"}),
+        false,
+    );
+    let removed = client.call(
+        "troll_zone",
+        json!({"action": "remove", "label": "reserved"}),
+        false,
+    );
+    assert_eq!(removed["zone"]["label"], "reserved");
+    assert_eq!(removed["conflicts"], json!([]));
+    assert_eq!(
+        client.call("troll_zone", json!({"action": "list"}), false)["zones"],
+        json!([])
+    );
+    assert_eq!(
+        client.call("troll_check", json!({"port": CLAIM_PORT}), false)["permanent"][0]["project"],
+        "demo"
+    );
+    client.finish();
+}
+
+#[test]
+fn app_tool_reserves_and_releases_the_app_with_confirmation() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let result = client.call("troll_app", json!({
+        "action": "reserve", "app": "demo", "components": ["web", "db:service"], "pins": ["web=8123"]
+    }), false);
+    assert_eq!(result["app"], "demo");
+    assert_eq!(result["entries"][0]["port"], CLAIM_PORT);
+    assert_eq!(result["entries"][1]["role"], "service");
+    assert_eq!(result["contiguous"], true);
+    let current = client.call("troll_app", json!({"action": "show", "app": "demo"}), false);
+    assert_eq!(current["entries"], result["entries"]);
+
+    let added = client.call(
+        "troll_app",
+        json!({"action": "add", "app": "demo", "components": ["api"], "pins": ["api=8124"]}),
+        false,
+    );
+    assert_eq!(added["entries"][0]["port"], 8124);
+    let edited = client.call(
+        "troll_app",
+        json!({
+            "action": "edit", "app": "demo", "component": "api", "tag": added["entries"][0]["tag"],
+            "changes": {"component": "backend"}
+        }),
+        false,
+    );
+    assert_eq!(edited["component"], "backend");
+    let removed = client.call(
+        "troll_app",
+        json!({
+            "action": "remove", "app": "demo", "component": "backend"
+        }),
+        false,
+    );
+    assert_eq!(removed["entries"][0]["port"], 8124);
+
+    let before = fixture.registry();
+    assert_error(
+        &client.call(
+            "troll_app",
+            json!({"action": "release", "app": "demo"}),
+            true,
+        ),
+        "InvalidRequest",
+        2,
+    );
+    assert_error(
+        &client.call(
+            "troll_app",
+            json!({"action": "release", "app": "demo", "confirm": "other"}),
+            true,
+        ),
+        "ConfirmationMismatch",
+        3,
+    );
+    assert_eq!(fixture.registry(), before);
+    let released = client.call(
+        "troll_app",
+        json!({"action": "release", "app": "demo", "confirm": "demo"}),
+        false,
+    );
+    assert_eq!(released["entries"], result["entries"]);
+    assert_error(
+        &client.call("troll_app", json!({"action": "show", "app": "demo"}), true),
+        "AppNotFound",
+        3,
+    );
+    client.finish();
+}
+
+#[test]
+fn lease_tool_can_allocate_a_temporary_group() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let group = client.call(
+        "troll_lease",
+        json!({
+            "project": "demo", "purpose": "preview", "group": ["web", "db"]
+        }),
+        false,
+    );
+    assert_eq!(group["leases"][0]["component"], "web");
+    assert_eq!(group["leases"][1]["component"], "db");
+    assert!(group["group"].as_str().unwrap().starts_with("g-"));
+    for lease in group["leases"].as_array().unwrap() {
+        assert_eq!(lease["group"], group["group"]);
+    }
+    let released = fixture.cli(&["release", "--group", group["group"].as_str().unwrap()], 0);
+    assert_eq!(released["leases"], group["leases"]);
+    client.finish();
 }
