@@ -25,6 +25,7 @@
 | 4W web console | 4.6 fix round 1 (blank zone reason, tag pins, plan example) | done 2026-12-04 | `checkpoint/0.0.45` |
 | 4W web console | 4.7 apps and stacks (core, app range, `with --group`) | done 2026-12-04 | `checkpoint/0.0.46` |
 | 4W web console | 4.8 red-zone enforcement, zone operations, init offer | done 2026-12-04 | `checkpoint/0.0.47` |
+| 4W web console | 4.11 console design (brief and mockup) | done 2026-12-04, **awaiting gate G3** (maintainer approves) | `checkpoint/0.0.48` |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |
 | 7 Windows | 7.1 to 7.4 | | |

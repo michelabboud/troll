@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.48 — 2026-12-04
+
+- Design for the web console redesign, for the maintainer's approval (gate
+  G3): `docs/design/2026-12-04-console-design.md` and a static mockup with
+  invented data, `docs/design/2026-12-04-console-mockup.html`. No product
+  code changes.
+
 ## 0.0.47 — 2026-12-04
 
 Red zones are enforced.

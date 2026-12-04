@@ -45,9 +45,13 @@ Instructions for the orchestrator:
   as **0.0.46**. The `troll app` and `troll env` commands and
   `lease --group` are task 4.9's (the plan lists them there too).
 - Task 4.8, red-zone enforcement, merged as **0.0.47** (host gate 460 tests).
-- Task 4.11, the console design (gate G3), dispatched to a design lane
-  (`../troll_lanes/4.11-design`); its result goes to the maintainer for
-  approval before task 4.12.
+- Task 4.11, the console design, merged as **0.0.48**
+  (`docs/design/2026-12-04-console-design.md` and the mockup, also published
+  as a private page for the maintainer). **Gate G3 is open:** the maintainer
+  approves or marks up the design before task 4.12. Coordinator's
+  recommendations on its three questions are at the end of the design file
+  (group renew and release routes, no stack edit; `force_shared` on component
+  removal; `[::1]` links).
 - **Next: task 4.9, command line and MCP** (`ari-sol`), then 4.10 HTTP on top
   of 4.9's shared builders (run in sequence, not in parallel: both need the
   same builders). The 4.10 brief must carry the HTTP 412 note in `BACKLOG.md`.
