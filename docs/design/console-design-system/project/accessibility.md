@@ -26,7 +26,10 @@ weakest is `muted` on `accent-soft` in the dark theme at 5.68:1.
 | `accent` on `accent-soft` | 6.49 | 6.70 |
 | `accent-text` on `accent-fill` | 7.47 | 8.50 |
 | `accent-text` on `accent-hover` | 9.37 | 9.79 |
+| `warning` on `accent-soft` | 5.93 | 7.87 |
+| `danger` on `accent-soft` | 6.15 | 7.17 |
 | `danger` on `surface` | 7.07 | 9.91 |
+| `danger` on `soft` | 6.31 | 8.52 |
 
 That `muted` holds above 5.6:1 everywhere is the single best thing about this
 palette. Secondary text in most interfaces is a grey chosen by eye and lands
@@ -69,11 +72,11 @@ and every secondary button in a section header sit with a `control` border
 against `canvas`. It is `#7a8699` now, and the dark theme was already passing
 and is unchanged.
 
-**A test enforces this table.** `palette_meets_contrast_minimums` in
-`crates/troll/src/serve/web.rs` parses the two `:root` blocks out of the
-shipped stylesheet, computes the WCAG ratio for every pair on this page in both
-themes, and fails with the pair, the theme and the measured ratio. A colour
-cannot be changed into a contrast failure without the build saying so.
+**The contrast test checks the pairs listed here.**
+`palette_meets_contrast_minimums` in `crates/troll/src/serve/web.rs` reads
+the first `:root` block and its first dark-theme counterpart in the shipped
+stylesheet. When those token values put a listed pair below its minimum, the
+test reports the pair, the theme and the measured ratio.
 
 `rule` is 1.34:1 in light and 1.59:1 in dark. That is correct and not a finding:
 `rule` is a decorative divider, and the system's own guidance says a boundary

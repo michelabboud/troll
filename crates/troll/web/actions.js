@@ -3,16 +3,6 @@
 class InputError extends Error {}
 
 const AMBIGUOUS_PORT = Symbol("ambiguous port");
-const MAX_ACTION_REFRESH_ATTEMPTS = 4;
-
-async function refreshForAction(options) {
-  let result = await refresh(options);
-  for (let attempt = 1; result === null && attempt < MAX_ACTION_REFRESH_ATTEMPTS; attempt++) {
-    result = refreshRequest ? await refreshRequest.promise : !stale;
-  }
-  if (result === null) result = Boolean(snapshot) && !stale;
-  return result === true;
-}
 
 async function startAction(opener, open, target) {
   if (active || opener.disabled || !canWrite()) return;
@@ -20,7 +10,7 @@ async function startAction(opener, open, target) {
     node: opener, heading: opener.closest("section")?.getAttribute("aria-labelledby"),
   };
   try {
-    if (stale && !await refreshForAction()) {
+    if (stale && !await refresh({ forAction: true })) {
       throw new Error("Could not open this action: the registry could not be refreshed. Retry, then try again.");
     }
     if (!active && canWrite()) open(returnFocus, target);
@@ -210,6 +200,8 @@ async function submitAction(event) {
 
     if (spec.verify && !await spec.verify(session)) return;
     if (session.scopeChanged) return;
+    // A poll can fail while the sweep preview is being verified.
+    if (stale && (!await readForAction(session) || session.scopeChanged)) return;
     // The preflight can take time. Read and validate the still-live draft again.
     const values = formValues(form);
     if (spec.typed && values.confirm_name !== spec.typed) return;
@@ -260,7 +252,7 @@ function setPending(session, pending) {
 }
 
 async function readForAction(session) {
-  if (await refreshForAction({ fresh: true })) return true;
+  if (await refresh({ fresh: true, forAction: true })) return true;
   session.recover = async () => {
     if (await readForAction(session)) showDialogStatus("Registry refreshed. Review the form before submitting.");
   };
@@ -1207,7 +1199,7 @@ refreshToggle.addEventListener("click", () => {
   refreshToggle.textContent = paused ? "Resume refresh" : "Pause refresh";
   if (!paused) {
     refreshIfRunning();
-  } else if (refreshRequest?.automatic) {
+  } else if (refreshRequest?.automatic && !refreshRequest.forAction) {
     refreshRequest.controller.abort();
     refreshRequest = null;
     byId("retry-refresh").disabled = false;

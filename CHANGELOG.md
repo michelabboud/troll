@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.59 — 2026-12-04
+
+- When a console action needs to refresh the registry, repeated **Refresh now**
+  clicks share the same read. The dialog opens as soon as that read succeeds.
+  If it fails, the console still asks you to retry.
+- The contrast check now covers the counts on pressed **Leases expiring within
+  2 h** and **Zone conflicts** tiles and the text on hovered danger buttons,
+  in both themes.
+
 ## 0.0.58 — 2026-12-04
 
 Documentation only; no code and no pixel changes.
@@ -12,8 +21,9 @@ Documentation only; no code and no pixel changes.
 
 ## 0.0.57 — 2026-12-04
 
-- Repeated rapid **Refresh now** clicks can no longer make an action report a
-  read failure when the registry is fresh.
+- After several rapid **Refresh now** clicks interrupted an action's refresh,
+  the action could continue if the console already had fresh registry data.
+  It could still report a read failure while the latest refresh was running.
 - The contrast check now covers two more text and background combinations used
   by the console, in both themes.
 

@@ -174,11 +174,15 @@ function renderAccess() {
   updateDialogControls();
 }
 
-function refresh({ fresh = false, automatic = false } = {}) {
-  if (refreshRequest && !fresh) return refreshRequest.promise;
+function refresh({ fresh = false, automatic = false, forAction = false } = {}) {
+  // A read an action is waiting on must settle even if the user refreshes again.
+  if (refreshRequest && (!fresh || refreshRequest.forAction)) {
+    if (forAction) refreshRequest.forAction = true;
+    return refreshRequest.promise;
+  }
   refreshRequest?.controller.abort();
   const controller = new AbortController();
-  const request = { controller, automatic };
+  const request = { controller, automatic, forAction };
   refreshRequest = request;
   request.promise = loadRegistry(request);
   return request.promise;
