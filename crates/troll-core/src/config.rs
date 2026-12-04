@@ -13,6 +13,8 @@ use crate::{DEFAULT_APP_RANGE, ParseDurationError, Policy, PolicyError, parse_du
 pub const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 const MAX_SWEEP_INTERVAL: SignedDuration = SignedDuration::days(7);
 const MIN_IMPLICIT_APP_PORTS: usize = 1000;
+// The first unprivileged port on Linux by default.
+const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
 
 /// Configuration decoded from the optional config file. The binary resolves
 /// the config directory and obtains the operating system's ephemeral range.
@@ -315,12 +317,12 @@ fn largest_free_span(
         .filter(|range| !range.is_empty())
         .map(|range| (u32::from(*range.start()), u32::from(*range.end())))
         .chain([(end_of_ports, end_of_ports)]);
-    let mut first = 1;
+    let mut first = u32::from(FIRST_UNPRIVILEGED_PORT);
     let mut largest: Option<RangeInclusive<u16>> = None;
     for (start, end) in boundaries {
         if first < start {
             let gap = first as u16..=(start - 1) as u16;
-            // Walk up from port 1 and keep the lower gap on ties.
+            // Keep the lower gap on ties.
             if largest.as_ref().is_none_or(|best| gap.len() > best.len()) {
                 largest = Some(gap);
             }
@@ -376,11 +378,22 @@ mod tests {
     fn implicit_app_range_prefers_the_lowest_span_on_a_tie() {
         let config = Config::parse(
             Path::new("config"),
-            "lease_range = [1001, 19500]",
+            "lease_range = [2024, 19500]",
             Some(20501..=65535),
         )
         .unwrap();
-        assert_eq!(config.policy.app_range, 1..=1000);
+        assert_eq!(config.policy.app_range, 1024..=2023);
+    }
+
+    #[test]
+    fn implicit_app_range_avoids_privileged_ports_when_lease_overlaps_default() {
+        let config = Config::parse(
+            Path::new("config"),
+            "lease_range = [15000, 24999]",
+            Some(32768..=60999),
+        )
+        .unwrap();
+        assert_eq!(config.policy.app_range, 1024..=14999);
     }
 
     #[test]

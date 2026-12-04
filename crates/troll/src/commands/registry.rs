@@ -1,6 +1,7 @@
 use std::{
     env,
     io::{self, Write},
+    net::IpAddr,
 };
 
 use time::{OffsetDateTime, SignedDuration};
@@ -321,7 +322,7 @@ pub(super) fn release(
 pub(crate) fn build_sweep(
     context: &Context,
     dry_run: bool,
-    approved: Option<&[(u16, OffsetDateTime)]>,
+    approved: Option<&[(u16, IpAddr, OffsetDateTime)]>,
 ) -> Result<SweepOutput, CliError> {
     let probe = context.probe()?;
     if !dry_run {
@@ -352,7 +353,11 @@ pub(crate) fn build_sweep(
             report
                 .kept
                 .into_iter()
-                .map(|(port, leased_at)| LeaseIdentity { port, leased_at })
+                .map(|(port, bind, leased_at)| LeaseIdentity {
+                    port,
+                    bind,
+                    leased_at,
+                })
                 .collect()
         }),
     })

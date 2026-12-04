@@ -348,7 +348,7 @@ fn confirmed_sweep_removes_only_approved_unchanged_and_still_reclaimable_leases(
     let approved: Vec<_> = preview
         .removed
         .iter()
-        .map(|lease| (lease.port, lease.leased_at))
+        .map(|lease| (lease.port, lease.bind, lease.leased_at))
         .collect();
     assert_eq!(approved.len(), 4);
     let after = FixedClock(clock.now() + SignedDuration::HOUR);
@@ -393,17 +393,44 @@ fn confirmed_sweep_removes_only_approved_unchanged_and_still_reclaimable_leases(
 }
 
 #[test]
-fn confirmed_sweep_keeps_an_identity_shared_by_two_legacy_leases() {
+fn confirmed_sweep_reports_unapproved_overdue_and_unknown_leases() {
+    let home = TestHome::new();
+    let store = home.store();
+    let clock = clock();
+    let reclaimable = lease_at(PORT, clock.now(), None);
+    let overdue = lease_at(PORT + 1, clock.now(), None);
+    let unknown = lease_at(PORT + 2, clock.now(), None);
+    seed(
+        &home,
+        vec![reclaimable.clone(), overdue.clone(), unknown.clone()],
+    );
+    let probes = Probes {
+        listening: &[overdue.port],
+        listener_errors: &[unknown.port],
+        ..Probes::default()
+    };
+
+    let approved = [(reclaimable.port, reclaimable.bind, reclaimable.leased_at)];
+    let result = sweep(&store, &probes, &probes, &clock, false, Some(&approved)).unwrap();
+
+    assert_eq!(result.removed, [reclaimable]);
+    assert_eq!(result.kept_overdue, std::slice::from_ref(&overdue));
+    assert_eq!(result.kept_unknown, std::slice::from_ref(&unknown));
+    assert!(result.kept.is_empty());
+    assert_eq!(store.load().unwrap().lease, [overdue, unknown]);
+}
+
+#[test]
+fn confirmed_sweep_removes_only_the_approved_bind_of_two_legacy_leases() {
     let home = TestHome::new();
     let clock = clock();
     let lease = lease_at(PORT, clock.now(), None);
-    let duplicate = Lease {
+    let other_bind = Lease {
         bind: "::1".parse().unwrap(),
         ..lease.clone()
     };
-    seed(&home, vec![lease.clone(), duplicate]);
-    let before = registry_bytes(&home);
-    let approved = [(lease.port, lease.leased_at)];
+    seed(&home, vec![lease.clone(), other_bind.clone()]);
+    let approved = [(lease.port, lease.bind, lease.leased_at)];
     let probes = Probes::default();
     let result = sweep(
         &home.store(),
@@ -414,7 +441,7 @@ fn confirmed_sweep_keeps_an_identity_shared_by_two_legacy_leases() {
         Some(&approved),
     )
     .unwrap();
-    assert!(result.removed.is_empty());
-    assert_eq!(result.kept, approved);
-    assert_eq!(registry_bytes(&home), before);
+    assert_eq!(result.removed, [lease]);
+    assert!(result.kept.is_empty());
+    assert_eq!(home.store().load().unwrap().lease, [other_bind]);
 }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, net::IpAddr};
 
 use time::OffsetDateTime;
 
@@ -33,7 +33,7 @@ pub struct SweepReport {
     pub kept_overdue: Vec<Lease>,
     pub kept_unknown: Vec<Lease>,
     /// Requested identities that were not removed, including ones no longer present.
-    pub kept: Vec<(u16, OffsetDateTime)>,
+    pub kept: Vec<(u16, IpAddr, OffsetDateTime)>,
 }
 
 /// Sweep reclaimable leases in one locked update, or preview it without saving.
@@ -43,7 +43,7 @@ pub fn sweep(
     processes: &dyn ProcessCheck,
     clock: &dyn Clock,
     dry_run: bool,
-    approved: Option<&[(u16, OffsetDateTime)]>,
+    approved: Option<&[(u16, IpAddr, OffsetDateTime)]>,
 ) -> Result<SweepReport, StoreError> {
     if dry_run || approved.is_none() {
         let preview = evaluate(&mut store.load()?, listeners, processes, clock.now(), None);
@@ -71,39 +71,18 @@ fn evaluate(
     listeners: &dyn ListenerCheck,
     processes: &dyn ProcessCheck,
     now: OffsetDateTime,
-    approved: Option<&[(u16, OffsetDateTime)]>,
+    approved: Option<&[(u16, IpAddr, OffsetDateTime)]>,
 ) -> SweepReport {
-    let mut remaining = approved.map(|pairs| pairs.iter().copied().collect::<HashSet<_>>());
-    // Legacy registries can hold a port on distinct binds. An approved
-    // identity must match a single allocation to authorize removal.
-    let mut ambiguous = HashSet::new();
-    if let Some(approved) = &remaining {
-        let mut seen = HashSet::new();
-        for lease in &registry.lease {
-            let identity = (lease.port, lease.leased_at);
-            if approved.contains(&identity) && !seen.insert(identity) {
-                ambiguous.insert(identity);
-            }
-        }
-    }
+    let mut remaining = approved.map(|leases| leases.iter().copied().collect::<HashSet<_>>());
     let mut report = SweepReport::default();
     report.removed = registry
         .lease
         .extract_if(.., |lease| {
-            let identity = (lease.port, lease.leased_at);
-            if remaining
-                .as_ref()
-                .is_some_and(|pairs| !pairs.contains(&identity) || ambiguous.contains(&identity))
-            {
-                return false;
-            }
             match lease_state(lease, listeners, processes, now) {
-                LeaseState::Reclaimable => {
-                    if let Some(pairs) = &mut remaining {
-                        pairs.remove(&identity);
-                    }
-                    true
-                }
+                // Legacy registries can hold the same port on distinct binds.
+                LeaseState::Reclaimable => remaining.as_mut().is_none_or(|identities| {
+                    identities.remove(&(lease.port, lease.bind, lease.leased_at))
+                }),
                 LeaseState::Active => false,
                 LeaseState::Overdue => {
                     report.kept_overdue.push(lease.clone());

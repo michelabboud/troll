@@ -1185,15 +1185,22 @@ fn init_reports_committed_entries_when_config_publication_fails() {
         "{message}"
     );
     assert!(message.contains("added zone \"well-known\""), "{message}");
-    assert!(message.contains("troll release 8202"), "{message}");
-    assert!(
-        message.contains("troll zone remove well-known"),
-        "{message}"
-    );
     assert_eq!(fs::read_to_string(f.config()).unwrap(), original);
     let registry = Store::new(f.home().join("../registry")).load().unwrap();
     assert_eq!(registry.permanent[0].port, 8202);
     assert_eq!(registry.zone[0].label, "well-known");
+    let claim_tag = registry.permanent[0].entry_tag();
+    let zone_tag = registry.zone[0].entry_tag();
+    assert!(
+        message.contains(&format!("`troll release 8202 --if-tag {claim_tag}`")),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "`troll zone remove well-known --if-tag {zone_tag}`"
+        )),
+        "{message}"
+    );
 }
 
 #[test]

@@ -274,6 +274,7 @@ impl From<SilentEntry> for TaggedSilentEntry {
 
 #[derive(Clone, Serialize)]
 pub struct ListenerOutput {
+    pub id: String,
     pub port: u16,
     pub bind: IpAddr,
     pub project: Option<String>,
@@ -285,6 +286,7 @@ pub struct ListenerOutput {
 impl ListenerOutput {
     pub fn new(listener: Listener, classification: Classification) -> Self {
         Self {
+            id: listener.inode.to_string(),
             port: listener.port,
             bind: listener.addr,
             project: classification.project,
@@ -321,6 +323,7 @@ pub struct SweepOutput {
 #[derive(Serialize)]
 pub struct LeaseIdentity {
     pub port: u16,
+    pub bind: IpAddr,
     #[serde(serialize_with = "serialize_lease_start")]
     pub leased_at: OffsetDateTime,
 }

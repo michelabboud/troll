@@ -783,6 +783,7 @@ struct SweepBody {
 #[serde(deny_unknown_fields)]
 struct SweepLeaseBody {
     port: NonZeroU16,
+    bind: IpAddr,
     #[serde(deserialize_with = "deserialize_required_leased_at")]
     leased_at: OffsetDateTime,
 }
@@ -806,7 +807,7 @@ async fn sweep(
     let approved = body.leases.map(|leases| {
         leases
             .into_iter()
-            .map(|JsonObject(lease)| (lease.port.get(), lease.leased_at))
+            .map(|JsonObject(lease)| (lease.port.get(), lease.bind, lease.leased_at))
             .collect::<Vec<_>>()
     });
     let result = blocking(context, move |context| {
@@ -2411,7 +2412,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|lease| json!({"port": lease["port"], "leased_at": lease["leased_at"]}))
+            .map(|lease| json!({"port": lease["port"], "bind": lease["bind"], "leased_at": lease["leased_at"]}))
             .collect();
         assert_eq!(approved.len(), 2);
         store
@@ -2426,6 +2427,8 @@ mod tests {
         for body in [
             json!({"leases": null}),
             json!({"leases": [[20000, "2000-01-01T00:00:00Z"]]}),
+            json!({"leases": [{"port": 20000, "leased_at": "2000-01-01T00:00:00Z"}]}),
+            json!({"leases": [{"port": 20000, "bind": "loopback", "leased_at": "2000-01-01T00:00:00Z"}]}),
         ] {
             console
                 .call(

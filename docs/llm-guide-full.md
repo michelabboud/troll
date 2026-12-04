@@ -183,7 +183,17 @@ With `--json`, the report goes to stdout and the apply result goes to stderr.
 
 After acquiring `serve.lock` and binding, the service atomically writes `serve.status` in `$XDG_STATE_HOME/troll` if `XDG_STATE_HOME` is absolute, or in `$HOME/.local/state/troll` otherwise. It writes mode 0600 JSON with `schema: 1`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id` (the trimmed string from `/proc/sys/kernel/random/boot_id`), the actual bound `port`, and the canonical `registry_home` selected at startup. Older status files can omit `registry_home`, in which case the startup registry is unknown. A status file from an older binary without `boot_id` produces a warning until the service publishes a new status file. The service attempts to remove the file on graceful shutdown.
 
-`POST`, `PATCH` and `DELETE` require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. A mutation's `Origin`, when supplied, must match the served origin. Send `POST` and `PATCH` bodies as `application/json` within 64 KiB. Every `PATCH` requires the current entry tag in `If-Match`. A stale tag returns 412. For guarded single-lease renew or release, use the RFC 3339 `leased_at` from your own lease reply. Send it in the JSON body on renew and in the query on delete, encoding `+` as `%2B`. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
+`POST`, `PATCH` and `DELETE` require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. Every write also requires one `Origin: http://127.0.0.1:<port>` header. Use `Origin: http://localhost:<port>` if the request's `Host` is `localhost`. Send `POST` and `PATCH` bodies as `application/json` within 64 KiB. Every `PATCH` requires the current entry tag in `If-Match`. A stale tag returns 412. For guarded single-lease renew or release, use the RFC 3339 `leased_at` from your own lease reply. Send it in the JSON body on renew and in the query on delete, encoding `+` as `%2B`. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
+
+To preview a sweep, set `TOKEN` to the session token and substitute the bound port for `<port>`.
+
+```sh
+curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
+  -H 'Origin: http://127.0.0.1:<port>' \
+  -H "X-Troll-Token: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"dry_run":true}'
+```
 
 ## mcp
 

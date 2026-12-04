@@ -536,7 +536,8 @@ fn config_publication_error(
     );
     let mut undo = Vec::new();
     if claim.status == "created" {
-        undo.push(format!("`troll release {port}`"));
+        let tag = claim.entry.entry_tag();
+        undo.push(format!("`troll release {port} --if-tag {tag}`"));
     }
     if let Some(zone) = zone {
         let label = &zone.zone.label;
@@ -544,12 +545,13 @@ fn config_publication_error(
             " and added zone {label:?} (ports {})",
             zone.zone.ports.join(", ")
         ));
-        undo.push(format!("`troll zone remove {label}`"));
+        let tag = zone.zone.entry_tag();
+        undo.push(format!("`troll zone remove {label} --if-tag {tag}`"));
     }
     message.push('.');
     if !undo.is_empty() {
         message.push_str(&format!(
-            " To undo these changes, use a valid configuration that points to this registry, verify the entries still match, then run {}.",
+            " To undo these changes, use a valid configuration that points to this registry and run {}.",
             undo.join(" and ")
         ));
     }

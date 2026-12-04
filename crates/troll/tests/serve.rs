@@ -751,10 +751,10 @@ fn live_serve_exits_when_a_stalled_request_reaches_the_drain_deadline() {
     let mut stream = BufReader::new(stream);
     write!(
         stream.get_mut(),
-        "POST {LEASES} HTTP/1.1\r\nHost: {}\r\nX-Troll-Token: {}\r\n\
+        "POST {LEASES} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nX-Troll-Token: {}\r\n\
          Content-Type: application/json\r\nContent-Length: 10\r\nExpect: 100-continue\r\n\r\n",
-        server.address,
-        server.token
+        server.token,
+        address = server.address,
     )
     .unwrap();
     // The interim response confirms the handler is waiting for the body.

@@ -264,6 +264,7 @@ With no marker, the default is the current folder.
 
 | Field | Meaning |
 |---|---|
+| `id` | Opaque string identifying the listening socket across observations. |
 | `port`, `bind` | The socket's TCP port and actual listening address. |
 | `project` | Project inferred from the owner's working directory or executable, or `null` when unclassified. |
 | `kind` | Classifier result, one of `ours`, `system`, `third-party` or `unknown`. |
@@ -287,7 +288,7 @@ Each registry entry includes a `tag`. Eligible permanent claims also
 include a `link`. See [Entry tags and web links](#entry-tags-and-web-links).
 
 ```json
-{"schema":1,"port":8123,"verdict":"in use","permanent":[],"lease":[],"listeners":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}
+{"schema":1,"port":8123,"verdict":"in use","permanent":[],"lease":[],"listeners":[{"id":"123456","port":8123,"bind":"127.0.0.1","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}
 ```
 
 ### `list`
@@ -327,7 +328,7 @@ and the entries they overlap. `--role app|service` keeps only permanent entries
 of that role. Filters can be combined.
 
 ```json
-{"schema":1,"complete":true,"skipped_rows":0,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","tag":"<entry tag>","status":"listening","listeners":[{"port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
+{"schema":1,"complete":true,"skipped_rows":0,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","tag":"<entry tag>","status":"listening","listeners":[{"id":"123456","port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
 ```
 
 ### `list --drift`
@@ -613,12 +614,13 @@ curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
 | `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party` and `role=app\|service` | 200, the [list](#list) object, including `complete` and `skipped_rows` |
 | `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object with tagged entries, including for a free port |
 | `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
-| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
+| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
 
-A scoped sweep removes listed leases if the start time still matches and
-the lease is reclaimable when the registry is locked. The `kept` array
-includes requested identities that are absent, ambiguous or no longer
-reclaimable. An empty `leases` array removes nothing. Omitting `leases`
+A scoped sweep removes leases whose port, bind and start time match the
+preview and that are still reclaimable when the registry is locked. The
+`kept` array contains requested identities that were absent or no longer
+reclaimable. The `kept_overdue` and `kept_unknown` arrays cover all leases
+with those states. An empty `leases` array removes nothing. Omitting `leases`
 sweeps all reclaimable leases.
 
 #### Register and edit permanent claims
@@ -882,6 +884,7 @@ registry_home = "/path/to/registry"
 lease_default = "24h"
 lease_max = "7d"
 lease_range = [20000, 24999]
+app_range = [10000, 19999]
 service_port = 7201
 sweep_interval = "1h"
 project_roots = ["/path/to/projects"]
@@ -893,6 +896,7 @@ third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb
 | `registry_home` | Directory for `registry.toml` and `registry.lock`. Defaults to the config directory. |
 | `lease_default`, `lease_max` | Default and maximum positive durations, using an integer followed by `s`, `m`, `h` or `d`. Defaults are `24h` and `7d`. |
 | `lease_range` | Two integers in an array, inclusive. Defaults to `[20000, 24999]`. A known operating-system ephemeral range must be disjoint from this range. |
+| `app_range` | Two integers in an array, inclusive. Defaults to `[10000, 19999]`. If omitted and the default overlaps `lease_range`, troll uses the largest free span of at least 1,000 ports from port 1024 upward, outside the lease range and any known operating-system ephemeral range. Ties go to the lowest span. If no span qualifies, set a disjoint `app_range` explicitly. |
 | `service_port` | Optional port from 1 to 65535 for `troll serve`. |
 | `sweep_interval` | Positive duration between automatic sweeps. Defaults to `1h`. |
 | `project_roots` | Directories the classifier checks. Defaults to `$HOME/projects` when `HOME` is set. |

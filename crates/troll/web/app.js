@@ -235,17 +235,14 @@ function refreshIfRunning() {
 }
 
 function rowKey(tier, row) {
+  if (tier === "unregistered") return JSON.stringify([tier, row.id]);
   return JSON.stringify([tier, row.port, row.bind, row.leased_at ?? null]);
 }
 
-function listenerPids(row) {
-  return row.owners.map(owner => owner.pid).sort((a, b) => a - b).join("-");
-}
-
 function rowId(tier, row) {
+  if (tier === "unregistered") return `unregistered-socket-${row.id}`;
   const bind = String(row.bind).replaceAll(":", "_").replaceAll(".", "-");
-  const suffix = tier === "lease" ? `-${row.leased_at}` :
-    tier === "unregistered" ? `-pid-${listenerPids(row) || "unknown"}` : "";
+  const suffix = tier === "lease" ? `-${row.leased_at}` : "";
   return `${tier}-port-${row.port}-${bind}${suffix}`;
 }
 
