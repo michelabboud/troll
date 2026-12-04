@@ -18,6 +18,7 @@ schema = 2
 
 [[permanent]]
 port = 8123
+bind = "127.0.0.1"
 project = "notes"
 service = "web"
 claimed = "2026-06-13"
@@ -30,6 +31,7 @@ web = { scheme = "https", path = "/ui" }
 
 [[lease]]
 port = 20017
+bind = "127.0.0.1"
 project = "notes"
 purpose = "preview"
 holder = "agent"
@@ -476,6 +478,28 @@ fn permanent_tag_is_stable_and_includes_every_persisted_field() {
     assert_ne!(empty_dependents_tag, tag);
     without_dependents.used_by = None;
     assert_eq!(without_dependents.entry_tag(), empty_dependents_tag);
+}
+
+#[test]
+fn permanent_tag_distinguishes_project_and_service_boundaries() {
+    let registry: Registry = toml::from_str(REGISTRY).unwrap();
+    let mut claim = registry.permanent[0].clone();
+    claim.project = "ab".into();
+    claim.service = "c".into();
+
+    let mut different = claim.clone();
+    different.project = "a".into();
+    different.service = "bc".into();
+
+    assert_ne!(claim.entry_tag(), different.entry_tag());
+}
+
+#[test]
+fn entry_tags_match_reference_values() {
+    let registry: Registry = toml::from_str(REGISTRY).unwrap();
+    // Captured by running this test once with the reference tags printed.
+    assert_eq!(registry.permanent[0].entry_tag(), "78b5201387530616");
+    assert_eq!(registry.lease[0].entry_tag(), "6b143e78f71081e3");
 }
 
 #[test]

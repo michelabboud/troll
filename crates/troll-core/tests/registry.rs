@@ -722,6 +722,39 @@ fn schema_two_fields_round_trip_and_web_fields_default_independently() {
 }
 
 #[test]
+fn schema_two_preserves_blank_zone_reason_on_update() {
+    let home = TestHome::new();
+    let store = home.store();
+    fs::write(
+        home.path().join("registry.toml"),
+        r#"schema = 2
+
+[[zone]]
+label = "well-known"
+reason = ""
+ports = ["0-1023"]
+enabled = true
+"#,
+    )
+    .unwrap();
+
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.zone[0].reason.as_deref(), Some(""));
+    assert!(loaded.zone[0].enabled);
+
+    store
+        .update(|registry| {
+            registry.zone[0].enabled = false;
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+
+    let updated = store.load().unwrap();
+    assert_eq!(updated.zone[0].reason.as_deref(), Some(""));
+    assert!(!updated.zone[0].enabled);
+}
+
+#[test]
 fn invalid_zone_labels_reasons_and_ports_have_field_diagnostics() {
     let mut registry = example();
     for label in ["", "Bad", "bad/label", &"x".repeat(65)] {
@@ -734,14 +767,14 @@ fn invalid_zone_labels_reasons_and_ports_have_field_diagnostics() {
             "zone[0].label must match [a-z0-9._-]{1,64}",
         );
     }
-    for reason in ["", "line\nbreak", &"é".repeat(121)] {
+    for reason in ["line\nbreak", &"é".repeat(121)] {
         registry.zone = vec![Zone {
             reason: Some(reason.into()),
             ..example_zone()
         }];
         assert_invalid_schema_two(
             registry.clone(),
-            "zone[0].reason must be 1–120 characters with no control characters",
+            "zone[0].reason must be at most 120 characters with no control characters",
         );
     }
     for range in [
