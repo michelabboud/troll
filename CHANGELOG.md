@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.52 — 2026-12-04
+
+Docs and skills for the console.
+
+- New guide, `docs/guides/console.md`: open the console, claim a port with a
+  web link and open it, edit a claim (never release and re-claim), reserve an
+  app, take a lease or a stack, set a red zone, sweep, and recover a stale
+  edit. Every browser step sits beside its command-line equivalent.
+- The HTTP reference (`docs/guides/json-output.md`) covers every console
+  route, the token, the `Origin` rule, `If-Match` (428 and 412), the 64 KiB
+  limit and how errors map.
+- README: what the web page now does, with a screenshot of the console.
+- The agent skill and guides teach app reservations and `troll env`,
+  temporary stacks with `troll with --group`, red zones, web links, and
+  editing in place; they name all ten MCP tools.
+
 ## 0.0.51 — 2026-12-04
 
 The console page, built from the design the maintainer approved (gate G3).

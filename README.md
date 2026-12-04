@@ -125,10 +125,16 @@ flowchart LR
 | --- | --- | --- |
 | Command line | People and scripts | Claim, lease, check and release ports. |
 | MCP server | Coding agents | Call port-management tools. |
-| HTTP API | Local programs | Read port information and manage leases. |
-| Web page | People in a browser | See ports, release a lease or run a sweep. |
+| HTTP API | Local programs | Read the registry and make the same changes as the console. |
+| Web page | People in a browser | Claim, edit and release permanent ports and apps, manage leases and stacks, set red zones and run a sweep. |
 
-The page shows registered ports and observed listeners with their owner, kind and tier, grouped into **Services**, **Apps**, **Leases** and **Unregistered**. The file under a lock is the source of truth. The command line and MCP server work independently of the HTTP service.
+The file under a lock is the source of truth. The command line and MCP server work independently of the HTTP service.
+
+### The web console
+
+Run `troll serve` and open the address it prints to see the ledger in your browser. It shows **Apps**, **Services and single claims**, **Leases and temporary stacks**, **Unregistered listeners**, and **Red zones**. Open a local app from its claim, change a claim in place, or set aside a range of ports. See the [console guide](docs/guides/console.md) for the browser steps and their terminal equivalents.
+
+![Light Troll console showing the port summary and registry sections with their controls](docs/assets/console/console-light.png)
 
 ## Chapter 6 · The troll's oath
 
@@ -183,6 +189,7 @@ just ci
 - [Plan](docs/plans/2026-11-29-troll-plan.md): the design and task list.
 - [Feature ideas](docs/ideas/port-management-improvements.md): exploratory follow-up ideas for diagnosis, leases and local history.
 - [Architecture](ARCHITECTURE.md): the shape of the code.
+- [Console guide](docs/guides/console.md) for managing the registry from your browser.
 - [Decision records](docs/adr/): decisions and alternatives considered.
 - [Security](SECURITY.md): how to report a vulnerability.
 - [Contributing](CONTRIBUTING.md): development and contribution guidance.

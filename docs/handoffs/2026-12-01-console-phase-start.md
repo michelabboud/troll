@@ -63,8 +63,12 @@ Instructions for the orchestrator:
   fixed, one downgraded to the backlog, one ruled not a defect; rulings in
   `docs/reviews/2026-12-04-task-4.12-deep-review.md`) and merged as
   **0.0.51**.
-- Next: task 4.13, docs and skills (including the HTTP guide note in
-  `BACKLOG.md`), then the batch D reviews.
+- Task 4.13, docs and skills (console guide, HTTP reference, README with
+  screenshots from a demo registry, skills naming all ten MCP tools), merged
+  as **0.0.52**.
+- Next: the batch D reviews (mechanical and deep, side by side) over the
+  console phase, tasks 4.6–4.13, and the unreviewed default-port change of
+  0.0.42; then the letters (4.4, 4.5), docs (5.1) and the release gate (5.2).
 
 ## Update 2026-12-04
 
