@@ -7,18 +7,20 @@ Measured, not asserted. Every ratio below was computed from the hex values in
 
 WCAG AA wants 4.5:1 for body text and 3:1 for text at 24px or above. **Every
 text pairing the console actually uses clears 4.5:1 in both themes.** The
-weakest is `muted` on `soft` at 5.88:1 — still a third above the bar.
+weakest is `muted` on `accent-soft` in the dark theme at 5.68:1.
 
 | Ink on ground | Light | Dark |
 |---|---|---|
 | `text` on `surface` | 15.85 | 14.39 |
 | `text` on `canvas` | 14.66 | 16.14 |
 | `text` on `band` | 15.05 | 13.57 |
+| `text` on `soft` | 14.15 | 12.37 |
 | `text` on `accent-soft` | 13.77 | 10.41 |
 | `muted` on `surface` | 6.58 | 7.85 |
 | `muted` on `band` | 6.25 | 7.40 |
 | `muted` on `canvas` | 6.09 | 8.81 |
 | `muted` on `soft` | 5.88 | 6.75 |
+| `muted` on `accent-soft` | 5.72 | 5.68 |
 | `accent` on `surface` | 7.47 | 9.27 |
 | `accent` on `canvas` | 6.91 | 10.39 |
 | `accent` on `accent-soft` | 6.49 | 6.70 |
@@ -26,7 +28,7 @@ weakest is `muted` on `soft` at 5.88:1 — still a third above the bar.
 | `accent-text` on `accent-hover` | 9.37 | 9.79 |
 | `danger` on `surface` | 7.07 | 9.91 |
 
-That `muted` holds above 5.8:1 everywhere is the single best thing about this
+That `muted` holds above 5.6:1 everywhere is the single best thing about this
 palette. Secondary text in most interfaces is a grey chosen by eye and lands
 near 3:1; here it is a genuine second rank that is still comfortably readable.
 

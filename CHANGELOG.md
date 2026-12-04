@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.57 — 2026-12-04
+
+- Repeated rapid **Refresh now** clicks can no longer make an action report a
+  read failure when the registry is fresh.
+- The contrast check now covers two more text and background combinations used
+  by the console, in both themes.
+
 ## 0.0.56 — 2026-12-04
 
 The two controls added in 0.0.55 were reviewed and both had a defect. This
@@ -9,8 +16,8 @@ fixes them.
   Pressing it cancelled the registry read an action was waiting on, and the
   cancelled read was reported as a failed one — so the page said it could not
   read the registry while the replacement read was succeeding behind it. Both
-  places this could happen, opening a dialog and submitting one, now follow
-  whichever read actually finishes.
+  places this could happen, opening a dialog and submitting one, followed a
+  superseding read through a small number of replacements.
 - The **Listener** filter claimed to know more than troll does. It offered
   listening and *not* listening, and put ports whose listener state could not
   be determined — an unreadable row in the socket table — under "not

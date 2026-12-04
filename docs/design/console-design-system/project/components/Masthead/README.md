@@ -18,8 +18,8 @@ the wordmark by a 1px `rule` divider rather than by space alone.
 
 **The pause control** is a plain secondary button that toggles its own label
 between *Pause refresh* and *Resume refresh*. It ships `disabled` and is enabled
-once the first snapshot lands, so it cannot be pressed before there is anything
-to pause.
+at startup before the first refresh, so the automatic cycle can be paused before
+the first snapshot arrives.
 
 **The timestamp** is `text`, not `muted`, while the words around it are muted —
 the value outranks its label. It reads `Never` until the first refresh.

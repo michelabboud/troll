@@ -10,6 +10,7 @@ async function refreshForAction(options) {
   for (let attempt = 1; result === null && attempt < MAX_ACTION_REFRESH_ATTEMPTS; attempt++) {
     result = refreshRequest ? await refreshRequest.promise : !stale;
   }
+  if (result === null) result = Boolean(snapshot) && !stale;
   return result === true;
 }
 
