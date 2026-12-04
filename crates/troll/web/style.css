@@ -151,6 +151,7 @@ tbody tr { border-block-start: 1px solid var(--rule); }
 .port { white-space: nowrap; font-weight: 700; }
 .bind { display: block; color: var(--muted); font: 12px/1.35 var(--mono); }
 .row-note { display: block; font-size: 12px; color: var(--muted); }
+.isolated-text { unicode-bidi: isolate; }
 .row-actions { width: 1%; text-align: end; white-space: nowrap; }
 .state {
   display: inline-flex;

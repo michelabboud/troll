@@ -2,6 +2,8 @@
 
 class InputError extends Error {}
 
+const AMBIGUOUS_PORT = Symbol("ambiguous port");
+
 async function startAction(opener, open, target) {
   if (active || opener.disabled || !canWrite()) return;
   const returnFocus = captureRowFocus(opener) ?? {
@@ -29,8 +31,8 @@ function openAction(opener, spec) {
   }
   active = session;
 
-  setText(byId("dialog-title"), spec.title);
-  setText(byId("dialog-description"), spec.description ?? "");
+  setContent(byId("dialog-title"), spec.title);
+  setContent(byId("dialog-description"), spec.description ?? "");
   setText(byId("action-result"), "");
   showDialogError("");
   showDialogStatus("");
@@ -51,7 +53,8 @@ function openAction(opener, spec) {
 function renderFields(session) {
   fields.replaceChildren(...(session.spec.renderFields?.(session.base) ?? []));
   if (session.spec.typed) {
-    fields.append(textField("confirm_name", `Type ${session.spec.typed} to confirm`, { required: true }));
+    const label = ["Type ", isolatedText(session.spec.typed), " to confirm"];
+    fields.append(textField("confirm_name", label, { required: true }));
   }
 }
 
@@ -95,8 +98,15 @@ function showCurrent(details, title = "Current values") {
     node.append(element("p", details));
     return;
   }
+  if (details instanceof HTMLElement) {
+    node.append(details);
+    return;
+  }
   const list = element("dl", undefined, "pairs");
-  for (const [label, value] of details) list.append(element("dt", label), element("dd", value ?? "—"));
+  for (const [label, value] of details) {
+    const content = Array.isArray(value) ? value : [isolatedText(value ?? "—")];
+    list.append(element("dt", label), element("dd", content));
+  }
   node.append(list);
 }
 
@@ -193,11 +203,20 @@ async function submitAction(event) {
     const message = spec.result(result, options.body);
     if (spec.editFocus) session.opener.key = spec.editFocus(result);
     closeAction();
-    setText(byId("action-result"), message);
+    setContent(byId("action-result"), message);
   } catch (error) {
-    session.sending = false;
-    showDialogError(error.message);
-    if (mutationSent && canWrite()) await recoverFromRefusal(session, error);
+    if (mutationSent && error.kind === "CommittedNotDurable") {
+      const notice = "The change was saved but may not be durable yet.";
+      showDialogStatus(`${notice} Refreshing the registry…`);
+      const refreshed = await refresh({ fresh: true });
+      closeAction();
+      const registryStatus = refreshed ? "The registry has been refreshed." : "The registry could not be refreshed.";
+      setContent(byId("action-result"), [isolatedText(error.message), ` ${notice} ${registryStatus}`]);
+    } else {
+      session.sending = false;
+      showDialogError(error.message);
+      if (mutationSent && canWrite()) await recoverFromRefusal(session, error);
+    }
   } finally {
     if (active === session) {
       setPending(session, false);
@@ -265,8 +284,9 @@ async function reloadPatchTarget(session, mustReview) {
   session.candidate = null;
   try {
     const current = await spec.reload();
-    if (!current) {
-      showCurrent("The entry is gone or the port now identifies more than one entry. Your draft is still in the form.");
+    if (current === null || current === AMBIGUOUS_PORT) {
+      const detail = current === AMBIGUOUS_PORT ? "The port now identifies more than one entry." : "The entry is gone.";
+      showCurrent(`${detail} Your draft is still in the form.`);
       return;
     }
     if (mustReview || current.tag !== session.tag) {
@@ -541,7 +561,7 @@ function claimBody(values, original = null) {
 function currentClaimValues(row) {
   return [
     ["Port", row.port], ["Project", row.project], ["Service description", row.service],
-    ["Role", row.role], ["Bind address", row.bind], ["Dependent projects", row.used_by?.join(", ")],
+    ["Role", row.role], ["Bind address", row.bind], ["Dependent projects", row.used_by && isolatedNames(row.used_by)],
     ["Container", row.container], ["Web scheme", row.web?.scheme], ["Web path", row.web?.path],
     ["Component label", row.component],
   ];
@@ -563,12 +583,12 @@ function currentZoneValues(zone) {
 }
 
 function permanentIdentity(row) {
-  return JSON.stringify([row.project, row.claimed, row.claimed_by]);
+  return JSON.stringify([row.port, row.bind, row.project, row.component, row.claimed, row.claimed_by]);
 }
 
 function selectedClaim(row) {
-  return snapshot.permanent.find(entry =>
-    entry.port === row.port && entry.bind === row.bind && permanentIdentity(entry) === permanentIdentity(row));
+  const identity = permanentIdentity(row);
+  return snapshot.permanent.find(entry => permanentIdentity(entry) === identity);
 }
 
 function selectedLease(row) {
@@ -582,7 +602,7 @@ function selectedZone(label) {
 
 async function reloadPort(tier, original) {
   const result = await requestJson(endpoint("ports", original.port));
-  if (result.permanent.length + result.lease.length !== 1) return null;
+  if (result.permanent.length + result.lease.length > 1) return AMBIGUOUS_PORT;
   const row = result[tier][0];
   if (!row) return null;
   if (tier === "lease") return row.leased_at === original.leased_at ? row : null;
@@ -595,31 +615,37 @@ async function reloadZone(label) {
 }
 
 function claimSummary(row) {
-  const component = row.component ? ` · ${row.component}` : "";
-  const dependents = row.used_by?.length ? ` · Used by ${row.used_by.join(", ")}` : "";
-  return `Port ${row.port} (${row.bind}) · ${row.project}${component} · ${row.service}${dependents}`;
+  const parts = allocationSummary(row);
+  parts.push(" · ", isolatedText(row.service));
+  if (row.used_by?.length) parts.push(" · Used by ", ...isolatedNames(row.used_by));
+  return parts;
 }
 
 function claimResult(row, message) {
   const web = row.web ? ` · Web ${row.web.scheme} ${row.web.path}` : "";
-  return `${message} ${claimSummary(row)} · ${row.role}${web}`;
+  return [`${message} `, ...claimSummary(row), ` · ${row.role}${web}`];
+}
+
+function allocationSummary(row) {
+  const parts = [`Port ${row.port} (${row.bind}) · `, isolatedText(row.project)];
+  if (row.component) parts.push(" · ", isolatedText(row.component));
+  return parts;
 }
 
 function leaseSummary(row) {
-  const component = row.component ? ` · ${row.component}` : "";
-  return `Port ${row.port} (${row.bind}) · ${row.project}${component} · ${row.purpose}`;
+  return [...allocationSummary(row), " · ", isolatedText(row.purpose)];
 }
 
 function leaseWithExpiry(row) {
-  return `${leaseSummary(row)} · Expires ${row.expires_at}`;
+  return [...leaseSummary(row), ` · Expires ${row.expires_at}`];
 }
 
-function entryLines(rows, describe) {
-  return rows.map(describe).join("\n");
+function summaryLines(lines) {
+  return lines.flatMap((line, index) => index ? ["\n", ...line] : line);
 }
 
 function creationRead(rows, describe) {
-  return rows.length ? entryLines(rows, describe) : "No matching entry is currently registered.";
+  return rows.length ? element("p", summaryLines(rows.map(describe))) : "No matching entry is currently registered.";
 }
 
 function openClaimCreate(opener, listener) {
@@ -640,9 +666,9 @@ function openClaimEdit(opener, target) {
   const entry = selectedClaim(target);
   if (!entry) throw new Error("This claim is gone. Open a current row to edit a claim.");
   let original = entry;
-  const title = entry.component ? `Edit ${entry.component}` : "Edit claim";
+  const title = entry.component ? ["Edit ", isolatedText(entry.component)] : "Edit claim";
   openAction(opener, {
-    title, description: `${entry.project} · Port ${entry.port}`, submit: "Save claim", base: entry,
+    title, description: [isolatedText(entry.project), ` · Port ${entry.port}`], submit: "Save claim", base: entry,
     renderFields: row => claimForm(row, true),
     resetDraft: current => { original = current; },
     reload: () => reloadPort("permanent", entry), currentValues: currentClaimValues,
@@ -680,7 +706,10 @@ function openClaimRelease(opener, entry) {
         method: "DELETE",
       };
     },
-    result: reply => `${label === "Remove component" ? "Component removed." : "Claim released."} ${claimSummary(reply.entries?.[0] ?? reply)}`,
+    result: reply => [
+      label === "Remove component" ? "Component removed. " : "Claim released. ",
+      ...claimSummary(reply.entries?.[0] ?? reply),
+    ],
   });
 }
 
@@ -749,11 +778,16 @@ function openAppAllocation(opener, name) {
     }),
     result: (reply, body) => {
       const pins = new Set(body.pins);
-      const assignments = reply.entries.map(row =>
-        `${row.component} · Port ${row.port} (${row.bind})${pins.has(`${row.component}=${row.port}`) ? " · Pinned" : ""}`);
+      const assignments = reply.entries.map(row => [
+        isolatedText(row.component),
+        ` · Port ${row.port} (${row.bind})${pins.has(`${row.component}=${row.port}`) ? " · Pinned" : ""}`,
+      ]);
       const block = pins.size === reply.entries.length ? "All ports were pinned." :
         (reply.contiguous ? "Automatic ports form a contiguous block." : "Automatic ports do not form a contiguous block.");
-      return [`${reserving ? "App reserved" : "Components added"} for ${reply.app}. ${block}`, ...assignments].join("\n");
+      return summaryLines([
+        [reserving ? "App reserved for " : "Components added for ", isolatedText(reply.app), `. ${block}`],
+        ...assignments,
+      ]);
     },
     observed: values => creationRead(snapshot.projects.get(values.app) ?? [], claimSummary),
   });
@@ -761,16 +795,21 @@ function openAppAllocation(opener, name) {
 
 function openAppRelease(opener, name) {
   openAction(opener, {
-    title: `Release app ${name}`, submit: "Release app", danger: true, typed: name,
+    title: ["Release app ", isolatedText(name)], submit: "Release app", danger: true, typed: name,
     scope: () => snapshot.projects.get(name)?.map(claimScope) ?? null,
     describeScope: rows => ({
-      text: `Remove ${rows.length} ${rows.length === 1 ? "claim" : "claims"} for ${name} from the registry. Listening processes keep running.`,
+      text: [
+        `Remove ${rows.length} ${rows.length === 1 ? "claim" : "claims"} for `, isolatedText(name),
+        " from the registry. Listening processes keep running.",
+      ],
       items: rows.map(claimSummary),
     }),
     request: values => ({
       path: withQuery(endpoint("apps", name), { confirm: values.confirm_name }), method: "DELETE",
     }),
-    result: reply => `Released app ${reply.app}.\n${entryLines(reply.entries, claimSummary)}`,
+    result: reply => summaryLines([
+      ["Released app ", isolatedText(reply.app), "."], ...reply.entries.map(claimSummary),
+    ]),
   });
 }
 
@@ -800,8 +839,9 @@ function openLeaseCreate(opener, stack) {
       })] : []),
     )],
     request: values => ({ path: endpoint("leases"), method: "POST", body: leaseBody(values, stack) }),
-    result: reply => stack ? `Stack ${reply.group} leased.\n${entryLines(reply.leases, leaseWithExpiry)}` :
-      `Lease taken. ${leaseWithExpiry(reply)}`,
+    result: reply => stack ? summaryLines([
+      ["Stack ", isolatedText(reply.group), " leased."], ...reply.leases.map(leaseWithExpiry),
+    ]) : ["Lease taken. ", ...leaseWithExpiry(reply)],
     observed: values => creationRead(snapshot.ports.leases.filter(row => row.project === values.project &&
       row.purpose === values.purpose && Boolean(row.group) === stack), leaseWithExpiry),
   });
@@ -826,7 +866,7 @@ function openLeaseEdit(opener, target) {
         duration: parseDuration(values.duration),
       },
     }),
-    result: row => `Lease updated. ${leaseWithExpiry(row)}`,
+    result: row => ["Lease updated. ", ...leaseWithExpiry(row)],
   });
 }
 
@@ -846,7 +886,7 @@ function openLeaseRenew(opener, entry) {
       path: endpoint("leases", entry.port, "renew"), method: "POST",
       body: { leased_at: session.scope.leased_at, duration: parseDuration(values.duration) },
     }),
-    result: row => `Lease renewed. ${leaseWithExpiry(row)}`,
+    result: row => ["Lease renewed. ", ...leaseWithExpiry(row)],
   });
 }
 
@@ -858,33 +898,37 @@ function openLeaseRelease(opener, entry) {
     request: (_, session) => ({
       path: withQuery(endpoint("leases", entry.port), { leased_at: session.scope.leased_at }), method: "DELETE",
     }),
-    result: row => `Lease released. ${leaseSummary(row)}`,
+    result: row => ["Lease released. ", ...leaseSummary(row)],
   });
 }
 
 function openStackRenew(opener, group) {
   openAction(opener, {
-    title: `Renew stack ${group}`, submit: "Renew stack",
+    title: ["Renew stack ", isolatedText(group)], submit: "Renew stack",
     scope: () => snapshot.stacks.get(group)?.map(leaseScope) ?? null,
     describeScope: rows => ({
-      text: `Renew all leases in ${group} using the configured default duration.`,
+      text: ["Renew all leases in ", isolatedText(group), " using the configured default duration."],
       items: rows.map(leaseWithExpiry),
     }),
     request: () => ({ path: endpoint("lease-groups", group, "renew"), method: "POST", body: {} }),
-    result: reply => `Stack ${reply.group} renewed.\n${entryLines(reply.leases, leaseWithExpiry)}`,
+    result: reply => summaryLines([
+      ["Stack ", isolatedText(reply.group), " renewed."], ...reply.leases.map(leaseWithExpiry),
+    ]),
   });
 }
 
 function openStackRelease(opener, group) {
   openAction(opener, {
-    title: `Release stack ${group}`, submit: "Release stack", danger: true,
+    title: ["Release stack ", isolatedText(group)], submit: "Release stack", danger: true,
     scope: () => snapshot.stacks.get(group)?.map(leaseScope) ?? null,
     describeScope: rows => ({
-      text: `Remove all leases in ${group} from the registry.`,
+      text: ["Remove all leases in ", isolatedText(group), " from the registry."],
       items: rows.map(leaseSummary),
     }),
     request: () => ({ path: endpoint("lease-groups", group), method: "DELETE" }),
-    result: reply => `Stack ${reply.group} released.\n${entryLines(reply.leases, leaseSummary)}`,
+    result: reply => summaryLines([
+      ["Stack ", isolatedText(reply.group), " released."], ...reply.leases.map(leaseSummary),
+    ]),
   });
 }
 
@@ -912,9 +956,14 @@ function zoneBody(values, original = null) {
 function zoneResult(reply, verb) {
   const { zone, conflicts } = reply;
   const state = zone.enabled ? "Enabled" : "Disabled";
-  const conflictText = conflicts.length ? conflicts.map(row => `Port ${row.port} · ${row.project} ${row.tier === "lease" ? "lease" : "claim"}`) : [];
+  const conflictLines = conflicts.map(row => [
+    `Port ${row.port} · `, isolatedText(row.project), row.tier === "lease" ? " lease" : " claim",
+  ]);
   const count = `${conflicts.length} ${conflicts.length === 1 ? "conflict" : "conflicts"}`;
-  return [`${verb} zone ${zone.label} · ${state} · ${zone.ports.join(", ")} · ${count}`, ...conflictText].join("\n");
+  return summaryLines([
+    [`${verb} zone `, isolatedText(zone.label), ` · ${state} · ${zone.ports.join(", ")} · ${count}`],
+    ...conflictLines,
+  ]);
 }
 
 function openZoneCreate(opener) {
@@ -932,7 +981,7 @@ function openZoneEdit(opener, target) {
   if (!entry) throw new Error("This zone is gone. Open a current row to edit a zone.");
   let original = entry;
   openAction(opener, {
-    title: `Edit zone ${entry.label}`, submit: "Save zone", base: entry,
+    title: ["Edit zone ", isolatedText(entry.label)], submit: "Save zone", base: entry,
     renderFields: zone => zoneForm(zone, true),
     resetDraft: current => { original = current; },
     reload: () => reloadZone(entry.label), currentValues: currentZoneValues,
@@ -946,16 +995,20 @@ function openZoneEdit(opener, target) {
 function zoneScope(label) {
   const zone = selectedZone(label);
   if (!zone) return null;
-  const affected = (snapshot.conflictsByZone.get(label) ?? [])
-    .map(({ tier, row }) => tier === "lease" ? leaseSummary(row) : claimSummary(row));
+  const affected = (snapshot.conflictsByZone.get(label) ?? []).map(({ tier, row }) => {
+    const { port, bind, project, component, purpose, service, used_by } = row;
+    // Keep only the facts the confirmation displays for each allocation.
+    const details = tier === "lease" ? { purpose } : { service, used_by };
+    return { tier, row: { port, bind, project, component, ...details } };
+  });
   return { zone, affected };
 }
 
 function describeZoneScope({ zone, affected }, action) {
   const enabled = zone.enabled ? "Enabled" : "Disabled";
   return {
-    text: `${action} ${zone.label} · ${enabled} · Ports ${zone.ports.join(", ")}`,
-    items: affected,
+    text: [`${action} `, isolatedText(zone.label), ` · ${enabled} · Ports ${zone.ports.join(", ")}`],
+    items: affected.map(({ tier, row }) => tier === "lease" ? leaseSummary(row) : claimSummary(row)),
   };
 }
 
@@ -966,7 +1019,7 @@ function openZoneToggle(opener, target) {
   const base = scope()?.zone;
   if (!base || base.enabled === enabled) throw new Error("The zone state changed. Choose an action from its current row.");
   openAction(opener, {
-    title: `${verb} zone ${target.label}`, submit: `${verb} zone`, danger: !enabled, base, scope,
+    title: [`${verb} zone `, isolatedText(target.label)], submit: `${verb} zone`, danger: !enabled, base, scope,
     describeScope: data => describeZoneScope(data, verb),
     reload: () => reloadZone(target.label), currentValues: currentZoneValues,
     request: (_, session) => ({
@@ -978,10 +1031,10 @@ function openZoneToggle(opener, target) {
 
 function openZoneRemove(opener, target) {
   openAction(opener, {
-    title: `Remove zone ${target.label}`, submit: "Remove zone", danger: true,
+    title: ["Remove zone ", isolatedText(target.label)], submit: "Remove zone", danger: true,
     scope: () => zoneScope(target.label), describeScope: data => describeZoneScope(data, "Remove"),
     request: () => ({ path: endpoint("zones", target.label), method: "DELETE" }),
-    result: reply => `Removed zone ${reply.zone.label} · ${reply.zone.ports.join(", ")}`,
+    result: reply => ["Removed zone ", isolatedText(reply.zone.label), ` · ${reply.zone.ports.join(", ")}`],
   });
 }
 
@@ -1053,9 +1106,9 @@ function openSweep(opener) {
     review: session => previewSweep(session, true),
     verify: verifySweep,
     request: () => ({ path: SWEEP_URL, method: "POST", body: { dry_run: false } }),
-    result: reply => [
-      sweepCounts(sweepScopeFromReply(reply), "Removed"), ...reply.removed.map(leaseSummary),
-    ].join("\n"),
+    result: reply => summaryLines([
+      [sweepCounts(sweepScopeFromReply(reply), "Removed")], ...reply.removed.map(leaseSummary),
+    ]),
   });
   setPending(session, true);
   void previewSweep(session, false).finally(() => {

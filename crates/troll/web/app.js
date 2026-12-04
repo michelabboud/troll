@@ -50,11 +50,26 @@ let driftFilter = null;
 let tokenRejected = null;
 let active = null;
 
-function element(tag, text, className) {
+function element(tag, content, className) {
   const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
+  setContent(node, content);
   if (className) node.className = className;
   return node;
+}
+
+function setContent(node, content) {
+  if (Array.isArray(content)) node.replaceChildren(...content);
+  else if (content !== undefined) node.textContent = content;
+}
+
+function isolatedText(value) {
+  const node = element("bdi", value, "isolated-text");
+  node.dir = "auto";
+  return node;
+}
+
+function isolatedNames(names) {
+  return names.flatMap((name, index) => index ? [", ", isolatedText(name)] : [isolatedText(name)]);
 }
 
 function setText(node, message) {
@@ -223,7 +238,8 @@ function rowKey(tier, row) {
 
 function rowId(tier, row) {
   const bind = String(row.bind).replaceAll(":", "_").replaceAll(".", "-");
-  return `${tier}-port-${row.port}-${bind}`;
+  const leaseStart = tier === "lease" ? `-${row.leased_at}` : "";
+  return `${tier}-port-${row.port}-${bind}${leaseStart}`;
 }
 
 function zoneId(zone) {
@@ -447,7 +463,7 @@ function table(id, label, headings, rows, standalone = false) {
 function groupPanel(title, details, actions, contents, id) {
   const panel = element("article", undefined, "panel");
   const header = element("header", undefined, "group-head");
-  const heading = element("h3", title);
+  const heading = element("h3", [isolatedText(title)]);
   heading.id = id;
   panel.ariaLabel = title;
   const identity = element("div", undefined, "group-title");
@@ -474,7 +490,7 @@ function appPanel(rows, match) {
 function stackPanel(rows, match) {
   const { project, group } = rows[0];
   const id = `stack-group-${group}`;
-  return groupPanel(project, group, [
+  return groupPanel(project, [isolatedText(group)], [
     writeButton("Renew stack", `Renew stack ${group}`, `renew-${id}`, openStackRenew, group),
     writeButton("Release stack", `Release stack ${group}`, `release-${id}`, openStackRelease, group, true),
   ], table(`stack-table-${group}`, `${project} stack ${group} leases`,
@@ -512,7 +528,7 @@ function listenerCell(tier, row) {
   cell.append(status);
   appendOwners(cell, row.listeners);
   for (const zone of zones) {
-    cell.append(jumpLink(zone.label, zoneId(zone), rowId(tier, row), "row-note"));
+    cell.append(jumpLink([isolatedText(zone.label)], zoneId(zone), rowId(tier, row), "row-note"));
   }
   return cell;
 }
@@ -526,7 +542,7 @@ function appendOwners(cell, listeners) {
   }
   for (const [pid, name] of owners) {
     const owner = element("span", undefined, "row-note");
-    owner.append(element("bdi", name || "Unknown process"), element("span", ` · PID ${pid}`));
+    owner.append(isolatedText(name || "Unknown process"), ` · PID ${pid}`);
     cell.append(owner);
   }
   return owners.size;
@@ -549,7 +565,7 @@ function permanentDetails(row) {
   const href = claimLink(row);
   if (href) {
     const name = row.component || row.project;
-    const link = element("a", `Open ${name} ↗`, "web-link");
+    const link = element("a", ["Open ", isolatedText(name), " ↗"], "web-link");
     link.href = href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
@@ -557,8 +573,8 @@ function permanentDetails(row) {
     link.ariaLabel = `Open ${name} on port ${row.port} (opens in a new tab)`;
     cell.append(link, element("code", href, "link-target"));
   }
-  if (row.used_by?.length) cell.append(element("span", `Used by ${row.used_by.join(", ")}`, "row-note"));
-  if (row.container) cell.append(element("span", `Container ${row.container}`, "row-note"));
+  if (row.used_by?.length) cell.append(element("span", ["Used by ", ...isolatedNames(row.used_by)], "row-note"));
+  if (row.container) cell.append(element("span", ["Container ", isolatedText(row.container)], "row-note"));
   if (!cell.hasChildNodes()) cell.append(element("span", "—", "muted"));
   return cell;
 }
@@ -597,19 +613,26 @@ function permanentRow(row, grouped, match) {
   const heading = element("th");
   heading.scope = "row";
   const role = row.role === "service" ? "Service" : "App";
-  heading.append(element("bdi", grouped ? (row.component || row.service) : row.project));
-  const description = !grouped || row.component ? `${row.service} · ${role}` : role;
-  heading.append(element("span", description, "row-note"), element("span", `Claimed by ${row.claimed_by}`, "row-note"));
+  heading.append(isolatedText(grouped ? (row.component || row.service) : row.project));
+  const description = !grouped || row.component ? [isolatedText(row.service), ` · ${role}`] : role;
+  heading.append(element("span", description, "row-note"),
+    element("span", ["Claimed by ", isolatedText(row.claimed_by)], "row-note"));
   markMatch(tableRow, heading, grouped && match.filtered && match.matches("permanent", row));
 
   const target = row.component ? `${row.project} component ${row.component} on port ${row.port}` :
     `${row.project} on port ${row.port}`;
   const release = row.component ? "Remove component" : "Release port";
-  tableRow.append(heading, portCell(row), listenerCell("permanent", row), permanentDetails(row), actionsCell([
+  const actions = [
     writeButton("Edit", `Edit ${target}`, `edit-${id}`, openClaimEdit, row),
     writeButton(release, row.component ? `Remove component ${target}` : `Release ${target}`,
       `release-${id}`, openClaimRelease, row, true),
-  ], id, target, grouped));
+  ];
+  if (!grouped) {
+    const label = element("span", ["Add components to ", isolatedText(row.project)]);
+    actions.push(writeButton([label], `Add components to ${row.project}`, `add-${id}`, openAppAllocation, row.project));
+  }
+  tableRow.append(heading, portCell(row), listenerCell("permanent", row), permanentDetails(row),
+    actionsCell(actions, id, target, grouped));
   return tableRow;
 }
 
@@ -620,9 +643,10 @@ function leaseRow(row, grouped, match) {
   tableRow.tabIndex = -1;
   const heading = element("th");
   heading.scope = "row";
-  heading.append(element("bdi", grouped ? row.component : row.project),
-    element("span", row.purpose, "row-note"),
-    element("span", row.holder_pid ? `${row.holder} · PID ${row.holder_pid}` : row.holder, "row-note"));
+  const holder = [isolatedText(row.holder)];
+  if (row.holder_pid) holder.push(` · PID ${row.holder_pid}`);
+  heading.append(isolatedText(grouped ? row.component : row.project),
+    element("span", [isolatedText(row.purpose)], "row-note"), element("span", holder, "row-note"));
   markMatch(tableRow, heading, grouped && match.filtered && match.matches("lease", row));
 
   const name = `lease on port ${row.port}`;
@@ -699,8 +723,8 @@ function zoneRow(zone) {
   row.tabIndex = -1;
   const title = element("th");
   title.scope = "row";
-  title.append(element("bdi", zone.label));
-  if (zone.reason) title.append(element("span", zone.reason, "row-note"));
+  title.append(isolatedText(zone.label));
+  if (zone.reason) title.append(element("span", [isolatedText(zone.reason)], "row-note"));
   const ranges = element("td");
   ranges.append(element("code", zone.ports.join(", ")));
   const status = element("td");
@@ -711,7 +735,8 @@ function zoneRow(zone) {
     for (const { tier, row: allocation } of conflicts) {
       const type = tier === "permanent" ? "claim" : "lease";
       const item = element("li");
-      item.append(jumpLink(`Port ${allocation.port} · ${allocation.project} ${type}`, rowId(tier, allocation), id));
+      const label = [`Port ${allocation.port} · `, isolatedText(allocation.project), ` ${type}`];
+      item.append(jumpLink(label, rowId(tier, allocation), id));
       list.append(item);
     }
     status.append(list);
