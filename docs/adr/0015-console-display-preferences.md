@@ -24,4 +24,4 @@ A different browser profile, hostname, scheme or service port can have different
 
 ## Status
 
-Proposed 2026-12-04 with the [console redesign plan](../plans/2026-12-04-console-redesign-plan.md).
+Accepted 2026-12-05 with the [console redesign plan](../plans/2026-12-04-console-redesign-plan.md), which the maintainer approved that day.

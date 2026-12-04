@@ -1,10 +1,10 @@
 # Apply the approved redesign to the troll console
 
-**Status** · draft
+**Status** · approved 2026-12-05 · **release order: v0.1.0 first**
 
 **Dev mode** · mvp
 
-**Planning baseline** · Linux, `main` at `5774612`, VERSION `0.0.58`. Visual direction approved 2026-12-04. Implementation and release order await the maintainer.
+**Planning baseline** · Linux, `main` at `5774612`, VERSION `0.0.58`. Visual direction approved 2026-12-04. Plan and release order approved by the maintainer 2026-12-05: **v0.1.0 ships the current console first**, and the redesign is the phase after it, on the second release order below.
 
 **Tasks run back to back.** The coordinator starts the next eligible task at close-out. Phase numbers 8–10 identify tasks in this plan. The release order below determines their calendar position.
 
@@ -28,8 +28,8 @@ The authority is §3 of the approved troll plan, including D7, D9, D12 and D14�
 | 2. Cards / List | Persist a separate browser-local choice shared by Console and Apps. Default to Cards. A person using List for a large registry should get List again after reload, even if the number of entries changes. Both settings work in memory when storage is unavailable. No storage retains a draft, filter or registry record. [ADR 0015](../adr/0015-console-display-preferences.md) |
 | 3. Six-palette contrast guard | Replace the first-block splitter. Check every palette declaration in the shipped stylesheet, reject later or scoped redefinitions of protected tokens, and run one semantic pair inventory across all six. Compare the saved tokens and measured table to those values. Use computed browser styles to catch a component selecting the wrong pair. The design's lowest measured text and boundary ratios, 4.77:1 and 3.38:1, apply to the artboard's measured pairs. New component states need their own measurements. [ADR 0016](../adr/0016-verify-the-shipped-console-palettes.md) |
 | 4. Open an observed port | Omit the mockup's generic Open action. Observation establishes a socket, not HTTP intent, a scheme or a path. Preserve the existing Open action on a **permanent claim with valid web fields**, including service claims and components. Keep `claimLink`'s HTTP(S), port and path validation, IPv4/IPv6 loopback and wildcard mappings, and `target="_blank" rel="noopener noreferrer"`. No Open on a lease, an unregistered listener, a missing web field or an ineligible bind. Display does no probe, prefetch or health request to those ports. D16 and its existing decision record settle this without an amendment. [ADR 0012](../adr/0012-build-web-links-from-claim-fields.md) |
-| 5. Release order | **Maintainer decision required.** Recommend v0.1.0 first. The current console already has a release path, and including a second UI makes its new interaction and accessibility evidence critical to G2. Both executable orders appear below. [ADR 0017](../adr/0017-console-redesign-release-order.md) |
-| 6. Batch E | **Unruled.** The focused re-review running at dispatch returned during planning. The coordinator's record at `e90fb64` confirms the blocker in round three (`f91da0e`). Four or twelve rapid refresh clicks can leave a false failure after the newest read succeeds. A fourth fix round was dispatched. Pin its fixes, a validated focused ruling and the descendant integration SHA before any redesign implementation. [Batch E record](../reviews/2026-12-04-batch-E-review.md) |
+| 5. Release order | **Decided 2026-12-05: v0.1.0 first**, the maintainer's choice, matching the planner's recommendation. The current console already has a release path, and including a second UI would make its new interaction and accessibility evidence critical to G2. The coordinator runs the second row of the two release orders below. [ADR 0017](../adr/0017-console-redesign-release-order.md) |
+| 6. Batch E | **Unruled.** The focused re-review running at dispatch returned during planning. The coordinator's record at `e90fb64` confirms the blocker in round three (`f91da0e`). Four or twelve rapid refresh clicks can leave a false failure after the newest read succeeds. A fourth fix round was dispatched; it landed at `ce09eec` (VERSION `0.0.59`), removing supersession for action reads rather than recovering from it, and its focused deep re-review was dispatched 2026-12-05 against `ce09eec` with base `f91da0e`. Pin its fixes, a validated focused ruling and the descendant integration SHA before any redesign implementation. [Batch E record](../reviews/2026-12-04-batch-E-review.md) |
 
 **The stop condition for a blocker in `actions.js` is in effect.** The E owner fixes the finding on E and obtains a focused deep re-review at the finding's depth. The coordinator validates the disposition and confirms that the fix is reachable from the redesign base. Then re-read both scripts together, update the regression case, rebase any prepared work and rerun affected checks. The `refreshForAction` name describes the round-three implementation. Preserve the ruled behaviour even if E moves the fix into the shared refresh path or retires the helper. A further blocker repeats this sequence. Unreviewed fixes in the working tree cannot open the gate.
 
@@ -128,10 +128,10 @@ In the task tables, **W** means `crates/troll/web/`, **Web tests** means `crates
 
 New registry fields, config migrations, endpoints, CLI commands, MCP tools, browser-to-browser preference sync, HTTP discovery or speculative Open links, probes to other programs, process control and changes to D1–D17. Also outside this phase are remote assets, fonts, a frontend framework or build chain, a new service or datastore, real machine rollout, macOS/Windows work, unrelated backlog hardening and publication to a private design canvas. Browser test tooling runs on the verification host and is never part of the shipped page or binary.
 
-## Proposed PLAN.md entry
+## The PLAN.md entry
 
 | Plan | Path | What | Status | Dates |
 |---|---|---|---|---|
-| Console redesign | `docs/plans/2026-12-04-console-redesign-plan.md` | Apply the two approved artboards to the embedded console, preserve registry actions and verify six themes | **draft** · release order pending | written 2026-12-04 |
+| Console redesign | `docs/plans/2026-12-04-console-redesign-plan.md` | Apply the two approved artboards to the embedded console, preserve registry actions and verify six themes | **approved 2026-12-05** · release order: v0.1.0 first · waiting on the v0.1.0 release and a ruled batch E | written 2026-12-04 · approved 2026-12-05 |
 
-The coordinator adds this row on approval, with the actual status, date and chosen release order. The maintainer's open question is **which release first carries the redesign**. The recommendation is **v0.1.0 first**.
+The coordinator added this row to `PLAN.md` on approval. The maintainer's open question — **which release first carries the redesign** — was answered on 2026-12-05: **v0.1.0 first**, the planner's recommendation.

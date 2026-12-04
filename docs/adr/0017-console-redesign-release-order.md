@@ -6,7 +6,9 @@ The Linux v0.1.0 plan already includes the full console delivered in phase 4W. I
 
 ## Decision
 
-**Pending the maintainer's choice.** The planner recommends **v0.1.0 first**. Batch E already requires a ruling on the existing console, and 4W has browser and batch evidence. Shipping that reviewed scope gives the restyle a clean baseline and makes the release review smaller.
+**v0.1.0 ships the current console first; the redesign is the phase after it.** The maintainer chose this order on 2026-12-05, matching the planner's recommendation. Batch E already requires a ruling on the existing console, and 4W has browser and batch evidence. Shipping that reviewed scope gives the restyle a clean baseline and makes the release review smaller.
+
+So: rule batch E, reconcile the rollout letters 4.4–4.5, finish contributor docs 5.1 for the current console, run 5.2/G2 and release v0.1.0. The redesign's R1 starts from a tip containing that released candidate and any G2 fixes, and its own high deep gate belongs to the release that carries it. No future version is allocated here, and D13's reserved macOS and Windows milestones are untouched.
 
 | Order | Sequence | Consequence |
 |---|---|---|
@@ -23,4 +25,4 @@ Record the chosen order, date and release boundary when the maintainer approves 
 
 ## Status
 
-Proposed 2026-12-04. Release scope is a maintainer decision. [Execution plan](../plans/2026-12-04-console-redesign-plan.md)
+Accepted 2026-12-05 — the maintainer chose **v0.1.0 first** when he approved the plan. [Execution plan](../plans/2026-12-04-console-redesign-plan.md)

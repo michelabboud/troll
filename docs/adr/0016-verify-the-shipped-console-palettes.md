@@ -28,4 +28,4 @@ A colour change may require refreshing the saved token values and measurement ta
 
 ## Status
 
-Proposed 2026-12-04 with the [console redesign plan](../plans/2026-12-04-console-redesign-plan.md).
+Accepted 2026-12-05 with the [console redesign plan](../plans/2026-12-04-console-redesign-plan.md), which the maintainer approved that day.
