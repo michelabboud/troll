@@ -4,7 +4,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
-use crate::{Registry, Role, SCHEMA_VERSION};
+use crate::{Registry, Role, SCHEMA_VERSION, Zone, model::LEGACY_SCHEMA_VERSION};
 
 const MIN_PORT: i64 = 1;
 const MAX_PORT: i64 = u16::MAX as i64;
@@ -15,6 +15,11 @@ const MAX_PROJECT_CHARS: usize = 64;
 const MAX_SERVICE_OR_PURPOSE_CHARS: usize = 120;
 const MAX_CLAIMED_BY_OR_HOLDER_CHARS: usize = 80;
 const MAX_CONTAINER_CHARS: usize = 128;
+const MAX_ZONE_LABEL_CHARS: usize = 64;
+const MAX_ZONE_REASON_CHARS: usize = 120;
+const MAX_WEB_PATH_CHARS: usize = 128;
+const MAX_COMPONENT_CHARS: usize = 32;
+const MAX_GROUP_CHARS: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Tier {
@@ -78,6 +83,9 @@ pub enum ValidationError {
     NewerSchema {
         found: i64,
     },
+    SchemaOneField {
+        field: &'static str,
+    },
     Port {
         entry: Entry,
     },
@@ -106,6 +114,44 @@ pub enum ValidationError {
         entry: Entry,
         item: usize,
     },
+    ZoneLabel {
+        index: usize,
+    },
+    DuplicateZoneLabel {
+        index: usize,
+    },
+    ZoneReason {
+        index: usize,
+    },
+    ZonePorts {
+        index: usize,
+    },
+    ZonePortRange {
+        index: usize,
+        item: usize,
+    },
+    WebScheme {
+        entry: Entry,
+    },
+    WebPathStart {
+        entry: Entry,
+    },
+    WebPathCharacters {
+        entry: Entry,
+    },
+    WebPathLength {
+        entry: Entry,
+    },
+    Component {
+        entry: Entry,
+    },
+    DuplicateComponent {
+        entry: Entry,
+        other: Entry,
+    },
+    Group {
+        entry: Entry,
+    },
     HolderPid {
         entry: Entry,
     },
@@ -132,11 +178,17 @@ impl fmt::Display for ValidationError {
             }
         };
         match self {
-            Self::Schema { found } => write!(f, "schema must be {SCHEMA_VERSION}, found {found}"),
+            Self::Schema { found } => write!(
+                f,
+                "schema must be {LEGACY_SCHEMA_VERSION} or {SCHEMA_VERSION}, found {found}"
+            ),
             Self::NewerSchema { found } => write!(
                 f,
                 "schema {found} was written by a newer troll (this troll supports {SCHEMA_VERSION})"
             ),
+            Self::SchemaOneField { field } => {
+                write!(f, "schema {LEGACY_SCHEMA_VERSION} cannot contain '{field}'")
+            }
             Self::Port { entry } => {
                 write!(f, "{}port must be {MIN_PORT}–{MAX_PORT}", prefix(entry))
             }
@@ -178,6 +230,61 @@ impl fmt::Display for ValidationError {
                     prefix(entry)
                 )
             }
+            Self::ZoneLabel { index } => write!(
+                f,
+                "zone[{index}].label must match [a-z0-9._-]{{{MIN_NAME_CHARS},{MAX_ZONE_LABEL_CHARS}}}"
+            ),
+            Self::DuplicateZoneLabel { index } => {
+                write!(f, "zone[{index}].label repeats an earlier zone label")
+            }
+            Self::ZoneReason { index } => write!(
+                f,
+                "zone[{index}].reason must be {MIN_NAME_CHARS}–{MAX_ZONE_REASON_CHARS} characters with no control characters"
+            ),
+            Self::ZonePorts { index } => {
+                write!(
+                    f,
+                    "zone[{index}].ports must contain at least one port or range"
+                )
+            }
+            Self::ZonePortRange { index, item } => write!(
+                f,
+                "zone[{index}].ports[{item}] must be N or N-M with 0 <= N <= M <= {MAX_PORT}"
+            ),
+            Self::WebScheme { entry } => {
+                write!(f, "{}web.scheme must be http or https", prefix(entry))
+            }
+            Self::WebPathStart { entry } => {
+                write!(f, "{}web.path must start with /", prefix(entry))
+            }
+            Self::WebPathCharacters { entry } => {
+                write!(
+                    f,
+                    "{}web.path must use only [A-Za-z0-9._~/-]",
+                    prefix(entry)
+                )
+            }
+            Self::WebPathLength { entry } => write!(
+                f,
+                "{}web.path must be at most {MAX_WEB_PATH_CHARS} characters",
+                prefix(entry)
+            ),
+            Self::Component { entry } => write!(
+                f,
+                "{}component must match [a-z0-9-]{{{MIN_NAME_CHARS},{MAX_COMPONENT_CHARS}}}",
+                prefix(entry)
+            ),
+            Self::DuplicateComponent { entry, other } => {
+                write!(
+                    f,
+                    "{entry}.component repeats the component of {other} in the same project"
+                )
+            }
+            Self::Group { entry } => write!(
+                f,
+                "{}group must match [a-z0-9-]{{{MIN_NAME_CHARS},{MAX_GROUP_CHARS}}}",
+                prefix(entry)
+            ),
             Self::HolderPid { entry } => {
                 write!(
                     f,
@@ -198,11 +305,41 @@ impl fmt::Display for ValidationError {
 
 impl std::error::Error for ValidationError {}
 
-/// Check the schema, permanent entries and leases, returning the first violation.
+/// Check the schema, allocations and zones, returning the first violation.
 pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
     validate_schema(registry.schema.into())?;
+    if registry.schema == LEGACY_SCHEMA_VERSION {
+        if !registry.zone.is_empty() {
+            return Err(ValidationError::SchemaOneField { field: "zone" });
+        }
+        for value in &registry.permanent {
+            if value.web.is_some() {
+                return Err(ValidationError::SchemaOneField {
+                    field: "permanent.web",
+                });
+            }
+            if value.component.is_some() {
+                return Err(ValidationError::SchemaOneField {
+                    field: "permanent.component",
+                });
+            }
+        }
+        for value in &registry.lease {
+            if value.component.is_some() {
+                return Err(ValidationError::SchemaOneField {
+                    field: "lease.component",
+                });
+            }
+            if value.group.is_some() {
+                return Err(ValidationError::SchemaOneField {
+                    field: "lease.group",
+                });
+            }
+        }
+    }
 
     let mut bindings = Bindings::default();
+    let mut components = HashMap::new();
     for (index, value) in registry.permanent.iter().enumerate() {
         let entry = Entry {
             tier: Tier::Permanent,
@@ -218,6 +355,30 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
             value.container.as_deref(),
             value.used_by.as_deref(),
         )?;
+        if let Some(web) = &value.web {
+            if !matches!(web.scheme.as_str(), "http" | "https") {
+                return Err(ValidationError::WebScheme { entry });
+            }
+            if !web.path.starts_with('/') {
+                return Err(ValidationError::WebPathStart { entry });
+            }
+            if !web.path.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'/' | b'-')
+            }) {
+                return Err(ValidationError::WebPathCharacters { entry });
+            }
+            if web.path.len() > MAX_WEB_PATH_CHARS {
+                return Err(ValidationError::WebPathLength { entry });
+            }
+        }
+        if let Some(component) = &value.component {
+            validate_component(entry, component)?;
+            if let Some(other) =
+                components.insert((value.project.as_str(), component.as_str()), entry)
+            {
+                return Err(ValidationError::DuplicateComponent { entry, other });
+            }
+        }
         bindings.insert(entry, value.bind)?;
     }
 
@@ -237,10 +398,70 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
         if value.expires_at <= value.leased_at {
             return Err(ValidationError::Expiry { entry });
         }
+        if let Some(component) = &value.component {
+            validate_component(entry, component)?;
+        }
+        if value
+            .group
+            .as_ref()
+            .is_some_and(|group| !valid_label(group, MAX_GROUP_CHARS, false))
+        {
+            return Err(ValidationError::Group { entry });
+        }
         bindings.insert(entry, value.bind)?;
     }
 
+    validate_zones(&registry.zone)
+}
+
+fn validate_component(entry: Entry, component: &str) -> Result<(), ValidationError> {
+    if !valid_label(component, MAX_COMPONENT_CHARS, false) {
+        return Err(ValidationError::Component { entry });
+    }
     Ok(())
+}
+
+fn validate_zones(zones: &[Zone]) -> Result<(), ValidationError> {
+    let mut labels = HashSet::new();
+    for (index, zone) in zones.iter().enumerate() {
+        if !valid_label(&zone.label, MAX_ZONE_LABEL_CHARS, true) {
+            return Err(ValidationError::ZoneLabel { index });
+        }
+        if !labels.insert(zone.label.as_str()) {
+            return Err(ValidationError::DuplicateZoneLabel { index });
+        }
+        if zone.reason.as_ref().is_some_and(|reason| {
+            !(MIN_NAME_CHARS..=MAX_ZONE_REASON_CHARS).contains(&reason.chars().count())
+                || reason.chars().any(char::is_control)
+        }) {
+            return Err(ValidationError::ZoneReason { index });
+        }
+        if zone.ports.is_empty() {
+            return Err(ValidationError::ZonePorts { index });
+        }
+        for (item, range) in zone.ports.iter().enumerate() {
+            if !valid_zone_range(range) {
+                return Err(ValidationError::ZonePortRange { index, item });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn valid_zone_range(range: &str) -> bool {
+    fn decimal_port(value: &str) -> Option<u16> {
+        if value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return value.parse().ok();
+        }
+        None
+    }
+
+    match range.split_once('-') {
+        None => decimal_port(range).is_some(),
+        Some((start, end)) => {
+            matches!((decimal_port(start), decimal_port(end)), (Some(start), Some(end)) if start <= end)
+        }
+    }
 }
 
 pub(crate) fn validate_permanent_fields(
@@ -289,11 +510,13 @@ fn validate_allocation(entry: Entry, project: &str) -> Result<(), ValidationErro
 }
 
 fn validate_schema(found: i64) -> Result<(), ValidationError> {
-    match found.cmp(&i64::from(SCHEMA_VERSION)) {
-        std::cmp::Ordering::Less => Err(ValidationError::Schema { found }),
-        std::cmp::Ordering::Greater => Err(ValidationError::NewerSchema { found }),
-        std::cmp::Ordering::Equal => Ok(()),
+    if found < i64::from(LEGACY_SCHEMA_VERSION) {
+        return Err(ValidationError::Schema { found });
     }
+    if found > i64::from(SCHEMA_VERSION) {
+        return Err(ValidationError::NewerSchema { found });
+    }
+    Ok(())
 }
 
 fn validate_port(entry: Entry) -> Result<(), ValidationError> {
@@ -306,6 +529,31 @@ fn validate_port(entry: Entry) -> Result<(), ValidationError> {
 fn validate_holder_pid(entry: Entry, pid: Option<i64>) -> Result<(), ValidationError> {
     if pid.is_some_and(|pid| !(MIN_HOLDER_PID..=MAX_HOLDER_PID).contains(&pid)) {
         return Err(ValidationError::HolderPid { entry });
+    }
+    Ok(())
+}
+
+/// Check key presence even if a schema-2 field is empty or fails to decode.
+pub(crate) fn validate_toml_schema_one(document: &toml::Table) -> Result<(), ValidationError> {
+    if document.get("schema").and_then(toml::Value::as_integer)
+        != Some(i64::from(LEGACY_SCHEMA_VERSION))
+    {
+        return Ok(());
+    }
+    if document.contains_key("zone") {
+        return Err(ValidationError::SchemaOneField { field: "zone" });
+    }
+    for (tier, key, field) in [
+        ("permanent", "web", "permanent.web"),
+        ("permanent", "component", "permanent.component"),
+        ("lease", "component", "lease.component"),
+        ("lease", "group", "lease.group"),
+    ] {
+        if let Some(entries) = document.get(tier).and_then(toml::Value::as_array)
+            && entries.iter().any(|entry| entry.get(key).is_some())
+        {
+            return Err(ValidationError::SchemaOneField { field });
+        }
     }
     Ok(())
 }
@@ -340,11 +588,15 @@ pub(crate) fn validate_toml_integers(document: &toml::Table) -> Result<(), Valid
 }
 
 fn valid_project(name: &str) -> bool {
-    (MIN_NAME_CHARS..=MAX_PROJECT_CHARS).contains(&name.len())
-        && !matches!(name, "." | "..")
-        && name
-            .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
+    valid_label(name, MAX_PROJECT_CHARS, true) && !matches!(name, "." | "..")
+}
+
+fn valid_label(name: &str, max: usize, allow_dots_and_underscores: bool) -> bool {
+    (MIN_NAME_CHARS..=max).contains(&name.len())
+        && name.bytes().all(|byte| {
+            matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-')
+                || allow_dots_and_underscores && matches!(byte, b'.' | b'_')
+        })
 }
 
 fn valid_container(name: &str) -> bool {

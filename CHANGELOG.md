@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.44 — 2026-12-04
+
+First task of the web console phase: the registry groundwork.
+
+- The registry file moves to schema 2. troll still reads schema-1 files and
+  rewrites them as schema 2 on their next change; the backup keeps the
+  original. JSON replies keep `"schema": 1`.
+- New fields, validated but not yet used by any command: red zones, a web
+  link on permanent claims, a component label on claims and leases, and a
+  lease group.
+- Core edit operations for a permanent claim and a lease, done in place
+  under the lock and refused if the entry changed since it was read, so a
+  port is never free during an edit (ADRs 0010–0012).
+
 ## 0.0.43 — 2026-12-01
 
 - Plan: revision for the web console (phase 4W, tasks 4.6–4.12, new gate G3

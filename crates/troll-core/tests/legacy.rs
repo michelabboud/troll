@@ -95,6 +95,8 @@ fn registered(port: u16, project: &str, service: &str) -> Permanent {
         role: Role::App,
         container: None,
         used_by: None,
+        web: None,
+        component: None,
     }
 }
 
@@ -115,6 +117,8 @@ fn classifies_anonymised_legacy_shapes_and_preserves_locations() {
             holder_pid: None,
             leased_at: now,
             expires_at: now + SignedDuration::hours(1),
+            component: None,
+            group: None,
         }],
         ..Registry::default()
     };

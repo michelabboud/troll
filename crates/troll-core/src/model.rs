@@ -3,10 +3,11 @@ use std::net::{IpAddr, Ipv4Addr};
 use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
+pub(crate) const LEGACY_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_BIND: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
-/// The persisted allocation tiers. Ephemeral ports are allocated by the OS.
+/// Persisted allocations and zone policy. Ephemeral ports are allocated by the OS.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
@@ -15,6 +16,8 @@ pub struct Registry {
     pub permanent: Vec<Permanent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lease: Vec<Lease>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zone: Vec<Zone>,
 }
 
 impl Default for Registry {
@@ -23,6 +26,7 @@ impl Default for Registry {
             schema: SCHEMA_VERSION,
             permanent: Vec::new(),
             lease: Vec::new(),
+            zone: Vec::new(),
         }
     }
 }
@@ -58,6 +62,27 @@ pub struct Permanent {
     /// An explicit list is allowed on services only. Empty lists serialize as absent.
     #[serde(skip_serializing_if = "used_by_is_empty")]
     pub used_by: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web: Option<Web>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+}
+
+/// The scheme and path used to build a link to a permanent claim.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Web {
+    pub scheme: String,
+    pub path: String,
+}
+
+impl Default for Web {
+    fn default() -> Self {
+        Self {
+            scheme: "http".into(),
+            path: "/".into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -83,6 +108,20 @@ pub struct Lease {
     pub leased_at: OffsetDateTime,
     #[serde(with = "utc_timestamp")]
     pub expires_at: OffsetDateTime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Zone {
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub ports: Vec<String>,
+    pub enabled: bool,
 }
 
 fn default_bind() -> IpAddr {

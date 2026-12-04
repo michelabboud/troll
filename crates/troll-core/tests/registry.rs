@@ -1,14 +1,22 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+mod common;
+
+use std::{
+    convert::Infallible,
+    fs,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+};
+
+use common::TestHome;
 
 use time::UtcOffset;
 use troll_core::{
-    DEFAULT_BIND, Entry, Registry, Role, SCHEMA_VERSION, TextField, Tier, ValidationError,
-    binds_overlap, validate,
+    DEFAULT_BIND, Entry, Registry, Role, SCHEMA_VERSION, StoreError, TextField, Tier, UpdateError,
+    ValidationError, Web, Zone, binds_overlap, validate,
 };
 
 const SPEC_EXAMPLE: &str = r#"
 # registry.toml — managed by troll. Do not edit by hand; use `troll`.
-schema = 1
+schema = 2
 
 [[permanent]]
 port = 8123
@@ -93,9 +101,9 @@ fn omitted_fields_have_the_spec_defaults() {
     assert!(registry.permanent[0].container.is_none());
     assert!(registry.permanent[0].used_by.is_none());
 
-    let empty: Registry = toml::from_str("schema = 1\n").unwrap();
+    let empty: Registry = toml::from_str("schema = 2\n").unwrap();
     assert_eq!(empty, Registry::default());
-    assert_eq!(toml::to_string(&empty).unwrap(), "schema = 1\n");
+    assert_eq!(toml::to_string(&empty).unwrap(), "schema = 2\n");
 
     let mut registry = registry;
     registry.permanent[1].used_by = Some(Vec::new());
@@ -148,7 +156,7 @@ fn date_and_timestamp_require_valid_string_formats() {
 #[test]
 fn unknown_fields_are_rejected_at_every_level() {
     for (marker, field) in [
-        ("schema = 1", "future_registry"),
+        ("schema = 2", "future_registry"),
         ("[[permanent]]", "future_permanent"),
         ("[[lease]]", "future_lease"),
     ] {
@@ -163,8 +171,10 @@ fn unknown_fields_are_rejected_at_every_level() {
 }
 
 #[test]
-fn schema_requires_the_current_version() {
+fn schema_accepts_only_versions_one_and_two() {
     let mut registry = example();
+    assert_eq!(validate(&registry), Ok(()));
+    registry.schema = 1;
     assert_eq!(validate(&registry), Ok(()));
     registry.schema = 0;
     assert_eq!(
@@ -605,4 +615,222 @@ fn mapped_ipv6_bind_is_preserved_on_round_trip() {
             other_bind: mapped,
         })
     );
+}
+
+fn example_zone() -> Zone {
+    Zone {
+        label: "system.ports_1".into(),
+        reason: Some("Reserved system ports".into()),
+        ports: vec![
+            "0-1023".into(),
+            "8123".into(),
+            "20017".into(),
+            "65535".into(),
+        ],
+        enabled: true,
+    }
+}
+
+fn assert_invalid_schema_two(registry: Registry, message: &str) {
+    let home = TestHome::new();
+    let store = home.store();
+    let path = home.path().join("registry.toml");
+    let assert_error = |error| {
+        let StoreError::Invalid {
+            path: found,
+            source,
+        } = error
+        else {
+            panic!("expected invalid registry with {message:?}: {error:?}");
+        };
+        assert_eq!(found, path);
+        assert_eq!(source.to_string(), message);
+    };
+
+    let result = store.update(|target| {
+        *target = registry.clone();
+        Ok::<_, Infallible>(())
+    });
+    let Err(UpdateError::Store(error)) = result else {
+        panic!("expected a store error with {message:?}: {result:?}");
+    };
+    assert_error(error);
+    assert!(!path.exists());
+    assert!(!home.path().join("registry.toml.bak").exists());
+
+    fs::write(&path, toml::to_string(&registry).unwrap()).unwrap();
+    assert_error(store.load().unwrap_err());
+}
+
+#[test]
+fn schema_two_fields_round_trip_and_web_fields_default_independently() {
+    let source = SPEC_EXAMPLE
+        .replace(
+            "role = \"app\"",
+            "web = {}\ncomponent = 'ui'\nrole = \"app\"",
+        )
+        .replace(
+            "role = \"service\"",
+            "web = { scheme = 'https' }\ncomponent = 'ui'\nrole = \"service\"",
+        )
+        .replace(
+            "purpose = ",
+            "component = 'ui'\ngroup = 'preview-1'\npurpose = ",
+        );
+    let home = TestHome::new();
+    let store = home.store();
+    let path = home.path().join("registry.toml");
+    fs::write(&path, source).unwrap();
+    let mut registry = store.load().unwrap();
+    assert_eq!(registry.permanent[0].web, Some(Web::default()));
+    assert_eq!(
+        registry.permanent[1].web,
+        Some(Web {
+            scheme: "https".into(),
+            ..Web::default()
+        })
+    );
+    assert_eq!(registry.permanent[0].component.as_deref(), Some("ui"));
+    assert_eq!(registry.permanent[1].component.as_deref(), Some("ui"));
+    assert_eq!(registry.lease[0].component.as_deref(), Some("ui"));
+    assert_eq!(registry.lease[0].group.as_deref(), Some("preview-1"));
+
+    let mut zone = example_zone();
+    zone.reason = Some("é".repeat(120));
+    let mut disabled_zone = zone.clone();
+    disabled_zone.label = "disabled".into();
+    disabled_zone.reason = None;
+    disabled_zone.enabled = false;
+    registry.zone = vec![zone, disabled_zone];
+    registry.permanent[0].web = Some(Web {
+        scheme: "http".into(),
+        path: format!("/{}", "a".repeat(127)),
+    });
+
+    store
+        .update(|target| {
+            *target = registry.clone();
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+
+    assert_eq!(store.load().unwrap(), registry);
+    let stored = fs::read_to_string(&path).unwrap();
+    assert!(stored.contains("schema = 2"));
+    assert_eq!(stored.matches("[[zone]]").count(), 2);
+    assert!(stored.contains("enabled = false"));
+}
+
+#[test]
+fn invalid_zone_labels_reasons_and_ports_have_field_diagnostics() {
+    let mut registry = example();
+    for label in ["", "Bad", "bad/label", &"x".repeat(65)] {
+        registry.zone = vec![Zone {
+            label: label.into(),
+            ..example_zone()
+        }];
+        assert_invalid_schema_two(
+            registry.clone(),
+            "zone[0].label must match [a-z0-9._-]{1,64}",
+        );
+    }
+    for reason in ["", "line\nbreak", &"é".repeat(121)] {
+        registry.zone = vec![Zone {
+            reason: Some(reason.into()),
+            ..example_zone()
+        }];
+        assert_invalid_schema_two(
+            registry.clone(),
+            "zone[0].reason must be 1–120 characters with no control characters",
+        );
+    }
+    for range in [
+        "", "2-1", "65536", "0-65536", "-1", "+1", "1-", "1-2-3", "1 - 2", "１",
+    ] {
+        registry.zone = vec![Zone {
+            ports: vec![range.into()],
+            ..example_zone()
+        }];
+        assert_invalid_schema_two(
+            registry.clone(),
+            "zone[0].ports[0] must be N or N-M with 0 <= N <= M <= 65535",
+        );
+    }
+    registry.zone = vec![Zone {
+        ports: Vec::new(),
+        ..example_zone()
+    }];
+    assert_invalid_schema_two(
+        registry.clone(),
+        "zone[0].ports must contain at least one port or range",
+    );
+
+    registry.zone = vec![example_zone(), example_zone()];
+    registry.zone[1].enabled = false;
+    assert_invalid_schema_two(registry, "zone[1].label repeats an earlier zone label");
+}
+
+#[test]
+fn invalid_web_scheme_and_path_have_field_diagnostics() {
+    for (scheme, path, message) in [
+        ("ftp", "/", "web.scheme must be http or https"),
+        ("https", "profile", "web.path must start with /"),
+        (
+            "http",
+            "/a?query",
+            "web.path must use only [A-Za-z0-9._~/-]",
+        ),
+        ("http", "/a\\b", "web.path must use only [A-Za-z0-9._~/-]"),
+        ("http", "/a%20b", "web.path must use only [A-Za-z0-9._~/-]"),
+        (
+            "http",
+            &format!("/{}", "a".repeat(128)),
+            "web.path must be at most 128 characters",
+        ),
+    ] {
+        let mut registry = example();
+        registry.permanent[0].web = Some(Web {
+            scheme: scheme.into(),
+            path: path.into(),
+        });
+        assert_invalid_schema_two(registry, &format!("permanent[0] (port 8123).{message}"));
+    }
+}
+
+#[test]
+fn invalid_component_and_group_labels_have_field_diagnostics() {
+    for component in ["", "ui_name", "UI", "é", &"a".repeat(33)] {
+        let mut registry = example();
+        registry.permanent[0].component = Some(component.into());
+        assert_invalid_schema_two(
+            registry,
+            "permanent[0] (port 8123).component must match [a-z0-9-]{1,32}",
+        );
+
+        let mut registry = example();
+        registry.lease[0].component = Some(component.into());
+        assert_invalid_schema_two(
+            registry,
+            "lease[0] (port 20017).component must match [a-z0-9-]{1,32}",
+        );
+    }
+
+    let mut registry = example();
+    registry.permanent[1].project = registry.permanent[0].project.clone();
+    for entry in &mut registry.permanent {
+        entry.component = Some("frontend".into());
+    }
+    assert_invalid_schema_two(
+        registry,
+        "permanent[1] (port 6379).component repeats the component of permanent[0] (port 8123) in the same project",
+    );
+
+    for group in ["", "group_id", "GROUP", &"g".repeat(65)] {
+        let mut registry = example();
+        registry.lease[0].group = Some(group.into());
+        assert_invalid_schema_two(
+            registry,
+            "lease[0] (port 20017).group must match [a-z0-9-]{1,64}",
+        );
+    }
 }

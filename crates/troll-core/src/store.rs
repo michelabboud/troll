@@ -9,7 +9,10 @@ use std::{
 };
 
 use crate::{
-    Registry, StoreError, UpdateError, ValidationError, validate, validate::validate_toml_integers,
+    Registry, SCHEMA_VERSION, StoreError, UpdateError, ValidationError,
+    model::LEGACY_SCHEMA_VERSION,
+    validate,
+    validate::{validate_toml_integers, validate_toml_schema_one},
 };
 
 pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -107,6 +110,7 @@ impl Store {
     /// The registry home must exist.
     ///
     /// A closure error or invalid registry leaves the registry and backup intact.
+    /// A successful update of a schema-1 file writes the current schema.
     /// An identical serialized body leaves both files intact. The closure must not
     /// re-enter the store for the same home. If the final directory sync fails,
     /// [`StoreError::CommittedNotDurable`] reports that the new registry is in
@@ -122,6 +126,9 @@ impl Store {
         let result = change(&mut registry).map_err(UpdateError::Operation)?;
         #[cfg(test)]
         self.at_test_point(TestPoint::AfterChange);
+        if registry.schema == LEGACY_SCHEMA_VERSION {
+            registry.schema = SCHEMA_VERSION;
+        }
         validate(&registry).map_err(|source| validation_error(&path, source))?;
         self.write(&path, &backup, &registry, previous.as_ref())?;
         Ok(result)
@@ -359,18 +366,21 @@ fn entry_metadata(path: &Path) -> Result<Option<Metadata>, StoreError> {
 }
 
 fn parse(path: &Path, text: &str) -> Result<Registry, StoreError> {
-    toml::from_str(text).map_err(|source| {
-        // The next schema may change fields, and invalid integers may be too
-        // wide for the model. Recover those diagnostics without accepting the file.
-        if let Ok(document) = toml::from_str::<toml::Table>(text)
-            && let Err(error) = validate_toml_integers(&document)
-        {
-            return validation_error(path, error);
+    let parsed = toml::from_str::<Registry>(text);
+    let check_raw_keys = match &parsed {
+        Ok(registry) => registry.schema == LEGACY_SCHEMA_VERSION,
+        Err(_) => true,
+    };
+    if check_raw_keys && let Ok(document) = toml::from_str::<toml::Table>(text) {
+        validate_toml_schema_one(&document).map_err(|source| validation_error(path, source))?;
+        // Recover schema and integer diagnostics that strict decoding can mask.
+        if parsed.is_err() {
+            validate_toml_integers(&document).map_err(|source| validation_error(path, source))?;
         }
-        StoreError::Parse {
-            path: path.to_owned(),
-            source,
-        }
+    }
+    parsed.map_err(|source| StoreError::Parse {
+        path: path.to_owned(),
+        source,
     })
 }
 

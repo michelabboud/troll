@@ -11,8 +11,10 @@ pub enum Refused {
     RangeExhausted { range: RangeInclusive<u16> },
     NotHolder { port: u16, holder: String },
     SharedService { port: u16, used_by: Vec<String> },
+    ServiceHasDependents { port: u16 },
     NotFound { port: u16 },
     Changed { port: u16 },
+    Stale { port: u16 },
     DurationTooLong { max: SignedDuration },
     Ambiguous { port: u16 },
 }
@@ -35,8 +37,13 @@ impl fmt::Display for Refused {
                 "service on port {port} is used by {} (release requires --force-shared)",
                 used_by.join(", ")
             ),
+            Self::ServiceHasDependents { port } => write!(
+                f,
+                "cannot change service on port {port} to an app while used_by is not empty"
+            ),
             Self::NotFound { port } => write!(f, "no matching entry for port {port}"),
             Self::Changed { port } => write!(f, "the lease on port {port} has changed"),
+            Self::Stale { port } => write!(f, "entry tag for port {port} is stale"),
             Self::DurationTooLong { max } => write!(f, "lease duration exceeds {max}"),
             Self::Ambiguous { port } => write!(f, "more than one entry matches port {port}"),
         }

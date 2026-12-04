@@ -99,6 +99,8 @@ fn insert_claim(
         role: request.role,
         container: request.container,
         used_by: request.used_by,
+        web: None,
+        component: None,
     };
     registry.permanent.push(permanent.clone());
     Ok(permanent)

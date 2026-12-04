@@ -1,12 +1,16 @@
 use std::{
     convert::Infallible,
     error::Error,
-    sync::{Mutex, mpsc},
+    sync::{Barrier, Mutex, mpsc},
 };
 
 use time::{Date, Month};
 
 use super::*;
+use crate::{
+    ClaimRequest, OperationError, PermanentChanges, Refused, Role, SystemClock, claim,
+    edit_permanent,
+};
 
 const INITIAL_REGISTRY: &str = r#"# The backup must preserve this comment and spacing.
 schema  =  1
@@ -133,10 +137,71 @@ fn truncated_and_wrong_type_registries_remain_untouched() {
 }
 
 #[test]
+fn schema_one_loads_without_writes_and_next_update_keeps_its_exact_bytes_in_backup() {
+    let home = TestHome::new();
+    home.seed(INITIAL_REGISTRY.as_bytes());
+    let store = home.store();
+    let mut original = store.load().unwrap();
+    assert_eq!(original.schema, 1);
+    home.assert_seed_intact(INITIAL_REGISTRY.as_bytes());
+
+    store.update(no_change).unwrap();
+
+    original.schema = 2;
+    assert_eq!(store.load().unwrap(), original);
+    let updated = fs::read_to_string(home.registry()).unwrap();
+    assert!(updated.starts_with(&format!("{HEADER}schema = 2\n")));
+    assert_eq!(
+        fs::read(home.backup()).unwrap(),
+        INITIAL_REGISTRY.as_bytes()
+    );
+}
+
+#[test]
+fn schema_one_refuses_schema_two_fields_even_when_empty_or_malformed() {
+    let lease = r#"schema = 1
+[[lease]]
+port = 20017
+project = "notes"
+purpose = "preview"
+holder = "reviewer"
+leased_at = "2026-11-29T10:00:00Z"
+expires_at = "2026-11-30T10:00:00Z"
+"#;
+    for (text, field) in [
+        (
+            "schema = 1\n[[zone]]\nlabel = 'system'\nports = ['0-1023']\nenabled = true\n".into(),
+            "zone",
+        ),
+        ("schema = 1\nzone = []\n".into(), "zone"),
+        (format!("{INITIAL_REGISTRY}web = {{}}\n"), "permanent.web"),
+        (format!("{INITIAL_REGISTRY}web = 0\n"), "permanent.web"),
+        (
+            format!("{INITIAL_REGISTRY}component = 'ui'\n"),
+            "permanent.component",
+        ),
+        (format!("{lease}component = 'api'\n"), "lease.component"),
+        (format!("{lease}group = 'preview'\n"), "lease.group"),
+    ] {
+        seed_and_assert_load_and_update_refuse(text.as_bytes(), |error, expected_path| {
+            let StoreError::Invalid { path, source } = error else {
+                panic!("expected invalid registry for {field}: {error:?}");
+            };
+            assert_eq!(path, expected_path);
+            assert_eq!(source, ValidationError::SchemaOneField { field });
+            assert_eq!(
+                source.to_string(),
+                format!("schema 1 cannot contain '{field}'")
+            );
+        });
+    }
+}
+
+#[test]
 fn newer_schema_is_reported_even_with_unrecognized_fields() {
     for (contents, expected_version) in [
-        ("schema = 2\n", 2),
-        ("schema = 2\nfuture = true\n", 2),
+        ("schema = 3\n", 3),
+        ("schema = 3\nfuture = true\n", 3),
         ("schema = 4294967296\nfuture = true\n", 4294967296),
     ] {
         seed_and_assert_load_and_update_refuse(contents.as_bytes(), |error, expected_path| {
@@ -323,7 +388,10 @@ fn final_sync_failure_reports_a_committed_registry_with_uncertain_durability() {
 fn writes_keep_the_previous_bytes_and_identical_updates_skip_rotation() {
     let home = TestHome::new();
     let store = home.store();
-    let registry: Registry = toml::from_str(INITIAL_REGISTRY).unwrap();
+    let registry = Registry {
+        schema: SCHEMA_VERSION,
+        ..toml::from_str(INITIAL_REGISTRY).unwrap()
+    };
     store
         .update(|target| {
             *target = registry.clone();
@@ -366,7 +434,10 @@ fn writes_keep_the_previous_bytes_and_identical_updates_skip_rotation() {
 fn legacy_header_skips_no_op_rotation_and_is_replaced_on_change() {
     let home = TestHome::new();
     let store = home.store();
-    let registry: Registry = toml::from_str(INITIAL_REGISTRY).unwrap();
+    let registry = Registry {
+        schema: SCHEMA_VERSION,
+        ..toml::from_str(INITIAL_REGISTRY).unwrap()
+    };
     let body = toml::to_string(&registry).unwrap();
     let legacy =
         format!("# registry.toml — managed by troll. Do not edit by hand; use `troll`.\n\n{body}");
@@ -394,7 +465,7 @@ fn legacy_header_skips_no_op_rotation_and_is_replaced_on_change() {
 
 #[test]
 fn no_op_preserves_registry_and_backup_with_mixed_header_trivia() {
-    for registry in ["# a\n\n# b\n\nschema = 1\n", "\n# a\nschema = 1\n"] {
+    for registry in ["# a\n\n# b\n\nschema = 2\n", "\n# a\nschema = 2\n"] {
         let home = TestHome::new();
         home.seed(registry.as_bytes());
 
@@ -406,7 +477,7 @@ fn no_op_preserves_registry_and_backup_with_mixed_header_trivia() {
 
 #[test]
 fn no_op_preserves_registry_and_backup_with_leading_bom() {
-    let registry = "\u{FEFF}# a\n\n# b\n\nschema = 1\n";
+    let registry = "\u{FEFF}# a\n\n# b\n\nschema = 2\n";
     let home = TestHome::new();
     home.seed(registry.as_bytes());
 
@@ -719,6 +790,85 @@ fn update_holds_the_lock_through_publication_until_the_final_directory_sync() {
 }
 
 #[test]
+fn editing_in_place_keeps_the_port_claimed_against_sixteen_concurrent_claimers() {
+    const CLAIMERS: usize = 16;
+    let home = TestHome::new();
+    home.seed(INITIAL_REGISTRY.as_bytes());
+    let original = home.store().load().unwrap().permanent.remove(0);
+    let tag = original.entry_tag();
+    let port = original.port;
+    let mut editor = home.store();
+    let (entered, release) = pause_at(&mut editor, TestPoint::AfterChange);
+    let start = Barrier::new(CLAIMERS + 1);
+
+    let updated = thread::scope(|scope| {
+        let edit = scope.spawn(|| {
+            edit_permanent(
+                &editor,
+                port,
+                &tag,
+                PermanentChanges {
+                    service: Some("edited".into()),
+                    bind: Some("::1".parse().unwrap()),
+                    ..PermanentChanges::default()
+                },
+            )
+        });
+        entered.recv_timeout(LOCK_TEST_LIMIT).unwrap();
+
+        let claimers: Vec<_> = (0..CLAIMERS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let store = home.store();
+                    start.wait();
+                    claim(
+                        &store,
+                        &SystemClock,
+                        ClaimRequest {
+                            port,
+                            bind: Some("127.0.0.2".parse().unwrap()),
+                            project: "rival".into(),
+                            service: "web".into(),
+                            claimed_by: "test-claimer".into(),
+                            role: Role::App,
+                            container: None,
+                            used_by: None,
+                        },
+                    )
+                })
+            })
+            .collect();
+        start.wait();
+        let before_publish = fs::read(home.registry());
+        let concurrent_read = home.store().with_lock_timeout(Duration::ZERO).load();
+        release.send(()).unwrap();
+        let updated = edit.join().unwrap().unwrap();
+
+        assert_eq!(before_publish.unwrap(), INITIAL_REGISTRY.as_bytes());
+        assert!(matches!(concurrent_read, Err(StoreError::Locked { .. })));
+        for claimer in claimers {
+            let result = claimer.join().unwrap();
+            assert!(matches!(
+                result,
+                Err(UpdateError::Operation(OperationError::Refused(
+                    Refused::PortTaken { port: held, by }
+                ))) if held == port && by == original.project
+            ));
+        }
+        updated
+    });
+
+    assert_eq!(updated.port, port);
+    assert_eq!(updated.service, "edited");
+    assert_eq!(updated.bind, "::1".parse::<std::net::IpAddr>().unwrap());
+    assert_eq!(home.store().load().unwrap().permanent, [updated]);
+    assert_eq!(
+        fs::read(home.backup()).unwrap(),
+        INITIAL_REGISTRY.as_bytes()
+    );
+}
+
+#[test]
 fn missing_registry_and_backup_are_checked_under_one_lock() {
     let home = TestHome::new();
     let mut first = home.store();
@@ -754,7 +904,7 @@ fn missing_registry_and_backup_are_checked_under_one_lock() {
     assert_eq!(first.load().unwrap().permanent[0].service, "web");
     assert_eq!(
         fs::read_to_string(home.backup()).unwrap(),
-        format!("{HEADER}schema = 1\n")
+        format!("{HEADER}schema = 2\n")
     );
     home.assert_no_staging_files();
 }
