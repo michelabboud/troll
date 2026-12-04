@@ -105,13 +105,15 @@ failure appears in the result and init exits 0 once its files are installed.
 | `role` | `app` or `service`. The default is `app`. |
 | `container` | Optional container name. Omitted when unset. |
 | `used_by` | Projects that use the shared service. Omitted when unset or empty. |
+| `component` | Optional component name within the project. |
+| `web` | Optional object with the stored `scheme` and `path`. |
 
 ### `claim`
 
-Returns the new permanent entry at the top level.
+Returns the new permanent entry and its content `tag` at the top level.
 
 ```json
-{"schema":1,"port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"]}
+{"schema":1,"port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"],"tag":"<entry tag>"}
 ```
 
 ## Lease entries
@@ -123,14 +125,17 @@ Returns the new permanent entry at the top level.
 | `holder` | Person or agent who requested the lease. |
 | `holder_pid` | Optional process ID whose liveness informs sweep. Omitted when unset. |
 | `leased_at`, `expires_at` | Lease creation time and current expiration time. |
+| `group`, `component` | Shared stack ID and this lease's component name. Omitted for a standalone lease. |
 
 New claims and leases use `TROLL_HOLDER`, then `USER`, then `unknown` for the
 person or agent. An empty variable is treated as unset.
 
 ### `lease`
 
-Returns the new lease at the top level. In human mode the output is the port
-and a newline, suitable for command substitution.
+Returns the new lease and its `tag` at the top level. In human mode the
+output for a single lease is the port and a newline, suitable for command
+substitution. With `--group`, JSON instead returns `group`, `contiguous`
+and a `leases` array of tagged entries.
 
 Keep the `leased_at` from your own `troll lease --json` or MCP lease reply.
 A port lookup shows the current lease, which may belong to someone else.
@@ -138,12 +143,12 @@ If you no longer have the timestamp, let the lease expire without renewing
 or releasing it.
 
 ```json
-{"schema":1,"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}
+{"schema":1,"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z","tag":"<entry tag>"}
 ```
 
 ### `renew`
 
-Returns the updated lease at the top level. `leased_at` records the original
+Returns the updated lease and its `tag` at the top level. `leased_at` records the original
 creation time. `expires_at` is reset from the current time, with the requested
 duration capped at `lease_max`.
 
@@ -154,7 +159,7 @@ A malformed value returns `Usage` (exit 2). Omitting the flag renews the
 current lease on that port.
 
 ```json
-{"schema":1,"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T15:00:00Z"}
+{"schema":1,"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"preview","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T15:00:00Z","tag":"<entry tag>"}
 ```
 
 ### `release`
@@ -250,6 +255,9 @@ port and listening state can establish `in use` with an empty `listeners`
 array. If unreadable rows prevent a verdict for a port with no known
 listener, `check` reports `Probe` and exits 1.
 
+Each registry entry includes a `tag`. Eligible permanent claims also
+include a `link`. See [Entry tags and web links](#entry-tags-and-web-links).
+
 ```json
 {"schema":1,"port":8123,"verdict":"in use","permanent":[],"lease":[],"listeners":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}
 ```
@@ -261,6 +269,9 @@ listener, `check` reports `Probe` and exits 1.
 - `leases` contains lease entries with `status`, `listeners` and `state`.
 - `unregistered` contains listener objects for sockets that overlap no
   registry entry. Every socket in this section is listening.
+
+Registered rows include a `tag`. Permanent rows include `link` when a
+local link can be built.
 
 `skipped_rows` counts TCP table rows that could not be fully parsed, before
 any filters are applied. `complete` is `true` when `skipped_rows` is zero.
@@ -288,15 +299,16 @@ and the entries they overlap. `--role app|service` keeps only permanent entries
 of that role. Filters can be combined.
 
 ```json
-{"schema":1,"complete":true,"skipped_rows":0,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","status":"listening","listeners":[{"port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
+{"schema":1,"complete":true,"skipped_rows":0,"services":[],"apps":[{"port":8123,"bind":"127.0.0.1","project":"notes-app","service":"web UI","claimed":"2026-11-29","claimed_by":"admin","role":"app","tag":"<entry tag>","status":"listening","listeners":[{"port":8123,"bind":"::","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}],"leases":[],"unregistered":[]}
 ```
 
 ### `list --drift`
 
-Returns `listening_unclaimed` (listener objects), `claimed_silent` (full
-registry entries tagged with `tier: permanent` or `tier: lease`),
-`leases_expiring` (full lease entries), and `counts` with corresponding
-`listening_unclaimed`, `claimed_silent`, and `leases_expiring` integers.
+Returns `listening_unclaimed` (listener objects), `claimed_silent` (tagged
+entries with `tier` set to `permanent` or `lease`), `leases_expiring` (tagged
+lease entries), `zone_conflicts` (existing allocations in enabled zones),
+and `counts` with a count for each array. Drift lists each affected
+allocation once under its first matching zone.
 The expiry bucket contains leases whose expiry falls within the next two
 hours, including the two-hour boundary. Matching uses the registry's bind
 overlap rule. `--kind` filters the unclaimed listener list. `--role` filters
@@ -311,7 +323,7 @@ can include an entry whose bind is actually listening. Human output warns
 before printing the buckets.
 
 ```json
-{"schema":1,"complete":true,"skipped_rows":0,"listening_unclaimed":[],"claimed_silent":[],"leases_expiring":[],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0}}
+{"schema":1,"complete":true,"skipped_rows":0,"listening_unclaimed":[],"claimed_silent":[],"leases_expiring":[],"zone_conflicts":[],"counts":{"listening_unclaimed":0,"claimed_silent":0,"leases_expiring":0,"zone_conflicts":0}}
 ```
 
 ### `doctor`
@@ -475,8 +487,16 @@ address. With `--json`, the announcement is a JSON event.
 Every request requires an exact `Host` of `127.0.0.1:<port>` or
 `localhost:<port>`, using the actual bound port. On port 80, `127.0.0.1`
 and `localhost` are also allowed. An absolute request target's authority
-must be on the same allowlist. Every `POST` and `DELETE` requires exactly
-one `X-Troll-Token` header with the session token. Read the 64-character token
+must be on the same allowlist.
+
+Every `POST`, `PATCH` and `DELETE` requires exactly one `X-Troll-Token`
+header with the current session token. When a mutation includes an
+`Origin` header, it must be a single HTTP origin matching the request's
+`Host`. The port may be omitted on either side for port 80. The two
+allowed hostnames are distinct origins. A local client can omit `Origin`.
+The service sends no cross-origin resource sharing (CORS) headers.
+
+Read the 64-character token
 from `$XDG_STATE_HOME/troll/serve.token` if `XDG_STATE_HOME` is absolute,
 or from `$HOME/.local/state/troll/serve.token` otherwise. The service holds
 an exclusive `serve.lock` in that state directory until it exits. A second
@@ -505,12 +525,13 @@ to remove `serve.status`. The token and lock files remain.
 |---|---|
 | `GET /` | 200, `text/html; charset=utf-8` and `Cache-Control: no-store` |
 | `GET /app.js` | 200, `text/javascript; charset=utf-8` |
+| `GET /actions.js` | 200, `text/javascript; charset=utf-8` |
 | `GET /style.css` | 200, `text/css; charset=utf-8` |
 
 The page's `<meta name="troll-token" content="…">` holds the startup session
-token. The browser sends it as `X-Troll-Token` when releasing a lease or
-requesting a sweep preview or run. All three routes use the same `Host`
-allowlist as the API. These headers apply to final responses produced by the
+token. The browser sends it on every mutation, including sweep previews.
+Keep it private. The page and its assets use the same `Host` allowlist as
+the API. These headers apply to final responses produced by the
 router, including pages, API replies and errors, and the Host guard's 403.
 Responses emitted by the HTTP library before the router, such as a malformed
 request line's 400 or an interim `100 Continue`, do not necessarily carry them.
@@ -524,29 +545,63 @@ request line's 400 or an interim `100 Continue`, do not necessarily carry them.
 
 ### JSON endpoints
 
-Send an object with `Content-Type: application/json` on every `POST`.
-Parameters such as `charset=utf-8` are allowed. Media types ending in
-`+json`, including `application/problem+json`, return 415. For default
-renew or sweep behavior, send `{}`. Unknown body fields are
-rejected. Durations are strings such as `"30m"` or `"1h"`. API replies are
-always JSON with `schema: 1`. The service sends no cross-origin resource
-sharing (CORS) headers.
+Send a JSON object with `Content-Type: application/json` on every `POST`
+and `PATCH`. Parameters such as `charset=utf-8` are allowed. A missing
+or unsupported content type returns 415, including types ending in
+`+json`. Unknown and repeated body fields are rejected. The request body
+limit is 64 KiB (65,536 bytes), including routes that don't read a body.
+An oversized body returns 413. The `GET` and `DELETE` routes below take no
+body. Send `{}` for a default renewal or sweep. Durations are strings
+such as `"30m"` or `"1h"`. API replies are JSON with `schema: 1`.
 
-| Method and path | Request fields | Successful reply |
+Every `PATCH` requires one `If-Match` header with the tag from the last
+read of the entry. Send a bare tag or enclose it in double quotes. Weak
+tags, wildcards, lists and repeated headers return 400. An absent header
+returns 428. A stale tag returns 412. Read the entry again and review
+the intended edit before retrying with its current tag.
+
+#### Read the registry and preview or run a sweep
+
+| Method and path | Request | Successful reply |
 |---|---|---|
 | `GET /healthz` | — | 200, `{"schema":1,"status":"ok"}` |
 | `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party` and `role=app\|service` | 200, the [list](#list) object, including `complete` and `skipped_rows` |
-| `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object |
+| `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object with tagged entries, including for a free port |
 | `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
-| `POST /api/v1/leases` | String `project` and `purpose`, optional string `duration`, positive integer `pid`, and IP address string `bind` | 201, the [lease](#lease) object |
-| `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at` | 200, the [renew](#renew) object |
-| `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter | 200, the [release](#release) object with `tier: "lease"` |
 | `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`) | 200, the [sweep](#sweep) object |
 
-Lease creation uses the service process's `TROLL_HOLDER`, then `USER`,
-then `unknown`. It returns `EphemeralRange` if the Linux ephemeral range
-could not be read at startup. Lease deletion can remove a lease held by any
-holder and leaves permanent claims intact.
+#### Register and edit permanent claims
+
+| Method and path | Request | Successful reply |
+|---|---|---|
+| `POST /api/v1/claims` | Integer `port` from 1 to 65535, strings `project` and `service`. Optional strings `bind` (IP address, default `127.0.0.1`), `role` (`app` by default or `service`), `container`, `web` (path), `web_scheme` (`http` or `https`) and `component`, plus `used_by` (array of project names). | 201, the new [claim](#claim) with `tag`. Read it back for the derived `link`. |
+| `PATCH /api/v1/claims/{port}` | Optional `service`, `bind`, `role`, `container`, `used_by`, `web`, `web_scheme` and `component`, with the same types as creation. Optional booleans `clear_used_by`, `no_web` and `no_component` default to `false`. | 200, the updated permanent entry with `tag` and any eligible `link`. |
+| `DELETE /api/v1/claims/{port}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, the [release](#release) object with `tier: "permanent"`. |
+
+A claim edit keeps the port and project fixed and leaves omitted fields
+intact. Only the `service` role accepts a nonempty `used_by` list. To clear
+the dependents, web link or component label, use its matching boolean and
+omit the fields it clears. Clear a service's dependents in a separate edit
+before changing its role to `app`. Change a component through the claim's
+port with the same `PATCH`.
+
+#### Borrow and return ports
+
+| Method and path | Request | Successful reply |
+|---|---|---|
+| `POST /api/v1/leases` | Strings `project` and `purpose`. Optional string `duration`, positive integer `pid`, IP address string `bind`, and `group` (array of component names). | 201, the [lease](#lease) object, or `group`, `contiguous` and tagged `leases` for a stack. |
+| `PATCH /api/v1/leases/{port}` | Optional strings `purpose` and `duration`. A supplied duration resets expiry from now and is capped at `lease_max`. Omit it to retain the expiry. | 200, the updated lease with `tag`. |
+| `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at`. | 200, the [renew](#renew) object. |
+| `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter. | 200, the [release](#release) object with `tier: "lease"`. |
+| `POST /api/v1/lease-groups/{group}/renew` | Optional string `duration`. Omit for the configured default. Renew caps durations at `lease_max`. | 200, `group` and the renewed, tagged `leases`. |
+| `DELETE /api/v1/lease-groups/{group}` | Group ID in the path. | 200, `group` and the removed `leases`. |
+
+Lease creation uses the service process's nonempty `TROLL_HOLDER`, then
+`USER`, then `unknown`. Group renew and release check that holder on
+every member. To change a stack member's purpose or expiry, edit the
+individual lease by port. Creation returns `EphemeralRange` if the Linux
+ephemeral range could not be read at startup. A single-lease deletion can
+remove a lease held by any holder and leaves permanent claims intact.
 To act on a specific lease, send the `leased_at` timestamp from your own
 lease reply. If you no longer have it, let the lease expire without renewing
 or releasing it.
@@ -559,19 +614,65 @@ form. Every `leased_at` emitted by troll qualifies. Omit
 returns 400. A timestamp that differs from the current lease's `leased_at`
 returns 409 `Changed` and leaves the lease untouched.
 
+#### Set aside ports with red zones
+
+| Method and path | Request | Successful reply |
+|---|---|---|
+| `GET /api/v1/zones` | — | 200, tagged `zones`, `conflicts` and `conflict_count`. |
+| `POST /api/v1/zones` | String `label` and `ports` (array of strings such as `["0-1023", "8080"]`). Optional string `reason` and boolean `enabled` (default `true`). | 201, tagged `zone` and its `conflicts`. |
+| `PATCH /api/v1/zones/{label}` | Optional `ports` and `enabled` as on creation. Omit `reason` to keep it, send a string to replace it, or send `null` to clear it. | 200, tagged `zone` and its `conflicts`. |
+| `DELETE /api/v1/zones/{label}` | Zone label in the path. | 200, the removed, tagged `zone` and an empty `conflicts` array. |
+
+Each zone lists its `label`, `ports`, `enabled` state and optional `reason`.
+A conflict names the zone `label` and affected `port`, `tier` and
+`project`. The list route reports an allocation once per overlapping enabled
+zone in `conflicts` and counts that allocation once in `conflict_count`.
+Existing allocations stay registered.
+
+#### Reserve and manage a project's ports
+
+| Method and path | Request | Successful reply |
+|---|---|---|
+| `GET /api/v1/apps` | — | 200, an `apps` array of objects with `app` (project name) and `entries` (tagged claims). |
+| `GET /api/v1/apps/{app}` | Project name in the path. | 200, `app` and `entries`. |
+| `POST /api/v1/apps` | String `app` and `components` (array of names, optionally suffixed `:service`). Optional IP address string `bind` and `pins` (array of `COMPONENT=PORT` strings). | 201, `app`, the new `entries`, and `contiguous` for the automatic assignments. |
+| `POST /api/v1/apps/{app}/components` | `components`, and optional `bind` and `pins`, as on reservation. The project comes from the path. | 201, `app`, the added `entries`, and `contiguous`. |
+| `DELETE /api/v1/apps/{app}/components/{component}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, `app` and an `entries` array containing the removed component. |
+| `DELETE /api/v1/apps/{app}` | Required query `confirm={app}` with the exact project name. External dependents cause a refusal. | 200, `app` and the removed `entries`. |
+
+#### Entry tags and web links
+
+`tag` represents the current contents of a claim, lease or zone. Read it
+from `GET /api/v1/ports/{port}` for claims and leases or `GET /api/v1/zones`
+for zones before editing. An edit returns the resulting tag. Single claim
+and lease releases and whole-stack release return plain removed entries.
+
+The optional `link` in tagged permanent entries from port reads, claim
+edits and app replies is derived from the stored `web.scheme` and
+`web.path`. The full URL is never stored. Input `web` is a path starting
+with `/`, at most 128 characters from `[A-Za-z0-9._~/-]`. The default
+scheme is `http` and the default path is `/` when only a scheme is given.
+The link uses `127.0.0.1` for binds of `127.0.0.1` or `0.0.0.0` and `[::1]`
+for binds of `::1` or `::`. Other binds omit `link`.
+
+#### Errors
+
 HTTP errors use the same [error envelope](#errors-and-exit-codes) and exit
 codes as the CLI where applicable.
 
 | Status | Meaning |
 |---|---|
-| 400 | Usage or `InvalidRequest`, including malformed JSON, unknown fields, invalid ports, invalid list filters and invalid `leased_at` values |
+| 400 | Usage or `InvalidRequest`, including malformed JSON, invalid proposed changes, invalid path or query parameters, or an invalid `If-Match` header |
 | 401 | `Unauthorized` because the mutation token is missing, repeated or incorrect, with exit code 3 |
-| 403 | `Forbidden` because `Host` is missing or disallowed, or the request target carries a disallowed authority, with exit code 3 |
-| 404 | `NotFound` for a missing lease or an unlisted route |
+| 403 | `Forbidden` for a missing, repeated or disallowed `Host`, a disallowed request target authority, or a disallowed or repeated mutation `Origin`, with exit code 3 |
+| 404 | Missing claim, lease, stack, app, component or zone, or an unlisted route or method apart from `OPTIONS`. A valid port lookup still returns 200 when the port is free. |
 | 405 | `MethodNotAllowed` for `OPTIONS`, with exit code 2 |
-| 409 | Refused mutation, including `PortTaken`, `RangeExhausted`, `NotHolder`, `Changed`, `Ambiguous` or `DurationTooLong` |
+| 409 | Refused mutation, including `PortTaken`, `InZone`, `SharedService`, `AppHasDependents`, `ConfirmationMismatch`, `NotHolder` or `Changed` |
+| 412 | `Stale` because the edit tag differs from the current tag, with exit code 3 |
+| 413 | `PayloadTooLarge` because the body exceeds 64 KiB, with exit code 2 |
 | 415 | `UnsupportedMediaType` for a missing or invalid JSON content type, with exit code 2 |
-| 500 | Probe, registry or other operational failure |
+| 428 | `PreconditionRequired` because a `PATCH` lacks `If-Match`, with exit code 2 |
+| 500 | Stored registry or operational failure, including `InvalidRegistry` for invalid stored fields and `RegistryParse` for unreadable TOML syntax |
 | 503 | Registry lock timeout, with `Retry-After: 1` |
 
 An automatic sweep first runs after one `sweep_interval`, which defaults to one
@@ -608,10 +709,14 @@ version. Clients using the handshake revision `2025-11-25` can still start with
 |---|---|---|---|
 | `troll_check` | `port` | | [Check](#check) |
 | `troll_list` | | `kind`, `role`, `drift` | [List](#list) or [drift](#list---drift) |
-| `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind` | [Lease](#lease) |
+| `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind`, `group` | [Lease or stack](#lease) |
 | `troll_renew` | `port`, `leased_at` | `duration` | [Renew](#renew) |
 | `troll_release` | `port`, `leased_at` | | [Release](#release) of a lease |
-| `troll_claim` | `port`, `project`, `service` | `role`, `bind`, `container`, `used_by` | [Claim](#claim) |
+| `troll_claim` | `port`, `project`, `service` | `role`, `bind`, `container`, `used_by`, `web`, `web_scheme`, `component` | [Claim](#claim) |
+| `troll_edit` | `port`, `tag`, `changes` | | Updated claim with `tag` and any eligible `link` |
+| `troll_lease_edit` | `port`, `tag` | `purpose`, `duration` | Updated lease with `tag` |
+| `troll_zone` | `action` and the fields for that action | | [Zones and conflicts](#set-aside-ports-with-red-zones) |
+| `troll_app` | `action`, `app` and the fields for that action | | [App entries](#reserve-and-manage-a-projects-ports), or the updated claim for `edit` |
 
 Use `ours`, `system` or `third-party` for `kind` and `app` or `service` for
 `role`. The claim role defaults to `app`. Set the boolean `drift` to `true`
@@ -622,6 +727,24 @@ let the lease expire without renewing or releasing it. A stale timestamp
 returns `Changed`.
 Use the command line to release a permanent claim.
 [Timestamp format](#json-endpoints)
+
+Set `group` to an array of component names to lease a temporary stack.
+Keep the resulting group ID for group renew and release on the command
+line or over HTTP. The MCP renew and release tools act on individual
+leases. The edit tools take the current `tag` from `troll_check`. If you
+get `Stale`, re-read before editing. The `changes` object for a permanent
+edit uses the same fields as the [claim PATCH body](#register-and-edit-permanent-claims).
+
+For `troll_zone`, the actions are `add`, `list`, `enable`, `disable` and
+`remove`. Supply `label` except for `list`. On `add`, pass `ports` and
+optionally `reason` or `disabled: true`.
+
+For `troll_app`, the actions are `reserve`, `show`, `add`, `remove`,
+`edit` and `release`. For `reserve` or `add`, pass `components` and
+optionally `bind` or `pins`, as with the HTTP routes. For `remove` or
+`edit`, pass `component`. A shared component removal accepts
+`force_shared: true`. An edit requires `tag` and `changes` as for
+`troll_edit`. To release the app, set `confirm` to its exact name.
 
 Troll leases the lowest free port in the configured lease range and refuses a
 new lease duration above the configured maximum. Release a lease when you

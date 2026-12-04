@@ -20,13 +20,13 @@ Registry and inspection commands with `--json` return one JSON object with `sche
 
 `troll claim <port> --project P --service S [--bind ADDRESS] [--role app|service] [--container C] [--used-by P,...] [--component NAME] [--web PATH] [--web-scheme http|https] [--json]` registers a permanent claim. Bind defaults to `127.0.0.1`, role to `app`. Human output confirms the claim; JSON returns the entry. Holder identity comes from nonempty `TROLL_HOLDER`, then `USER`, then `unknown`.
 
-Set `--component NAME` to include the port in `troll env PROJECT`. Set `--web PATH` to publish a local link in `check` and `list`. The scheme defaults to `http` and the path to `/` when only a scheme is supplied. The path starts with `/`, contains only ASCII letters, digits and `._~/-`, and has at most 128 characters. Links use `127.0.0.1` for IPv4 loopback and wildcard binds, and `[::1]` for IPv6 loopback and wildcard binds. Other binds omit the link.
+Set `--component NAME` to include the port in `troll env PROJECT`. Set `--web PATH` to publish a local link in `check` and `list`. Control its scheme with `--web-scheme http|https`. The scheme defaults to `http` and the path to `/` when only a scheme is supplied. The path starts with `/`, contains only ASCII letters, digits and `._~/-`, and has at most 128 characters. Troll stores the scheme and path and builds the full URL from the claim. Links use `127.0.0.1` for IPv4 loopback and wildcard binds, and `[::1]` for IPv6 loopback and wildcard binds. Other binds omit the link.
 
 ## edit
 
 `troll edit <port> [--tag TAG] [--service S] [--role app|service] [--bind ADDRESS] [--used-by P,... | --clear-used-by] [--container C] [--web PATH | --no-web] [--web-scheme http|https] [--component NAME | --no-component]` edits the entry in place. Edit, never release and re-claim.
 
-Use the tag from `troll check` to guard an edit based on an earlier read. Without `--tag`, troll reads the current tag immediately before attempting the edit. A mismatch exits 3 and names the port. Read again and retry only if the change still makes sense. Clear a service's dependents before changing its role to `app`. Changing just the web path or scheme keeps the other field when the entry has a web link.
+The port stays allocated throughout an edit. The original claim date, claimant and `used_by` list stay with the entry unless you edit the list. Use the tag from `troll check` to guard an edit based on an earlier read. Without `--tag`, troll reads the current tag before attempting the edit. A mismatch exits 3 and names the port. Read again and retry only if the change still makes sense. The resulting tag reflects the saved contents. Clear a service's dependents before changing its role to `app`. Changing just the web path or scheme keeps the other field when the entry has a web link.
 
 ## lease
 
@@ -38,7 +38,7 @@ With `--group`, troll acquires one port per component in one update. Human outpu
 
 ## lease-edit
 
-`troll lease-edit <port> [--tag TAG] [--purpose P] [--for DURATION]` edits a lease in place. `--for` resets expiry from now, capped at `lease_max`. Omit it to keep the existing expiry. `--expires-in` is an alias for `--for`. This command uses the same tag rules as `edit`.
+`troll lease-edit <port> [--tag TAG] [--purpose P] [--for DURATION]` edits a lease in place, preserving its original `leased_at` and holder. `--for` resets expiry from now, capped at `lease_max`. Omit it to keep the existing expiry. `--expires-in` is an alias for `--for`. This command uses the same tag rules as `edit`.
 
 ## renew
 
@@ -86,7 +86,7 @@ Red zones reserve ports in troll's allocation policy. They do not change the sys
 - `troll zone edit LABEL [--ports 0-1023,8080] [--reason R | --no-reason]`
 - `troll zone remove LABEL`
 
-A zone accepts single port numbers and inclusive ranges. An enabled zone excludes ports from automatic allocation and refuses a pinned claim by name. The results show conflicts with existing claims and leases, which stay in the registry. Use `list --drift` or `doctor` to see those conflicts again.
+A zone accepts single port numbers and inclusive ranges. An enabled zone blocks new claims, app allocations and leases on those ports. A refusal for a specified port names the zone. The results show conflicts with existing claims and leases, which stay allocated. Use `troll list --drift` or `troll doctor` to see those conflicts again.
 
 ## app
 
@@ -177,11 +177,11 @@ With `--json`, the report goes to stdout and the apply result goes to stderr.
 
 ## serve
 
-`troll serve [--port N] [--bind 127.0.0.1] [--json]` serves the browser dashboard at `GET /` and the local HTTP API, and sweeps reclaimable leases every `sweep_interval` (default one hour, maximum seven days). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. Only one service can run per state directory. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. When standard error stalls and the log queue fills, the service drops ordinary log lines and reports how many when output resumes. SIGINT and SIGTERM allow up to 10 seconds for graceful shutdown.
+`troll serve [--port N] [--bind 127.0.0.1] [--json]` serves the [browser console](guides/console.md) at `GET /` and the local HTTP API, and sweeps reclaimable leases every `sweep_interval` (default one hour, maximum seven days). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. Only one service can run per state directory. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. When standard error stalls and the log queue fills, the service drops ordinary log lines and reports how many when output resumes. SIGINT and SIGTERM allow up to 10 seconds for graceful shutdown.
 
 After acquiring `serve.lock` and binding, the service atomically writes `serve.status` in `$XDG_STATE_HOME/troll` if `XDG_STATE_HOME` is absolute, or in `$HOME/.local/state/troll` otherwise. It writes mode 0600 JSON with `schema: 1`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id` (the trimmed string from `/proc/sys/kernel/random/boot_id`), the actual bound `port`, and the canonical `registry_home` selected at startup. Older status files can omit `registry_home`, in which case the startup registry is unknown. A status file from an older binary without `boot_id` produces a warning until the service publishes a new status file. The service attempts to remove the file on graceful shutdown.
 
-Mutations require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. Send POST bodies as `application/json`. Media types ending in `+json` return 415. For a release confirmed against a specific lease, send its RFC 3339 `leased_at` as a DELETE query parameter. Send it in the JSON body for a guarded renew. A fractional second, when present, has 1–9 digits. Seconds must be `00`–`59`, and the offset must be `Z`, `z`, or a numeric offset in `±hh:mm` form. In the DELETE query, encode `+` as `%2B`. Every `leased_at` emitted by troll qualifies. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
+`POST`, `PATCH` and `DELETE` require exactly one `X-Troll-Token` header with the token from `$XDG_STATE_HOME/troll/serve.token` or `$HOME/.local/state/troll/serve.token`. A mutation's `Origin`, when supplied, must match the served origin. Send `POST` and `PATCH` bodies as `application/json` within 64 KiB. Every `PATCH` requires the current entry tag in `If-Match`. A stale tag returns 412. For guarded single-lease renew or release, use the RFC 3339 `leased_at` from your own lease reply. Send it in the JSON body on renew and in the query on delete, encoding `+` as `%2B`. A stale timestamp returns 409 `Changed`. [Service API reference](guides/json-output.md#service)
 
 ## mcp
 

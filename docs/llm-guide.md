@@ -14,9 +14,13 @@ Use `troll with -- your-dev-server` to lease a port, set the child's `PORT` and 
 
 For manual leases, keep the `leased_at` from your own `troll lease --json` or MCP lease reply. Pass it when renewing or releasing. A port lookup can show someone else's replacement lease. If you no longer have your lease's timestamp, let it expire without renewing or releasing it.
 
-Edit, never release and re-claim. Read the current tag with `troll check`, then pass `--tag` to `troll edit` or `troll lease-edit`. On a stale tag, read again and retry only if the edit still makes sense. Set `--web /path` on a permanent claim to show a local link in `check` and `list`. Run `troll zone list` to see red zones and their conflicts. An enabled zone blocks new allocations and reports existing ones.
+Edit, never release and re-claim. Editing keeps the port allocated and preserves dependents and the original claim or lease history. Read the content tag with `troll check` and pass it as `--tag` to `troll edit` or `troll lease-edit`. Changed contents get a new tag. If the tag is stale, read again and retry only if the edit still makes sense.
 
-Model Context Protocol (MCP) tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to manage an app, `troll_zone` to manage red zones, and the `group` argument on `troll_lease` for a temporary stack.
+Set `--web /path` and optionally `--web-scheme http|https` on a permanent claim. Troll builds the local URL shown by `check` and `list` from the scheme, path, port and bind. The registry stores the web scheme and path.
+
+Run `troll zone list` to see excluded ports and ranges. Enabled red zones block new claims, app allocations and leases. Existing conflicts stay allocated and appear in the report.
+
+Model Context Protocol (MCP) tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to reserve and manage app components, `troll_zone` to manage red zones, and the `group` array on `troll_lease` for a temporary stack. Keep the returned group ID for renewal or release with `--group` on the command line.
 
 Use `--json` for machine-readable results (examples use illustrative ports):
 
