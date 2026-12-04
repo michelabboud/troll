@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.54 — 2026-12-04
+
+Documentation only; no code and no pixel changes.
+
+- The console's design system is saved under
+  `docs/design/console-design-system/`: the tokens with a usage note each, the
+  component stylesheet, eleven component cards, and the measured WCAG contrast
+  for every colour pair the console uses, in both themes. It records what
+  shipped in 0.0.53 and is derived from `crates/troll/web/style.css`, which
+  stays the source of truth.
+- It also records three defects found while writing it — the `--control`
+  border falls below the 3:1 non-text contrast minimum in the light theme, the
+  `.field .small` rule matches no element so dialog hints render at label
+  weight, and a drift count of zero still takes its warning or danger ink.
+  Their fixes are the next task.
+
 ## 0.0.53 — 2026-12-04
 
 Fixes from the review of the whole console batch (batch D, ruled).

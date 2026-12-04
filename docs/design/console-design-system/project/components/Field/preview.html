@@ -1,0 +1,33 @@
+<!-- @dsCard group="Forms" height=420 width=640 subtitle="Labels, hints, checkbox, repeating rows" -->
+<div style="padding:16px">
+  <div class="form-grid">
+    <label class="field">App name
+      <input type="text" value="stagecoach">
+      <span class="small">Use 1&#8211;64 lowercase letters, digits, dots, underscores or hyphens.</span>
+    </label>
+    <label class="field">Bind address
+      <input type="text" placeholder="127.0.0.1">
+      <small>Optional IPv4 or IPv6 address. Defaults to 127.0.0.1.</small>
+    </label>
+    <label class="field wide">Purpose
+      <input type="text" value="integration run">
+    </label>
+    <label class="field">Holder
+      <input type="text" value="the build account" readonly>
+    </label>
+    <label class="check-field">
+      <input type="checkbox" checked>
+      Renew automatically while the process lives
+    </label>
+  </div>
+  <fieldset class="component-list">
+    <legend>Components</legend>
+    <p class="small">Use a name or add :service for the service role. Leave the port blank for automatic allocation.</p>
+    <div class="component-fields">
+      <label class="field">Component 1<input type="text" value="web"></label>
+      <label class="field">Pinned port 1<input type="text" placeholder="auto"></label>
+      <button class="button" type="button">Remove row</button>
+    </div>
+    <button class="button" type="button">Add component</button>
+  </fieldset>
+</div>

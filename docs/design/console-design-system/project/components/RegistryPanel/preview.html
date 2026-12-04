@@ -1,0 +1,99 @@
+<!-- @dsCard group="Data" height=400 width=940 subtitle="An app group: header, port rows, empty state" -->
+<div style="padding:14px">
+  <div class="panels">
+    <article class="panel" aria-label="stagecoach">
+      <header class="group-head">
+        <div class="group-title">
+          <h3>stagecoach</h3>
+          <span class="small">3 ports · 2 listening</span>
+        </div>
+        <div class="actions">
+          <button class="button" type="button">Add components</button>
+          <button class="button danger" type="button">Release app</button>
+        </div>
+      </header>
+      <div class="table-scroll" role="region" aria-label="stagecoach component ports" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Component</th>
+              <th scope="col">Port / bind</th>
+              <th scope="col">Listener</th>
+              <th scope="col">Web page / dependencies</th>
+              <th scope="col" class="row-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">web
+                <span class="row-note">stagecoach-web · App</span>
+                <span class="row-note">Claimed by the build account</span>
+              </th>
+              <td><span class="port">10420</span><code class="bind">127.0.0.1</code></td>
+              <td>
+                <div class="state-line"><span class="state live">Listening</span></div>
+                <span class="row-note">node · PID 24918</span>
+              </td>
+              <td>
+                <a class="web-link" href="#">Open web &#8599;</a>
+                <code class="link-target">http://127.0.0.1:10420/</code>
+              </td>
+              <td class="row-actions">
+                <details class="menu"><summary aria-label="Actions for web on port 10420">Actions &#9662;</summary>
+                  <div class="menu-items">
+                    <button class="button" type="button">Edit</button>
+                    <button class="button danger" type="button">Remove component</button>
+                  </div>
+                </details>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">api
+                <span class="row-note">stagecoach-api · Service</span>
+                <span class="row-note">Claimed by the build account</span>
+              </th>
+              <td><span class="port">10421</span><code class="bind">0.0.0.0</code></td>
+              <td>
+                <div class="state-line">
+                  <span class="state live">Listening</span>
+                  <span class="state conflict">Zone conflict</span>
+                </div>
+                <span class="row-note">bun · PID 24931</span>
+                <a class="row-note" href="#">reserved-low</a>
+              </td>
+              <td><span class="row-note">Used by web</span></td>
+              <td class="row-actions">
+                <details class="menu"><summary aria-label="Actions for api on port 10421">Actions &#9662;</summary>
+                  <div class="menu-items">
+                    <button class="button" type="button">Edit</button>
+                    <button class="button danger" type="button">Remove component</button>
+                  </div>
+                </details>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">worker
+                <span class="row-note">stagecoach-worker · Service</span>
+                <span class="row-note">Claimed by the build account</span>
+              </th>
+              <td><span class="port">10422</span><code class="bind">127.0.0.1</code></td>
+              <td>
+                <div class="state-line"><span class="state quiet">Silent</span></div>
+              </td>
+              <td><span class="muted">&#8212;</span></td>
+              <td class="row-actions">
+                <details class="menu"><summary aria-label="Actions for worker on port 10422">Actions &#9662;</summary>
+                  <div class="menu-items">
+                    <button class="button" type="button">Edit</button>
+                    <button class="button danger" type="button">Remove component</button>
+                  </div>
+                </details>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+    <p class="panel empty">No red zones. Add a zone to block allocation in its ranges.</p>
+  </div>
+</div>

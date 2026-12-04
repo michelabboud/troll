@@ -1,0 +1,19 @@
+{
+  "v": 3,
+  "layout": "files",
+  "createdOnFiles": { "v": 1, "at": "2026-12-04T14:24:33Z" },
+  "title": "Troll Console",
+  "namespace": "TrollConsole",
+  "libraries": [],
+  "sections": {},
+  "groups": [],
+  "assetGroups": {},
+  "blobs": {},
+  "docs": { "sections": [] },
+  "lastChange": {
+    "by": "Michel",
+    "via": "Claude Code",
+    "at": "2026-12-04T14:24:33Z",
+    "note": "Built from crates/troll/web/style.css at v0.0.53 and verified against the console running on 127.0.0.1:7201."
+  }
+}

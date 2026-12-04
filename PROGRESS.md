@@ -31,6 +31,7 @@
 | 4W web console | 4.12 the console page; browser-checked, deep review ruled, fixes in | done 2026-12-04 | `checkpoint/0.0.51` |
 | 4W web console | 4.13 docs and skills (console guide, HTTP reference, README screenshots, skills) | done 2026-12-04 | `checkpoint/0.0.52` |
 | 4W web console | batch D review (tasks 4.6–4.13 and 0.0.42), three slices, mechanical and deep; four fix rounds | ruled 2026-12-04 | `checkpoint/0.0.53` |
+| maintainer request | console design system saved to the repository (`docs/design/console-design-system/`); three console defects recorded | done 2026-12-04 | `checkpoint/0.0.54` |
 | 5 release | 5.1 to 5.2 | | |
 | 6 macOS | 6.1 to 6.3 | | |
 | 7 Windows | 7.1 to 7.4 | | |

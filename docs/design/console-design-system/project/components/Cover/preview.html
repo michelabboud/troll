@@ -1,0 +1,62 @@
+<!-- @dsCard height=300 -->
+<!--
+Derivation
+blocks:  accent 176x220 + accent 96x220 (bleeds right), quiet 180x136, live 104x72, danger 62x72 — brand hue largest, the resting state second, the alarm smallest.
+arrange: one tall slab with satellites, the right-hand accent band running off the edge, all right of x=480.
+pattern: tiles cut by the radius tokens — this is a registry of numbered slots, so the slab is drawn as the thing the product manages: a contiguous range claimed at the top, singles below, the rest free. Held slots are filled and free ones outlined, because fill-versus-outline survives both themes where two tints of one token do not.
+scales:  tile 22.4px = space-16, pitch 33.6px = space-16 x 1.5, tile radius 4.2px = radius-sm, block radius 7px = radius-panel.
+-->
+<style>
+  .cover { display: block; width: 960px; height: 300px; }
+  .b-accent { fill: var(--accent); }
+  .b-quiet  { fill: var(--quiet); }
+  .b-live   { fill: var(--live); }
+  .b-danger { fill: var(--danger); }
+  .held { fill: var(--accent-soft); }
+  .free { fill: none; stroke: var(--accent-soft); stroke-width: 2.4; }
+  .name { fill: var(--text); font-family: var(--font-sans); font-size: 96px; font-weight: 700; letter-spacing: -.045em; }
+  .tag  { fill: var(--muted); font-family: var(--font-sans); font-size: 14px; }
+</style>
+<svg class="cover" viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Troll Console">
+  <rect class="b-accent" x="480" y="40" width="176" height="220" rx="7"/>
+  <rect class="b-accent" x="864" y="40" width="96" height="220" rx="7"/>
+  <rect class="b-quiet"  x="670" y="40" width="180" height="136" rx="7"/>
+  <rect class="b-live"   x="670" y="188" width="104" height="72" rx="7"/>
+  <rect class="b-danger" x="788" y="188" width="62" height="72" rx="7"/>
+
+  <g>
+    <rect class="held" x="506.4" y="54.8"  width="22.4" height="22.4" rx="4.2"/>
+    <rect class="held" x="540"   y="54.8"  width="22.4" height="22.4" rx="4.2"/>
+    <rect class="held" x="573.6" y="54.8"  width="22.4" height="22.4" rx="4.2"/>
+    <rect class="held" x="607.2" y="54.8"  width="22.4" height="22.4" rx="4.2"/>
+
+    <rect class="held" x="506.4" y="88.4"  width="22.4" height="22.4" rx="4.2"/>
+    <rect class="held" x="540"   y="88.4"  width="22.4" height="22.4" rx="4.2"/>
+    <rect class="held" x="573.6" y="88.4"  width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="607.2" y="88.4"  width="22.4" height="22.4" rx="4.2"/>
+
+    <rect class="held" x="506.4" y="122"   width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="540"   y="122"   width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="573.6" y="122"   width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="607.2" y="122"   width="22.4" height="22.4" rx="4.2"/>
+
+    <rect class="free" x="506.4" y="155.6" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="540"   y="155.6" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="held" x="573.6" y="155.6" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="607.2" y="155.6" width="22.4" height="22.4" rx="4.2"/>
+
+    <rect class="free" x="506.4" y="189.2" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="540"   y="189.2" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="573.6" y="189.2" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="607.2" y="189.2" width="22.4" height="22.4" rx="4.2"/>
+
+    <rect class="free" x="506.4" y="222.8" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="held" x="540"   y="222.8" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="573.6" y="222.8" width="22.4" height="22.4" rx="4.2"/>
+    <rect class="free" x="607.2" y="222.8" width="22.4" height="22.4" rx="4.2"/>
+  </g>
+
+  <text class="name" x="64" y="132">Troll</text>
+  <text class="name" x="64" y="220">Console</text>
+  <text class="tag"  x="64" y="256">Who is listening where, on one machine.</text>
+</svg>
