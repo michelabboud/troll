@@ -16,3 +16,6 @@
 | [0012](0012-build-web-links-from-claim-fields.md) | Build web links from permanent claim fields | accepted 2026-12-01 |
 | [0013](0013-apps-are-project-groups.md) | Apps are project groups | accepted 2026-12-01 |
 | [0014](0014-init-offers-the-well-known-zone.md) | Init offers the well-known zone with a default based on existing allocations | accepted 2026-12-04 |
+| [0015](0015-console-display-preferences.md) | Keep theme and Cards / List preferences in the browser | proposed 2026-12-04 |
+| [0016](0016-verify-the-shipped-console-palettes.md) | Check six shipped palettes and their rendered states | proposed 2026-12-04 |
+| [0017](0017-console-redesign-release-order.md) | Choose the first release with the redesigned console | proposed 2026-12-04, maintainer decision pending |
