@@ -3,110 +3,153 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <meta name="troll-token" content="{{TROLL_TOKEN}}">
-  <title>troll — Port registry</title>
+  <title>Troll console</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/actions.js" defer></script>
 </head>
 <body>
-  <main class="dashboard">
-    <header class="masthead">
-      <div class="identity">
-        <h1>troll</h1>
-        <span id="listening-address" class="numeric">127.0.0.1:{{TROLL_PORT}}</span>
+  <a class="skip" href="#console">Skip to registry</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <strong>troll</strong>
+        <span id="listening-address" class="address small">127.0.0.1:{{TROLL_PORT}}</span>
       </div>
-      <div class="refresh-controls">
-        <span>Last refresh <time id="last-refresh" class="numeric">Never</time></span>
-        <button id="refresh-toggle" type="button" disabled>Pause refresh</button>
+      <div class="header-tools">
+        <span class="muted small">Last refreshed <time id="last-refresh">Never</time></span>
+        <button id="refresh-toggle" class="button" type="button" disabled>Pause refresh</button>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <p id="fetch-error" class="banner error" role="alert" hidden></p>
-    <p id="scan-warning" class="banner warning" role="status" hidden></p>
-    <noscript><p class="banner warning">JavaScript is required to load the port registry.</p></noscript>
-
-    <div id="drift-filters" class="counters" role="group" aria-label="Filter by drift">
-      <button type="button" data-drift="listening_unclaimed" aria-pressed="false" disabled>
-        <span>Listening unclaimed</span>
-        <strong class="numeric" data-count>—</strong>
+  <main class="wrap" id="console" tabindex="-1">
+    <h1>Port registry</h1>
+    <div id="drift-filters" class="summary" role="group" aria-label="Filter by registry summary">
+      <button class="metric" type="button" data-drift="listening_unclaimed" aria-pressed="false" disabled>
+        <span class="metric-label" id="unclaimed-label">Listening unclaimed</span>
+        <strong class="count" data-count>—</strong>
       </button>
-      <button type="button" data-drift="claimed_silent" aria-pressed="false" disabled>
-        <span>Claimed silent</span>
-        <strong class="numeric" data-count>—</strong>
+      <button class="metric" type="button" data-drift="claimed_silent" aria-pressed="false" disabled>
+        <span class="metric-label" id="silent-label">Claimed silent</span>
+        <strong class="count" data-count>—</strong>
       </button>
-      <button type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
-        <span>Leases expiring within 2 h</span>
-        <strong class="numeric" data-count>—</strong>
+      <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
+        <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
+        <strong class="count expire-ink" data-count>—</strong>
+      </button>
+      <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false" disabled>
+        <span class="metric-label" id="conflicts-label">Zone conflicts</span>
+        <strong class="count conflict-ink" data-count>—</strong>
       </button>
     </div>
 
     <div class="toolbar">
-      <div id="kind-filters" class="segments" role="group" aria-label="Filter by kind">
-        <button type="button" data-kind="all" aria-pressed="true">All</button>
-        <button type="button" data-kind="ours" aria-pressed="false">Ours</button>
-        <button type="button" data-kind="system" aria-pressed="false">System</button>
-        <button type="button" data-kind="third-party" aria-pressed="false">Third-party</button>
-        <button type="button" data-kind="unknown" aria-pressed="false">Unknown</button>
-      </div>
-      <button id="sweep-button" type="button" disabled>Sweep</button>
+      <label for="kind-filter">Process kind</label>
+      <select id="kind-filter">
+        <option value="all">All kinds</option>
+        <option value="ours">Ours</option>
+        <option value="system">System</option>
+        <option value="third-party">Third-party</option>
+        <option value="unknown">Unknown</option>
+      </select>
     </div>
-    <p id="action-result" class="result" role="status"></p>
 
-    <section aria-labelledby="services-heading">
-      <h2 id="services-heading">Services</h2>
-      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="services-heading">
-        <table id="services-table" aria-labelledby="services-heading">
-          <thead>
-            <tr><th scope="col">Port</th><th scope="col">Status</th><th scope="col">Claim</th><th scope="col">Owner</th><th scope="col">Kind</th><th scope="col">Tier</th><th scope="col">Lease expiry</th></tr>
-          </thead>
-          <tbody><tr><td colspan="7" class="empty">No data loaded.</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-    <section aria-labelledby="apps-heading">
-      <h2 id="apps-heading">Apps</h2>
-      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="apps-heading">
-        <table id="apps-table" aria-labelledby="apps-heading">
-          <thead>
-            <tr><th scope="col">Port</th><th scope="col">Status</th><th scope="col">Claim</th><th scope="col">Owner</th><th scope="col">Kind</th><th scope="col">Tier</th><th scope="col">Lease expiry</th></tr>
-          </thead>
-          <tbody><tr><td colspan="7" class="empty">No data loaded.</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-    <section aria-labelledby="leases-heading">
-      <h2 id="leases-heading" tabindex="-1">Leases</h2>
-      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="leases-heading">
-        <table id="leases-table" aria-labelledby="leases-heading">
-          <thead>
-            <tr><th scope="col">Port</th><th scope="col">Status</th><th scope="col">Claim</th><th scope="col">Owner</th><th scope="col">Kind</th><th scope="col">Tier</th><th scope="col">Lease expiry</th><th scope="col">Actions</th></tr>
-          </thead>
-          <tbody><tr><td colspan="8" class="empty">No data loaded.</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-    <section aria-labelledby="unregistered-heading">
-      <h2 id="unregistered-heading">Unregistered</h2>
-      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="unregistered-heading">
-        <table id="unregistered-table" aria-labelledby="unregistered-heading">
-          <thead>
-            <tr><th scope="col">Port</th><th scope="col">Status</th><th scope="col">Claim</th><th scope="col">Owner</th><th scope="col">Kind</th><th scope="col">Tier</th><th scope="col">Lease expiry</th></tr>
-          </thead>
-          <tbody><tr><td colspan="7" class="empty">No data loaded.</td></tr></tbody>
-        </table>
-      </div>
-    </section>
+    <p id="loading-status" class="banner" role="status">Loading registry…</p>
+    <noscript><p class="banner warning">JavaScript is required to load the port registry.</p></noscript>
+    <div id="fetch-error" class="banner error" hidden>
+      <p id="fetch-error-message" role="alert"></p>
+      <button id="retry-refresh" class="button" type="button">Retry</button>
+    </div>
+    <p id="scan-warning" class="banner warning" hidden></p>
+    <div id="access-warning" class="banner warning" hidden>
+      <p id="access-message"></p>
+      <p id="rejected-token-message"></p>
+      <button id="reload-console" class="button" type="button">Reload</button>
+    </div>
+    <p id="action-result" class="banner success" role="status"></p>
 
-    <dialog id="confirmation-dialog" aria-labelledby="confirmation-title" aria-describedby="confirmation-message">
-      <h2 id="confirmation-title"></h2>
-      <p id="confirmation-message" role="status" tabindex="-1"></p>
-      <ul id="confirmation-leases" hidden></ul>
-      <div class="dialog-actions">
-        <button id="confirmation-cancel" type="button" autofocus>Cancel</button>
-        <button id="confirmation-submit" class="primary" type="button" disabled hidden></button>
-      </div>
-    </dialog>
+    <div id="registry-rows">
+      <section id="apps" class="registry-section" aria-labelledby="apps-heading">
+        <header class="section-head">
+          <h2 id="apps-heading" tabindex="-1">Apps</h2>
+          <button id="reserve-app" class="button primary" type="button" data-write disabled>Reserve app</button>
+        </header>
+        <div id="app-groups" class="panels"></div>
+      </section>
+
+      <section id="single-claims" class="registry-section" aria-labelledby="services-heading">
+        <header class="section-head">
+          <h2 id="services-heading" tabindex="-1">Services and single claims</h2>
+          <button id="claim-port" class="button" type="button" data-write disabled>Claim port</button>
+        </header>
+        <div id="single-claim-rows" class="panels"></div>
+      </section>
+
+      <section id="leases" class="registry-section" aria-labelledby="leases-heading">
+        <header class="section-head">
+          <h2 id="leases-heading" tabindex="-1">Leases and temporary stacks</h2>
+          <div class="actions">
+            <button id="take-lease" class="button" type="button" data-write disabled>Take lease</button>
+            <button id="take-stack" class="button" type="button" data-write disabled>Take stack</button>
+          </div>
+        </header>
+        <div id="lease-rows" class="panels"></div>
+      </section>
+
+      <section id="unregistered" class="registry-section" aria-labelledby="unregistered-heading">
+        <header class="section-head">
+          <h2 id="unregistered-heading" tabindex="-1">Unregistered listeners</h2>
+        </header>
+        <div id="unregistered-rows" class="panels"></div>
+      </section>
+
+      <section id="zones" class="registry-section" aria-labelledby="zones-heading">
+        <header class="section-head">
+          <h2 id="zones-heading" tabindex="-1">Red zones</h2>
+          <button id="add-zone" class="button" type="button" data-write disabled>Add zone</button>
+        </header>
+        <div id="zone-rows" class="panels"></div>
+        <p class="zone-policy small">Zones govern Troll allocation. Existing claims and leases stay allocated.</p>
+      </section>
+    </div>
+
+    <section id="sweep" class="registry-section" aria-labelledby="sweep-heading">
+      <header class="section-head">
+        <h2 id="sweep-heading" tabindex="-1">Sweep</h2>
+        <button id="sweep-button" class="button" type="button" data-write disabled>Preview sweep</button>
+      </header>
+      <p class="muted">Preview which reclaimable leases Troll can remove.</p>
+    </section>
   </main>
+
+  <dialog id="action-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
+    <h2 id="dialog-title"></h2>
+    <p id="dialog-description" class="muted"></p>
+    <div id="dialog-error-box" class="inset error" hidden>
+      <p id="dialog-error" class="error-copy" role="alert"></p>
+    </div>
+    <div id="dialog-access" class="inset warning" hidden>
+      <p>Page access token unavailable. Reload the console.</p>
+      <button id="dialog-reload" class="button" type="button">Reload</button>
+    </div>
+    <p id="dialog-status" class="inset" role="status" hidden></p>
+    <div id="dialog-scope" hidden></div>
+    <div id="dialog-current" class="inset" hidden></div>
+    <form id="action-form" method="dialog">
+      <fieldset id="dialog-fields"></fieldset>
+      <div class="form-actions">
+        <button id="dialog-cancel" class="button" type="button">Cancel</button>
+        <button id="dialog-recover" class="button" type="button" hidden>Retry read</button>
+        <button id="dialog-use-current" class="button" type="button" hidden>Use current values</button>
+        <button id="dialog-review" class="button primary" type="button" hidden></button>
+        <button id="dialog-submit" class="button primary" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
