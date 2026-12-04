@@ -39,5 +39,6 @@ pub use store::{DEFAULT_LOCK_TIMEOUT, Store};
 pub use sweep::{SweepReport, list_leases, sweep};
 pub use validate::{Entry, TextField, Tier, ValidationError, binds_overlap, validate};
 pub use zone::{
-    ZoneChanges, ZoneConflict, ZoneResult, add_zone, edit_zone, remove_zone, set_zone_enabled,
+    ZoneChanges, ZoneConflict, ZoneResult, add_zone, edit_zone, edit_zone_if_match, remove_zone,
+    set_zone_enabled,
 };

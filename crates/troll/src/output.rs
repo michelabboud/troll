@@ -6,7 +6,7 @@ use std::{
 use serde::{Serialize, Serializer};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use troll_core::{
-    DriftCounts, Lease, LeaseState, Permanent, SilentEntry, ZoneConflict, ZoneResult,
+    DriftCounts, Lease, LeaseState, Permanent, SilentEntry, Zone, ZoneConflict, ZoneResult,
 };
 use troll_probe::{Classification, Kind, Listener};
 
@@ -74,15 +74,52 @@ pub(crate) struct LeaseEditOutput {
 #[derive(Serialize)]
 pub(crate) struct ZoneOutput {
     pub schema: u32,
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "serialize_zone_result")]
     pub result: ZoneResult,
 }
 
 #[derive(Serialize)]
 pub(crate) struct ZoneListOutput {
     pub schema: u32,
-    pub zones: Vec<troll_core::Zone>,
+    #[serde(serialize_with = "serialize_zones")]
+    pub zones: Vec<Zone>,
     pub conflicts: Vec<ZoneConflict>,
+}
+
+#[derive(Serialize)]
+struct TaggedZone<'a> {
+    #[serde(flatten)]
+    zone: &'a Zone,
+    tag: String,
+}
+
+impl<'a> From<&'a Zone> for TaggedZone<'a> {
+    fn from(zone: &'a Zone) -> Self {
+        Self {
+            zone,
+            tag: zone.entry_tag(),
+        }
+    }
+}
+
+fn serialize_zone_result<S: Serializer>(
+    result: &ZoneResult,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct TaggedZoneResult<'a> {
+        zone: TaggedZone<'a>,
+        conflicts: &'a [ZoneConflict],
+    }
+    TaggedZoneResult {
+        zone: (&result.zone).into(),
+        conflicts: &result.conflicts,
+    }
+    .serialize(serializer)
+}
+
+fn serialize_zones<S: Serializer>(zones: &[Zone], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(zones.iter().map(TaggedZone::from))
 }
 
 #[derive(Serialize)]

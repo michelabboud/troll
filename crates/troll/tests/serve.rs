@@ -388,7 +388,7 @@ fn live_serve_delivers_the_host_guarded_page_and_assets() {
 }
 
 #[test]
-fn live_serve_guards_requests_and_manages_only_leases() {
+fn live_serve_guards_requests_and_manages_leases() {
     let fixture = Fixture::new("");
     let claim = fixture
         .command()
@@ -500,7 +500,16 @@ fn live_serve_guards_requests_and_manages_only_leases() {
     assert!(ports["complete"].is_boolean());
     assert!(ports["skipped_rows"].is_u64());
     assert_eq!(ports["leases"][0]["port"], port);
-    assert_eq!(server.get(&port_url).success(200)["lease"][0], lease);
+    let mut checked = server.get(&port_url).success(200)["lease"][0].take();
+    assert!(
+        checked
+            .as_object_mut()
+            .unwrap()
+            .remove("tag")
+            .unwrap()
+            .is_string()
+    );
+    assert_eq!(checked, lease);
     let apps = server.get(&format!("{PORTS}?role=%61pp")).success(200);
     assert_eq!(apps["apps"][0]["port"], 8123);
     assert_eq!(apps["leases"], json!([]));
@@ -556,6 +565,28 @@ fn live_serve_guards_requests_and_manages_only_leases() {
     );
     assert!(!stderr.contains("private-query"));
     assert!(fixture.token_path().is_file());
+}
+
+#[test]
+fn live_serve_rejects_oversized_chunked_bodies_even_on_reads() {
+    let fixture = Fixture::new("");
+    let server = fixture.start(false);
+    let stream = TcpStream::connect_timeout(&server.address, WAIT).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_write_timeout(Some(WAIT)).unwrap();
+    let mut stream = BufReader::new(stream);
+    let data = "a".repeat(32 * 1024);
+    write!(
+        stream.get_mut(),
+        "GET /healthz HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
+         Transfer-Encoding: chunked\r\n\r\n8000\r\n{data}\r\n8000\r\n{data}\r\n1\r\na\r\n0\r\n\r\n",
+        server.address,
+    )
+    .unwrap();
+    let mut status = String::new();
+    stream.read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 413 "), "{status}");
+    server.stop();
 }
 
 #[test]

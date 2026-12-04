@@ -66,6 +66,21 @@ pub(crate) fn build_zone_remove(context: &Context, label: &str) -> Result<ZoneOu
     })
 }
 
+pub(crate) fn build_zone_edit_if_match(
+    context: &Context,
+    label: &str,
+    tag: &str,
+    changes: ZoneChanges,
+    enabled: Option<bool>,
+) -> Result<ZoneOutput, CliError> {
+    context.ensure_registry_home()?;
+    let result = troll_core::edit_zone_if_match(&context.store, label, tag, changes, enabled)?;
+    Ok(ZoneOutput {
+        schema: SCHEMA,
+        result,
+    })
+}
+
 pub(super) fn run(context: &Context, action: ZoneCommand, json: bool) -> Result<(), CliError> {
     let (verb, result) = match action {
         ZoneCommand::Add {

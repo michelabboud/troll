@@ -54,6 +54,9 @@ pub enum Refused {
     ZoneNotFound {
         label: String,
     },
+    StaleZone {
+        label: String,
+    },
     AppAlreadyExists {
         app: String,
     },
@@ -113,6 +116,7 @@ impl fmt::Display for Refused {
             Self::InZone { port, label } => write!(f, "port {port} is in enabled zone {label:?}"),
             Self::ZoneExists { label } => write!(f, "zone {label:?} already exists"),
             Self::ZoneNotFound { label } => write!(f, "no zone matches label {label:?}"),
+            Self::StaleZone { label } => write!(f, "entry tag for zone {label:?} is stale"),
             Self::AppAlreadyExists { app } => {
                 write!(f, "app {app:?} already exists (use `troll app add`)")
             }
@@ -182,6 +186,10 @@ pub enum StoreError {
         path: PathBuf,
         source: ValidationError,
     },
+    /// A valid registry failed validation after the update closure changed it.
+    InvalidChange {
+        source: ValidationError,
+    },
     Locked {
         path: PathBuf,
         timeout: Duration,
@@ -222,6 +230,7 @@ impl fmt::Display for StoreError {
             Self::Invalid { path, .. } => {
                 write!(f, "invalid registry '{}'", path.display())
             }
+            Self::InvalidChange { .. } => f.write_str("invalid request"),
             Self::Locked { path, timeout } => {
                 write!(
                     f,
@@ -262,7 +271,7 @@ impl Error for StoreError {
         match self {
             Self::Io { source, .. } | Self::CommittedNotDurable { source, .. } => Some(source),
             Self::Parse { source, .. } => Some(source),
-            Self::Invalid { source, .. } => Some(source),
+            Self::Invalid { source, .. } | Self::InvalidChange { source } => Some(source),
             Self::Serialize { source, .. } => Some(source),
             Self::Locked { .. }
             | Self::NewerSchema { .. }

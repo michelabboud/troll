@@ -4,7 +4,7 @@ use time::SignedDuration;
 
 use crate::{
     Clock, Lease, OperationError, Permanent, Policy, Refused, Registry, Role, Store, Tier,
-    UpdateError, Web, lease::capped_expiry, ops::only_match,
+    UpdateError, Web, Zone, lease::capped_expiry, ops::only_match,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -190,6 +190,27 @@ impl Lease {
         tag.bytes(&expires_at.unix_timestamp_nanos().to_le_bytes());
         tag.optional_text(component.as_deref());
         tag.optional_text(group.as_deref());
+        tag.finish()
+    }
+}
+
+impl Zone {
+    /// Compute a stable content tag for this zone.
+    pub fn entry_tag(&self) -> String {
+        let Self {
+            label,
+            reason,
+            ports,
+            enabled,
+        } = self;
+        let mut tag = Tag::new(b"zone");
+        tag.text(label);
+        tag.optional_text(reason.as_deref());
+        tag.length(ports.len());
+        for range in ports {
+            tag.text(range);
+        }
+        tag.bytes(&[u8::from(*enabled)]);
         tag.finish()
     }
 }

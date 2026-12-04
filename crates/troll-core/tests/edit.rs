@@ -348,7 +348,7 @@ fn edits_validate_changed_fields_and_never_publish_a_partial_edit() {
     ] {
         let error = edit_permanent(&store, CLAIM_PORT, &permanent_tag, changes).unwrap_err();
         assert!(
-            matches!(error, UpdateError::Store(StoreError::Invalid { source, .. })
+            matches!(error, UpdateError::Store(StoreError::InvalidChange { source })
             if source.to_string().contains(expected))
         );
         assert_eq!(saved_files(&home), before);
@@ -365,7 +365,7 @@ fn edits_validate_changed_fields_and_never_publish_a_partial_edit() {
     )
     .unwrap_err();
     assert!(
-        matches!(error, UpdateError::Store(StoreError::Invalid { source, .. })
+        matches!(error, UpdateError::Store(StoreError::InvalidChange { source })
         if source.to_string().contains("purpose must contain no control characters"))
     );
     assert_eq!(saved_files(&home), before);
