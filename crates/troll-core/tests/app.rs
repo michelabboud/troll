@@ -1,7 +1,7 @@
 mod common;
 
 use std::{
-    cell::RefCell,
+    cell::Cell,
     collections::HashSet,
     env, fs,
     io::{Read, Write},
@@ -14,9 +14,9 @@ use std::{
 use time::{Date, OffsetDateTime, format_description::well_known::Rfc3339};
 use troll_core::{
     AppRequest, AppReservation, ClaimRequest, Clock, ComponentSpec, LeaseRequest, ListenerCheck,
-    OperationError, PermanentChanges, Policy, ProbeError, Refused, Role, Store, UpdateError, Zone,
-    add_components, claim, edit_permanent, lease, parse_component_spec, release_app,
-    remove_component, reserve_app,
+    OperationError, PermanentChanges, Policy, ProbeError, Refused, Registry, Role, Store,
+    UpdateError, Zone, add_components, claim, edit_permanent, lease, parse_component_spec,
+    release_app, remove_component, reserve_app,
 };
 
 use common::TestHome;
@@ -32,16 +32,22 @@ impl Clock for FixedClock {
 #[derive(Default)]
 struct Listeners<'a> {
     listening: &'a [u16],
-    errors: &'a [u16],
-    checked: RefCell<Vec<u16>>,
+    error: Option<&'a str>,
+    scans: Cell<usize>,
+}
+
+impl Listeners<'_> {
+    fn scan(&self) -> Result<HashSet<u16>, ProbeError> {
+        self.scans.set(self.scans.get() + 1);
+        match self.error {
+            Some(message) => Err(ProbeError::new(message)),
+            None => Ok(self.listening.iter().copied().collect()),
+        }
+    }
 }
 
 impl ListenerCheck for Listeners<'_> {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
-        self.checked.borrow_mut().push(port);
-        if self.errors.contains(&port) {
-            return Err(ProbeError::new(format!("probe failed on {port}")));
-        }
         Ok(self.listening.contains(&port))
     }
 }
@@ -105,7 +111,7 @@ fn reserves_four_components_in_request_order_and_takes_the_first_block() {
     let reservation = reserve_app(
         &store.store(),
         &policy,
-        &listeners,
+        &|| listeners.scan(),
         &FixedClock,
         request.clone(),
     )
@@ -113,10 +119,7 @@ fn reserves_four_components_in_request_order_and_takes_the_first_block() {
 
     assert!(reservation.contiguous);
     assert_eq!(ports(&reservation), [10002, 10003, 10004, 10005]);
-    assert_eq!(
-        *listeners.checked.borrow(),
-        [10000, 10001, 10002, 10003, 10004, 10005]
-    );
+    assert_eq!(listeners.scans.get(), 1);
     for (entry, component) in reservation.entries.iter().zip(request.components) {
         assert_eq!(entry.component.as_deref(), Some(component.name.as_str()));
         assert_eq!(entry.service, component.name);
@@ -143,14 +146,20 @@ fn a_taken_pin_refuses_the_entire_reserve_without_a_write_or_probe() {
     request.components[2].pinned_port = Some(10005);
 
     assert_refusal(
-        reserve_app(&store, &Policy::default(), &listeners, &FixedClock, request),
+        reserve_app(
+            &store,
+            &Policy::default(),
+            &|| listeners.scan(),
+            &FixedClock,
+            request,
+        ),
         Refused::PortTaken {
             port: 10005,
             by: "other".into(),
         },
     );
     assert_eq!(snapshot(home.path()), before);
-    assert!(listeners.checked.borrow().is_empty());
+    assert_eq!(listeners.scans.get(), 0);
 }
 
 #[test]
@@ -209,22 +218,19 @@ fn allocation_skips_claims_leases_listeners_and_enabled_zones_and_falls_back() {
     let reservation = reserve_app(
         &store,
         &policy,
-        &listeners,
+        &|| listeners.scan(),
         &FixedClock,
         request("notes", &["web", "api", "db:service"]),
     )
     .unwrap();
     assert!(!reservation.contiguous);
     assert_eq!(ports(&reservation), [10000, 10002, 10004]);
-    assert_eq!(
-        *listeners.checked.borrow(),
-        [10000, 10002, 10003, 10004, 10008, 10009]
-    );
+    assert_eq!(listeners.scans.get(), 1);
     let before = snapshot(home.path());
     let error = reserve_app(
         &store,
         &policy,
-        &listeners,
+        &|| listeners.scan(),
         &FixedClock,
         request("second", &["a", "b"]),
     );
@@ -239,11 +245,11 @@ fn allocation_skips_claims_leases_listeners_and_enabled_zones_and_falls_back() {
 }
 
 #[test]
-fn allocator_skips_probe_errors_and_reports_the_first_if_no_allocation_fits() {
+fn allocator_refuses_an_incomplete_listener_snapshot_without_writing() {
     let home = TestHome::new();
     let store = home.store();
     let listeners = Listeners {
-        errors: &[10000, 10002],
+        error: Some("incomplete listener scan"),
         ..Listeners::default()
     };
     let policy = Policy {
@@ -253,32 +259,24 @@ fn allocator_skips_probe_errors_and_reports_the_first_if_no_allocation_fits() {
     let failed = reserve_app(
         &store,
         &policy,
-        &listeners,
+        &|| listeners.scan(),
         &FixedClock,
         request("notes", &["a", "b", "c"]),
     );
     assert!(matches!(
         failed,
-        Err(UpdateError::Operation(OperationError::Probe(message))) if message == "probe failed on 10000"
+        Err(UpdateError::Operation(OperationError::Probe(message))) if message == "incomplete listener scan"
     ));
     assert!(!home.path().join("registry.toml").exists());
 
-    let ok = reserve_app(
-        &store,
-        &policy,
-        &listeners,
-        &FixedClock,
-        request("notes", &["a", "b"]),
-    )
-    .unwrap();
-    assert_eq!(ports(&ok), [10001, 10003]);
-    assert!(!ok.contiguous);
+    assert_eq!(listeners.scans.get(), 1);
 }
 
 #[test]
 fn pins_name_the_enabled_zone_and_can_register_listening_ports_outside_the_range() {
     let home = TestHome::new();
     let store = home.store();
+    let held = claim(&store, &FixedClock, claim_request("other", 8100)).unwrap();
     store
         .update::<_, OperationError>(|registry| {
             registry.zone.push(Zone {
@@ -299,34 +297,43 @@ fn pins_name_the_enabled_zone_and_can_register_listening_ports_outside_the_range
     pinned.components[1].pinned_port = Some(8100);
     pinned.components[3].pinned_port = Some(10000);
     assert_refusal(
-        reserve_app(&store, &policy, &listeners, &FixedClock, pinned.clone()),
+        reserve_app(
+            &store,
+            &policy,
+            &|| listeners.scan(),
+            &FixedClock,
+            pinned.clone(),
+        ),
         Refused::InZone {
             port: 8100,
             label: "protected".into(),
         },
     );
-    assert!(listeners.checked.borrow().is_empty());
-    assert!(store.load().unwrap().permanent.is_empty());
+    assert_eq!(listeners.scans.get(), 0);
+    assert_eq!(store.load().unwrap().permanent, [held]);
 
     pinned.components[1].pinned_port = Some(8200);
-    let reserved = reserve_app(&store, &policy, &listeners, &FixedClock, pinned).unwrap();
+    let reserved = reserve_app(&store, &policy, &|| listeners.scan(), &FixedClock, pinned).unwrap();
     assert_eq!(ports(&reserved), [10001, 8200, 10002, 10000]);
     assert!(reserved.contiguous);
-    assert_eq!(*listeners.checked.borrow(), [10001, 10002]);
+    assert_eq!(listeners.scans.get(), 1);
 }
 
 #[test]
 fn reserve_add_and_remove_respect_membership_and_shared_services() {
     let home = TestHome::new();
     let store = home.store();
-    let listeners = Listeners::default();
+    let listeners = Listeners {
+        listening: &[10000, 10001],
+        ..Listeners::default()
+    };
     let policy = Policy::default();
     let new_component = request("notes", &["db:service"]);
     assert_refusal(
         add_components(
             &store,
             &policy,
-            &listeners,
+            &|| listeners.scan(),
             &FixedClock,
             new_component.clone(),
         ),
@@ -341,7 +348,7 @@ fn reserve_add_and_remove_respect_membership_and_shared_services() {
         reserve_app(
             &store,
             &policy,
-            &listeners,
+            &|| listeners.scan(),
             &FixedClock,
             new_component.clone(),
         ),
@@ -352,15 +359,22 @@ fn reserve_add_and_remove_respect_membership_and_shared_services() {
     let added = add_components(
         &store,
         &policy,
-        &listeners,
+        &|| listeners.scan(),
         &FixedClock,
         new_component.clone(),
     )
     .unwrap();
     assert!(matches!(
-        add_components(&store, &policy, &listeners, &FixedClock, new_component),
+        add_components(
+            &store,
+            &policy,
+            &|| listeners.scan(),
+            &FixedClock,
+            new_component
+        ),
         Err(UpdateError::Operation(OperationError::InvalidRequest(_)))
     ));
+    assert_eq!(listeners.scans.get(), 1);
     let entry = &added.entries[0];
     let shared = edit_permanent(
         &store,
@@ -374,8 +388,21 @@ fn reserve_add_and_remove_respect_membership_and_shared_services() {
     .unwrap();
 
     let before = snapshot(home.path());
+    for force_shared in [false, true] {
+        assert_refusal(
+            remove_component(
+                &store,
+                "notes",
+                "db",
+                force_shared,
+                Some(&entry.entry_tag()),
+            ),
+            Refused::Stale { port: entry.port },
+        );
+        assert_eq!(snapshot(home.path()), before);
+    }
     assert_refusal(
-        remove_component(&store, "notes", "db", false),
+        remove_component(&store, "notes", "db", false, None),
         Refused::SharedService {
             port: shared.port,
             used_by: vec!["other".into()],
@@ -383,19 +410,19 @@ fn reserve_add_and_remove_respect_membership_and_shared_services() {
     );
     assert_eq!(snapshot(home.path()), before);
     assert_eq!(
-        remove_component(&store, "notes", "db", true).unwrap(),
+        remove_component(&store, "notes", "db", true, None).unwrap(),
         shared
     );
     assert_eq!(store.load().unwrap().permanent, [legacy]);
     assert_refusal(
-        remove_component(&store, "notes", "db", false),
+        remove_component(&store, "notes", "db", false, None),
         Refused::ComponentNotFound {
             app: "notes".into(),
             component: "db".into(),
         },
     );
     assert_refusal(
-        remove_component(&store, "no-app", "db", false),
+        remove_component(&store, "no-app", "db", false, None),
         Refused::AppNotFound {
             app: "no-app".into(),
         },
@@ -410,7 +437,7 @@ fn release_app_requires_confirmation_and_refuses_external_dependents_without_a_w
     let reserved = reserve_app(
         &store,
         &Policy::default(),
-        &Listeners::default(),
+        &|| Listeners::default().scan(),
         &FixedClock,
         request("notes", &["web", "db:service"]),
     )
@@ -428,14 +455,14 @@ fn release_app_requires_confirmation_and_refuses_external_dependents_without_a_w
     .unwrap();
     let before = snapshot(home.path());
     assert_refusal(
-        release_app(&store, "notes", "Notes"),
+        release_app(&store, "notes", "Notes", None),
         Refused::ConfirmationMismatch {
             app: "notes".into(),
         },
     );
     assert_eq!(snapshot(home.path()), before);
     assert_refusal(
-        release_app(&store, "notes", "notes"),
+        release_app(&store, "notes", "notes", None),
         Refused::AppHasDependents {
             app: "notes".into(),
             port: db.port,
@@ -455,10 +482,63 @@ fn release_app_requires_confirmation_and_refuses_external_dependents_without_a_w
     )
     .unwrap();
     assert_eq!(
-        release_app(&store, "notes", "notes").unwrap(),
+        release_app(&store, "notes", "notes", None).unwrap(),
         [reserved.entries[0].clone(), db]
     );
     assert_eq!(store.load().unwrap().permanent, [other]);
+}
+
+#[test]
+fn app_release_refuses_a_tag_read_before_membership_changed_without_writing() {
+    let home = TestHome::new();
+    let store = home.store();
+    let policy = Policy::default();
+    let listeners = Listeners::default();
+    let app = reserve_app(
+        &store,
+        &policy,
+        &|| listeners.scan(),
+        &FixedClock,
+        request("notes", &["web", "api"]),
+    )
+    .unwrap();
+    let tag = Registry::app_tag(app.entries.iter().map(|entry| entry.entry_tag()));
+    assert_eq!(
+        tag,
+        Registry::app_tag(app.entries.iter().rev().map(|entry| entry.entry_tag()))
+    );
+
+    add_components(
+        &store,
+        &policy,
+        &|| listeners.scan(),
+        &FixedClock,
+        request("notes", &["db"]),
+    )
+    .unwrap();
+    let before = snapshot(home.path());
+    assert_refusal(
+        release_app(&store, "notes", "notes", Some(&tag)),
+        Refused::StaleApp {
+            app: "notes".into(),
+        },
+    );
+    assert_eq!(snapshot(home.path()), before);
+
+    let registry = store.load().unwrap();
+    let tag = Registry::app_tag(
+        registry
+            .app("notes")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.entry_tag()),
+    );
+    assert_eq!(
+        release_app(&store, "notes", "notes", Some(&tag))
+            .unwrap()
+            .len(),
+        3
+    );
 }
 
 #[test]
@@ -471,7 +551,7 @@ fn reads_apps_by_project_and_environment_by_port() {
     reserve_app(
         &store,
         &Policy::default(),
-        &Listeners::default(),
+        &|| Listeners::default().scan(),
         &FixedClock,
         notes,
     )
@@ -541,11 +621,11 @@ fn parses_component_specs_and_rejects_invalid_or_duplicate_components() {
         request("Bad", &["web"]),
     ] {
         assert!(matches!(
-            reserve_app(&store, &policy, &listeners, &FixedClock, request),
+            reserve_app(&store, &policy, &|| listeners.scan(), &FixedClock, request),
             Err(UpdateError::Operation(OperationError::InvalidRequest(_)))
         ));
     }
-    assert!(listeners.checked.borrow().is_empty());
+    assert_eq!(listeners.scans.get(), 0);
     assert!(!home.path().join("registry.toml").exists());
 }
 
@@ -565,7 +645,7 @@ fn reserves_apps_concurrently_across_processes() {
         let reserved = reserve_app(
             &Store::new(home).with_lock_timeout(TIMEOUT),
             &Policy::default(),
-            &Listeners::default(),
+            &|| Listeners::default().scan(),
             &FixedClock,
             request(&format!("app-{index}"), &COMPONENTS),
         )

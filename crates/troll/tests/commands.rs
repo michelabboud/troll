@@ -2473,3 +2473,134 @@ fn lease_groups_print_shell_assignments_and_renew_and_release_under_the_original
     assert_eq!(array(&still_leased["leases"]).len(), 2);
     assert_eq!(still_leased["leases"][0]["group"], other["group"]);
 }
+
+#[test]
+fn edit_clear_container_removes_the_saved_name() {
+    let fixture = Fixture::new();
+    let claim = success(fixture.run(&[
+        "claim",
+        "8123",
+        "--project",
+        "demo",
+        "--service",
+        "web",
+        "--container",
+        "demo-web",
+        "--json",
+    ]));
+    assert_eq!(claim["container"], "demo-web");
+    failure(
+        fixture.run(&[
+            "edit",
+            "8123",
+            "--clear-container",
+            "--container",
+            "conflict",
+            "--json",
+        ]),
+        2,
+        "Usage",
+    );
+    let edited = success(fixture.run(&["edit", "8123", "--clear-container", "--json"]));
+    assert!(edited.get("container").is_none());
+    assert_ne!(edited["tag"], claim["tag"]);
+    let registry = fs::read_to_string(fixture.registry_home().join("registry.toml")).unwrap();
+    assert!(!registry.contains("container"));
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn confirmed_cli_releases_use_the_supplied_tag() {
+    let fixture = Fixture::with_tcp_rows("");
+    let app = success(fixture.run(&[
+        "app",
+        "reserve",
+        "demo",
+        "--components",
+        "web,db:service",
+        "--port",
+        "db=8123",
+        "--json",
+    ]));
+    let claim = &app["entries"][1];
+    let app_before = success(fixture.run(&["app", "show", "demo", "--json"]));
+    let before = success(fixture.run(&["zone", "add", "reserved", "--ports", "8200", "--json"]));
+    let changed = success(fixture.run(&["edit", "8123", "--used-by", "new-consumer", "--json"]));
+    let zone =
+        success(fixture.run(&["zone", "edit", "reserved", "--ports", "8200-8299", "--json"]));
+    let files = || {
+        ["registry.toml", "registry.toml.bak"]
+            .map(|name| fs::read(fixture.registry_home().join(name)).unwrap())
+    };
+    let unchanged = files();
+    for args in [
+        vec![
+            "release",
+            "8123",
+            "--force-shared",
+            "--if-tag",
+            claim["tag"].as_str().unwrap(),
+            "--json",
+        ],
+        vec![
+            "app",
+            "remove",
+            "demo",
+            "db",
+            "--if-tag",
+            claim["tag"].as_str().unwrap(),
+            "--json",
+        ],
+        vec![
+            "app",
+            "release",
+            "demo",
+            "--confirm",
+            "demo",
+            "--if-tag",
+            app_before["tag"].as_str().unwrap(),
+            "--json",
+        ],
+        vec![
+            "zone",
+            "remove",
+            "reserved",
+            "--if-tag",
+            before["zone"]["tag"].as_str().unwrap(),
+            "--json",
+        ],
+    ] {
+        failure(fixture.run(&args), 3, "Stale");
+        assert_eq!(files(), unchanged);
+    }
+    let released = success(fixture.run(&[
+        "release",
+        "8123",
+        "--force-shared",
+        "--if-tag",
+        changed["tag"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(released["tier"], "permanent");
+    let app = success(fixture.run(&["app", "show", "demo", "--json"]));
+    let released = success(fixture.run(&[
+        "app",
+        "release",
+        "demo",
+        "--confirm",
+        "demo",
+        "--if-tag",
+        app["tag"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(released["entries"], app["entries"]);
+    let removed = success(fixture.run(&[
+        "zone",
+        "remove",
+        "reserved",
+        "--if-tag",
+        zone["zone"]["tag"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(removed["zone"], zone["zone"]);
+}

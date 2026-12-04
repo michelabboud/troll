@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::Write,
     net::IpAddr,
 };
@@ -17,6 +17,23 @@ use crate::{
 };
 
 use super::Context;
+
+/// Capture the occupied TCP ports once. An incomplete scan cannot prove a port is free.
+pub(super) fn allocation_snapshot(probe: &dyn ListenerProbe) -> Result<HashSet<u16>, ProbeError> {
+    let scan = probe.report()?;
+    if scan.unreadable_rows != 0 {
+        return Err(ProbeError::new(format!(
+            "listener scan was incomplete ({} unreadable rows)",
+            scan.unreadable_rows
+        )));
+    }
+    Ok(scan
+        .listeners
+        .into_iter()
+        .map(|listener| listener.port)
+        .chain(scan.unparsed_listening_ports)
+        .collect())
+}
 
 pub(super) fn observe(
     context: &Context,

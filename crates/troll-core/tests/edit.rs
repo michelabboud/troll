@@ -146,7 +146,7 @@ fn permanent_edit_sets_fields_and_requires_dependents_to_be_cleared_before_role_
             role: None,
             bind: Some("::1".parse().unwrap()),
             used_by: Some(vec!["another-app".into()]),
-            container: Some("notes-admin".into()),
+            container: Some(Some("notes-admin".into())),
             web: Some(Some(Web {
                 scheme: "http".into(),
                 path: "/admin._~-".into(),
@@ -308,6 +308,28 @@ fn lease_edit_changes_purpose_and_caps_expiry_from_now_like_renew() {
 }
 
 #[test]
+fn permanent_edit_can_clear_container_and_publishes_a_new_tag() {
+    let home = TestHome::new();
+    let store = seed(&home);
+    let original = store.load().unwrap().permanent.remove(0);
+    assert!(original.container.is_some());
+    let tag = original.entry_tag();
+    let changed = edit_permanent(
+        &store,
+        CLAIM_PORT,
+        &tag,
+        PermanentChanges {
+            container: Some(None),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(changed.container.is_none());
+    assert_ne!(changed.entry_tag(), tag);
+    assert_eq!(store.load().unwrap().permanent, [changed]);
+}
+
+#[test]
 fn edits_validate_changed_fields_and_never_publish_a_partial_edit() {
     let home = TestHome::new();
     let store = seed(&home);
@@ -340,7 +362,7 @@ fn edits_validate_changed_fields_and_never_publish_a_partial_edit() {
         ),
         (
             PermanentChanges {
-                container: Some("bad/container".into()),
+                container: Some(Some("bad/container".into())),
                 ..PermanentChanges::default()
             },
             "container must be",

@@ -133,10 +133,14 @@ pub(crate) fn check_port_unheld(registry: &Registry, port: u16) -> Result<(), Re
     Ok(())
 }
 
-pub(crate) fn check_shared_service(
+pub(crate) fn check_claim_release(
     permanent: &Permanent,
     force_shared: bool,
+    expected_tag: Option<&str>,
 ) -> Result<(), Refused> {
+    if let Some(expected) = expected_tag {
+        crate::edit::check_tag(permanent.port, expected, &permanent.entry_tag())?;
+    }
     if !force_shared
         && permanent.role == Role::Service
         && let Some(used_by) = &permanent.used_by
@@ -193,7 +197,7 @@ pub fn release(
 
         match tier {
             Tier::Permanent => {
-                check_shared_service(&registry.permanent[index], force_shared)?;
+                check_claim_release(&registry.permanent[index], force_shared, None)?;
                 Ok(Released::Permanent(registry.permanent.remove(index)))
             }
             Tier::Lease => {
@@ -210,6 +214,7 @@ pub fn release_claim(
     store: &Store,
     port: u16,
     force_shared: bool,
+    expected_tag: Option<&str>,
 ) -> Result<Permanent, UpdateError<OperationError>> {
     store.update(|registry| {
         let index = only_match(
@@ -221,7 +226,7 @@ pub fn release_claim(
                 .filter(|(_, claim)| claim.port == port)
                 .map(|(index, _)| index),
         )?;
-        check_shared_service(&registry.permanent[index], force_shared)?;
+        check_claim_release(&registry.permanent[index], force_shared, expected_tag)?;
         Ok(registry.permanent.remove(index))
     })
 }

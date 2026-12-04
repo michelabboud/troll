@@ -26,7 +26,7 @@ The console page, built from the design the maintainer approved (gate G3).
 - Every console action works in the page: claim, edit and release a port
   (a shared service needs a named confirmation); reserve an app, add or
   remove components, release the whole app by typing its name; take, edit,
-  renew and release a lease or a stack; add, edit, enable, disable and remove
+  renew and release a lease, or renew and release a stack; add, edit, enable, disable and remove
   a red zone; sweep with a preview.
 - Edits send the entry's tag; when someone else changed the entry first, the
   page shows the server's message, the current values beside the draft, and

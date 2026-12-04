@@ -177,7 +177,7 @@ fn disabling_still_requires_the_port_to_be_silent_and_unheld() {
     listeners.listening.clear();
     let leased = lease_in(&store, 20000..=20000, &listeners).unwrap();
     assert_eq!(leased.port, 20000);
-    remove_zone(&store, "reserved").unwrap();
+    remove_zone(&store, "reserved", None).unwrap();
     assert_eq!(
         refusal(lease_in(&store, 20000..=20000, &listeners)),
         exhausted
@@ -249,7 +249,7 @@ fn zone_operations_report_conflicts_and_refusals_leave_both_files_intact() {
         missing
     );
     assert_eq!(snapshot(&home), before);
-    assert_eq!(refusal(remove_zone(&store, "missing")), missing);
+    assert_eq!(refusal(remove_zone(&store, "missing", None)), missing);
     assert_eq!(snapshot(&home), before);
     assert!(matches!(
         add_zone(&store, zone("invalid", &["not-a-port"], true)),
@@ -291,10 +291,42 @@ fn zone_operations_report_conflicts_and_refusals_leave_both_files_intact() {
     .unwrap();
     assert!(cleared.zone.reason.is_none());
     assert_eq!(cleared.zone.ports, ["20001"]);
-    assert_eq!(remove_zone(&store, "reserved").unwrap(), cleared.zone);
+    assert_eq!(remove_zone(&store, "reserved", None).unwrap(), cleared.zone);
     let registry = store.load().unwrap();
     assert_eq!(registry.zone, [disabled.zone, overlapping.zone]);
     assert_eq!(registry.zone_conflicts(), overlapping.conflicts);
     assert_eq!(registry.permanent.len(), 1);
     assert_eq!(registry.lease, [held]);
+}
+
+#[test]
+fn zone_removal_refuses_a_range_widened_after_reading_its_tag_without_writing() {
+    let home = TestHome::new();
+    let store = home.store();
+    let original = add_zone(&store, zone("reserved", &["8123"], true)).unwrap();
+    let edited = edit_zone(
+        &store,
+        "reserved",
+        ZoneChanges {
+            ports: Some(vec!["8123-8130".into()]),
+            reason: None,
+        },
+    )
+    .unwrap();
+    let before = snapshot(&home);
+    assert_eq!(
+        refusal(remove_zone(
+            &store,
+            "reserved",
+            Some(&original.zone.entry_tag())
+        )),
+        Refused::StaleZone {
+            label: "reserved".into()
+        },
+    );
+    assert_eq!(snapshot(&home), before);
+    assert_eq!(
+        remove_zone(&store, "reserved", Some(&edited.zone.entry_tag())).unwrap(),
+        edited.zone
+    );
 }

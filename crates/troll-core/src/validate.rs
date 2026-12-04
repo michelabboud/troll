@@ -152,6 +152,13 @@ pub enum ValidationError {
     Group {
         entry: Entry,
     },
+    GroupComponentMissing {
+        entry: Entry,
+    },
+    GroupMembership {
+        entry: Entry,
+        other: Entry,
+    },
     HolderPid {
         entry: Entry,
     },
@@ -285,6 +292,15 @@ impl fmt::Display for ValidationError {
                 "{}group must match [a-z0-9-]{{{MIN_NAME_CHARS},{MAX_GROUP_CHARS}}}",
                 prefix(entry)
             ),
+            Self::GroupComponentMissing { entry } => {
+                write!(f, "{entry}.component is required for a group member")
+            }
+            Self::GroupMembership { entry, other } => {
+                write!(
+                    f,
+                    "{entry}.group must have the same project and holder as {other}"
+                )
+            }
             Self::HolderPid { entry } => {
                 write!(
                     f,
@@ -382,6 +398,7 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
         bindings.insert(entry, value.bind)?;
     }
 
+    let mut groups = HashMap::new();
     for (index, value) in registry.lease.iter().enumerate() {
         let entry = Entry {
             tier: Tier::Lease,
@@ -401,12 +418,24 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
         if let Some(component) = &value.component {
             validate_component(entry, component)?;
         }
-        if value
-            .group
-            .as_ref()
-            .is_some_and(|group| !valid_label(group, MAX_GROUP_CHARS, false))
-        {
-            return Err(ValidationError::Group { entry });
+        if let Some(group) = value.group.as_deref() {
+            if !valid_label(group, MAX_GROUP_CHARS, false) {
+                return Err(ValidationError::Group { entry });
+            }
+            if value.component.is_none() {
+                return Err(ValidationError::GroupComponentMissing { entry });
+            }
+            let (project, holder, other) = groups.entry(group).or_insert((
+                value.project.as_str(),
+                value.holder.as_str(),
+                entry,
+            ));
+            if *project != value.project || *holder != value.holder {
+                return Err(ValidationError::GroupMembership {
+                    entry,
+                    other: *other,
+                });
+            }
         }
         bindings.insert(entry, value.bind)?;
     }

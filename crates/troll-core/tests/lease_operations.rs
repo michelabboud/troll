@@ -694,7 +694,7 @@ fn release_claim_removes_only_the_selected_claim() {
     let selected = claim(&store, &clock(), claim_request(PORT)).unwrap();
     let other = claim(&store, &clock(), claim_request(PORT + 1)).unwrap();
 
-    assert_eq!(release_claim(&store, PORT, false).unwrap(), selected);
+    assert_eq!(release_claim(&store, PORT, false, None).unwrap(), selected);
     assert_eq!(store.load().unwrap().permanent, [other]);
 }
 
@@ -714,7 +714,7 @@ fn release_claim_refuses_a_lease_only_port_without_writing() {
     let before = registry_and_backup_bytes(&home);
 
     assert_refusal(
-        release_claim(&store, PORT, true),
+        release_claim(&store, PORT, true, None),
         Refused::NotFound { port: PORT },
     );
     assert_eq!(registry_and_backup_bytes(&home), before);
@@ -740,7 +740,7 @@ fn release_claim_requires_force_for_a_shared_service_without_writing_on_refusal(
     let before = registry_and_backup_bytes(&home);
 
     assert_refusal(
-        release_claim(&store, PORT, false),
+        release_claim(&store, PORT, false, None),
         Refused::SharedService {
             port: PORT,
             used_by,
@@ -748,8 +748,46 @@ fn release_claim_requires_force_for_a_shared_service_without_writing_on_refusal(
     );
     assert_eq!(registry_and_backup_bytes(&home), before);
 
-    assert_eq!(release_claim(&store, PORT, true).unwrap(), shared);
+    assert_eq!(release_claim(&store, PORT, true, None).unwrap(), shared);
     assert_eq!(store.load().unwrap().permanent, [other]);
+}
+
+#[test]
+fn release_claim_checks_the_tag_before_force_and_shared_service_guards() {
+    let home = TestHome::new();
+    let store = home.store();
+    let original = claim(
+        &store,
+        &clock(),
+        ClaimRequest {
+            role: Role::Service,
+            ..claim_request(PORT)
+        },
+    )
+    .unwrap();
+    let tag = original.entry_tag();
+    let updated = troll_core::edit_permanent(
+        &store,
+        PORT,
+        &tag,
+        troll_core::PermanentChanges {
+            used_by: Some(vec!["new-dependent".into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let before = registry_and_backup_bytes(&home);
+    for force_shared in [false, true] {
+        assert_refusal(
+            release_claim(&store, PORT, force_shared, Some(&tag)),
+            Refused::Stale { port: PORT },
+        );
+        assert_eq!(registry_and_backup_bytes(&home), before);
+    }
+    assert_eq!(
+        release_claim(&store, PORT, true, Some(&updated.entry_tag())).unwrap(),
+        updated
+    );
 }
 
 #[test]
@@ -944,7 +982,7 @@ expires_at = "2026-11-29T22:15:00Z"
     fs::write(home.path().join("registry.toml.bak"), "schema = 1\n").unwrap();
     let before = registry_and_backup_bytes(&home);
     assert_refusal(
-        release_claim(&store, claim_port, true),
+        release_claim(&store, claim_port, true, None),
         Refused::Ambiguous { port: claim_port },
     );
     assert_eq!(registry_and_backup_bytes(&home), before);

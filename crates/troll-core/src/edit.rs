@@ -14,7 +14,8 @@ pub struct PermanentChanges {
     pub bind: Option<IpAddr>,
     /// An empty list clears the current dependents.
     pub used_by: Option<Vec<String>>,
-    pub container: Option<String>,
+    /// Outer None leaves the field unchanged. Some(None) clears it.
+    pub container: Option<Option<String>>,
     /// Outer None leaves the field unchanged. Some(None) clears it.
     pub web: Option<Option<Web>>,
     /// Outer None leaves the field unchanged. Some(None) clears it.
@@ -56,7 +57,7 @@ pub fn edit_permanent(
             .or(entry.used_by.take())
             .filter(|projects| !projects.is_empty());
         if let Some(container) = changes.container {
-            entry.container = Some(container);
+            entry.container = container;
         }
         if let Some(web) = changes.web {
             entry.web = web;
@@ -113,11 +114,25 @@ fn find_port(registry: &Registry, port: u16, expected_tier: Tier) -> Result<usiz
     Ok(index)
 }
 
-fn check_tag(port: u16, expected: &str, current: &str) -> Result<(), Refused> {
+pub(crate) fn check_tag(port: u16, expected: &str, current: &str) -> Result<(), Refused> {
     if expected != current {
         return Err(Refused::Stale { port });
     }
     Ok(())
+}
+
+impl Registry {
+    /// Compute an app tag from its member tags, independent of registry order.
+    pub fn app_tag<T: AsRef<str> + Ord>(member_tags: impl Iterator<Item = T>) -> String {
+        let mut member_tags: Vec<_> = member_tags.collect();
+        member_tags.sort_unstable();
+        let mut tag = Tag::new(b"app");
+        tag.length(member_tags.len());
+        for member in member_tags {
+            tag.text(member.as_ref());
+        }
+        tag.finish()
+    }
 }
 
 impl Permanent {

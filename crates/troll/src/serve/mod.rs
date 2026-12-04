@@ -196,7 +196,7 @@ async fn periodic_sweep(context: Arc<Context>, mut shutdown: oneshot::Receiver<(
             _ = ticks.tick() => {}
         }
         let context = context.clone();
-        match spawn_blocking(move || build_sweep(&context, false)).await {
+        match spawn_blocking(move || build_sweep(&context, false, None)).await {
             Ok(Ok(result)) => log.line(format_args!(
                 "troll serve sweep removed={} kept_overdue={} kept_unknown={}",
                 result.removed.len(),

@@ -134,6 +134,8 @@ pub(crate) struct AppListOutput {
 #[derive(Serialize)]
 pub(crate) struct AppEntries {
     pub app: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     pub entries: Vec<TaggedPermanent>,
 }
 
@@ -312,6 +314,23 @@ pub struct SweepOutput {
     pub removed: Vec<Lease>,
     pub kept_overdue: Vec<Lease>,
     pub kept_unknown: Vec<Lease>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Vec<LeaseIdentity>>,
+}
+
+#[derive(Serialize)]
+pub struct LeaseIdentity {
+    pub port: u16,
+    #[serde(serialize_with = "serialize_lease_start")]
+    pub leased_at: OffsetDateTime,
+}
+
+fn serialize_lease_start<S: Serializer>(
+    value: &OffsetDateTime,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let text = timestamp(*value).map_err(serde::ser::Error::custom)?;
+    serializer.serialize_str(&text)
 }
 
 pub fn write<T: Serialize>(

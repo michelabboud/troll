@@ -63,6 +63,9 @@ pub enum Refused {
     AppNotFound {
         app: String,
     },
+    StaleApp {
+        app: String,
+    },
     ComponentNotFound {
         app: String,
         component: String,
@@ -121,6 +124,7 @@ impl fmt::Display for Refused {
                 write!(f, "app {app:?} already exists (use `troll app add`)")
             }
             Self::AppNotFound { app } => write!(f, "app {app:?} has no permanent entries"),
+            Self::StaleApp { app } => write!(f, "entry tag for app {app:?} is stale"),
             Self::ComponentNotFound { app, component } => {
                 write!(f, "app {app:?} has no component {component:?}")
             }

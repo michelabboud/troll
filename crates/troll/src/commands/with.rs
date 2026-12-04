@@ -21,7 +21,7 @@ use crate::{
     platform::{self, StopSignal},
 };
 
-use super::{Context, registry::holder};
+use super::{Context, inspect::allocation_snapshot, registry::holder};
 
 // Defaults must fit the persisted registry's project and purpose fields.
 const MAX_PROJECT_CHARS: usize = 64;
@@ -78,7 +78,7 @@ pub(super) fn run(
             Some(components) => troll_core::lease_group(
                 &context.store,
                 policy,
-                &probe,
+                &|| allocation_snapshot(&probe),
                 &SystemClock,
                 LeaseGroupRequest {
                     lease: request,
