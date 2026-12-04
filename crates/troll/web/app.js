@@ -239,6 +239,12 @@ function rowKey(tier, row) {
   return JSON.stringify([tier, row.port, row.bind, row.leased_at ?? null]);
 }
 
+function driftKey(tier, row) {
+  // The separate scans can see different sockets listening on the same endpoint.
+  if (tier === "unregistered") return JSON.stringify([tier, row.port, row.bind]);
+  return rowKey(tier, row);
+}
+
 function rowId(tier, row) {
   if (tier === "unregistered") return `unregistered-socket-${row.id}`;
   const bind = String(row.bind).replaceAll(":", "_").replaceAll(".", "-");
@@ -333,19 +339,19 @@ function matchingRows(now) {
   const kind = kindSelect.value;
   let keys;
   if (driftFilter === "listening_unclaimed") {
-    keys = drift.listening_unclaimed.map(row => rowKey("unregistered", row));
+    keys = drift.listening_unclaimed.map(row => driftKey("unregistered", row));
   } else if (driftFilter === "claimed_silent") {
-    keys = drift.claimed_silent.map(row => rowKey(row.tier, row));
+    keys = drift.claimed_silent.map(row => driftKey(row.tier, row));
   } else if (driftFilter === "leases_expiring") {
-    keys = drift.leases_expiring.map(row => rowKey("lease", row));
+    keys = drift.leases_expiring.map(row => driftKey("lease", row));
   } else if (driftFilter === "zone_conflicts") {
     const conflicted = new Set(drift.zone_conflicts.map(conflict =>
       allocationKey(conflict.tier, conflict)));
     keys = [
       ...permanent.filter(row => conflicted.has(allocationKey("permanent", row)))
-        .map(row => rowKey("permanent", row)),
+        .map(row => driftKey("permanent", row)),
       ...ports.leases.filter(row => conflicted.has(allocationKey("lease", row)))
-        .map(row => rowKey("lease", row)),
+        .map(row => driftKey("lease", row)),
     ];
   }
   const driftKeys = keys && new Set(keys);
@@ -353,7 +359,7 @@ function matchingRows(now) {
     now,
     filtered: Boolean(driftKeys) || kind !== "all",
     matches(tier, row) {
-      return (!driftKeys || driftKeys.has(rowKey(tier, row))) &&
+      return (!driftKeys || driftKeys.has(driftKey(tier, row))) &&
         (kind === "all" || listenerKinds(tier === "unregistered" ? [row] : row.listeners).includes(kind));
     },
   };

@@ -99,7 +99,7 @@ impl fmt::Display for ConfigError {
             } => {
                 write!(
                     f,
-                    "default app range {}-{} overlaps lease range {}-{}. No span of at least {MIN_IMPLICIT_APP_PORTS} ports is free outside the lease range",
+                    "default app range {}-{} overlaps lease range {}-{}. The automatic search found no span of at least {MIN_IMPLICIT_APP_PORTS} ports from port {FIRST_UNPRIVILEGED_PORT} upward outside the lease range",
                     DEFAULT_APP_RANGE.start(),
                     DEFAULT_APP_RANGE.end(),
                     lease.start(),
@@ -119,7 +119,7 @@ impl fmt::Display for ConfigError {
                     let port = lease.start();
                     write!(
                         f,
-                        ". Adjust the lease or ephemeral range to leave room for an explicit app range. For example, free port {port} from the lease range and add `app_range = [{port}, {port}]` to config.toml"
+                        ". Set a disjoint `app_range` in config.toml. If necessary, adjust the lease or ephemeral range to make room. For example, free port {port} from the lease range and add `app_range = [{port}, {port}]` to config.toml"
                     )
                 }
             }
@@ -408,7 +408,18 @@ mod tests {
         assert!(message.contains("10000-19999"), "{message}");
         assert!(message.contains("1024-65000"), "{message}");
         assert!(message.contains("1-1023"), "{message}");
+        assert!(message.contains("from port 1024 upward"), "{message}");
         assert!(message.contains("app_range = [65001, 65535]"), "{message}");
+    }
+
+    #[test]
+    fn recommends_an_explicit_app_range_before_changing_excluded_ranges() {
+        let error =
+            Config::parse(Path::new("config"), "lease_range = [1024, 65535]", None).unwrap_err();
+        let message = error.to_string();
+        let explicit = message.find("Set a disjoint `app_range`").unwrap();
+        let adjust = message.find("adjust the lease or ephemeral range").unwrap();
+        assert!(explicit < adjust, "{message}");
     }
 
     #[test]

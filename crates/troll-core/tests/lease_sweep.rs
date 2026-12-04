@@ -424,13 +424,13 @@ fn confirmed_sweep_reports_unapproved_overdue_and_unknown_leases() {
 fn confirmed_sweep_removes_only_the_approved_bind_of_two_legacy_leases() {
     let home = TestHome::new();
     let clock = clock();
-    let lease = lease_at(PORT, clock.now(), None);
-    let other_bind = Lease {
+    let first = lease_at(PORT, clock.now(), None);
+    let second = Lease {
         bind: "::1".parse().unwrap(),
-        ..lease.clone()
+        ..first.clone()
     };
-    seed(&home, vec![lease.clone(), other_bind.clone()]);
-    let approved = [(lease.port, lease.bind, lease.leased_at)];
+    seed(&home, vec![first.clone(), second.clone()]);
+    let approved = [(second.port, second.bind, second.leased_at)];
     let probes = Probes::default();
     let result = sweep(
         &home.store(),
@@ -441,7 +441,43 @@ fn confirmed_sweep_removes_only_the_approved_bind_of_two_legacy_leases() {
         Some(&approved),
     )
     .unwrap();
-    assert_eq!(result.removed, [lease]);
+    assert_eq!(result.removed, [second]);
     assert!(result.kept.is_empty());
-    assert_eq!(home.store().load().unwrap().lease, [other_bind]);
+    assert_eq!(home.store().load().unwrap().lease, [first]);
+}
+
+#[test]
+fn confirmed_sweep_reports_a_legacy_bind_that_disappeared_after_preview() {
+    let home = TestHome::new();
+    let store = home.store();
+    let clock = clock();
+    let probes = Probes::default();
+    let first = lease_at(PORT, clock.now(), None);
+    let second = Lease {
+        bind: "::1".parse().unwrap(),
+        ..first.clone()
+    };
+    seed(&home, vec![first.clone(), second.clone()]);
+
+    let preview = sweep(&store, &probes, &probes, &clock, true, None).unwrap();
+    assert_eq!(preview.removed, [first.clone(), second.clone()]);
+    let approved = [(second.port, second.bind, second.leased_at)];
+    store
+        .update(|registry| {
+            assert_eq!(registry.lease.pop(), Some(second));
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+
+    let before = registry_bytes(&home);
+    let result = sweep(&store, &probes, &probes, &clock, false, Some(&approved)).unwrap();
+    assert_eq!(
+        result,
+        SweepReport {
+            kept: approved.to_vec(),
+            ..SweepReport::default()
+        }
+    );
+    assert_eq!(store.load().unwrap().lease, [first]);
+    assert_eq!(registry_bytes(&home), before);
 }
