@@ -19,20 +19,14 @@ pub struct ClaimOutput {
     pub schema: u32,
     #[serde(flatten)]
     pub entry: Permanent,
+    pub tag: String,
 }
 
 #[derive(Serialize)]
-pub struct LeaseOutput {
+pub(crate) struct LeaseOutput {
     pub schema: u32,
     #[serde(flatten)]
-    pub entry: Lease,
-}
-
-#[derive(Serialize)]
-pub struct RenewOutput {
-    pub schema: u32,
-    #[serde(flatten)]
-    pub entry: Lease,
+    pub lease: TaggedLease,
 }
 
 #[derive(Serialize)]
@@ -47,14 +41,14 @@ pub(crate) struct LeaseGroupOutput {
     pub schema: u32,
     pub group: String,
     pub contiguous: bool,
-    pub leases: Vec<Lease>,
+    pub leases: Vec<TaggedLease>,
 }
 
 #[derive(Serialize)]
-pub(crate) struct LeaseGroupChangeOutput {
+pub(crate) struct LeaseGroupChangeOutput<T> {
     pub schema: u32,
     pub group: String,
-    pub leases: Vec<Lease>,
+    pub leases: Vec<T>,
 }
 
 #[derive(Serialize)]

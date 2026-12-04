@@ -217,10 +217,9 @@ fn tool_result(reply: &Value, is_error: bool) -> Value {
     structured.clone()
 }
 
-fn original_entry_with_schema(mut entry: Value) -> Value {
-    let fields = entry.as_object_mut().unwrap();
-    assert!(fields.remove("tag").unwrap().is_string());
-    fields.remove("link");
+fn entry_with_schema(mut entry: Value) -> Value {
+    assert!(entry["tag"].is_string());
+    entry.as_object_mut().unwrap().remove("link");
     entry["schema"] = json!(1);
     entry
 }
@@ -410,12 +409,13 @@ fn inline_discovery_and_lease_flow_without_initialize() {
     let port = lease["port"].as_u64().unwrap();
     let check = client.call_inline("troll_check", json!({"port": port}));
     assert_eq!(check["verdict"], "claimed");
-    assert_eq!(lease, original_entry_with_schema(check["lease"][0].clone()));
+    assert_eq!(lease, entry_with_schema(check["lease"][0].clone()));
     let released = client.call_inline(
         "troll_release",
         json!({"port": port, "leased_at": check["lease"][0]["leased_at"]}),
     );
     let mut expected = lease;
+    expected.as_object_mut().unwrap().remove("tag");
     expected["tier"] = json!("lease");
     assert_eq!(released, expected);
     let check = client.call_inline("troll_check", json!({"port": port}));
@@ -507,7 +507,7 @@ fn leases_checks_renews_and_releases_with_cli_json() {
     let check = client.call("troll_check", json!({"port": port}), false);
     assert_eq!(check, fixture.check(port));
     assert_eq!(check["verdict"], "claimed");
-    assert_eq!(lease, original_entry_with_schema(check["lease"][0].clone()));
+    assert_eq!(lease, entry_with_schema(check["lease"][0].clone()));
     assert_eq!(lease["holder"], "mcp-test");
     assert_eq!(lease["holder_pid"], std::process::id());
     assert_eq!(lease["bind"], "::1");
@@ -529,7 +529,7 @@ fn leases_checks_renews_and_releases_with_cli_json() {
     assert!(timestamp(&renewed["expires_at"]) > timestamp(&lease["expires_at"]));
     assert_eq!(
         renewed,
-        original_entry_with_schema(fixture.check(port)["lease"][0].clone())
+        entry_with_schema(fixture.check(port)["lease"][0].clone())
     );
 
     let registry_before = fixture.registry();
@@ -547,6 +547,7 @@ fn leases_checks_renews_and_releases_with_cli_json() {
         false,
     );
     let mut cli_release_shape = renewed;
+    cli_release_shape.as_object_mut().unwrap().remove("tag");
     cli_release_shape["tier"] = json!("lease");
     assert_eq!(released, cli_release_shape);
     let check = client.call("troll_check", json!({"port": port}), false);
@@ -580,10 +581,7 @@ fn renew_and_release_require_identity_and_preserve_replacement_lease() {
     assert_eq!(replacement["port"], port);
     assert_ne!(replacement["leased_at"], original_identity);
     let before = fixture.check(port);
-    assert_eq!(
-        replacement,
-        original_entry_with_schema(before["lease"][0].clone())
-    );
+    assert_eq!(replacement, entry_with_schema(before["lease"][0].clone()));
     for name in ["troll_renew", "troll_release"] {
         let registry_before = fixture.registry();
         let error = client.call(name, json!({"port": port}), true);
@@ -642,10 +640,7 @@ fn release_refuses_permanent_claim() {
     assert_error(&error, "NotFound", 3);
     let check = client.call("troll_check", json!({"port": CLAIM_PORT}), false);
     assert_eq!(check, fixture.check(CLAIM_PORT));
-    assert_eq!(
-        claim,
-        original_entry_with_schema(check["permanent"][0].clone())
-    );
+    assert_eq!(claim, entry_with_schema(check["permanent"][0].clone()));
 
     let listed = client.call("troll_list", json!({"role": "service"}), false);
     assert_eq!(listed, fixture.cli(&["list", "--role", "service"], 0));
@@ -1146,10 +1141,19 @@ fn lease_tool_can_allocate_a_temporary_group() {
     assert_eq!(group["leases"][0]["component"], "web");
     assert_eq!(group["leases"][1]["component"], "db");
     assert!(group["group"].as_str().unwrap().starts_with("g-"));
-    for lease in group["leases"].as_array().unwrap() {
+    let mut expected = group["leases"].clone();
+    for lease in expected.as_array_mut().unwrap() {
         assert_eq!(lease["group"], group["group"]);
+        assert!(
+            lease
+                .as_object_mut()
+                .unwrap()
+                .remove("tag")
+                .unwrap()
+                .is_string()
+        );
     }
     let released = fixture.cli(&["release", "--group", group["group"].as_str().unwrap()], 0);
-    assert_eq!(released["leases"], group["leases"]);
+    assert_eq!(released["leases"], expected);
     client.finish();
 }

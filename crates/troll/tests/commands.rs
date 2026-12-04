@@ -1776,6 +1776,7 @@ fn edit_uses_entry_tags_and_preserves_the_claim_on_refusal() {
     assert_eq!(created["web"], json!({"scheme": "https", "path": "/old"}));
     let check = success(fixture.run(&["check", "8123", "--json"]));
     let tag = check["permanent"][0]["tag"].as_str().unwrap();
+    assert_eq!(created["tag"], tag);
     let listed = success(fixture.run(&["list", "--json"]));
     assert_eq!(listed["services"][0]["tag"], tag);
     assert_eq!(listed["services"][0]["link"], "https://127.0.0.1:8123/old");
@@ -1963,6 +1964,7 @@ fn lease_edit_uses_tags_and_updates_optional_fields() {
     let port = original["port"].as_u64().unwrap().to_string();
     let check = success(fixture.run(&["check", &port, "--json"]));
     let tag = check["lease"][0]["tag"].as_str().unwrap();
+    assert_eq!(original["tag"], tag);
     let listed = success(fixture.run(&["list", "--json"]));
     assert_eq!(listed["leases"][0]["tag"], tag);
     assert!(human(fixture.run(&["check", &port])).contains(tag));
@@ -2388,7 +2390,18 @@ fn lease_groups_print_shell_assignments_and_renew_and_release_under_the_original
         );
     }
     let released = success(fixture.run(&["release", "--group", id, "--json"]));
-    assert_eq!(released["leases"], renewed["leases"]);
+    let mut expected = renewed["leases"].clone();
+    for lease in expected.as_array_mut().unwrap() {
+        assert!(
+            lease
+                .as_object_mut()
+                .unwrap()
+                .remove("tag")
+                .unwrap()
+                .is_string()
+        );
+    }
+    assert_eq!(released["leases"], expected);
     for command in ["renew", "release"] {
         refused_with_subject(
             fixture.run(&[command, "--group", id, "--json"]),

@@ -13,6 +13,7 @@ use std::{
 
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
+use troll_core::Lease;
 use troll_probe::LinuxProbe;
 
 mod support;
@@ -500,16 +501,9 @@ fn live_serve_guards_requests_and_manages_leases() {
     assert!(ports["complete"].is_boolean());
     assert!(ports["skipped_rows"].is_u64());
     assert_eq!(ports["leases"][0]["port"], port);
-    let mut checked = server.get(&port_url).success(200)["lease"][0].take();
-    assert!(
-        checked
-            .as_object_mut()
-            .unwrap()
-            .remove("tag")
-            .unwrap()
-            .is_string()
-    );
-    assert_eq!(checked, lease);
+    assert!(lease["tag"].is_string());
+    assert_eq!(ports["leases"][0]["tag"], lease["tag"]);
+    assert_eq!(server.get(&port_url).success(200)["lease"], json!([lease]));
     let apps = server.get(&format!("{PORTS}?role=%61pp")).success(200);
     assert_eq!(apps["apps"][0]["port"], 8123);
     assert_eq!(apps["leases"], json!([]));
@@ -601,6 +595,10 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
         )
         .success(201);
     lease.as_object_mut().unwrap().remove("schema");
+    let mut entry = lease.clone();
+    let tag = entry.as_object_mut().unwrap().remove("tag").unwrap();
+    let entry: Lease = serde_json::from_value(entry).unwrap();
+    assert_eq!(tag, entry.entry_tag());
     let port = lease["port"].as_u64().unwrap();
     let release = format!("{LEASES}/{port}");
     let renew = format!("{release}/renew");
@@ -628,7 +626,7 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
     );
 
     let leased_at = lease["leased_at"].as_str().unwrap();
-    let renewed = server
+    let mut renewed = server
         .mutate(
             "POST",
             &renew,
@@ -637,6 +635,13 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
         .success(200);
     assert_eq!(renewed["leased_at"], leased_at);
     assert_ne!(renewed["expires_at"], lease["expires_at"]);
+    assert!(renewed["tag"].is_string());
+    assert_ne!(renewed["tag"], tag);
+    renewed.as_object_mut().unwrap().remove("schema");
+    assert_eq!(
+        server.get(&format!("{PORTS}/{port}")).success(200)["lease"],
+        json!([renewed])
+    );
     server
         .mutate("DELETE", &format!("{release}?leased_at={leased_at}"), "")
         .success(200);

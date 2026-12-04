@@ -2045,6 +2045,7 @@ mod tests {
         let other_port = leases[1]["port"].as_u64().unwrap();
         assert_ne!(port, other_port);
         let lease_path = format!("/leases/{port}");
+        let tag = leases[0]["tag"].as_str().unwrap();
         let checked = console
             .call(
                 Method::GET,
@@ -2054,7 +2055,7 @@ mod tests {
                 StatusCode::OK,
             )
             .await;
-        let tag = checked["lease"][0]["tag"].as_str().unwrap();
+        assert_eq!(checked["lease"], json!([leases[0]]));
         let list = console
             .call(Method::GET, "/ports", None, None, StatusCode::OK)
             .await;
@@ -2107,7 +2108,7 @@ mod tests {
             )
             .await;
         let lower_bound = OffsetDateTime::now_utc() + troll_core::DEFAULT_LEASE_MAX;
-        let renewed = console
+        let mut renewed = console
             .call(
                 Method::POST,
                 &renew_path,
@@ -2134,6 +2135,11 @@ mod tests {
         let released = console
             .call(Method::DELETE, &group_path, None, None, StatusCode::OK)
             .await;
+        for lease in renewed["leases"].as_array_mut().unwrap() {
+            let tag = lease.as_object_mut().unwrap().remove("tag").unwrap();
+            let entry: troll_core::Lease = serde_json::from_value(lease.clone()).unwrap();
+            assert_eq!(tag, entry.entry_tag());
+        }
         assert_eq!(released["leases"], renewed["leases"]);
         let missing = console
             .call(
