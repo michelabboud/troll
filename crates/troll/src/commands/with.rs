@@ -1,6 +1,6 @@
 use std::{
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     future::ready,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -9,9 +9,13 @@ use std::{
 };
 
 use serde::Serialize;
-use troll_core::{Lease, LeaseRequest, Store, SystemClock};
+use troll_core::{
+    Lease, LeaseGroup, LeaseGroupRequest, LeaseRequest, OperationError, Refused, Store,
+    SystemClock, UpdateError, component_env_name,
+};
 
 use crate::{
+    cli::WithCommand,
     error::CliError,
     output::{SCHEMA, stderr_json, timestamp},
     platform::{self, StopSignal},
@@ -34,10 +38,13 @@ pub(super) fn run(
     context: &Context,
     project: Option<String>,
     purpose: Option<String>,
-    arguments: &[OsString],
+    command: &WithCommand,
     json: bool,
 ) -> Result<i32, CliError> {
-    let (program, args) = arguments.split_first().expect("clap requires a command");
+    let (program, args) = command
+        .arguments
+        .split_first()
+        .expect("clap requires a command");
     let project = match project {
         Some(project) => project,
         None => {
@@ -58,23 +65,33 @@ pub(super) fn run(
         // Catch startup cancellation while acquiring the lease.
         let mut signals = Signals::install()
             .map_err(|error| CliError::WithSetup("install child supervision handlers", error))?;
-        let lease = troll_core::lease(
-            &context.store,
-            &context.config.policy,
-            &probe,
-            &SystemClock,
-            LeaseRequest {
-                project,
-                purpose,
-                holder: holder(),
-                holder_pid: Some(process::id()),
-                duration: None,
-                bind: None,
-            },
-        );
+        let request = LeaseRequest {
+            project,
+            purpose,
+            holder: holder(),
+            holder_pid: Some(process::id()),
+            duration: None,
+            bind: None,
+        };
+        let policy = &context.config.policy;
+        let allocation = match &command.group {
+            Some(components) => troll_core::lease_group(
+                &context.store,
+                policy,
+                &probe,
+                &SystemClock,
+                LeaseGroupRequest {
+                    lease: request,
+                    components: components.clone(),
+                },
+            )
+            .map(Allocation::Group),
+            None => troll_core::lease(&context.store, policy, &probe, &SystemClock, request)
+                .map(Allocation::Single),
+        };
         let cancelled = signals.pending_stop().await;
-        let lease = match lease {
-            Ok(lease) => lease,
+        let allocation = match allocation {
+            Ok(allocation) => allocation,
             Err(error) => {
                 let Some(received) = cancelled else {
                     return Err(error.into());
@@ -97,14 +114,12 @@ pub(super) fn run(
             }
         };
 
-        let port = lease.port.to_string();
+        let group = allocation.group_report();
         // Keep the std child handle from spawn onwards. Inherited stdio needs
         // no async driver setup that could fail after starting the process.
         let mut command = Command::new(program);
-        command
-            .args(args)
-            .env("PORT", &port)
-            .env("TROLL_PORT", &port);
+        command.args(args);
+        allocation.set_env(&mut command);
         let cancelled = match cancelled {
             Some(received) => Some(received),
             None => signals.pending_stop().await,
@@ -118,12 +133,15 @@ pub(super) fn run(
         } else {
             match command.spawn() {
                 Ok(mut child) => {
-                    report(
+                    allocation.report_started(json, group.as_ref());
+                    match wait_for_child(
+                        &mut child,
+                        async || signals.next().await,
                         json,
-                        Event::Started { lease: &lease },
-                        format_args!("Leased port {} for {}.", lease.port, lease.project),
-                    );
-                    match wait_for_child(&mut child, async || signals.next().await, json).await {
+                        group.as_ref(),
+                    )
+                    .await
+                    {
                         Ok(status) => {
                             let status = ChildStatus::from(status);
                             (Some(status), status.shell_code(), None)
@@ -143,7 +161,7 @@ pub(super) fn run(
             }
         };
 
-        let release = match release_lease(&context.store, &lease) {
+        let release = match allocation.release(&context.store) {
             Ok(true) => Release::Released,
             Ok(false) => Release::AlreadyAbsent,
             Err(error) => {
@@ -152,13 +170,15 @@ pub(super) fn run(
                 }
                 Release::Failed {
                     message: error.to_string(),
-                    lease: &lease,
+                    lease: allocation.single(),
+                    leases: allocation.group_leases(),
                 }
             }
         };
         report_finished(
             json,
-            lease.port,
+            &allocation,
+            group.as_ref(),
             status,
             exit_code,
             error.as_deref(),
@@ -242,6 +262,117 @@ fn default_purpose(program: &Path) -> String {
         )
 }
 
+enum Allocation {
+    Single(Lease),
+    Group(LeaseGroup),
+}
+
+impl Allocation {
+    fn single(&self) -> Option<&Lease> {
+        match self {
+            Self::Single(lease) => Some(lease),
+            Self::Group(_) => None,
+        }
+    }
+
+    fn group_leases(&self) -> Option<&[Lease]> {
+        match self {
+            Self::Single(_) => None,
+            Self::Group(group) => Some(&group.leases),
+        }
+    }
+
+    fn group_report(&self) -> Option<GroupReport<'_>> {
+        let Self::Group(group) = self else {
+            return None;
+        };
+        Some(GroupReport {
+            group: &group.group,
+            components: group
+                .leases
+                .iter()
+                .map(|lease| ComponentPort {
+                    component: lease
+                        .component
+                        .as_deref()
+                        .expect("group leases have components"),
+                    port: lease.port,
+                })
+                .collect(),
+        })
+    }
+
+    fn set_env(&self, command: &mut Command) {
+        match self {
+            Self::Single(lease) => {
+                let port = lease.port.to_string();
+                command.env("PORT", &port).env("TROLL_PORT", &port);
+            }
+            Self::Group(group) => {
+                command
+                    .env_remove("PORT")
+                    .env_remove("TROLL_PORT")
+                    .env("TROLL_GROUP", &group.group);
+                for lease in &group.leases {
+                    let component = lease
+                        .component
+                        .as_deref()
+                        .expect("group leases have components");
+                    command.env(component_env_name(component), lease.port.to_string());
+                }
+            }
+        }
+    }
+
+    fn report_started(&self, json: bool, group: Option<&GroupReport<'_>>) {
+        let event = Event::Started {
+            lease: self.single(),
+            group,
+        };
+        match self {
+            Self::Single(lease) => report(
+                json,
+                event,
+                format_args!("Leased port {} for {}.", lease.port, lease.project),
+            ),
+            Self::Group(group) => report(
+                json,
+                event,
+                format_args!(
+                    "Leased group {} with {} ports.",
+                    group.group,
+                    group.leases.len()
+                ),
+            ),
+        }
+    }
+
+    fn release(&self, store: &Store) -> Result<bool, CliError> {
+        match self {
+            Self::Single(lease) => release_lease(store, lease),
+            Self::Group(group) => {
+                let expected: Vec<_> = group
+                    .leases
+                    .iter()
+                    .map(|lease| (lease.port, lease.leased_at))
+                    .collect();
+                let holder = &group
+                    .leases
+                    .first()
+                    .expect("a group has at least one lease")
+                    .holder;
+                match troll_core::release_group(store, &group.group, holder, Some(&expected)) {
+                    Ok(released) => Ok(!released.is_empty()),
+                    Err(UpdateError::Operation(OperationError::Refused(
+                        Refused::GroupNotFound { .. },
+                    ))) => Ok(false),
+                    Err(error) => Err(error.into()),
+                }
+            }
+        }
+    }
+}
+
 fn release_lease(store: &Store, lease: &Lease) -> Result<bool, CliError> {
     Ok(store.update::<_, troll_core::OperationError>(|registry| {
         // Keep renewals of this lease eligible for cleanup. A manual release
@@ -264,6 +395,7 @@ async fn wait_for_child(
     child: &mut Child,
     mut next_signal: impl AsyncFnMut() -> Option<StopSignal>,
     json: bool,
+    group: Option<&GroupReport<'_>>,
 ) -> io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
@@ -283,6 +415,7 @@ async fn wait_for_child(
             report(
                 json,
                 Event::SignalForwardFailed {
+                    group,
                     signal,
                     message: &message,
                 },
@@ -425,7 +558,25 @@ impl ChildStatus {
 enum Release<'a> {
     Released,
     AlreadyAbsent,
-    Failed { message: String, lease: &'a Lease },
+    Failed {
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lease: Option<&'a Lease>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        leases: Option<&'a [Lease]>,
+    },
+}
+
+#[derive(Serialize)]
+struct ComponentPort<'a> {
+    component: &'a str,
+    port: u16,
+}
+
+#[derive(Serialize)]
+struct GroupReport<'a> {
+    group: &'a str,
+    components: Vec<ComponentPort<'a>>,
 }
 
 #[derive(Serialize)]
@@ -439,10 +590,16 @@ struct Diagnostic<'a> {
 #[serde(tag = "event", rename_all = "snake_case")]
 enum Event<'a> {
     Started {
-        lease: &'a Lease,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lease: Option<&'a Lease>,
+        #[serde(flatten)]
+        group: Option<&'a GroupReport<'a>>,
     },
     Finished {
-        port: u16,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+        #[serde(flatten)]
+        group: Option<&'a GroupReport<'a>>,
         status: Option<ChildStatus>,
         exit_code: i32,
         release: Release<'a>,
@@ -455,6 +612,8 @@ enum Event<'a> {
         error: &'a str,
     },
     SignalForwardFailed {
+        #[serde(flatten)]
+        group: Option<&'a GroupReport<'a>>,
         signal: &'a str,
         message: &'a str,
     },
@@ -473,7 +632,8 @@ fn report(json: bool, event: Event<'_>, human: std::fmt::Arguments<'_>) {
 
 fn report_finished(
     json: bool,
-    port: u16,
+    allocation: &Allocation,
+    group: Option<&GroupReport<'_>>,
     status: Option<ChildStatus>,
     exit_code: i32,
     error: Option<&str>,
@@ -483,7 +643,8 @@ fn report_finished(
         stderr_json(&Diagnostic {
             schema: SCHEMA,
             event: Event::Finished {
-                port,
+                port: allocation.single().map(|lease| lease.port),
+                group,
                 status,
                 exit_code,
                 release,
@@ -497,30 +658,46 @@ fn report_finished(
     if let Some(error) = error {
         let _ = writeln!(out, "{error}");
     }
-    match release {
-        Release::Released => {
-            let _ = writeln!(out, "Released port {port}.");
+    match (allocation, release) {
+        (Allocation::Single(lease), Release::Released) => {
+            let _ = writeln!(out, "Released port {}.", lease.port);
         }
-        Release::AlreadyAbsent => {
-            let _ = writeln!(out, "Lease on port {port} was already absent.");
+        (Allocation::Single(lease), Release::AlreadyAbsent) => {
+            let _ = writeln!(out, "Lease on port {} was already absent.", lease.port);
         }
-        Release::Failed { message, lease } => {
-            let holder_pid = lease
-                .holder_pid
-                .map_or_else(|| "unknown".into(), |pid| pid.to_string());
-            let leased_at =
-                timestamp(lease.leased_at).unwrap_or_else(|_| lease.leased_at.to_string());
-            let _ = writeln!(
-                out,
-                "Could not release port {port} (bind {}, holder {:?}, holder PID {holder_pid}, leased at {leased_at}): {message}",
-                lease.bind, lease.holder,
-            );
-            let _ = writeln!(
-                out,
-                "Release it with `troll release {port} --leased-at {leased_at}` or let it expire."
-            );
+        (Allocation::Group(group), Release::Released) => {
+            let _ = writeln!(out, "Released leases for group {}.", group.group);
         }
+        (Allocation::Group(group), Release::AlreadyAbsent) => {
+            let _ = writeln!(out, "Leases for group {} were already absent.", group.group);
+        }
+        (allocation, Release::Failed { message, .. }) => match allocation {
+            Allocation::Single(lease) => write_release_failure(&mut out, lease, &message),
+            Allocation::Group(group) => {
+                let _ = writeln!(out, "Could not release group {}.", group.group);
+                for lease in &group.leases {
+                    write_release_failure(&mut out, lease, &message);
+                }
+            }
+        },
     }
+}
+
+fn write_release_failure(out: &mut impl Write, lease: &Lease, message: &str) {
+    let port = lease.port;
+    let holder_pid = lease
+        .holder_pid
+        .map_or_else(|| "unknown".into(), |pid| pid.to_string());
+    let leased_at = timestamp(lease.leased_at).unwrap_or_else(|_| lease.leased_at.to_string());
+    let _ = writeln!(
+        out,
+        "Could not release port {port} (bind {}, holder {:?}, holder PID {holder_pid}, leased at {leased_at}): {message}",
+        lease.bind, lease.holder,
+    );
+    let _ = writeln!(
+        out,
+        "Release it with `troll release {port} --leased-at {leased_at}` or let it expire."
+    );
 }
 
 #[cfg(all(test, unix))]
@@ -530,6 +707,64 @@ mod tests {
     use crate::test_support::TempDir;
 
     use super::*;
+
+    #[test]
+    fn parses_group_options_and_serializes_the_group_diagnostic() {
+        use clap::Parser;
+        use serde_json::json;
+
+        let cli = crate::cli::Cli::try_parse_from([
+            "troll",
+            "with",
+            "--group",
+            "front-end,db",
+            "--json",
+            "--",
+            "p",
+            "--group",
+            "child-value",
+        ])
+        .unwrap();
+        let Some(crate::cli::Command::With { command, .. }) = cli.command else {
+            panic!("expected the with subcommand");
+        };
+        assert!(cli.json);
+        assert_eq!(command.group.as_deref().unwrap(), ["front-end", "db"]);
+        assert_eq!(command.arguments, ["p", "--group", "child-value"]);
+
+        let group = GroupReport {
+            group: "g-0123456789ab",
+            components: vec![
+                ComponentPort {
+                    component: "front-end",
+                    port: 20000,
+                },
+                ComponentPort {
+                    component: "db",
+                    port: 20001,
+                },
+            ],
+        };
+        let diagnostic = Diagnostic {
+            schema: SCHEMA,
+            event: Event::Started {
+                lease: None,
+                group: Some(&group),
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(diagnostic).unwrap(),
+            json!({
+                "schema": 1,
+                "event": "started",
+                "group": "g-0123456789ab",
+                "components": [
+                    {"component": "front-end", "port": 20000},
+                    {"component": "db", "port": 20001},
+                ],
+            })
+        );
+    }
 
     #[test]
     fn child_poll_reaps_an_exit_without_sigchld() {
@@ -557,6 +792,7 @@ mod tests {
                         std::future::pending().await
                     },
                     false,
+                    None,
                 ),
             )
             .await

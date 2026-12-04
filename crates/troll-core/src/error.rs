@@ -7,16 +7,68 @@ use crate::{PolicyError, SCHEMA_VERSION, ValidationError};
 /// An allocation or mutation the caller may report as a refusal (exit 3).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Refused {
-    PortTaken { port: u16, by: String },
-    RangeExhausted { range: RangeInclusive<u16> },
-    NotHolder { port: u16, holder: String },
-    SharedService { port: u16, used_by: Vec<String> },
-    ServiceHasDependents { port: u16 },
-    NotFound { port: u16 },
-    Changed { port: u16 },
-    Stale { port: u16 },
-    DurationTooLong { max: SignedDuration },
-    Ambiguous { port: u16 },
+    PortTaken {
+        port: u16,
+        by: String,
+    },
+    RangeExhausted {
+        range: RangeInclusive<u16>,
+    },
+    NotHolder {
+        port: u16,
+        holder: String,
+    },
+    SharedService {
+        port: u16,
+        used_by: Vec<String>,
+    },
+    ServiceHasDependents {
+        port: u16,
+    },
+    NotFound {
+        port: u16,
+    },
+    Changed {
+        port: u16,
+    },
+    Stale {
+        port: u16,
+    },
+    DurationTooLong {
+        max: SignedDuration,
+    },
+    Ambiguous {
+        port: u16,
+    },
+    AllocationExhausted {
+        range: RangeInclusive<u16>,
+        wanted: usize,
+    },
+    InZone {
+        port: u16,
+        label: String,
+    },
+    AppAlreadyExists {
+        app: String,
+    },
+    AppNotFound {
+        app: String,
+    },
+    ComponentNotFound {
+        app: String,
+        component: String,
+    },
+    ConfirmationMismatch {
+        app: String,
+    },
+    AppHasDependents {
+        app: String,
+        port: u16,
+        used_by: Vec<String>,
+    },
+    GroupNotFound {
+        group: String,
+    },
 }
 
 impl fmt::Display for Refused {
@@ -46,6 +98,27 @@ impl fmt::Display for Refused {
             Self::Stale { port } => write!(f, "entry tag for port {port} is stale"),
             Self::DurationTooLong { max } => write!(f, "lease duration exceeds {max}"),
             Self::Ambiguous { port } => write!(f, "more than one entry matches port {port}"),
+            Self::AllocationExhausted { range, wanted } => write!(
+                f,
+                "could not allocate {wanted} free ports in range {}–{}",
+                range.start(),
+                range.end()
+            ),
+            Self::InZone { port, label } => write!(f, "port {port} is in enabled zone {label:?}"),
+            Self::AppAlreadyExists { app } => {
+                write!(f, "app {app:?} already exists (use `troll app add`)")
+            }
+            Self::AppNotFound { app } => write!(f, "app {app:?} has no permanent entries"),
+            Self::ComponentNotFound { app, component } => {
+                write!(f, "app {app:?} has no component {component:?}")
+            }
+            Self::ConfirmationMismatch { app } => write!(f, "confirmation must match app {app:?}"),
+            Self::AppHasDependents { app, port, used_by } => write!(
+                f,
+                "cannot release app {app:?} because port {port} is used by {}",
+                used_by.join(", ")
+            ),
+            Self::GroupNotFound { group } => write!(f, "no leases match group {group:?}"),
         }
     }
 }

@@ -41,6 +41,10 @@ pub enum ConfigError {
         lease: RangeInclusive<u16>,
         ephemeral: RangeInclusive<u16>,
     },
+    AppEphemeralOverlap {
+        app: RangeInclusive<u16>,
+        ephemeral: RangeInclusive<u16>,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -54,12 +58,28 @@ impl fmt::Display for ConfigError {
                 "sweep_interval must be at most {} days",
                 MAX_SWEEP_INTERVAL.whole_days(),
             ),
+            Self::Policy(
+                error @ (PolicyError::EmptyAppRange
+                | PolicyError::ZeroAppPort
+                | PolicyError::AppLeaseOverlap
+                | PolicyError::AppEphemeralOverlap),
+            ) => {
+                write!(f, "invalid app policy: {error}")
+            }
             Self::Policy(error) => write!(f, "invalid lease policy: {error}"),
             Self::EphemeralOverlap { lease, ephemeral } => write!(
                 f,
                 "lease range {}-{} overlaps the operating system's ephemeral range {}-{}",
                 lease.start(),
                 lease.end(),
+                ephemeral.start(),
+                ephemeral.end()
+            ),
+            Self::AppEphemeralOverlap { app, ephemeral } => write!(
+                f,
+                "app range {}-{} overlaps the operating system's ephemeral range {}-{}",
+                app.start(),
+                app.end(),
                 ephemeral.start(),
                 ephemeral.end()
             ),
@@ -73,9 +93,10 @@ impl std::error::Error for ConfigError {
             Self::Toml(error) => Some(error),
             Self::Duration { source, .. } => Some(source),
             Self::Policy(error) => Some(error),
-            Self::ZeroServicePort | Self::SweepIntervalTooLong | Self::EphemeralOverlap { .. } => {
-                None
-            }
+            Self::ZeroServicePort
+            | Self::SweepIntervalTooLong
+            | Self::EphemeralOverlap { .. }
+            | Self::AppEphemeralOverlap { .. } => None,
         }
     }
 }
@@ -87,6 +108,7 @@ struct Fields {
     lease_default: Option<String>,
     lease_max: Option<String>,
     lease_range: Option<[u16; 2]>,
+    app_range: Option<[u16; 2]>,
     project_roots: Option<Vec<PathBuf>>,
     third_party: Option<Vec<String>>,
     service_port: Option<u16>,
@@ -120,6 +142,9 @@ impl Config {
         if let Some([first, last]) = fields.lease_range {
             policy.lease_range = first..=last;
         }
+        if let Some([first, last]) = fields.app_range {
+            policy.app_range = first..=last;
+        }
         policy
             .validate(os_ephemeral.clone())
             .map_err(|error| match (error, os_ephemeral) {
@@ -127,6 +152,12 @@ impl Config {
                     lease: policy.lease_range.clone(),
                     ephemeral,
                 },
+                (PolicyError::AppEphemeralOverlap, Some(ephemeral)) => {
+                    ConfigError::AppEphemeralOverlap {
+                        app: policy.app_range.clone(),
+                        ephemeral,
+                    }
+                }
                 (error, _) => ConfigError::Policy(error),
             })?;
 
@@ -176,10 +207,48 @@ mod tests {
         let config = Config::parse(home, "", None).unwrap();
         assert_eq!(config.registry_home, home);
         assert_eq!(config.policy, Policy::default());
+        assert_eq!(config.policy.app_range, 10000..=19999);
         assert_eq!(config.project_roots, None);
         assert_eq!(config.third_party, None);
         assert_eq!(config.service_port, None);
         assert_eq!(config.sweep_interval, Duration::from_secs(3600));
+    }
+
+    #[test]
+    fn parses_custom_app_range() {
+        let config =
+            Config::parse(Path::new("config"), "app_range = [30000, 31000]", None).unwrap();
+        assert_eq!(config.policy.app_range, 30000..=31000);
+    }
+
+    #[test]
+    fn refuses_invalid_app_ranges() {
+        for (text, expected) in [
+            ("app_range = [10001, 10000]", PolicyError::EmptyAppRange),
+            ("app_range = [0, 10000]", PolicyError::ZeroAppPort),
+            ("app_range = [10000, 20000]", PolicyError::AppLeaseOverlap),
+            ("lease_range = [19000, 20000]", PolicyError::AppLeaseOverlap),
+        ] {
+            let error = Config::parse(Path::new("config"), text, None).unwrap_err();
+            assert!(
+                matches!(error, ConfigError::Policy(actual) if actual == expected),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn reports_both_ranges_for_ephemeral_app_overlap() {
+        let error = Config::parse(
+            Path::new("config"),
+            "app_range = [29000, 30000]",
+            Some(30000..=40000),
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(matches!(error, ConfigError::AppEphemeralOverlap { .. }));
+        assert!(message.contains("app range 29000-30000"));
+        assert!(message.contains("ephemeral range 30000-40000"));
     }
 
     #[test]

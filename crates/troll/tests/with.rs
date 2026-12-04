@@ -747,3 +747,129 @@ fn pty_directed_sigterm_is_forwarded_in_the_foreground() {
     assert!(fixture.leases().is_empty());
     eprintln!("PTY test ran: directed SIGTERM forwarded from the foreground");
 }
+
+#[test]
+fn group_exports_component_ports_and_reports_them_through_normal_exit() {
+    let fixture = Fixture::new();
+    let script = r#"
+        test -z "${PORT+x}" && test -z "${TROLL_PORT+x}" || exit 8
+        printf '%s\n' "$TROLL_GROUP" "$PORT_A" "$PORT_B"
+    "#;
+    let mut command = fixture.with_shell(
+        &[
+            "--json",
+            "--group",
+            "a,b",
+            "--project",
+            "stack",
+            "--purpose",
+            "preview",
+        ],
+        script,
+        &[],
+    );
+    command
+        .env("PORT", "inherited")
+        .env("TROLL_PORT", "inherited");
+    let output = fixture.start(command).finish();
+    assert_status(&output, 0);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut lines = stdout.lines();
+    let group = lines.next().unwrap();
+    let a: u16 = lines.next().unwrap().parse().unwrap();
+    let b: u16 = lines.next().unwrap().parse().unwrap();
+    assert!(group.starts_with("g-") && group.len() == 14);
+    assert_ne!(a, b);
+    assert!(lines.next().is_none());
+    let diagnostics = events(&output);
+    assert_eq!(diagnostics.len(), 2);
+    for (event, expected) in diagnostics.iter().zip(["started", "finished"]) {
+        assert_eq!(event["event"], expected);
+        assert_eq!(event["group"], group);
+        assert_eq!(
+            event["components"],
+            json!([
+                {"component": "a", "port": a},
+                {"component": "b", "port": b},
+            ])
+        );
+        assert!(event.get("port").is_none());
+    }
+    assert_eq!(diagnostics[1]["release"]["result"], "released");
+    assert!(fixture.leases().is_empty());
+}
+
+#[test]
+fn group_releases_after_a_failing_child() {
+    let fixture = Fixture::new();
+    let output = fixture.run_shell(&["--json", "--group", "a,b"], "exit 37", &[]);
+    assert_status(&output, 37);
+    assert_eq!(events(&output)[1]["release"]["result"], "released");
+    assert!(fixture.leases().is_empty());
+}
+
+#[test]
+fn group_releases_after_a_spawn_failure() {
+    let fixture = Fixture::new();
+    let mut command = fixture.command(BIN);
+    command
+        .args(["with", "--json", "--group", "a,b", "--"])
+        .arg(fixture.root().join("unstartable"));
+    let output = fixture.start(command).finish();
+    assert_status(&output, 127);
+    let diagnostics = events(&output);
+    assert_eq!(diagnostics.len(), 1);
+    let finished = &diagnostics[0];
+    assert_eq!(finished["event"], "finished");
+    assert!(finished["group"].as_str().unwrap().starts_with("g-"));
+    assert_eq!(finished["components"].as_array().unwrap().len(), 2);
+    assert!(finished["status"].is_null());
+    assert_eq!(finished["release"]["result"], "released");
+    assert!(fixture.leases().is_empty());
+}
+
+#[test]
+fn refused_group_exits_three_before_spawning() {
+    let fixture = Fixture::new();
+    fixture.config("lease_range = [20000, 20000]\n");
+    let output = fixture.run_shell(&["--json", "--group", "a,b"], MARK_READY, &[]);
+    assert_status(&output, 3);
+    let diagnostics = events(&output);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0]["error"]["kind"], "AllocationExhausted");
+    assert!(!fixture.root().join("child-pid").exists());
+    assert!(fixture.leases().is_empty());
+}
+
+#[test]
+fn group_releases_after_sigterm_reaches_its_child() {
+    let fixture = Fixture::new();
+    let script = format!(
+        "trap 'printf \"TERM\\n\" >> \"$1/received\"; exit 42' TERM\n{MARK_READY}\n{WAIT_FOR_STOP}"
+    );
+    let mut running =
+        fixture.start(fixture.with_shell(&["--json", "--group", "a,b"], &script, &[]));
+    fixture.child_pid();
+    let leases = fixture.leases();
+    assert_eq!(leases.len(), 2);
+    let group = leases[0].group.as_deref().unwrap();
+    let expected = json!([
+        {"component": "a", "port": leases[0].port},
+        {"component": "b", "port": leases[1].port},
+    ]);
+    assert_eq!(leases[1].group.as_deref(), Some(group));
+    assert_eq!(leases[0].holder_pid, Some(running.id()));
+
+    send("TERM", i64::from(running.id()));
+    let output = running.finish();
+    assert_status(&output, 42);
+    assert_eq!(fixture.received(), ["TERM"]);
+    assert!(fixture.leases().is_empty());
+
+    let diagnostics = events(&output);
+    assert_eq!(diagnostics.len(), 2);
+    assert_eq!(diagnostics[1]["group"], group);
+    assert_eq!(diagnostics[1]["components"], expected);
+    assert_eq!(diagnostics[1]["release"]["result"], "released");
+}

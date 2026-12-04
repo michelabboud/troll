@@ -1,10 +1,18 @@
-use std::{collections::HashSet, fmt, net::IpAddr, ops::RangeInclusive};
+use std::{
+    collections::HashSet,
+    fmt,
+    net::IpAddr,
+    ops::RangeInclusive,
+    process,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use time::{OffsetDateTime, SignedDuration};
 
 use crate::{
-    Clock, DEFAULT_BIND, Entry, Lease, ListenerCheck, OperationError, ProcessCheck, Refused, Store,
-    Tier, UpdateError,
+    Clock, DEFAULT_BIND, Entry, Lease, ListenerCheck, OperationError, ProcessCheck, Refused,
+    Registry, Store, Tier, UpdateError,
+    app::validate_component_list,
     model::utc_timestamp::in_utc,
     ops::{check_holder, check_lease_identity, only_match},
     validate::validate_lease_fields,
@@ -13,12 +21,14 @@ use crate::{
 pub const DEFAULT_LEASE_DURATION: SignedDuration = SignedDuration::hours(24);
 pub const DEFAULT_LEASE_MAX: SignedDuration = SignedDuration::days(7);
 pub const DEFAULT_LEASE_RANGE: RangeInclusive<u16> = 20000..=24999;
+pub const DEFAULT_APP_RANGE: RangeInclusive<u16> = 10000..=19999;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Policy {
     pub lease_default: SignedDuration,
     pub lease_max: SignedDuration,
     pub lease_range: RangeInclusive<u16>,
+    pub app_range: RangeInclusive<u16>,
 }
 
 impl Default for Policy {
@@ -27,6 +37,7 @@ impl Default for Policy {
             lease_default: DEFAULT_LEASE_DURATION,
             lease_max: DEFAULT_LEASE_MAX,
             lease_range: DEFAULT_LEASE_RANGE,
+            app_range: DEFAULT_APP_RANGE,
         }
     }
 }
@@ -38,6 +49,10 @@ pub enum PolicyError {
     EphemeralOverlap,
     NonPositiveDuration,
     DefaultExceedsMax,
+    EmptyAppRange,
+    ZeroAppPort,
+    AppLeaseOverlap,
+    AppEphemeralOverlap,
 }
 
 impl fmt::Display for PolicyError {
@@ -48,6 +63,12 @@ impl fmt::Display for PolicyError {
             Self::EphemeralOverlap => "lease range overlaps the operating system's ephemeral range",
             Self::NonPositiveDuration => "lease default and maximum durations must be positive",
             Self::DefaultExceedsMax => "default lease duration exceeds the lease maximum",
+            Self::EmptyAppRange => "app range must contain at least one port",
+            Self::ZeroAppPort => "app range must exclude port 0",
+            Self::AppLeaseOverlap => "app range overlaps the lease range",
+            Self::AppEphemeralOverlap => {
+                "app range overlaps the operating system's ephemeral range"
+            }
         })
     }
 }
@@ -55,7 +76,7 @@ impl fmt::Display for PolicyError {
 impl std::error::Error for PolicyError {}
 
 impl Policy {
-    /// Check lease settings and, when supplied, their separation from the OS range.
+    /// Check allocation settings and, when supplied, separation from the OS range.
     pub fn validate(&self, os_ephemeral: Option<RangeInclusive<u16>>) -> Result<(), PolicyError> {
         if self.lease_range.is_empty() {
             return Err(PolicyError::EmptyRange);
@@ -69,15 +90,31 @@ impl Policy {
         if self.lease_default > self.lease_max {
             return Err(PolicyError::DefaultExceedsMax);
         }
-        if let Some(ephemeral) = os_ephemeral
-            && !ephemeral.is_empty()
-            && self.lease_range.start() <= ephemeral.end()
-            && ephemeral.start() <= self.lease_range.end()
+        if let Some(ephemeral) = &os_ephemeral
+            && ranges_overlap(&self.lease_range, ephemeral)
         {
             return Err(PolicyError::EphemeralOverlap);
         }
+        if self.app_range.is_empty() {
+            return Err(PolicyError::EmptyAppRange);
+        }
+        if self.app_range.contains(&0) {
+            return Err(PolicyError::ZeroAppPort);
+        }
+        if ranges_overlap(&self.app_range, &self.lease_range) {
+            return Err(PolicyError::AppLeaseOverlap);
+        }
+        if let Some(ephemeral) = &os_ephemeral
+            && ranges_overlap(&self.app_range, ephemeral)
+        {
+            return Err(PolicyError::AppEphemeralOverlap);
+        }
         Ok(())
     }
+}
+
+fn ranges_overlap(left: &RangeInclusive<u16>, right: &RangeInclusive<u16>) -> bool {
+    !right.is_empty() && left.start() <= right.end() && right.start() <= left.end()
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +127,113 @@ pub struct LeaseRequest {
     pub bind: Option<IpAddr>,
 }
 
+impl LeaseRequest {
+    fn into_lease(self, port: u16, leased_at: OffsetDateTime, expires_at: OffsetDateTime) -> Lease {
+        Lease {
+            port,
+            bind: self.bind.unwrap_or(DEFAULT_BIND),
+            project: self.project,
+            purpose: self.purpose,
+            holder: self.holder,
+            holder_pid: self.holder_pid,
+            leased_at,
+            expires_at,
+            component: None,
+            group: None,
+        }
+    }
+
+    fn validate_fields(&self, policy: &Policy) -> Result<(), UpdateError<OperationError>> {
+        validate_lease_fields(
+            Entry {
+                tier: Tier::Lease,
+                index: 0,
+                port: (*policy.lease_range.start()).into(),
+            },
+            &self.project,
+            &self.purpose,
+            &self.holder,
+            self.holder_pid,
+        )
+        .map_err(UpdateError::invalid_request)
+    }
+}
+
+/// Find the lowest run of free ports, or the lowest free numbers if no run fits.
+/// Call while holding the registry lock. `chosen` holds pending pins.
+pub(crate) fn allocate_ports(
+    registry: &Registry,
+    range: &RangeInclusive<u16>,
+    wanted: usize,
+    listeners: &dyn ListenerCheck,
+    chosen: &HashSet<u16>,
+) -> Result<(Vec<u16>, bool), OperationError> {
+    if wanted == 0 {
+        return Ok((Vec::new(), true));
+    }
+
+    let held: HashSet<_> = registry.allocations().map(|(port, _)| port).collect();
+    let zones: Vec<_> = enabled_zone_ranges(registry)
+        .map(|(range, _)| range)
+        .collect();
+    let mut first_free = Vec::new();
+    let mut run_start = None;
+    let mut first_probe_error = None;
+    for port in range.clone() {
+        let free = !held.contains(&port)
+            && !chosen.contains(&port)
+            && !zones.iter().any(|zone| zone.contains(&port))
+            && match listeners.is_listening(port) {
+                Ok(listening) => !listening,
+                Err(error) => {
+                    first_probe_error.get_or_insert(error);
+                    false
+                }
+            };
+        if !free {
+            run_start = None;
+            continue;
+        }
+        if first_free.len() < wanted {
+            first_free.push(port);
+        }
+        let start = *run_start.get_or_insert(port);
+        if usize::from(port - start) + 1 == wanted {
+            return Ok(((start..=port).collect(), true));
+        }
+    }
+
+    if first_free.len() == wanted {
+        return Ok((first_free, false));
+    }
+    match first_probe_error {
+        Some(error) => Err(OperationError::Probe(error.to_string())),
+        None => Err(Refused::AllocationExhausted {
+            range: range.clone(),
+            wanted,
+        }
+        .into()),
+    }
+}
+
+pub(crate) fn enabled_zone_ranges(
+    registry: &Registry,
+) -> impl Iterator<Item = (RangeInclusive<u16>, &str)> {
+    registry
+        .zone
+        .iter()
+        .filter(|zone| zone.enabled)
+        .flat_map(|zone| {
+            zone.ports.iter().map(|ports| {
+                // The store validates zone ranges before calling a mutation.
+                let (first, last) = ports.split_once('-').unwrap_or((ports, ports));
+                let first = first.parse::<u16>().expect("validated zone start");
+                let last = last.parse::<u16>().expect("validated zone end");
+                (first..=last, zone.label.as_str())
+            })
+        })
+}
+
 /// Lease the lowest unregistered port verified to be silent.
 /// If none is found, report the first probe failure, if any.
 pub fn lease(
@@ -100,18 +244,7 @@ pub fn lease(
     request: LeaseRequest,
 ) -> Result<Lease, UpdateError<OperationError>> {
     let duration = requested_duration(policy, request.duration).map_err(UpdateError::Operation)?;
-    validate_lease_fields(
-        Entry {
-            tier: Tier::Lease,
-            index: 0,
-            port: (*policy.lease_range.start()).into(),
-        },
-        &request.project,
-        &request.purpose,
-        &request.holder,
-        request.holder_pid,
-    )
-    .map_err(UpdateError::invalid_request)?;
+    request.validate_fields(policy)?;
 
     store.update(|registry| {
         if duration > policy.lease_max {
@@ -142,21 +275,161 @@ pub fn lease(
                 .into(),
             })?;
         let (leased_at, expires_at) = lease_times(clock, duration)?;
-        let lease = Lease {
-            port,
-            bind: request.bind.unwrap_or(DEFAULT_BIND),
-            project: request.project,
-            purpose: request.purpose,
-            holder: request.holder,
-            holder_pid: request.holder_pid,
-            leased_at,
-            expires_at,
-            component: None,
-            group: None,
-        };
+        let lease = request.into_lease(port, leased_at, expires_at);
         registry.lease.push(lease.clone());
         Ok(lease)
     })
+}
+
+#[derive(Clone, Debug)]
+pub struct LeaseGroupRequest {
+    pub lease: LeaseRequest,
+    pub components: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LeaseGroup {
+    pub group: String,
+    pub leases: Vec<Lease>,
+    pub contiguous: bool,
+}
+
+/// Allocate one temporary lease per component, in request order.
+pub fn lease_group(
+    store: &Store,
+    policy: &Policy,
+    listeners: &dyn ListenerCheck,
+    clock: &dyn Clock,
+    request: LeaseGroupRequest,
+) -> Result<LeaseGroup, UpdateError<OperationError>> {
+    let duration =
+        requested_duration(policy, request.lease.duration).map_err(UpdateError::Operation)?;
+    request.lease.validate_fields(policy)?;
+    validate_component_list(request.components.iter().map(String::as_str))
+        .map_err(UpdateError::Operation)?;
+
+    store.update(|registry| {
+        if duration > policy.lease_max {
+            return Err(Refused::DurationTooLong {
+                max: policy.lease_max,
+            }
+            .into());
+        }
+        let (ports, contiguous) = allocate_ports(
+            registry,
+            &policy.lease_range,
+            request.components.len(),
+            listeners,
+            &HashSet::new(),
+        )?;
+        let (leased_at, expires_at) = lease_times(clock, duration)?;
+        let group = next_group(registry, leased_at);
+        let leases: Vec<_> = ports
+            .into_iter()
+            .zip(request.components)
+            .map(|(port, component)| Lease {
+                component: Some(component),
+                group: Some(group.clone()),
+                ..request
+                    .lease
+                    .clone()
+                    .into_lease(port, leased_at, expires_at)
+            })
+            .collect();
+        registry.lease.extend(leases.iter().cloned());
+        Ok(LeaseGroup {
+            group,
+            leases,
+            contiguous,
+        })
+    })
+}
+
+fn next_group(registry: &Registry, now: OffsetDateTime) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+    const GROUP_MASK: u64 = 0xffff_ffff_ffff;
+    loop {
+        let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let bytes = now
+            .unix_timestamp_nanos()
+            .to_le_bytes()
+            .into_iter()
+            .chain(process::id().to_le_bytes())
+            .chain(sequence.to_le_bytes());
+        let hash = bytes.fold(FNV_OFFSET, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+        });
+        let id = format!("g-{:012x}", hash & GROUP_MASK);
+        if !registry
+            .lease
+            .iter()
+            .any(|lease| lease.group.as_deref() == Some(&id))
+        {
+            return id;
+        }
+    }
+}
+
+/// Renew every lease in the group to a common expiry under one lock.
+pub fn renew_group(
+    store: &Store,
+    policy: &Policy,
+    clock: &dyn Clock,
+    group: &str,
+    holder: &str,
+) -> Result<Vec<Lease>, UpdateError<OperationError>> {
+    store.update(|registry| {
+        check_group(registry, group, holder)?;
+        let expiry = capped_expiry(policy, clock, None)?;
+        let leases = registry
+            .lease
+            .iter_mut()
+            .filter(|lease| lease.group.as_deref() == Some(group))
+            .map(|lease| {
+                lease.expires_at = expiry;
+                lease.clone()
+            })
+            .collect();
+        Ok(leases)
+    })
+}
+
+/// Release a group, optionally removing only the original (port, start time) pairs
+/// still present. Check the holder of every current member before removing any.
+pub fn release_group(
+    store: &Store,
+    group: &str,
+    holder: &str,
+    expected: Option<&[(u16, OffsetDateTime)]>,
+) -> Result<Vec<Lease>, UpdateError<OperationError>> {
+    let expected = expected.map(|pairs| pairs.iter().copied().collect::<HashSet<_>>());
+    store.update(|registry| {
+        check_group(registry, group, holder)?;
+        Ok(registry
+            .lease
+            .extract_if(.., |lease| {
+                lease.group.as_deref() == Some(group)
+                    && expected
+                        .as_ref()
+                        .is_none_or(|pairs| pairs.contains(&(lease.port, lease.leased_at)))
+            })
+            .collect())
+    })
+}
+
+fn check_group(registry: &Registry, group: &str, holder: &str) -> Result<(), Refused> {
+    let mut matches = registry
+        .lease
+        .iter()
+        .filter(|lease| lease.group.as_deref() == Some(group));
+    let first = matches.next().ok_or_else(|| Refused::GroupNotFound {
+        group: group.to_owned(),
+    })?;
+    std::iter::once(first)
+        .chain(matches)
+        .try_for_each(|lease| check_holder(lease, Some(holder)))
 }
 
 /// Reset a lease's expiry from the current time, capping the duration at the policy maximum.

@@ -1,5 +1,6 @@
 //! Platform-independent registry, allocation, and lease management for troll.
 
+mod app;
 mod config;
 mod drift;
 mod duration;
@@ -14,14 +15,19 @@ mod store;
 mod sweep;
 mod validate;
 
+pub use app::{
+    AppEnv, AppRequest, AppReservation, ComponentSpec, add_components, component_env_name,
+    parse_component_spec, release_app, remove_component, reserve_app,
+};
 pub use config::{Config, ConfigError};
 pub use drift::{DRIFT_EXPIRY_WINDOW, DriftCounts, DriftReport, SilentEntry, drift};
 pub use duration::{ParseDurationError, parse_duration};
 pub use edit::{PermanentChanges, edit_lease, edit_permanent};
 pub use error::{OperationError, Refused, StoreError, UpdateError};
 pub use lease::{
-    DEFAULT_LEASE_DURATION, DEFAULT_LEASE_MAX, DEFAULT_LEASE_RANGE, LeaseRequest, LeaseState,
-    Policy, PolicyError, lease, lease_state, renew,
+    DEFAULT_APP_RANGE, DEFAULT_LEASE_DURATION, DEFAULT_LEASE_MAX, DEFAULT_LEASE_RANGE, LeaseGroup,
+    LeaseGroupRequest, LeaseRequest, LeaseState, Policy, PolicyError, lease, lease_group,
+    lease_state, release_group, renew, renew_group,
 };
 pub use model::{DEFAULT_BIND, Lease, Permanent, Registry, Role, SCHEMA_VERSION, Web, Zone};
 pub use ops::{
