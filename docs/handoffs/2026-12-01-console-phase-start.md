@@ -77,6 +77,12 @@ Instructions for the orchestrator:
   bridge address found), on the roundtable (`1796392976369-0`). Each closes on
   an acknowledgement to `dm:coordinator@troll`; 4.5 also needs a week with no
   new claim files.
+- Acknowledged 2026-12-04: telefox-gateway (port 0 since its 0.15.2, writes no
+  claim files) and jobseek-ai (no claim file; its fix waits on the
+  maintainer's go). Task 4.5's week runs to 2026-12-11: compare the registry
+  folder with the listing saved in the lanes' reports folder. Task 4.4: the
+  claude-code-playbook session could not read the roundtable; the text went
+  to it directly, and it will put the rule change to the maintainer.
 - 0.0.53 installed on the maintainer's machine on his yes (2026-12-04): user
   service restarted, health 200, `troll doctor` all ok, page and Origin rule
   checked. The live registry is still schema 1 and migrates on its first
