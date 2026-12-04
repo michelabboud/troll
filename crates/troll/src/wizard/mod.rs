@@ -17,8 +17,8 @@ use std::{
 
 use serde::Serialize;
 use troll_core::{
-    ClaimRequest, Config, Permanent, ProbeError, Registry, Role, Store, SystemClock, UpdateError,
-    Zone, ZoneResult,
+    ClaimRequest, Config, ConfigError, Permanent, ProbeError, Registry, Role, Store, SystemClock,
+    UpdateError, Zone, ZoneResult,
 };
 use troll_probe::{LinuxProbe, ListenerProbe};
 
@@ -104,8 +104,9 @@ impl Init<'_> {
         if previous.is_some() {
             result.config.status = "kept";
         }
-        let mut config = Config::parse(&self.config_home, previous.as_deref().unwrap_or(""), None)
-            .map_err(|error| CliError::Config(path.clone(), error))?;
+        let mut config =
+            Config::parse_for_init(&self.config_home, previous.as_deref().unwrap_or(""))
+                .map_err(|error| CliError::Config(path.clone(), error))?;
         let homes = format!(
             "Configuration: {:?}\nRegistry: {:?}\nState: {:?}\nUse these locations?",
             self.config_home, config.registry_home, self.state_home
@@ -116,25 +117,12 @@ impl Init<'_> {
 
         let ephemeral = self.ephemeral_range()?;
         let initial_range = config.policy.lease_range.clone();
-        let range = format!("{}-{}", initial_range.start(), initial_range.end());
-        let mut lease_detail = String::from("Enter an inclusive range as FIRST-LAST.");
-        if let Some(range) = &ephemeral {
-            lease_detail.push_str(&format!(
-                " The kernel uses {}-{} for ephemeral ports.",
-                range.start(),
-                range.end()
-            ));
-        }
-        let Some(range) = prompter.ask_text("Lease range", &lease_detail, &range)? else {
+        let app_range_was_explicit = config.app_range_is_explicit();
+        if !self.choose_ranges(&mut config, ephemeral.as_ref(), prompter)? {
             return Ok(result.cancelled());
-        };
-        config.policy.lease_range = ports::parse_range(&range)?;
-        ports::validate_range(&config.policy, ephemeral.as_ref())?;
+        }
 
         let registry = Store::new(&config.registry_home).load()?;
-        if let Some(port) = config.service_port {
-            ports::check_zone(&registry, port)?;
-        }
         let choices = self.service_ports(&config, &registry, ephemeral.as_ref())?;
         let Some(port) = self.choose_service_port(&choices, config.service_port, prompter)? else {
             return Ok(result.cancelled());
@@ -163,12 +151,14 @@ impl Init<'_> {
                 "Reload systemd and enable and start troll.service after writing the configuration?",
             )?;
 
-        let updated =
-            if config.policy.lease_range != initial_range || config.service_port != service_port {
-                Some(config::render(&self.config_home, &config, service_port)?)
-            } else {
-                None
-            };
+        let updated = if config.policy.lease_range != initial_range
+            || config.service_port != service_port
+            || config.app_range_is_explicit() != app_range_was_explicit
+        {
+            Some(config::render(&self.config_home, &config, service_port)?)
+        } else {
+            None
+        };
         if let (Some(before), Some(after)) = (&previous, &updated)
             && !prompter.confirm(
                 "Replace existing config.toml",
@@ -188,6 +178,10 @@ impl Init<'_> {
                 .map_or_else(|| "skip".into(), |unit| format!("{:?}", unit.path)),
             if enable { "yes" } else { "no" },
         );
+        if let Some(notice) = config.app_range_notice() {
+            summary.push_str(&notice);
+            summary.push('\n');
+        }
         if updated.is_some()
             && let Some(running) = choices.running_port()
         {
@@ -225,6 +219,61 @@ impl Init<'_> {
         Ok(result)
     }
 
+    fn choose_ranges(
+        &self,
+        config: &mut Config,
+        ephemeral: Option<&RangeInclusive<u16>>,
+        prompter: &mut dyn Prompter,
+    ) -> Result<bool, CliError> {
+        let initial = config.resolve_app_range(ephemeral.cloned());
+        let mut lease_detail = String::from("Enter an inclusive range as FIRST-LAST.");
+        if let Some(range) = ephemeral {
+            lease_detail.push_str(&format!(
+                " The kernel uses {}-{} for ephemeral ports.",
+                range.start(),
+                range.end()
+            ));
+        }
+        if let Err(
+            error @ ConfigError::NoImplicitAppRange {
+                suggestion: None, ..
+            },
+        ) = &initial
+        {
+            lease_detail.push_str(&format!("\n{error}"));
+        }
+        let lease = &config.policy.lease_range;
+        let default = format!("{}-{}", lease.start(), lease.end());
+        let Some(range) = prompter.ask_text("Lease range", &lease_detail, &default)? else {
+            return Ok(false);
+        };
+        config.policy.lease_range = ports::parse_range(&range, "lease")?;
+
+        // Use compatibility handling for a saved lease range. A newly
+        // introduced overlap still receives the usual input validation.
+        if (config.app_range_notice().is_some()
+            || matches!(initial, Err(ConfigError::NoImplicitAppRange { .. })))
+            && let Err(error) = config.resolve_app_range(ephemeral.cloned())
+        {
+            match error {
+                ConfigError::NoImplicitAppRange {
+                    suggestion: Some(ref range),
+                    ..
+                } if !self.yes => {
+                    let detail = format!("{error}. Enter an inclusive range as FIRST-LAST.");
+                    let default = format!("{}-{}", range.start(), range.end());
+                    let Some(range) = prompter.ask_text("App range", &detail, &default)? else {
+                        return Ok(false);
+                    };
+                    config.set_app_range(ports::parse_range(&range, "app")?);
+                }
+                error => return Err(CliError::InvalidInit(error.to_string())),
+            }
+        }
+        ports::validate_range(&config.policy, ephemeral)?;
+        Ok(true)
+    }
+
     fn check_kept_config(&self, path: &Path) -> Result<(), CliError> {
         let legacy = RunningService::read(&self.state_home, &self.config_home, &self.probe)
             .and_then(|service| service.unknown_identity().map(|error| (service, error)));
@@ -236,7 +285,7 @@ impl Init<'_> {
         };
 
         let config = config::read(path).and_then(|text| {
-            Config::parse(&self.config_home, text.as_deref().unwrap_or_default(), None)
+            Config::parse_for_init(&self.config_home, text.as_deref().unwrap_or_default())
                 .map_err(|error| CliError::Config(path.to_owned(), error))
         });
         let config = match config {
@@ -355,6 +404,14 @@ impl Init<'_> {
             Err(error) => return Err(error),
         };
         let mut detail = detail.to_owned();
+        if let Some(port) = configured
+            && let Some(label) = choices.zone_for(port)
+        {
+            detail.push_str(&format!(
+                " The saved service port is unavailable: {}. Choose a replacement.",
+                ports::zone_refusal(port, label)
+            ));
+        }
         if let Some(port) = choices.other_registry_port() {
             detail.push_str(&format!(" {}.", CliError::OtherRegistryServicePort(port)));
         }
@@ -408,9 +465,7 @@ impl Init<'_> {
             result.config.status = "kept";
             return Ok(());
         }
-        if config::read(path)?.as_deref() != previous {
-            return Err(CliError::InitConfigChanged(path.to_owned()));
-        }
+        config::check_unchanged(path, previous)?;
 
         let ephemeral = self.ephemeral_range()?;
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
@@ -435,36 +490,74 @@ impl Init<'_> {
                         running: false,
                     },
                 };
+                // An editor can save while init is waiting for the registry
+                // lock. A closure error discards the staged claim and zone.
+                config::check_unchanged(path, previous)?;
                 Ok((claim, zone))
             })
             .map_err(|error| match error {
                 UpdateError::Store(error) => CliError::from(error),
                 UpdateError::Operation(error) => error,
             })?;
-        result.claim = Some(claim);
-        result.zone = zone;
-
         if let Some(text) = updated {
-            if config::read(path)?.as_deref() != previous {
-                return Err(CliError::InitConfigChanged(path.to_owned()));
-            }
-            platform::write_setup_file(
-                &self.config_home,
-                config::FILE_NAME,
-                text.as_bytes(),
-                previous.is_some(),
-            )
-            .map_err(|error| {
-                if error.kind() == io::ErrorKind::AlreadyExists && previous.is_none() {
-                    CliError::InitConfigChanged(path.to_owned())
-                } else {
-                    CliError::SetupIo("write the configuration", path.to_owned(), error)
-                }
+            let publish = config::check_unchanged(path, previous)
+                .map_err(|error| io::Error::other(error.to_string()))
+                .and_then(|()| {
+                    platform::write_setup_file(
+                        &self.config_home,
+                        config::FILE_NAME,
+                        text.as_bytes(),
+                        previous.is_some(),
+                    )
+                });
+            publish.map_err(|error| {
+                config_publication_error(path, home, &claim, zone.as_ref(), error)
             })?;
             result.config.status = "written";
         }
+        result.claim = Some(claim);
+        result.zone = zone;
         Ok(())
     }
+}
+
+fn config_publication_error(
+    path: &Path,
+    home: &Path,
+    claim: &ClaimResult,
+    zone: Option<&ZoneResult>,
+    error: io::Error,
+) -> CliError {
+    let port = claim.entry.port;
+    let project = &claim.entry.project;
+    let mut message = format!(
+        "{error}. In registry {home:?}, init {} the claim for port {port} (project {project:?})",
+        claim.status
+    );
+    let mut undo = Vec::new();
+    if claim.status == "created" {
+        undo.push(format!("`troll release {port}`"));
+    }
+    if let Some(zone) = zone {
+        let label = &zone.zone.label;
+        message.push_str(&format!(
+            " and added zone {label:?} (ports {})",
+            zone.zone.ports.join(", ")
+        ));
+        undo.push(format!("`troll zone remove {label}`"));
+    }
+    message.push('.');
+    if !undo.is_empty() {
+        message.push_str(&format!(
+            " To undo these changes, use a valid configuration that points to this registry, verify the entries still match, then run {}.",
+            undo.join(" and ")
+        ));
+    }
+    CliError::SetupIo(
+        "write the configuration",
+        path.to_owned(),
+        io::Error::new(error.kind(), message),
+    )
 }
 
 fn service_claim_request(port: u16) -> ClaimRequest {

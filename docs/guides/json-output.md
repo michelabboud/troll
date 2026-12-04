@@ -36,6 +36,14 @@ it. With terminal input, `--json` alone leaves prompts on standard error.
 Without terminal input, it returns `Usage` and exits 2 unless `--yes` is
 also present.
 
+If the configuration changed while init was waiting for the registry lock,
+init returns `ConfigChanged` (exit 3) before publishing the claim and zone.
+If publishing `config.toml` fails after the registry commit, `SetupIo`
+(exit 1) identifies the claim, any zone just added, and the commands to
+undo the entries init created. If a saved service port belongs to an enabled
+zone, interactive init names the zone and offers a replacement. `--yes`
+returns `InZone` (exit 3) with the zone name.
+
 Init refuses a lease range containing a running service port verified by
 `serve.status` and listener ownership, even if the registry has no claim.
 Confirming reuse of the listening port requires troll's permanent service
@@ -359,6 +367,10 @@ repairs the registry file with other troll writers stopped. Agents report
 the duplicate and stop.
 A dangling registry-home link fails the registry check. Doctor leaves an absent
 registry home and registry file absent.
+
+When a legacy lease range overlaps the default app range, the `config` check
+warns if troll selected a replacement for an omitted `app_range`. The same
+notice appears once on standard error and JSON remains on standard output.
 
 Warnings alone exit 0. Failed checks exit 1. If another process holds the
 registry lock through the read timeout, doctor returns the full report with

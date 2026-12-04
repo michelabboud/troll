@@ -116,6 +116,8 @@ If a verified service has no recorded `registry_home` and is listening on the co
 
 When init writes new settings, the running service keeps its startup settings until it is restarted. The wizard writes the configuration after the final confirmation and asks separately before replacing an existing configuration. It shows the file changes and retains the values of other supported settings.
 
+If the saved service port is inside an enabled zone, the wizard names the zone and offers a replacement. `init --yes` returns `InZone`. If a config edit is detected before the registry update is published, init returns `ConfigChanged` without publishing the claim or zone. If saving the configuration fails after the registry update, init returns `SetupIo` and identifies the claim, any zone it added, and how to undo the entries it created.
+
 Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` byte for byte and skips registry changes. Adding `--service` also installs the user unit. Interactive init can offer to install the unit and asks separately before enabling and starting it. A failure from systemctl is reported with its status and the installed configuration is usable. Interactive prompts go to standard error. `--json` alone still requires terminal input.
 
 ## setup
@@ -253,6 +255,8 @@ The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CON
 | `sweep_interval` | `1h`, maximum `7d`. Interval between automatic sweeps. |
 | `project_roots` | `$HOME/projects` when `HOME` is set. |
 | `third_party` | `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`. |
+
+If a saved `lease_range` overlaps the default and `app_range` is omitted, troll uses the largest contiguous span of at least 1000 nonzero ports outside the lease and OS ephemeral ranges, choosing the lowest span on a tie. It reports the selected range on standard error and in `troll doctor`. If no span meets the minimum, the configuration error gives an explicit `app_range` line and identifies any range that must change to make room. Interactive `troll init` lets you repair the configuration. An explicit overlapping `app_range` is a startup error.
 
 Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease`, `with`, and app allocation commands fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check.
 

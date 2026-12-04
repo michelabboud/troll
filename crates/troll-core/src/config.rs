@@ -8,10 +8,11 @@ use std::{
 use serde::Deserialize;
 use time::SignedDuration;
 
-use crate::{ParseDurationError, Policy, PolicyError, parse_duration};
+use crate::{DEFAULT_APP_RANGE, ParseDurationError, Policy, PolicyError, parse_duration};
 
 pub const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 const MAX_SWEEP_INTERVAL: SignedDuration = SignedDuration::days(7);
+const MIN_IMPLICIT_APP_PORTS: usize = 1000;
 
 /// Configuration decoded from the optional config file. The binary resolves
 /// the config directory and obtains the operating system's ephemeral range.
@@ -19,6 +20,7 @@ const MAX_SWEEP_INTERVAL: SignedDuration = SignedDuration::days(7);
 pub struct Config {
     pub registry_home: PathBuf,
     pub policy: Policy,
+    app_range_explicit: bool,
     /// `None` uses the classifier's default roots. An empty list disables them.
     pub project_roots: Option<Vec<PathBuf>>,
     /// `None` uses the classifier's default patterns.
@@ -44,6 +46,11 @@ pub enum ConfigError {
     AppEphemeralOverlap {
         app: RangeInclusive<u16>,
         ephemeral: RangeInclusive<u16>,
+    },
+    NoImplicitAppRange {
+        lease: RangeInclusive<u16>,
+        ephemeral: Option<RangeInclusive<u16>>,
+        suggestion: Option<RangeInclusive<u16>>,
     },
 }
 
@@ -83,6 +90,37 @@ impl fmt::Display for ConfigError {
                 ephemeral.start(),
                 ephemeral.end()
             ),
+            Self::NoImplicitAppRange {
+                lease,
+                ephemeral,
+                suggestion,
+            } => {
+                write!(
+                    f,
+                    "default app range {}-{} overlaps lease range {}-{}. No span of at least {MIN_IMPLICIT_APP_PORTS} ports is free outside the lease range",
+                    DEFAULT_APP_RANGE.start(),
+                    DEFAULT_APP_RANGE.end(),
+                    lease.start(),
+                    lease.end()
+                )?;
+                if let Some(range) = ephemeral {
+                    write!(f, " and ephemeral range {}-{}", range.start(), range.end())?;
+                }
+                if let Some(range) = suggestion {
+                    write!(
+                        f,
+                        ". Add `app_range = [{}, {}]` to config.toml or run `troll init`",
+                        range.start(),
+                        range.end()
+                    )
+                } else {
+                    let port = lease.start();
+                    write!(
+                        f,
+                        ". Adjust the lease or ephemeral range to leave room for an explicit app range. For example, free port {port} from the lease range and add `app_range = [{port}, {port}]` to config.toml"
+                    )
+                }
+            }
         }
     }
 }
@@ -96,7 +134,8 @@ impl std::error::Error for ConfigError {
             Self::ZeroServicePort
             | Self::SweepIntervalTooLong
             | Self::EphemeralOverlap { .. }
-            | Self::AppEphemeralOverlap { .. } => None,
+            | Self::AppEphemeralOverlap { .. }
+            | Self::NoImplicitAppRange { .. } => None,
         }
     }
 }
@@ -123,6 +162,85 @@ impl Config {
         text: &str,
         os_ephemeral: Option<RangeInclusive<u16>>,
     ) -> Result<Self, ConfigError> {
+        let mut config = Self::decode(config_home, text)?;
+        config.resolve_app_range(os_ephemeral)?;
+        Ok(config)
+    }
+
+    /// Read settings for interactive repair. An implicit app range that
+    /// overlaps the lease range must be resolved before using this policy.
+    pub fn parse_for_init(config_home: &Path, text: &str) -> Result<Self, ConfigError> {
+        let config = Self::decode(config_home, text)?;
+        match config.policy.validate(None) {
+            Ok(()) => Ok(config),
+            Err(PolicyError::AppLeaseOverlap) if !config.app_range_explicit => Ok(config),
+            Err(error) => Err(ConfigError::Policy(error)),
+        }
+    }
+
+    pub fn app_range_is_explicit(&self) -> bool {
+        self.app_range_explicit
+    }
+
+    pub fn set_app_range(&mut self, range: RangeInclusive<u16>) {
+        self.policy.app_range = range;
+        self.app_range_explicit = true;
+    }
+
+    pub fn app_range_notice(&self) -> Option<String> {
+        (!self.app_range_explicit && self.policy.app_range != DEFAULT_APP_RANGE).then(|| {
+            format!(
+                "app_range not set; using {}–{} because lease_range overlaps the default",
+                self.policy.app_range.start(),
+                self.policy.app_range.end()
+            )
+        })
+    }
+
+    /// Validate the policy and resolve the app range for an older config that
+    /// set a lease range before app ranges were introduced.
+    pub fn resolve_app_range(
+        &mut self,
+        os_ephemeral: Option<RangeInclusive<u16>>,
+    ) -> Result<(), ConfigError> {
+        let policy = &mut self.policy;
+        if !self.app_range_explicit {
+            policy.app_range = DEFAULT_APP_RANGE;
+        }
+        match (policy.validate(os_ephemeral.clone()), os_ephemeral) {
+            (Ok(()), _) => Ok(()),
+            (Err(PolicyError::AppLeaseOverlap), ephemeral) if !self.app_range_explicit => {
+                let suggestion = largest_free_span(&policy.lease_range, ephemeral.as_ref());
+                if let Some(range) = suggestion.as_ref()
+                    && range.len() >= MIN_IMPLICIT_APP_PORTS
+                {
+                    policy.app_range = range.clone();
+                    Ok(())
+                } else {
+                    Err(ConfigError::NoImplicitAppRange {
+                        lease: policy.lease_range.clone(),
+                        ephemeral,
+                        suggestion,
+                    })
+                }
+            }
+            (Err(PolicyError::EphemeralOverlap), Some(ephemeral)) => {
+                Err(ConfigError::EphemeralOverlap {
+                    lease: policy.lease_range.clone(),
+                    ephemeral,
+                })
+            }
+            (Err(PolicyError::AppEphemeralOverlap), Some(ephemeral)) => {
+                Err(ConfigError::AppEphemeralOverlap {
+                    app: policy.app_range.clone(),
+                    ephemeral,
+                })
+            }
+            (Err(error), _) => Err(ConfigError::Policy(error)),
+        }
+    }
+
+    fn decode(config_home: &Path, text: &str) -> Result<Self, ConfigError> {
         let fields: Fields = toml::from_str(text).map_err(ConfigError::Toml)?;
         let mut policy = Policy::default();
         if let Some(duration) = fields.lease_default {
@@ -145,21 +263,6 @@ impl Config {
         if let Some([first, last]) = fields.app_range {
             policy.app_range = first..=last;
         }
-        policy
-            .validate(os_ephemeral.clone())
-            .map_err(|error| match (error, os_ephemeral) {
-                (PolicyError::EphemeralOverlap, Some(ephemeral)) => ConfigError::EphemeralOverlap {
-                    lease: policy.lease_range.clone(),
-                    ephemeral,
-                },
-                (PolicyError::AppEphemeralOverlap, Some(ephemeral)) => {
-                    ConfigError::AppEphemeralOverlap {
-                        app: policy.app_range.clone(),
-                        ephemeral,
-                    }
-                }
-                (error, _) => ConfigError::Policy(error),
-            })?;
 
         if fields.service_port == Some(0) {
             return Err(ConfigError::ZeroServicePort);
@@ -184,6 +287,7 @@ impl Config {
                 .registry_home
                 .map_or_else(|| config_home.to_path_buf(), |path| config_home.join(path)),
             policy,
+            app_range_explicit: fields.app_range.is_some(),
             project_roots: fields.project_roots.map(|roots| {
                 roots
                     .into_iter()
@@ -195,6 +299,35 @@ impl Config {
             sweep_interval,
         })
     }
+}
+
+fn largest_free_span(
+    lease: &RangeInclusive<u16>,
+    ephemeral: Option<&RangeInclusive<u16>>,
+) -> Option<RangeInclusive<u16>> {
+    let mut excluded = [Some(lease), ephemeral];
+    excluded.sort_by_key(|range| range.map(RangeInclusive::start));
+    // Widen the endpoints so the final gap can include port 65535.
+    let end_of_ports = u32::from(u16::MAX) + 1;
+    let boundaries = excluded
+        .into_iter()
+        .flatten()
+        .filter(|range| !range.is_empty())
+        .map(|range| (u32::from(*range.start()), u32::from(*range.end())))
+        .chain([(end_of_ports, end_of_ports)]);
+    let mut first = 1;
+    let mut largest: Option<RangeInclusive<u16>> = None;
+    for (start, end) in boundaries {
+        if first < start {
+            let gap = first as u16..=(start - 1) as u16;
+            // Walk up from port 1 and keep the lower gap on ties.
+            if largest.as_ref().is_none_or(|best| gap.len() > best.len()) {
+                largest = Some(gap);
+            }
+        }
+        first = first.max(end + 1);
+    }
+    largest
 }
 
 #[cfg(test)]
@@ -226,8 +359,10 @@ mod tests {
         for (text, expected) in [
             ("app_range = [10001, 10000]", PolicyError::EmptyAppRange),
             ("app_range = [0, 10000]", PolicyError::ZeroAppPort),
-            ("app_range = [10000, 20000]", PolicyError::AppLeaseOverlap),
-            ("lease_range = [19000, 20000]", PolicyError::AppLeaseOverlap),
+            (
+                "lease_range = [15000, 15999]\napp_range = [10000, 19999]",
+                PolicyError::AppLeaseOverlap,
+            ),
         ] {
             let error = Config::parse(Path::new("config"), text, None).unwrap_err();
             assert!(
@@ -235,6 +370,32 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn implicit_app_range_prefers_the_lowest_span_on_a_tie() {
+        let config = Config::parse(
+            Path::new("config"),
+            "lease_range = [1001, 19500]",
+            Some(20501..=65535),
+        )
+        .unwrap();
+        assert_eq!(config.policy.app_range, 1..=1000);
+    }
+
+    #[test]
+    fn reports_an_explicit_fix_when_the_implicit_app_range_has_no_large_span() {
+        let error = Config::parse(
+            Path::new("config"),
+            "lease_range = [1024, 65000]",
+            Some(1..=1023),
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("10000-19999"), "{message}");
+        assert!(message.contains("1024-65000"), "{message}");
+        assert!(message.contains("1-1023"), "{message}");
+        assert!(message.contains("app_range = [65001, 65535]"), "{message}");
     }
 
     #[test]

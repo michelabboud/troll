@@ -1,6 +1,6 @@
 use std::{fs, io, path::Path};
 
-use troll_core::{Config, DEFAULT_APP_RANGE};
+use troll_core::Config;
 
 use crate::error::CliError;
 
@@ -35,6 +35,13 @@ pub(super) fn read(path: &Path) -> Result<Option<String>, CliError> {
         .map_err(|error| CliError::ReadConfig(path.to_owned(), error))
 }
 
+pub(super) fn check_unchanged(path: &Path, previous: Option<&str>) -> Result<(), CliError> {
+    if read(path)?.as_deref() != previous {
+        return Err(CliError::InitConfigChanged(path.to_owned()));
+    }
+    Ok(())
+}
+
 pub(super) fn render(home: &Path, config: &Config, port: Option<u16>) -> Result<String, CliError> {
     let policy = &config.policy;
     let service_port = port.map_or_else(String::new, |port| format!("service_port = {port}\n"));
@@ -47,7 +54,7 @@ pub(super) fn render(home: &Path, config: &Config, port: Option<u16>) -> Result<
         duration(config.sweep_interval.as_secs()),
     );
     // Preserve a hand-configured app range when replacing an existing file.
-    if policy.app_range != DEFAULT_APP_RANGE {
+    if config.app_range_is_explicit() {
         text.push_str(&format!(
             "app_range = [{}, {}]\n",
             policy.app_range.start(),

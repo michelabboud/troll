@@ -107,6 +107,39 @@ fn init_off_a_terminal_requires_yes_with_or_without_json() {
     assert!(!f.xdg_config().exists());
 }
 
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn custom_lease_range_keeps_app_allocation_and_doctor_available() {
+    let f = Fixture::new();
+    let home = f.xdg_config().join("troll");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("config.toml"), "lease_range = [15000, 15999]\n").unwrap();
+    let notice = "app_range not set; using 16000–32767 because lease_range overlaps the default";
+
+    let output = f.run(&[
+        "app",
+        "reserve",
+        "example",
+        "--components",
+        "ui,api",
+        "--json",
+    ]);
+    let stderr = String::from_utf8(output.stderr.clone()).unwrap();
+    json(output, 0);
+    assert_eq!(stderr.lines().collect::<Vec<_>>(), [notice]);
+    let registry = Store::new(&home).load().unwrap();
+    let ports: Vec<_> = registry.permanent.iter().map(|entry| entry.port).collect();
+    assert_eq!(ports, [16000, 16001]);
+
+    let output = f.run(&["doctor", "--json"]);
+    let stderr = String::from_utf8(output.stderr.clone()).unwrap();
+    let result = json(output, 0);
+    assert_eq!(stderr.lines().collect::<Vec<_>>(), [notice]);
+    assert!(result["checks"].as_array().unwrap().iter().any(|row| {
+        row["name"] == "config" && row["status"] == "warning" && row["detail"] == notice
+    }));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn init_yes_json_creates_config_and_claim_then_keeps_config() {

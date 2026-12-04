@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::VecDeque,
     fs,
     os::unix::{
@@ -6,6 +7,9 @@ use std::{
         process::ExitStatusExt,
     },
     process::ExitStatus,
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
 use troll_core::{
@@ -1090,6 +1094,109 @@ fn init_preserves_config_changed_after_preview() {
 }
 
 #[test]
+fn init_preserves_config_changed_while_waiting_for_the_registry_lock() {
+    let f = Fixture::new();
+    let before = f.claim(8200, "existing", "monitor", Role::App);
+    let lock = fs::File::open(f.home().join("registry.lock")).unwrap();
+    let (ready, waiting) = mpsc::channel();
+    let (finished, done) = mpsc::channel();
+    let edited = "service_port = 8899\n";
+    thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let calls = Cell::new(0);
+            let read_range = || {
+                calls.set(calls.get() + 1);
+                // The second read is after the preview comparison in commit,
+                // immediately before trying the held registry lock.
+                if calls.get() == 2 {
+                    ready.send(()).unwrap();
+                }
+                Ok(Some(32768..=60999))
+            };
+            let mut init = f.init();
+            init.read_range = &read_range;
+            let mut script = Script::new([
+                ("Registry home", Yes),
+                ("Lease range", Default),
+                ("Service port", Default),
+                ("Well-known ports", Default),
+                ("Background service", No),
+                ("Summary", Yes),
+            ]);
+            script.on_summary = Some(Box::new(|| lock.lock().unwrap()));
+            finished
+                .send(init.run(&mut script, &mut Runner::default()))
+                .unwrap();
+        });
+        let ready = waiting.recv_timeout(Duration::from_secs(2));
+        let blocked = done.recv_timeout(Duration::from_millis(50));
+        f.write_config(edited);
+        lock.unlock().unwrap();
+        ready.unwrap();
+        assert!(matches!(blocked, Err(mpsc::RecvTimeoutError::Timeout)));
+        worker.join().unwrap();
+    });
+    let error = done.recv().unwrap().err().unwrap();
+    assert_eq!(error.kind_and_code(), ("ConfigChanged", 3));
+    assert_eq!(fs::read_to_string(f.config()).unwrap(), edited);
+    let registry = Store::new(f.home()).load().unwrap();
+    assert_eq!(registry.permanent, [before]);
+    assert!(registry.zone.is_empty());
+    assert!(!f.home().join("registry.toml.bak").exists());
+}
+
+#[test]
+fn init_reports_committed_entries_when_config_publication_fails() {
+    let f = Fixture::new();
+    let original = "registry_home = '../registry'\nservice_port = 8201\n";
+    f.write_config(original);
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Text("8202")),
+        ("Well-known ports", Default),
+        ("Background service", No),
+        ("Replace existing config.toml", Yes),
+        ("Summary", Yes),
+    ]);
+    let permissions = fs::metadata(f.home()).unwrap().permissions();
+    fs::set_permissions(f.home(), fs::Permissions::from_mode(0o500)).unwrap();
+    let can_write = fs::File::create_new(f.home().join("permission-check"));
+    fs::set_permissions(f.home(), permissions.clone()).unwrap();
+    // A privileged test runner can bypass directory mode bits.
+    if can_write.is_ok() {
+        return;
+    }
+    assert_eq!(
+        can_write.unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    script.on_summary = Some(Box::new(|| {
+        fs::set_permissions(f.home(), fs::Permissions::from_mode(0o500)).unwrap();
+    }));
+    let result = f.init().run(&mut script, &mut Runner::default());
+    fs::set_permissions(f.home(), permissions).unwrap();
+
+    let error = result.err().unwrap();
+    assert_eq!(error.kind_and_code(), ("SetupIo", 1));
+    let message = error.to_string();
+    assert!(
+        message.contains("created the claim for port 8202 (project \"troll\")"),
+        "{message}"
+    );
+    assert!(message.contains("added zone \"well-known\""), "{message}");
+    assert!(message.contains("troll release 8202"), "{message}");
+    assert!(
+        message.contains("troll zone remove well-known"),
+        "{message}"
+    );
+    assert_eq!(fs::read_to_string(f.config()).unwrap(), original);
+    let registry = Store::new(f.home().join("../registry")).load().unwrap();
+    assert_eq!(registry.permanent[0].port, 8202);
+    assert_eq!(registry.zone[0].label, "well-known");
+}
+
+#[test]
 fn init_installs_and_only_activates_on_its_separate_yes() {
     for enable in [No, Yes] {
         let f = Fixture::new();
@@ -1201,13 +1308,75 @@ fn init_refuses_a_zoned_port_in_the_existing_config() {
     for yes in [false, true] {
         let mut init = f.init();
         init.yes = yes;
-        let mut script = Script::new([("Registry home", Yes), ("Lease range", Default)]);
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Text("8123")),
+        ]);
         let error = init.run(&mut script, &mut Runner::default()).err().unwrap();
         assert_eq!(error.kind_and_code(), ("InZone", 3));
         assert!(error.to_string().contains("enabled zone \"reserved\""));
         assert_eq!(fs::read_to_string(f.config()).unwrap(), config);
         assert_eq!(fs::read(f.home().join("registry.toml")).unwrap(), before);
     }
+}
+
+#[test]
+fn interactive_init_replaces_a_zoned_saved_service_port() {
+    let f = Fixture::new();
+    let existing = f.claim(8123, ports::PROJECT, ports::SERVICE, Role::Service);
+    let zone = f.zone("reserved", "8123-8124", true);
+    f.write_config("service_port = 8123\n");
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Default),
+        ("Well-known ports", No),
+        ("Background service", No),
+        ("Replace existing config.toml", Yes),
+        ("Summary", Yes),
+    ]);
+    let result = f.init().run(&mut script, &mut Runner::default()).unwrap();
+    let detail = script.detail("Service port");
+    assert!(detail.contains("8123"));
+    assert!(detail.contains("enabled zone \"reserved\""));
+    let replacement = result.claim.unwrap().entry;
+    assert_eq!(replacement.port, 8125);
+    let registry = Store::new(f.home()).load().unwrap();
+    assert_eq!(registry.permanent, [existing, replacement]);
+    assert_eq!(registry.zone, [zone]);
+    let config = fs::read_to_string(f.config()).unwrap();
+    assert!(config.contains("service_port = 8125"));
+}
+
+#[test]
+fn interactive_init_can_write_an_explicit_app_range_when_no_large_span_exists() {
+    let f = Fixture::new();
+    f.write_config("lease_range = [1024, 65000]\nservice_port = 65001\n");
+    let mut init = f.init();
+    init.read_range = &|| Ok(Some(1..=1023));
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("App range", Text("65002-65535")),
+        ("Service port", Default),
+        ("Well-known ports", No),
+        ("Background service", No),
+        ("Replace existing config.toml", Yes),
+        ("Summary", Yes),
+    ]);
+    let result = init.run(&mut script, &mut Runner::default()).unwrap();
+    assert_eq!(result.config.status, "written");
+    assert!(
+        script
+            .detail("App range")
+            .contains("app_range = [65001, 65535]")
+    );
+    assert_eq!(result.claim.unwrap().entry.port, 65001);
+    let text = fs::read_to_string(f.config()).unwrap();
+    let config = Config::parse(&f.home(), &text, Some(1..=1023)).unwrap();
+    assert_eq!(config.policy.lease_range, 1024..=65000);
+    assert_eq!(config.policy.app_range, 65002..=65535);
 }
 
 #[test]
