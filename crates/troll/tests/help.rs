@@ -51,7 +51,18 @@ fn help_starts_with_agent_section_and_subcommand_help_is_clap() {
         .unwrap();
     assert_eq!(first, "IF YOU ARE AN LLM:");
     let (_, commands) = help.split_once("COMMANDS:").unwrap();
-    for name in ["with", "serve", "mcp", "import-legacy", "setup"] {
+    for name in [
+        "with",
+        "serve",
+        "mcp",
+        "import-legacy",
+        "setup",
+        "edit",
+        "lease-edit",
+        "zone",
+        "app",
+        "env",
+    ] {
         assert!(
             commands
                 .lines()

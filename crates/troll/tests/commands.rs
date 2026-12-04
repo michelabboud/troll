@@ -522,7 +522,7 @@ fn release_refuses_shared_services_unless_forced() {
 }
 
 #[test]
-fn release_refuses_ambiguous_binds_in_a_hand_edited_registry() {
+fn release_and_edit_refuse_ambiguous_binds_in_a_hand_edited_registry() {
     let fixture = Fixture::new();
     fs::create_dir_all(fixture.registry_home()).unwrap();
     fs::write(
@@ -548,6 +548,17 @@ claimed_by = "test-holder"
     )
     .unwrap();
     failure(fixture.run(&["release", "8123", "--json"]), 3, "Ambiguous");
+    let result = failure(
+        fixture.run(&["edit", "8123", "--service", "other", "--json"]),
+        3,
+        "Ambiguous",
+    );
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("8123")
+    );
     #[cfg(target_os = "linux")]
     {
         let reply = success(fixture.run(&["doctor", "--json"]));
@@ -1722,4 +1733,670 @@ fn unreadable_or_invalid_ephemeral_range_refuses_allocation_but_allows_check() {
         assert_eq!(row["detail"], message);
         assert!(!fixture.registry_home().exists());
     }
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+fn refused_with_subject(output: Output, kind: &str, subject: &str) {
+    let result = failure(output, 3, kind);
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(subject),
+        "{result}"
+    );
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn edit_uses_entry_tags_and_preserves_the_claim_on_refusal() {
+    let fixture = Fixture::with_tcp_rows("");
+    let created = success(fixture.run(&[
+        "claim",
+        "8123",
+        "--project",
+        "demo",
+        "--service",
+        "old",
+        "--role",
+        "service",
+        "--used-by",
+        "consumer",
+        "--container",
+        "demo-old",
+        "--component",
+        "web",
+        "--web",
+        "/old",
+        "--web-scheme",
+        "https",
+        "--json",
+    ]));
+    assert_eq!(created["component"], "web");
+    assert_eq!(created["web"], json!({"scheme": "https", "path": "/old"}));
+    let check = success(fixture.run(&["check", "8123", "--json"]));
+    let tag = check["permanent"][0]["tag"].as_str().unwrap();
+    let listed = success(fixture.run(&["list", "--json"]));
+    assert_eq!(listed["services"][0]["tag"], tag);
+    assert_eq!(listed["services"][0]["link"], "https://127.0.0.1:8123/old");
+
+    let edited = success(fixture.run(&[
+        "edit",
+        "8123",
+        "--tag",
+        tag,
+        "--service",
+        "updated",
+        "--bind",
+        "::",
+        "--container",
+        "demo-new",
+        "--web",
+        "//new",
+        "--json",
+    ]));
+    assert_eq!(edited["port"], 8123);
+    assert_eq!(edited["service"], "updated");
+    assert_eq!(edited["container"], "demo-new");
+    assert_eq!(edited["used_by"], json!(["consumer"]));
+    assert_eq!(edited["link"], "https://[::1]:8123//new");
+    assert_ne!(edited["tag"], tag);
+
+    let registry = fixture.registry_home().join("registry.toml");
+    let backup = fixture.registry_home().join("registry.toml.bak");
+    let before = (fs::read(&registry).unwrap(), fs::read(&backup).unwrap());
+    refused_with_subject(
+        fixture.run(&["edit", "8123", "--tag", tag, "--service", "stale", "--json"]),
+        "Stale",
+        "entry tag for port 8123",
+    );
+    refused_with_subject(
+        fixture.run(&["edit", "8123", "--role", "app", "--json"]),
+        "ServiceHasDependents",
+        "8123",
+    );
+    refused_with_subject(fixture.run(&["edit", "8124", "--json"]), "NotFound", "8124");
+    refused_with_subject(
+        fixture.run(&["lease-edit", "8123", "--json"]),
+        "NotFound",
+        "8123",
+    );
+    assert_eq!(
+        (fs::read(&registry).unwrap(), fs::read(&backup).unwrap()),
+        before
+    );
+
+    let human_edit = human(fixture.run(&[
+        "edit",
+        "8123",
+        "--clear-used-by",
+        "--no-component",
+        "--no-web",
+    ]));
+    assert!(human_edit.contains("Edited claim on port 8123"));
+    let changed_role = success(fixture.run(&["edit", "8123", "--role", "app", "--json"]));
+    assert_eq!(changed_role["role"], "app");
+    for key in ["used_by", "component", "web", "link"] {
+        assert!(changed_role.get(key).is_none(), "{changed_role}");
+    }
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn check_and_list_show_only_local_web_links_and_the_same_tags() {
+    let fixture = Fixture::with_tcp_rows("");
+    for (port, bind, host) in [
+        ("8123", "127.0.0.1", Some("127.0.0.1")),
+        ("8124", "0.0.0.0", Some("127.0.0.1")),
+        ("8125", "::1", Some("[::1]")),
+        ("8126", "::", Some("[::1]")),
+        ("8127", "127.0.0.2", None),
+        ("8128", "192.0.2.5", None),
+    ] {
+        let claim = success(fixture.run(&[
+            "claim",
+            port,
+            "--project",
+            "demo",
+            "--service",
+            "web",
+            "--bind",
+            bind,
+            "--web",
+            "/~a-._/B",
+            "--json",
+        ]));
+        assert_eq!(claim["web"]["scheme"], "http");
+        let check = success(fixture.run(&["check", port, "--json"]));
+        let claim = &check["permanent"][0];
+        let tag = claim["tag"].as_str().unwrap();
+        let listed = success(fixture.run(&["list", "--json"]));
+        let row = array(&listed["apps"]).last().unwrap();
+        assert_eq!(row["tag"], tag);
+
+        let check_text = human(fixture.run(&["check", port]));
+        let list_text = human(fixture.run(&["list"]));
+        assert!(check_text.contains(tag));
+        assert!(list_text.contains(tag));
+        if let Some(host) = host {
+            let link = format!("http://{host}:{port}/~a-._/B");
+            assert_eq!(claim["link"], link);
+            assert_eq!(row["link"], link);
+            assert!(check_text.contains(&link));
+            assert!(list_text.contains(&link));
+        } else {
+            assert!(claim.get("link").is_none());
+            assert!(row.get("link").is_none());
+            assert!(!check_text.contains("http://"));
+        }
+    }
+    let report = success(fixture.run(&["list", "--drift", "--json"]));
+    let row = &report["claimed_silent"][0];
+    assert_eq!(row["tier"], "permanent");
+    assert_eq!(row["link"], "http://127.0.0.1:8123/~a-._/B");
+    assert!(row["tag"].is_string());
+}
+
+#[test]
+fn claim_and_edit_return_usage_errors_for_invalid_web_and_component_fields() {
+    let fixture = Fixture::new();
+    for (args, field) in [
+        (&["--web", "https://example.org/"][..], "web.path"),
+        (&["--web", "/admin?key=bad"], "web.path"),
+        (&["--component", "Bad"], "component"),
+    ] {
+        let mut command = vec![
+            "claim",
+            "8123",
+            "--project",
+            "demo",
+            "--service",
+            "web",
+            "--json",
+        ];
+        command.extend_from_slice(args);
+        let reply = failure(fixture.run(&command), 2, "InvalidRequest");
+        assert!(
+            reply["error"]["message"].as_str().unwrap().contains(field),
+            "{reply}"
+        );
+    }
+    assert!(!fixture.registry_home().join("registry.toml").exists());
+    success(fixture.run(&[
+        "claim",
+        "8123",
+        "--project",
+        "demo",
+        "--service",
+        "web1",
+        "--component",
+        "web",
+        "--json",
+    ]));
+    failure(
+        fixture.run(&[
+            "claim",
+            "8124",
+            "--project",
+            "demo",
+            "--service",
+            "web2",
+            "--component",
+            "web",
+            "--json",
+        ]),
+        2,
+        "InvalidRequest",
+    );
+    failure(
+        fixture.run(&["edit", "8123", "--web", "/invalid:char", "--json"]),
+        2,
+        "InvalidRequest",
+    );
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn lease_edit_uses_tags_and_updates_optional_fields() {
+    let fixture = Fixture::with_tcp_rows("");
+    let original = success(fixture.lease(&["--json"]));
+    let port = original["port"].as_u64().unwrap().to_string();
+    let check = success(fixture.run(&["check", &port, "--json"]));
+    let tag = check["lease"][0]["tag"].as_str().unwrap();
+    let listed = success(fixture.run(&["list", "--json"]));
+    assert_eq!(listed["leases"][0]["tag"], tag);
+    assert!(human(fixture.run(&["check", &port])).contains(tag));
+    assert!(human(fixture.run(&["list"])).contains(tag));
+
+    let edited = success(fixture.run(&[
+        "lease-edit",
+        &port,
+        "--tag",
+        tag,
+        "--purpose",
+        "revised",
+        "--json",
+    ]));
+    assert_eq!(edited["purpose"], "revised");
+    assert_eq!(edited["expires_at"], original["expires_at"]);
+    assert_eq!(edited["leased_at"], original["leased_at"]);
+    assert_ne!(edited["tag"], tag);
+    refused_with_subject(
+        fixture.run(&[
+            "lease-edit",
+            &port,
+            "--tag",
+            tag,
+            "--purpose",
+            "stale",
+            "--json",
+        ]),
+        "Stale",
+        &format!("entry tag for port {port}"),
+    );
+    let shortened = success(fixture.run(&["lease-edit", &port, "--for", "1h", "--json"]));
+    assert_eq!(shortened["purpose"], "revised");
+    assert!(shortened["expires_at"].as_str().unwrap() < edited["expires_at"].as_str().unwrap());
+    assert!(human(fixture.run(&["lease-edit", "--help"])).contains("read the current tag"));
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn zone_commands_report_conflicts_and_leave_allocations_intact() {
+    let fixture = Fixture::with_tcp_rows("");
+    human(fixture.claim(8123));
+    let lease = success(fixture.lease(&["--json"]));
+    let ports = format!("8123,{},8300-8301", lease["port"]);
+    let added = success(fixture.run(&[
+        "zone",
+        "add",
+        "reserved",
+        "--ports",
+        &ports,
+        "--reason",
+        "local policy",
+        "--json",
+    ]));
+    assert_eq!(added["zone"]["enabled"], true);
+    assert_eq!(array(&added["conflicts"]).len(), 2);
+    assert_eq!(added["conflicts"][0]["tier"], "permanent");
+    assert_eq!(added["conflicts"][1]["tier"], "lease");
+    assert_eq!(added["conflicts"][1]["port"], lease["port"]);
+    let listed = success(fixture.run(&["zone", "list", "--json"]));
+    assert_eq!(listed["zones"][0], added["zone"]);
+    assert_eq!(listed["conflicts"], added["conflicts"]);
+    let text = human(fixture.run(&["zone", "list"]));
+    assert!(
+        text.contains("Conflicts (2)")
+            && text.contains("8123 test (permanent) in zone \"reserved\"")
+    );
+
+    refused_with_subject(
+        fixture.run(&[
+            "claim",
+            "8301",
+            "--project",
+            "demo",
+            "--service",
+            "web",
+            "--json",
+        ]),
+        "InZone",
+        "enabled zone \"reserved\"",
+    );
+    refused_with_subject(
+        fixture.run(&[
+            "app",
+            "reserve",
+            "demo",
+            "--components",
+            "web",
+            "--port",
+            "web=8301",
+            "--json",
+        ]),
+        "InZone",
+        "enabled zone \"reserved\"",
+    );
+    refused_with_subject(
+        fixture.run(&["zone", "add", "reserved", "--ports", "8123", "--json"]),
+        "ZoneExists",
+        "reserved",
+    );
+    let disabled = success(fixture.run(&["zone", "disable", "reserved", "--json"]));
+    assert_eq!(disabled["zone"]["enabled"], false);
+    assert_eq!(disabled["conflicts"], json!([]));
+    let enabled = human(fixture.run(&["zone", "enable", "reserved"]));
+    assert!(enabled.contains("Conflicts (2)") && enabled.contains("8123"));
+
+    let updated = success(fixture.run(&[
+        "zone",
+        "edit",
+        "reserved",
+        "--ports",
+        "8123,8300-8301",
+        "--no-reason",
+        "--json",
+    ]));
+    assert!(updated["zone"].get("reason").is_none());
+    assert_eq!(updated["zone"]["ports"], json!(["8123", "8300-8301"]));
+    assert_eq!(array(&updated["conflicts"]).len(), 1);
+    failure(
+        fixture.run(&["zone", "edit", "reserved", "--ports", "9-3", "--json"]),
+        2,
+        "InvalidRequest",
+    );
+    assert_eq!(
+        success(fixture.run(&["zone", "remove", "reserved", "--json"]))["conflicts"],
+        json!([])
+    );
+    for action in ["enable", "disable", "edit", "remove"] {
+        refused_with_subject(
+            fixture.run(&["zone", action, "reserved", "--json"]),
+            "ZoneNotFound",
+            "reserved",
+        );
+    }
+    assert_eq!(
+        success(fixture.run(&["zone", "list", "--json"]))["zones"],
+        json!([])
+    );
+    assert_eq!(
+        success(fixture.run(&["check", "8123", "--json"]))["verdict"],
+        "claimed"
+    );
+    human(fixture.claim(8301));
+
+    let added_disabled = success(fixture.run(&[
+        "zone",
+        "add",
+        "keeper",
+        "--ports",
+        "8301",
+        "--disabled",
+        "--json",
+    ]));
+    assert_eq!(added_disabled["zone"]["enabled"], false);
+    assert_eq!(added_disabled["conflicts"], json!([]));
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn app_commands_manage_components_and_environment_output() {
+    let fixture = Fixture::with_tcp_rows("");
+    let reserved = success(fixture.run(&[
+        "app",
+        "reserve",
+        "demo",
+        "--components",
+        "front-end,db:service",
+        "--port",
+        "front-end=8100",
+        "--bind",
+        "0.0.0.0",
+        "--json",
+    ]));
+    assert_eq!(reserved["app"], "demo");
+    assert_eq!(reserved["contiguous"], true);
+    assert_eq!(reserved["entries"][0]["port"], 8100);
+    assert_eq!(reserved["entries"][0]["bind"], "0.0.0.0");
+    assert_eq!(reserved["entries"][1]["role"], "service");
+    assert_eq!(reserved["entries"][1]["component"], "db");
+    let db_port = reserved["entries"][1]["port"].as_u64().unwrap();
+    let added = human(fixture.run(&[
+        "app",
+        "add",
+        "demo",
+        "--components",
+        "backend",
+        "--port",
+        "backend=8101",
+    ]));
+    assert!(added.contains("8101") && added.contains("contiguous"));
+
+    refused_with_subject(
+        fixture.run(&["app", "reserve", "demo", "--components", "api", "--json"]),
+        "AppAlreadyExists",
+        "demo",
+    );
+    refused_with_subject(
+        fixture.run(&["app", "show", "missing", "--json"]),
+        "AppNotFound",
+        "missing",
+    );
+    refused_with_subject(
+        fixture.run(&["app", "add", "missing", "--components", "api", "--json"]),
+        "AppNotFound",
+        "missing",
+    );
+    refused_with_subject(
+        fixture.run(&["env", "missing", "--json"]),
+        "AppNotFound",
+        "missing",
+    );
+    for action in ["remove", "edit"] {
+        refused_with_subject(
+            fixture.run(&["app", action, "demo", "missing", "--json"]),
+            "ComponentNotFound",
+            "missing",
+        );
+    }
+    refused_with_subject(
+        fixture.run(&["app", "release", "demo", "--confirm", "other", "--json"]),
+        "ConfirmationMismatch",
+        "demo",
+    );
+
+    success(fixture.run(&[
+        "claim",
+        "8102",
+        "--project",
+        "demo",
+        "--service",
+        "legacy",
+        "--json",
+    ]));
+    let tag = reserved["entries"][0]["tag"].as_str().unwrap();
+    let edited = success(fixture.run(&[
+        "app",
+        "edit",
+        "demo",
+        "front-end",
+        "--tag",
+        tag,
+        "--web",
+        "/home",
+        "--json",
+    ]));
+    assert_eq!(edited["port"], 8100);
+    assert_eq!(edited["link"], "http://127.0.0.1:8100/home");
+    refused_with_subject(
+        fixture.run(&[
+            "app",
+            "edit",
+            "demo",
+            "front-end",
+            "--tag",
+            tag,
+            "--service",
+            "stale",
+            "--json",
+        ]),
+        "Stale",
+        "port 8100",
+    );
+    let listed = success(fixture.run(&["app", "list", "--json"]));
+    let shown = success(fixture.run(&["app", "show", "demo", "--json"]));
+    assert_eq!(listed["apps"][0]["entries"], shown["entries"]);
+    assert_eq!(array(&shown["entries"]).len(), 4);
+
+    let output = fixture.run(&["env", "demo"]);
+    assert_status(&output, 0);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("PORT_FRONT_END=8100\nPORT_BACKEND=8101\nPORT_DB={db_port}\n")
+    );
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("8102 has no component label")
+    );
+    let output = fixture.run(&["env", "demo", "--json"]);
+    assert_status(&output, 0);
+    assert_eq!(
+        json_reply(&output.stdout)["variables"],
+        json!([
+            ["PORT_FRONT_END", 8100],
+            ["PORT_BACKEND", 8101],
+            ["PORT_DB", db_port]
+        ])
+    );
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("8102 has no component label")
+    );
+
+    human(fixture.run(&["app", "edit", "demo", "db", "--used-by", "consumer"]));
+    refused_with_subject(
+        fixture.run(&["app", "remove", "demo", "db", "--json"]),
+        "SharedService",
+        &db_port.to_string(),
+    );
+    refused_with_subject(
+        fixture.run(&["app", "release", "demo", "--confirm", "demo", "--json"]),
+        "AppHasDependents",
+        "demo",
+    );
+    let removed =
+        success(fixture.run(&["app", "remove", "demo", "db", "--force-shared", "--json"]));
+    assert_eq!(removed["entries"][0]["port"], db_port);
+    let released = success(fixture.run(&["app", "release", "demo", "--confirm", "demo", "--json"]));
+    assert_eq!(array(&released["entries"]).len(), 3);
+    assert_eq!(
+        success(fixture.run(&["app", "list", "--json"]))["apps"],
+        json!([])
+    );
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn app_reserve_reports_disjoint_ports_and_refuses_partial_allocations() {
+    let fixture = Fixture::with_tcp_rows("");
+    fixture.config("app_range = [10000, 10002]");
+    human(fixture.claim(10001));
+    let registry = fixture.registry_home().join("registry.toml");
+    let before = fs::read(&registry).unwrap();
+    refused_with_subject(
+        fixture.run(&[
+            "app",
+            "reserve",
+            "demo",
+            "--components",
+            "api,db",
+            "--port",
+            "api=10000",
+            "--port",
+            "db=10001",
+            "--json",
+        ]),
+        "PortTaken",
+        "10001",
+    );
+    refused_with_subject(
+        fixture.run(&[
+            "app",
+            "reserve",
+            "demo",
+            "--components",
+            "api,db,cache",
+            "--json",
+        ]),
+        "AllocationExhausted",
+        "10000–10002",
+    );
+    failure(
+        fixture.run(&[
+            "app",
+            "reserve",
+            "demo",
+            "--components",
+            "api",
+            "--port",
+            "db=10000",
+            "--json",
+        ]),
+        2,
+        "InvalidRequest",
+    );
+    assert_eq!(fs::read(&registry).unwrap(), before);
+    let result =
+        success(fixture.run(&["app", "reserve", "demo", "--components", "api,db", "--json"]));
+    assert_eq!(result["contiguous"], false);
+    assert_eq!(result["entries"][0]["port"], 10000);
+    assert_eq!(result["entries"][1]["port"], 10002);
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn lease_groups_print_shell_assignments_and_renew_and_release_under_the_original_holder() {
+    let fixture = Fixture::with_tcp_rows("");
+    fixture.config("lease_default = '1h'\nlease_max = '2h'");
+    let text = fixture.lease(&["--group", "front-end,db"]);
+    assert_status(&text, 0);
+    assert_eq!(
+        String::from_utf8(text.stdout).unwrap(),
+        "PORT_FRONT_END=20000\nPORT_DB=20001\n"
+    );
+    let stderr = String::from_utf8(text.stderr).unwrap();
+    let id = stderr
+        .trim_end()
+        .strip_prefix("Leased group ")
+        .unwrap()
+        .strip_suffix('.')
+        .unwrap();
+
+    let other = success(fixture.lease(&["--group", "api,cache", "--json"]));
+    assert_ne!(other["group"], id);
+    assert_eq!(other["leases"][0]["component"], "api");
+    assert_eq!(other["leases"][1]["component"], "cache");
+    let before = OffsetDateTime::now_utc();
+    let renewed = success(fixture.run(&["renew", "--group", id, "--for", "9d", "--json"]));
+    assert_eq!(renewed["group"], id);
+    assert_eq!(array(&renewed["leases"]).len(), 2);
+    assert_eq!(
+        renewed["leases"][0]["expires_at"],
+        renewed["leases"][1]["expires_at"]
+    );
+    let expiry = OffsetDateTime::parse(
+        renewed["leases"][0]["expires_at"].as_str().unwrap(),
+        &Rfc3339,
+    )
+    .unwrap();
+    let maximum = time::SignedDuration::hours(2);
+    assert!(expiry >= before + maximum && expiry <= OffsetDateTime::now_utc() + maximum);
+    for command in ["renew", "release"] {
+        refused_with_subject(
+            fixture
+                .command()
+                .env("TROLL_HOLDER", "different-holder")
+                .args([command, "--group", id, "--json"])
+                .output()
+                .unwrap(),
+            "NotHolder",
+            "different-holder",
+        );
+    }
+    let released = success(fixture.run(&["release", "--group", id, "--json"]));
+    assert_eq!(released["leases"], renewed["leases"]);
+    for command in ["renew", "release"] {
+        refused_with_subject(
+            fixture.run(&[command, "--group", id, "--json"]),
+            "GroupNotFound",
+            id,
+        );
+    }
+    let still_leased = success(fixture.run(&["list", "--json"]));
+    assert_eq!(array(&still_leased["leases"]).len(), 2);
+    assert_eq!(still_leased["leases"][0]["group"], other["group"]);
 }

@@ -1,8 +1,10 @@
 use std::{ffi::OsString, net::IpAddr, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand, ValueEnum, value_parser};
+use rmcp::schemars::{self, JsonSchema};
+use serde::Deserialize;
 use time::{OffsetDateTime, SignedDuration};
-use troll_core::{Role, parse_duration};
+use troll_core::{Role, Web, parse_duration};
 use troll_probe::Kind;
 
 use crate::commands::timestamp::parse_leased_at;
@@ -69,29 +71,63 @@ pub enum Command {
     Doctor,
     /// Register a permanent port
     Claim(ClaimArgs),
-    /// Reserve a port for a limited time
-    Lease(LeaseArgs),
-    /// Renew a lease from the current time
-    Renew {
+    /// Edit a permanent claim in place
+    Edit {
         #[arg(value_parser = value_parser!(u16).range(1..))]
         port: u16,
+        #[command(flatten)]
+        changes: EditArgs,
+    },
+    /// Reserve a port for a limited time
+    Lease {
+        #[command(flatten)]
+        args: LeaseArgs,
+        /// Lease one port per comma-separated component
+        #[arg(long, value_name = "COMPONENTS", value_delimiter = ',')]
+        group: Option<Vec<String>>,
+    },
+    /// Edit a lease in place
+    LeaseEdit {
+        #[arg(value_parser = value_parser!(u16).range(1..))]
+        port: u16,
+        /// Require this entry tag. If omitted, read the current tag and edit that version.
+        #[arg(long)]
+        tag: Option<String>,
+        #[arg(long)]
+        purpose: Option<String>,
+        #[arg(long = "for",
+            alias = "expires-in",
+            value_parser = parse_duration,
+            value_name = "DURATION")]
+        duration: Option<SignedDuration>,
+    },
+    /// Renew a lease from the current time
+    Renew {
+        #[command(flatten)]
+        target: LeaseTargetArgs,
         #[arg(long = "for", value_parser = parse_duration, value_name = "DURATION")]
         duration: Option<SignedDuration>,
-        /// Renew only the lease with this start time from your own lease reply
-        #[arg(long, value_parser = parse_leased_at, value_name = "RFC 3339")]
-        leased_at: Option<OffsetDateTime>,
     },
     /// Remove a permanent claim or a lease
     Release {
-        #[arg(value_parser = value_parser!(u16).range(1..))]
-        port: u16,
+        #[command(flatten)]
+        target: LeaseTargetArgs,
         /// Release a service even if other projects depend on it
-        #[arg(long)]
+        #[arg(long, conflicts_with = "group")]
         force_shared: bool,
-        /// Release only the lease with this start time from your own lease reply
-        #[arg(long, value_parser = parse_leased_at, value_name = "RFC 3339")]
-        leased_at: Option<OffsetDateTime>,
     },
+    /// Manage red zones that exclude ports from new allocations
+    Zone {
+        #[command(subcommand)]
+        action: ZoneCommand,
+    },
+    /// Reserve and manage a project's ports together
+    App {
+        #[command(subcommand)]
+        action: AppCommand,
+    },
+    /// Print an app's component ports as environment assignments
+    Env { app: String },
     /// Run a command with a leased port
     With {
         #[arg(long)]
@@ -162,6 +198,78 @@ pub struct ClaimArgs {
     pub container: Option<String>,
     #[arg(long, value_delimiter = ',')]
     pub used_by: Option<Vec<String>>,
+    #[command(flatten)]
+    pub web: WebArgs,
+    /// Name this port's component within the project
+    #[arg(long)]
+    pub component: Option<String>,
+}
+
+#[derive(Args, Default)]
+pub struct WebArgs {
+    /// Local web path (such as /admin)
+    #[arg(long, value_name = "PATH")]
+    pub web: Option<String>,
+    /// Scheme for the local web link
+    #[arg(long, value_enum)]
+    pub web_scheme: Option<WebScheme>,
+}
+
+impl WebArgs {
+    pub(crate) fn apply(self, current: Option<&Web>) -> Option<Web> {
+        if self.web.is_none() && self.web_scheme.is_none() {
+            return None;
+        }
+        let mut web = current.cloned().unwrap_or_default();
+        if let Some(path) = self.web {
+            web.path = path;
+        }
+        if let Some(scheme) = self.web_scheme {
+            web.scheme = match scheme {
+                WebScheme::Http => "http",
+                WebScheme::Https => "https",
+            }
+            .into();
+        }
+        Some(web)
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum WebScheme {
+    Http,
+    Https,
+}
+
+#[derive(Args)]
+pub struct EditArgs {
+    /// Require this entry tag. If omitted, read the current tag and edit that version.
+    #[arg(long)]
+    pub tag: Option<String>,
+    #[arg(long)]
+    pub service: Option<String>,
+    #[arg(long, value_enum)]
+    pub role: Option<RoleArg>,
+    #[arg(long, value_name = "ADDRESS")]
+    pub bind: Option<IpAddr>,
+    #[arg(long, value_delimiter = ',')]
+    pub used_by: Option<Vec<String>>,
+    /// Remove all dependent projects from a service
+    #[arg(long, conflicts_with = "used_by")]
+    pub clear_used_by: bool,
+    #[arg(long)]
+    pub container: Option<String>,
+    #[command(flatten)]
+    pub web: WebArgs,
+    /// Remove the web link
+    #[arg(long, conflicts_with_all = ["web", "web_scheme"])]
+    pub no_web: bool,
+    #[arg(id = "new_component", long = "component", value_name = "NAME")]
+    pub component: Option<String>,
+    /// Remove the component label
+    #[arg(long, conflicts_with = "new_component")]
+    pub no_component: bool,
 }
 
 #[derive(Args)]
@@ -174,6 +282,98 @@ pub struct LeaseArgs {
     pub duration: Option<SignedDuration>,
     #[arg(long, value_parser = value_parser!(u32).range(1..))]
     pub pid: Option<u32>,
+    #[arg(long, value_name = "ADDRESS")]
+    pub bind: Option<IpAddr>,
+}
+
+#[derive(Args)]
+#[group(skip)]
+pub struct LeaseTargetArgs {
+    #[arg(required_unless_present = "group", value_parser = value_parser!(u16).range(1..))]
+    pub port: Option<u16>,
+    /// Target a lease group by its ID
+    #[arg(long, conflicts_with = "port", value_name = "ID")]
+    pub group: Option<String>,
+    /// Target only the lease with this start time from your own lease reply
+    #[arg(long, conflicts_with = "group", value_parser = parse_leased_at, value_name = "RFC 3339")]
+    pub leased_at: Option<OffsetDateTime>,
+}
+
+#[derive(Subcommand)]
+pub enum ZoneCommand {
+    /// Add a red zone
+    Add {
+        label: String,
+        #[arg(long, required = true, value_delimiter = ',', value_name = "PORTS")]
+        ports: Vec<String>,
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long)]
+        disabled: bool,
+    },
+    /// List zones and any allocation conflicts
+    List,
+    /// Enable a zone and report any allocation conflicts
+    Enable { label: String },
+    /// Disable a zone
+    Disable { label: String },
+    /// Edit the port list or reason for a zone
+    Edit {
+        label: String,
+        #[arg(long, value_delimiter = ',', value_name = "PORTS")]
+        ports: Option<Vec<String>>,
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long, conflicts_with = "reason")]
+        no_reason: bool,
+    },
+    /// Remove a zone
+    Remove { label: String },
+}
+
+#[derive(Subcommand)]
+pub enum AppCommand {
+    /// Reserve the ports of a new app
+    Reserve(AppAllocationArgs),
+    /// List apps and their ports
+    List,
+    /// Show an app and its ports
+    Show { app: String },
+    /// Add ports to an existing app
+    Add(AppAllocationArgs),
+    /// Release one component's port
+    Remove {
+        app: String,
+        component: String,
+        /// Release a service even if other projects depend on it
+        #[arg(long)]
+        force_shared: bool,
+    },
+    /// Edit a component's port in place
+    Edit {
+        app: String,
+        component: String,
+        #[command(flatten)]
+        changes: EditArgs,
+    },
+    /// Release every port in an app
+    Release {
+        app: String,
+        /// The app name, typed again to confirm release
+        #[arg(long)]
+        confirm: String,
+    },
+}
+
+#[derive(Args)]
+pub struct AppAllocationArgs {
+    pub app: String,
+    /// Comma-separated names, with :service for supporting services
+    #[arg(long, required = true, value_delimiter = ',')]
+    pub components: Vec<String>,
+    /// Pin a component to a port (repeatable)
+    #[arg(long = "port", value_name = "COMPONENT=PORT")]
+    pub pins: Vec<String>,
     #[arg(long, value_name = "ADDRESS")]
     pub bind: Option<IpAddr>,
 }
@@ -236,5 +436,146 @@ impl From<KindArg> for Kind {
             KindArg::System => Self::System,
             KindArg::ThirdParty => Self::ThirdParty,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn console_command_tree_parses_edits_and_app_component_pins() {
+        Cli::command().debug_assert();
+        let cli = Cli::try_parse_from([
+            "troll",
+            "edit",
+            "8100",
+            "--tag",
+            "abc",
+            "--clear-used-by",
+            "--web",
+            "/admin",
+            "--web-scheme",
+            "https",
+            "--no-component",
+        ])
+        .unwrap();
+        let Some(Command::Edit { port, changes }) = cli.command else {
+            panic!("expected edit")
+        };
+        assert_eq!(port, 8100);
+        assert_eq!(changes.tag.as_deref(), Some("abc"));
+        assert!(changes.clear_used_by && changes.no_component);
+        assert_eq!(changes.web.web.as_deref(), Some("/admin"));
+        assert!(matches!(changes.web.web_scheme, Some(WebScheme::Https)));
+
+        let cli =
+            Cli::try_parse_from(["troll", "lease-edit", "20000", "--expires-in", "2h"]).unwrap();
+        assert!(
+            matches!(cli.command, Some(Command::LeaseEdit { duration: Some(duration), .. })
+            if duration == SignedDuration::hours(2))
+        );
+
+        let cli = Cli::try_parse_from([
+            "troll",
+            "app",
+            "reserve",
+            "demo",
+            "--components",
+            "api,db:service",
+            "--port",
+            "api=8100",
+            "--port",
+            "db=8101",
+        ])
+        .unwrap();
+        let Some(Command::App {
+            action: AppCommand::Reserve(args),
+        }) = cli.command
+        else {
+            panic!("expected app reserve")
+        };
+        assert_eq!(args.components, ["api", "db:service"]);
+        assert_eq!(args.pins, ["api=8100", "db=8101"]);
+    }
+
+    #[test]
+    fn console_command_tree_rejects_conflicting_or_missing_arguments() {
+        for args in [
+            &["edit", "8100", "--used-by", "demo", "--clear-used-by"][..],
+            &["edit", "8100", "--no-web", "--web", "/"],
+            &["edit", "8100", "--no-web", "--web-scheme", "http"],
+            &[
+                "app",
+                "edit",
+                "demo",
+                "api",
+                "--component",
+                "ui",
+                "--no-component",
+            ],
+            &["zone", "edit", "mine", "--reason", "new", "--no-reason"],
+            &["zone", "add", "mine"],
+            &["app", "release", "demo"],
+            &["release"],
+            &["renew", "8100", "--group", "g-123"],
+            &[
+                "renew",
+                "--group",
+                "g-123",
+                "--leased-at",
+                "2026-01-01T00:00:00Z",
+            ],
+            &["release", "--group", "g-123", "--force-shared"],
+            &["lease-edit", "0"],
+            &["lease-edit", "8100", "--for", "0h"],
+        ] {
+            let result = Cli::try_parse_from(std::iter::once("troll").chain(args.iter().copied()));
+            assert_eq!(
+                result.err().expect("usage error").exit_code(),
+                2,
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn group_commands_parse_without_a_port() {
+        let cli = Cli::try_parse_from([
+            "troll",
+            "lease",
+            "--project",
+            "demo",
+            "--purpose",
+            "preview",
+            "--group",
+            "api,db",
+        ])
+        .unwrap();
+        let Some(Command::Lease {
+            group: Some(components),
+            ..
+        }) = cli.command
+        else {
+            panic!("expected grouped lease")
+        };
+        assert_eq!(components, ["api", "db"]);
+
+        let cli =
+            Cli::try_parse_from(["troll", "renew", "--group", "g-123", "--for", "2h"]).unwrap();
+        let Some(Command::Renew { target, duration }) = cli.command else {
+            panic!("expected renew")
+        };
+        assert_eq!(target.group.as_deref(), Some("g-123"));
+        assert!(target.port.is_none());
+        assert_eq!(duration, Some(SignedDuration::hours(2)));
+
+        let cli = Cli::try_parse_from(["troll", "release", "--group", "g-123"]).unwrap();
+        let Some(Command::Release { target, .. }) = cli.command else {
+            panic!("expected release")
+        };
+        assert_eq!(target.group.as_deref(), Some("g-123"));
+        assert!(target.port.is_none());
     }
 }

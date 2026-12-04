@@ -833,6 +833,8 @@ fn editing_in_place_keeps_the_port_claimed_against_sixteen_concurrent_claimers()
                             role: Role::App,
                             container: None,
                             used_by: None,
+                            web: None,
+                            component: None,
                         },
                     )
                 })

@@ -1,25 +1,12 @@
-use serde::Serialize;
 use time::OffsetDateTime;
-use troll_core::{DriftCounts, Lease, Role, SilentEntry, ZoneConflict, drift};
+use troll_core::{Role, SilentEntry, drift};
 use troll_probe::{Kind, ListenerProbe};
 
 use super::{Context, inspect};
 use crate::{
     error::CliError,
-    output::{self, ListenerOutput, SCHEMA},
+    output::{self, DriftOutput, SCHEMA, TaggedSilentEntry},
 };
-
-#[derive(Serialize)]
-pub(crate) struct DriftOutput {
-    schema: u32,
-    complete: bool,
-    skipped_rows: usize,
-    listening_unclaimed: Vec<ListenerOutput>,
-    claimed_silent: Vec<SilentEntry>,
-    leases_expiring: Vec<Lease>,
-    zone_conflicts: Vec<ZoneConflict>,
-    counts: DriftCounts,
-}
 
 pub(crate) fn build_drift(
     context: &Context,
@@ -50,8 +37,8 @@ pub(crate) fn build_drift(
         complete: scan.skipped_rows == 0,
         skipped_rows: scan.skipped_rows,
         listening_unclaimed: unclaimed,
-        claimed_silent: report.claimed_silent,
-        leases_expiring: report.leases_expiring,
+        claimed_silent: report.claimed_silent.into_iter().map(Into::into).collect(),
+        leases_expiring: report.leases_expiring.into_iter().map(Into::into).collect(),
         zone_conflicts: report.zone_conflicts,
         counts,
     })
@@ -79,23 +66,39 @@ pub(super) fn run(
         writeln!(out, "\nClaimed but silent")?;
         for e in &result.claimed_silent {
             match e {
-                SilentEntry::Permanent(e) => {
-                    writeln!(out, "  {} {} {} (permanent)", e.port, e.bind, e.project)?
+                TaggedSilentEntry::Permanent(claim) => {
+                    let e = &claim.entry;
+                    write!(
+                        out,
+                        "  {} {} {} (permanent)  tag {}",
+                        e.port, e.bind, e.project, claim.tag
+                    )?;
+                    if let Some(link) = &claim.link {
+                        write!(out, "  {link}")?;
+                    }
+                    writeln!(out)?;
                 }
-                SilentEntry::Lease(e) => {
-                    writeln!(out, "  {} {} {} (lease)", e.port, e.bind, e.project)?
+                TaggedSilentEntry::Lease(lease) => {
+                    let e = &lease.entry;
+                    writeln!(
+                        out,
+                        "  {} {} {} (lease)  tag {}",
+                        e.port, e.bind, e.project, lease.tag
+                    )?;
                 }
             }
         }
         writeln!(out, "\nLeases expiring within 2 hours")?;
-        for e in &result.leases_expiring {
+        for lease in &result.leases_expiring {
+            let e = &lease.entry;
             writeln!(
                 out,
-                "  {} {} {} until {}",
+                "  {} {} {} until {}  tag {}",
                 e.port,
                 e.bind,
                 e.project,
-                output::timestamp(e.expires_at)?
+                output::timestamp(e.expires_at)?,
+                lease.tag
             )?;
         }
         writeln!(out, "\nZone conflicts")?;

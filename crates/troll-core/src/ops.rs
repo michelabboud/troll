@@ -7,7 +7,7 @@ use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::{
     Clock, DEFAULT_BIND, Entry, Lease, OperationError, Permanent, Refused, Registry, Role, Store,
-    Tier, UpdateError, validate::validate_permanent_fields,
+    Tier, UpdateError, Web, validate::validate_permanent_fields,
 };
 
 #[derive(Clone, Debug)]
@@ -20,6 +20,8 @@ pub struct ClaimRequest {
     pub role: Role,
     pub container: Option<String>,
     pub used_by: Option<Vec<String>>,
+    pub web: Option<Web>,
+    pub component: Option<String>,
 }
 
 /// Register a permanent claim, dated in UTC.
@@ -114,8 +116,8 @@ fn insert_claim(
         role: request.role,
         container: request.container,
         used_by: request.used_by,
-        web: None,
-        component: None,
+        web: request.web,
+        component: request.component,
     };
     registry.permanent.push(permanent.clone());
     Ok(permanent)

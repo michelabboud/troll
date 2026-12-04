@@ -132,7 +132,7 @@ fn renews_at_the_same_expiry_as_a_single_lease_and_releases_only_that_group() {
         None,
     )
     .unwrap();
-    let renewed = renew_group(&store, &policy, &refreshed, &group.group, HOLDER).unwrap();
+    let renewed = renew_group(&store, &policy, &refreshed, &group.group, HOLDER, None).unwrap();
     assert_eq!(renewed.len(), 2);
     for (original, renewal) in group.leases.iter().zip(&renewed) {
         assert_eq!(
@@ -151,12 +151,47 @@ fn renews_at_the_same_expiry_as_a_single_lease_and_releases_only_that_group() {
     assert_eq!(leases, [other.leases, vec![single]].concat());
     for result in [
         release_group(&store, &group.group, HOLDER, None),
-        renew_group(&store, &policy, &refreshed, &group.group, HOLDER),
+        renew_group(&store, &policy, &refreshed, &group.group, HOLDER, None),
     ] {
         assert!(matches!(
             result,
             Err(UpdateError::Operation(OperationError::Refused(Refused::GroupNotFound { group: id }))) if id == group.group
         ));
+    }
+}
+
+#[test]
+fn renew_group_uses_an_explicit_duration_and_caps_it_at_the_policy_maximum() {
+    let home = TestHome::new();
+    let store = home.store();
+    let started = clock();
+    let group = allocate(&store, &started);
+    let refreshed = FixedClock(started.now() + SignedDuration::minutes(5));
+    let policy = Policy {
+        lease_default: SignedDuration::hours(1),
+        lease_max: SignedDuration::hours(2),
+        ..Policy::default()
+    };
+    for (duration, expected) in [
+        (SignedDuration::minutes(30), SignedDuration::minutes(30)),
+        (SignedDuration::hours(3), policy.lease_max),
+    ] {
+        let leases = renew_group(
+            &store,
+            &policy,
+            &refreshed,
+            &group.group,
+            HOLDER,
+            Some(duration),
+        )
+        .unwrap();
+        assert_eq!(leases.len(), group.leases.len());
+        for (renewed, original) in leases.iter().zip(&group.leases) {
+            assert_eq!(renewed.port, original.port);
+            assert_eq!(renewed.leased_at, original.leased_at);
+            assert_eq!(renewed.expires_at, refreshed.now() + expected);
+        }
+        assert_eq!(store.load().unwrap().lease, leases);
     }
 }
 
@@ -179,7 +214,14 @@ fn a_single_holder_mismatch_refuses_renew_and_release_without_writing() {
     let before = (fs::read(&registry).unwrap(), fs::read(&backup).unwrap());
     let expected = [(group.leases[0].port, group.leases[0].leased_at)];
     for result in [
-        renew_group(&store, &Policy::default(), &clock, &group.group, HOLDER),
+        renew_group(
+            &store,
+            &Policy::default(),
+            &clock,
+            &group.group,
+            HOLDER,
+            None,
+        ),
         release_group(&store, &group.group, HOLDER, None),
         release_group(&store, &group.group, HOLDER, Some(&expected)),
     ] {

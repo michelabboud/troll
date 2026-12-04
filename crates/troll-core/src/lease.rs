@@ -365,10 +365,11 @@ pub fn renew_group(
     clock: &dyn Clock,
     group: &str,
     holder: &str,
+    duration: Option<SignedDuration>,
 ) -> Result<Vec<Lease>, UpdateError<OperationError>> {
     store.update(|registry| {
         check_group(registry, group, holder)?;
-        let expiry = capped_expiry(policy, clock, None)?;
+        let expiry = capped_expiry(policy, clock, duration)?;
         let leases = registry
             .lease
             .iter_mut()

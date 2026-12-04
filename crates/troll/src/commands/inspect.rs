@@ -10,7 +10,10 @@ use troll_probe::{Kind, LinuxProbe, Listener, ListenerProbe};
 
 use crate::{
     error::CliError,
-    output::{self, CheckOutput, LeaseRow, ListOutput, ListenerOutput, PermanentRow, SCHEMA},
+    output::{
+        self, CheckOutput, LeaseRow, ListOutput, ListenerOutput, PermanentRow, SCHEMA, TaggedLease,
+        TaggedPermanent,
+    },
 };
 
 use super::Context;
@@ -67,23 +70,28 @@ pub(crate) fn build_check(context: &Context, port: u16) -> Result<CheckOutput, C
 }
 
 pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliError> {
-    let result = build_check(context, port)?;
+    let result = build_tagged_check(context, port)?;
     let verdict = result.verdict;
     output::write(json, &result, |out| {
         writeln!(out, "Port {port} is {verdict}.")?;
-        for entry in &result.permanent {
+        for claim in &result.permanent {
+            let entry = &claim.entry;
             writeln!(
                 out,
-                "  Claim on {} for {} ({})",
-                entry.bind, entry.project, entry.service
+                "  Claim on {} for {} ({})  tag {}",
+                entry.bind, entry.project, entry.service, claim.tag
             )?;
+            if let Some(link) = &claim.link {
+                writeln!(out, "    {link}")?;
+            }
         }
-        for entry in &result.lease {
+        for lease in &result.lease {
+            let entry = &lease.entry;
             let expiry = output::timestamp(entry.expires_at)?;
             writeln!(
                 out,
-                "  Lease on {} for {} until {expiry}",
-                entry.bind, entry.project
+                "  Lease on {} for {} until {expiry}  tag {}",
+                entry.bind, entry.project, lease.tag
             )?;
         }
         if !result.listeners.is_empty() {
@@ -101,6 +109,23 @@ pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliE
             )?;
         }
         Ok(())
+    })
+}
+
+// The CLI and MCP expose tags for edits. The existing HTTP endpoint still
+// serves the original check shape until its console routes are wired up.
+pub(crate) fn build_tagged_check(
+    context: &Context,
+    port: u16,
+) -> Result<CheckOutput<TaggedPermanent, TaggedLease>, CliError> {
+    let result = build_check(context, port)?;
+    Ok(CheckOutput {
+        schema: result.schema,
+        port: result.port,
+        verdict: result.verdict,
+        permanent: result.permanent.into_iter().map(Into::into).collect(),
+        lease: result.lease.into_iter().map(Into::into).collect(),
+        listeners: result.listeners,
     })
 }
 
@@ -152,7 +177,7 @@ pub(crate) fn build_list(
         };
         section.push(PermanentRow {
             status: observed.bind_status(entry.port, &listeners),
-            entry,
+            claim: entry.into(),
             listeners,
         });
     }
@@ -167,7 +192,7 @@ pub(crate) fn build_list(
             result.leases.push(LeaseRow {
                 state: output::lease_state_name(state),
                 status: observed.bind_status(entry.port, &listeners),
-                entry,
+                lease: entry.into(),
                 listeners,
             });
         }
@@ -272,30 +297,38 @@ fn write_list(out: &mut dyn Write, result: &ListOutput) -> Result<(), CliError> 
     for (title, rows) in [("Services", &result.services), ("Apps", &result.apps)] {
         writeln!(out, "{title}\n{HEADINGS}")?;
         for row in rows {
+            let entry = &row.claim.entry;
             write_row(
                 out,
-                row.entry.port,
-                row.entry.bind,
-                Some(&row.entry.project),
+                entry.port,
+                entry.bind,
+                Some(&entry.project),
                 &row.listeners,
                 row.status,
                 None,
             )?;
+            write!(out, "       tag {}", row.claim.tag)?;
+            if let Some(link) = &row.claim.link {
+                write!(out, "  {link}")?;
+            }
+            writeln!(out)?;
         }
         writeln!(out)?;
     }
 
     writeln!(out, "Leases\n{HEADINGS}   STATE / EXPIRES AT")?;
     for row in &result.leases {
+        let entry = &row.lease.entry;
         write_row(
             out,
-            row.entry.port,
-            row.entry.bind,
-            Some(&row.entry.project),
+            entry.port,
+            entry.bind,
+            Some(&entry.project),
             &row.listeners,
             row.status,
-            Some((row.state, row.entry.expires_at)),
+            Some((row.state, entry.expires_at)),
         )?;
+        writeln!(out, "       tag {}", row.lease.tag)?;
     }
     writeln!(out, "\nUnregistered\n{HEADINGS}")?;
     for listener in &result.unregistered {

@@ -150,6 +150,18 @@ impl From<UpdateError<OperationError>> for CliError {
     }
 }
 
+impl From<OperationError> for CliError {
+    fn from(error: OperationError) -> Self {
+        Self::Operation(error)
+    }
+}
+
+impl From<Refused> for CliError {
+    fn from(reason: Refused) -> Self {
+        OperationError::from(reason).into()
+    }
+}
+
 impl From<ProbeError> for CliError {
     fn from(error: ProbeError) -> Self {
         Self::Probe(error)
@@ -195,6 +207,10 @@ struct ErrorBody<'a> {
 }
 
 impl CliError {
+    pub(crate) fn invalid_request(message: impl Into<String>) -> Self {
+        OperationError::InvalidRequest(message.into()).into()
+    }
+
     pub(crate) fn kind_and_code(&self) -> (&'static str, u8) {
         match self {
             Self::Usage(error) => (

@@ -318,6 +318,8 @@ pub(crate) fn apply_candidates(
                         .container
                         .filter(|_| candidate.role == Role::Service),
                     used_by: None,
+                    web: None,
+                    component: None,
                 },
                 candidate.claimed.unwrap_or(today),
             )
