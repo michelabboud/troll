@@ -112,10 +112,27 @@ Run `troll init` to configure a lease range and claim the dashboard's service
 port. On a fresh registry the search starts at 7201. Init checks allocations
 and live listeners, and excludes enabled red zones, the configured lease
 range and the operating system's known ephemeral range for both suggested and
-manually entered service ports. Use `troll init --yes` to initialise a fresh
-installation with defaults. If a configuration file already exists, `--yes`
-keeps it byte for byte and makes no service-port claim. If that file lacks
-`service_port`, see the [runbook remedies](RUNBOOK.md#failure-modes).
+manually entered service ports.
+
+On an installation that is already configured, interactive init can replace
+`config.toml` and can write or upgrade the systemd user unit, so establish
+both targets first. The
+[startup preflight](RUNBOOK.md#startup-preflight) resolves which
+`config.toml` init will read and write, and the
+[unit file review](docs/guides/json-output.md#setup-service) resolves the unit
+entry, including symlinked parents. Init then asks before it acts: it shows a
+line-by-line preview of the replacement and asks to replace `config.toml`,
+and it asks separately before enabling the service. Answering no to either
+leaves that file untouched. It re-renders the file only when the lease range,
+the service port or an explicit app range changes. Whatever it writes, the
+registry's permanent claims, active, overdue and unknown leases, other unit
+files, drop-ins and every running process stay in place, and a service that is
+already running keeps its startup settings until it is restarted.
+
+Use `troll init --yes` to initialise a fresh installation with defaults. If a
+configuration file already exists, `--yes` keeps it byte for byte and makes no
+service-port claim. If that file lacks `service_port`, see the
+[runbook remedies](RUNBOOK.md#failure-modes).
 
 Decline activation in the wizard and follow the [startup preflight](RUNBOOK.md#startup-preflight)
 before starting the console. The automatic sweep evaluates the whole registry

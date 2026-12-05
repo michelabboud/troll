@@ -91,12 +91,24 @@ the files and symlinks you need before proceeding.
 
 One forced run can replace several differing package files. A differing
 symlink at one of those paths is replaced at that path, leaving its target
-intact. Identical files, files outside this list, the other host's marketplace,
-host configuration and running services stay in place. Before using the printed
-host commands, check the target host and account, and verify that the marketplace
-`troll-local` and plugin `troll@troll-local` refer to the package you reviewed.
-If they are already registered, verify what the host would replace and what
-it would preserve before proceeding.
+intact.
+
+What the run preserves depends on where those five paths resolve to, so
+establish that before forcing one. Setup renames each file into the parent
+directory of its destination, and the operating system resolves that
+directory through every symlink on the way: a symlinked parent — the plugin
+directory itself, `troll/`, or any directory above it — puts the five writes
+inside whatever installation the link leads to, under the same five names.
+Resolve each of the five destinations fully, confirm that every one lands
+inside the package you intend, and inspect any link you find. Once that
+holds, identical files, files outside this list, the other host's
+marketplace, host configuration and running services stay in place. Until it
+holds, those files are not established as being outside the run's reach.
+
+Before using the printed host commands, check the target host and account, and
+verify that the marketplace `troll-local` and plugin `troll@troll-local` refer
+to the package you reviewed. If they are already registered, verify what the
+host would replace and what it would preserve before proceeding.
 
 Output example with an abbreviated file list.
 

@@ -7,10 +7,13 @@ are in the git-ignored `docs/handoffs/2026-12-01-console-phase-start.local.md`.
 ## Resume with hexe-orc
 
 Start line (run only on the maintainer's word; the 2026-12-01 order is
-"finish running jobs, start nothing new"):
+"finish running jobs, start nothing new"). Resolve `<checkout>` to the troll
+checkout you mean before running it — `git rev-parse --show-toplevel` from
+inside that checkout prints it — because `-C` decides which repository every
+later instruction in this handoff acts on:
 
 ```sh
-hexe-orc -C ~/projects/troll -n troll-console docs/handoffs/2026-12-01-console-phase-start.md
+hexe-orc -C <checkout> -n troll-console docs/handoffs/2026-12-01-console-phase-start.md
 ```
 
 Instructions for the orchestrator:
@@ -164,15 +167,25 @@ Instructions for the orchestrator:
 > 2026-12-04" — because neither establishes what it would remove.
 >
 > Resolve the exact Cargo output path first (normally `target/` under the
-> checkout you mean). Confirm that directory is idle, that no build or test is
-> running in it, and that the toolchain regenerates it. Then remove that one
-> directory, by `cargo clean --target-dir <the verified directory>`.
+> checkout you mean). Confirm that directory is idle and that no build or test
+> is running in it.
 >
-> It leaves everything else in place: the registry and its backups, logs,
-> reports, review records, any `.env` or local database, every git-ignored
-> file that is not build output, and every process on the machine. If you
-> cannot establish that a directory is regenerable build output, leave it and
-> say so.
+> Then take an inventory of that directory before cleaning anything, because
+> `cargo clean --target-dir` removes the whole directory and makes no
+> distinction between what the toolchain can rebuild and what someone left
+> inside it. `git status --short --ignored --untracked-files=all -- <the
+> verified directory>` lists what is there without collapsing it to one line.
+> Read that list and move anything the toolchain cannot regenerate out of the
+> directory first — a log, a report, a lane's own evidence, an `.env`, a local
+> registry or database. Only once the inventory shows nothing but build output
+> does `cargo clean --target-dir <the verified directory>` remove exactly what
+> it is meant to.
+>
+> With that done, it leaves everything else in place: the registry and its
+> backups, logs, reports, review records, any `.env` or local database, every
+> git-ignored file outside that directory, and every process on the machine.
+> If you cannot establish that a directory is regenerable build output, leave
+> it and say so.
 
 - **Version bump touches five files:** `VERSION`, line 8 of the root
   `Cargo.toml`, `integrations/claude-code/.claude-plugin/plugin.json`,
@@ -202,13 +215,25 @@ Instructions for the orchestrator:
 > hides what is inside it. `git worktree remove` deletes ignored files
 > silently, so anything there that is not regenerable build output — an
 > `.env`, a local registry or database, a log, a report — must be preserved or
-> set aside **before** you remove the worktree, and a modified tracked file
-> restored to its committed version afterwards. Confirm its commits are
-> reachable from a branch or tag and that the worktree is idle, then use
-> `git worktree remove` without force. Before deleting the
-> branch, separately resolve the exact `refs/heads/` ref, confirm its tip and
-> commits are reachable from another local branch or tag, and check that no
-> worktree uses it. Use `git branch -d` for that verified branch.
+> set aside **before** you remove the worktree. A modified tracked file is the
+> same case: its changes exist only in that worktree, and removal takes them
+> with it, so commit them, or copy them somewhere outside the worktree, before
+> you remove anything. `git worktree remove` refuses while a tracked file is
+> modified, and that refusal is the check working — answer it by preserving
+> the change, never by adding `--force`. Confirm its commits are reachable
+> from a branch or tag and that the worktree is idle, then use
+> `git worktree remove` without force. It deletes that one directory and the
+> worktree's administrative entry; the branch, every commit on it, every other
+> worktree, the main checkout and every process stay as they are.
+>
+> Before deleting the branch, separately resolve the exact `refs/heads/` ref,
+> confirm its tip and commits are reachable from another local branch or tag,
+> and check that no worktree uses it. Use `git branch -d` for that verified
+> branch: it removes one local ref and nothing else — the commits stay
+> reachable through whatever else names them, and the remote's own branch,
+> every tag and every other local branch are untouched. If `git branch -d`
+> refuses, the work is not reachable elsewhere; preserve it rather than
+> reaching for `-D`.
 
 - The 4.6 development lane (background). Teardown if it must be abandoned:
   let it exit; then, after checking the worktree is the lane's own and holds

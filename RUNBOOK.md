@@ -75,8 +75,15 @@ the fragment, drop-ins and effective launch settings it reports:
 systemctl --user daemon-reload
 systemctl --user cat troll.service
 systemctl --user show troll.service -p LoadState -p FragmentPath -p DropInPaths \
-  -p ExecStart -p Environment -p EnvironmentFiles -p UnsetEnvironment -p NeedDaemonReload
+  -p ExecStart -p ExecStartPre -p ExecStartPost -p ExecReload -p ExecStop \
+  -p ExecStopPost -p Requires -p Wants -p BindsTo -p PartOf -p After \
+  -p Environment -p UnsetEnvironment -p NeedDaemonReload
 ```
+
+`systemctl show` has no property for environment files, and it answers an
+unknown property name with no output and a success status, so a check written
+against one cannot fail. Read `EnvironmentFile=` directives from the
+`systemctl --user cat` output above, which includes the drop-ins.
 
 Require `LoadState=loaded` and `NeedDaemonReload=no`. Confirm that
 `FragmentPath` resolves to the intended file and the loaded unit runs the
@@ -94,19 +101,40 @@ Use those values and the [startup preflight](#startup-preflight) to resolve
 `registry_home` and confirm the target. Keep activation pending if any of this
 is uncertain.
 
-Review the `[Install]` section and launch dependencies for effects on other
-units before proceeding. The stock generated unit declares
-`WantedBy=default.target` in `[Install]`. After verifying the
-scope, use `systemctl --user enable troll.service` if you want automatic
-startup for this unit. Recheck the loaded unit and launch settings before
-running `systemctl --user start troll.service`. Keep the verified paths and
-effective configuration stable for future automatic launches, including
-after reboot or a service failure. Check them again before changing the
-settings of an enabled unit or starting it manually. For a restart, also
-verify the running target using the [stop procedure](#stop-a-systemd-user-service).
-A running process keeps its startup configuration. The automatic sweep on
-the next launch uses the registry that launch opens, preserving permanent
-claims, active, overdue and unknown leases, and all processes.
+Establish the unit's full effect before enabling or starting it, because
+`enable` and `start` run whatever the loaded unit declares, not only its
+`ExecStart`. The commands below are written for the unit Troll generates,
+whose template is the whole of its `[Service]` and `[Install]`: one
+`ExecStart` running the Troll binary with `serve`, `Restart=on-failure`, the
+two optional `Environment=` assignments, and `WantedBy=default.target`. It
+declares no `ExecStartPre=`, `ExecStartPost=`, `ExecReload=`, `ExecStop=` or
+`ExecStopPost=` hook, no `Requires=`, `Wants=`, `BindsTo=` or `PartOf=`
+relation of its own, and no `[Install] Also=`. Compare the properties printed
+above against that list.
+
+If the loaded unit or a drop-in adds anything to it, this procedure has not
+established what `enable` and `start` would do, and the scope is yours to
+establish: read each additional hook and work out what it runs and as whom,
+read each relation and the units it names, and resolve any `Also=` to the
+units `enable` would enable alongside this one. Keep activation pending until
+every addition is accounted for.
+
+For a unit that matches the stock template, or once you have accounted for its
+additions, use `systemctl --user enable troll.service` if you want automatic
+startup for this unit. Enabling creates the symlink that
+`WantedBy=default.target` asks for and starts nothing; it leaves other units'
+enablement, the unit file and drop-ins, Troll's configuration and registry,
+and every running process as they are. Recheck the loaded unit and launch
+settings before running `systemctl --user start troll.service`, which launches
+this unit only and leaves other units, the configuration and the registry's
+own contents alone. Keep the verified paths and effective configuration stable
+for future automatic launches, including after reboot or a service failure.
+Check them again before changing the settings of an enabled unit or starting
+it manually. For a restart, also verify the running target using the
+[stop procedure](#stop-a-systemd-user-service). A running process keeps its
+startup configuration. The automatic sweep on the next launch uses the
+registry that launch opens, preserving permanent claims, active, overdue and
+unknown leases, and all processes.
 
 ### Stop a systemd user service
 

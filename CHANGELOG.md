@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.0.66 — 2026-12-05
+
+Documentation only; no code and no pixel changes. Batch F's fifth fix round.
+This round stopped fixing the lines a review cited and instead enumerated every
+instruction of the recurring class across the tracked tree, then worked the
+closed list — the method that finally settled the citations.
+
+- **The two plugin packages and the agent brief told the reader to run setup's
+  printed host commands with nothing established first.** `AGENTS.md` and both
+  `integrations/*/README.md` now send the reader through the plugin package
+  review before either command, and say what it preserves: only five files are
+  written, and the other host's package, every other marketplace and plugin,
+  the rest of the host's configuration and all running services stay as they
+  are. The two package READMEs ship inside the installed plugin, where a
+  repository-relative link resolves to nothing, so they name
+  `troll --llm-guide --full` instead of linking.
+- **The preservation claim for a forced plugin replacement was
+  unconditional.** Setup renames each file into the *resolved* parent of its
+  destination, so a symlinked parent — the plugin directory, `troll/`, or
+  anything above them — puts those five writes inside whichever installation
+  the link leads to. The JSON guide and the full agent guide now make the
+  claim conditional on having resolved all five destinations and shown they
+  land inside the intended package.
+- **The README's init advice covered `--yes` and not the interactive path**,
+  which can replace `config.toml` and write or upgrade the unit. It now
+  establishes both targets first and states the confirmations init shows, the
+  one condition under which it re-renders the file, and what survives either
+  way.
+- **Activation was scoped by reading the main `ExecStart` alone.** `enable`
+  and `start` run whatever the loaded unit declares, so the runbook now lists
+  the generated template in full — one `ExecStart`, `Restart=on-failure`, the
+  two optional `Environment=` lines, `WantedBy=default.target`, and no hook,
+  relation or `Also=` of any kind — has the operator compare the unit against
+  it, and says that anything added is theirs to establish before either
+  command. It also says what `enable` and `start` each leave alone.
+- **0.0.65 reintroduced a check that cannot fail.** Rewriting the activation
+  section put `-p EnvironmentFiles` back into the `systemctl show` list and
+  dropped 0.0.64's explanation that systemd has no such property and answers an
+  unknown name with no output and a success status. Both are restored, and the
+  property list now also reads the start, stop and reload hooks and the unit
+  relations it tells the operator to check.
+- **`troll app release` does not preview, and checks the tag only when one is
+  passed.** The ideas note said it previews its members and requires the tag;
+  the command mutates and then prints, and `--if-tag` is optional. It now sends
+  the reader to `troll app show` first, says to pass the reviewed tag, and
+  states what the release leaves in the registry. The adjacent `troll with
+  --group` sentence now says cleanup is an attempt on that invocation's own
+  leases, and names what it never touches.
+- **The plan promised that an agent can do anything the page can.** Two gaps
+  are open: `troll_zone`'s disable action takes a label where the page sends a
+  label and a tag, and there is no MCP sweep tool. D14 says so, and names
+  closing either as its own task.
+- The plan's verification walkthrough now runs its fixture launch through the
+  startup preflight, and picks its console-exercise port by the runbook's
+  fixed-port check rather than checking zones alone.
+- The console handoff's cleanup note required an inventory of the exact Cargo
+  output directory before cleaning it, because `cargo clean --target-dir`
+  removes the whole directory and cannot tell a lane's own evidence from build
+  output. Its teardown note no longer tells the reader to restore a modified
+  tracked file without preserving the change first, and it states what worktree
+  removal and `git branch -d` each leave in place.
+- A hard-coded checkout path left the console handoff's start line; it resolves
+  the checkout instead, because that argument decides which repository every
+  later instruction acts on.
+- The task 1.3 review record's cleanup paragraph is marked historical and
+  points at the current procedure, and the size it measured now reads
+  qualitatively. Its declaration note says which figures changed.
+- **The citation repair.** 0.0.65's conversion matched a `[` inside an inline
+  code span and swallowed text to the next `]`, damaging the evidence in two
+  records; its checker shared the same blind spot, which is why it reported
+  nothing broken. All twelve records were restored and reconverted by a script
+  that masks inline code before looking for links, and checks its own work the
+  same way. One dead citation 0.0.65 missed is converted. Verified against the
+  pre-conversion commit: no record lost an original code span, no fenced block
+  changed, all 184 rendered external links survive, and no dead local citation
+  remains.
+- Two changelog entries claimed more than their version shipped: 0.0.63 said
+  the rollout dates went to private notes, where the handoff deliberately
+  keeps them; and 0.0.65 misdescribed what the runbook's teardown had got
+  wrong, overstated how many startup paths it had routed through the preflight,
+  and gave the wrong figure and the wrong outcome for the citation work.
+
 ## 0.0.65 — 2026-12-05
 
 Documentation only; no code and no pixel changes. Batch F's fourth fix round,
@@ -18,11 +100,12 @@ split by file between the coordinator and a lane so each file had one writer.
   the procedure cannot establish by reading, and the runbook now says so
   instead of promising it.
 - **Teardown matches the whole service-claim identity.** troll recognises its
-  own claim by four fields and the bind is one of them; the runbook listed
-  three and misnamed one.
+  own claim by four fields and the bind is one of them; the runbook named the
+  other three correctly and left the bind out.
 - The printed activation commands are labelled as troll's output rather than
-  restated as a procedure, every startup path routes through the runbook's
-  preflight, and `--force` says what it replaces: a forced unit replacement
+  restated as a procedure, the startup paths in the runbook and the guides
+  route through the runbook's preflight, and `--force` says what it replaces:
+  a forced unit replacement
   renames over the reviewed entry so an existing symlink target survives, and
   plugin setup can replace several differing files in one run.
 - Port advice agrees across the README, both agent guides, the console and
@@ -34,12 +117,17 @@ split by file between the coordinator and a lane so each file had one writer.
   source on its own. Both had said `default-src 'self'`.
 - **2,482 citations in the review records were dead links** — a `tree/` prefix
   into reviewers' lane worktrees that were never committed, or a `:line`
-  suffix no path resolver accepts. None had ever resolved. Each is now plain
-  text naming the same file and line. Fenced code samples and all 191 external
-  links are unchanged, and the tracked tree now has no broken local link.
+  suffix no path resolver accepts. None had ever resolved. Each became plain
+  text naming the same file and line, and the fenced code samples came through
+  unchanged. Three things this entry first claimed were wrong, and 0.0.66
+  repaired them: one more dead citation remained, whose label contained
+  brackets; the conversion damaged an inline code sample in two records; and
+  the figure given for external links counted occurrences of `http`, not
+  rendered links — there are 184, and they are untouched.
 - Measured details of one machine left the plan, the archived README, the
   console handoff and two review records. Every review record whose text
-  changed says what changed and that no finding did.
+  changed says what changed. In the two records where the point was to change
+  a figure, the note now says so rather than claiming nothing moved.
 - **Five changelog entries claimed more than their version shipped**, each
   checked against its commit: 0.0.60 documented six failure modes, not seven;
   the zone-label check landed at 0.0.62, not 0.0.61; 0.0.64 fixed the full
@@ -119,8 +207,9 @@ Documentation only; no code and no pixel changes.
   directory; those are repository-relative now. No finding, figure or sentence
   changed, and each record says so.
 - The handoffs and the progress log record what state the rollout tasks are in,
-  and leave their recipients, addresses, message identifiers and dates to the
-  maintainer's private notes.
+  and leave their recipients, addresses and message identifiers to the
+  maintainer's private notes. The dates a letter was sent and acknowledged
+  stay, because they are the state of the work rather than anything private.
 - `HANDOFF.md` points at the current state again rather than at version 0.0.53.
 
 ## 0.0.62 — 2026-12-05
