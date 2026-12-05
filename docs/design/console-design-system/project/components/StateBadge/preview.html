@@ -1,14 +1,94 @@
-<!-- @dsCard group="Data" height=150 width=620 subtitle="The four things a port can be" -->
-<div style="padding:16px; display:grid; gap:14px; justify-items:start">
-  <div style="display:flex; flex-wrap:wrap; gap:8px">
-    <span class="state live">Listening</span>
-    <span class="state quiet">Silent</span>
-    <span class="state warning">Expires in 41 min</span>
-    <span class="state conflict">Zone conflict</span>
+<!-- @dsCard group="Data" height=980 width=1100 subtitle="State pills, lease urgency text and the lease meter" -->
+<link rel="stylesheet" href="../bundle.css">
+<main class="wrap">
+  <section class="registry-section">
+    <header class="section-head"><h3>Listener states</h3></header>
+    <div class="state-line">
+      <span class="state live">Listening</span>
+      <span class="state quiet">Silent</span>
+      <span class="state quiet">Listener unknown</span>
+      <span class="state conflict">Zone conflict</span>
+    </div>
+    <p class="small muted">A port that is both listening and inside a red zone shows both.</p>
+    <div class="state-line">
+      <span class="state live">Listening</span>
+      <span class="state conflict">Zone conflict</span>
+    </div>
+  </section>
+  <section class="registry-section">
+    <header class="section-head"><h3>Zone states</h3></header>
+    <div class="state-line">
+      <span class="state warning">Enabled</span>
+      <span class="state quiet">Disabled</span>
+    </div>
+  </section>
+  <section class="registry-section">
+    <header class="section-head"><h3>Lease timing</h3></header>
+    <p class="small muted">Relative text, meter and exact time for one lease, read at 12:00:00 UTC.</p>
+    <div class="entries">
+      <article class="entry" aria-label="atlas lease on port 42010">
+  <div class="entry-port"><span class="chip port">42010</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+    <p class="entry-notes"><span class="row-note">Four minutes left</span><span class="row-note">Warm meter</span></p>
   </div>
-  <div class="state-line">
-    <span class="state live">Listening</span>
-    <span class="state conflict">Zone conflict</span>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state warning">Expires within 5 minutes</span></div><span class="relative-expiry">in 4 minutes</span><meter class="lease-meter warm" min="0" max="3540" value="240" aria-label="Time remaining on lease on port 42010" aria-valuetext="in 4 minutes">7% of the lease remains</meter><time class="row-note" datetime="2026-01-01T12:04:00Z">2026-01-01T12:04:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"></div>
+</article>
+<article class="entry" aria-label="atlas lease on port 42012">
+  <div class="entry-port"><span class="chip port">42012</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+    <p class="entry-notes"><span class="row-note">One hour left</span></p>
   </div>
-  <span class="state quiet">Listener unknown</span>
-</div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state warning">Expiring soon</span></div><span class="relative-expiry">in 1 hour</span><meter class="lease-meter" min="0" max="7200" value="3600" aria-label="Time remaining on lease on port 42012" aria-valuetext="in 1 hour">50% of the lease remains</meter><time class="row-note" datetime="2026-01-01T13:00:00Z">2026-01-01T13:00:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"></div>
+</article>
+<article class="entry" aria-label="atlas lease on port 42018">
+  <div class="entry-port"><span class="chip port">42018</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+    <p class="entry-notes"><span class="row-note">Three hours left</span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><span class="relative-expiry">in 3 hours</span><meter class="lease-meter" min="0" max="10800" value="10800" aria-label="Time remaining on lease on port 42018" aria-valuetext="in 3 hours">100% of the lease remains</meter><time class="row-note" datetime="2026-01-01T15:00:00Z">2026-01-01T15:00:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"></div>
+</article>
+<article class="entry" aria-label="atlas lease on port 42013">
+  <div class="entry-port"><span class="chip port">42013</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+    <p class="entry-notes"><span class="row-note">Past expiry, core state overdue</span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state warning">Overdue</span></div><span class="relative-expiry">1 minute ago</span><meter class="lease-meter" min="0" max="3540" value="0" aria-label="Time remaining on lease on port 42013" aria-valuetext="1 minute ago">0% of the lease remains</meter><time class="row-note" datetime="2026-01-01T11:59:00Z">2026-01-01T11:59:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"></div>
+</article>
+<article class="entry" aria-label="atlas lease on port 42014">
+  <div class="entry-port"><span class="chip port">42014</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+    <p class="entry-notes"><span class="row-note">Past expiry, core state reclaimable</span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state conflict">Reclaimable</span></div><span class="relative-expiry">10 minutes ago</span><meter class="lease-meter" min="0" max="6600" value="0" aria-label="Time remaining on lease on port 42014" aria-valuetext="10 minutes ago">0% of the lease remains</meter><time class="row-note" datetime="2026-01-01T11:50:00Z">2026-01-01T11:50:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"></div>
+</article>
+<article class="entry" aria-label="atlas lease on port 42015">
+  <div class="entry-port"><span class="chip port">42015</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+    <p class="entry-notes"><span class="row-note">Core state unknown</span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state quiet">Lease state unknown</span><span class="state warning">Expiring soon</span></div><span class="relative-expiry">in 10 minutes</span><meter class="lease-meter" min="0" max="1200" value="600" aria-label="Time remaining on lease on port 42015" aria-valuetext="in 10 minutes">50% of the lease remains</meter><time class="row-note" datetime="2026-01-01T12:10:00Z">2026-01-01T12:10:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"></div>
+</article>
+<article class="entry" aria-label="atlas lease on port 42016">
+  <div class="entry-port"><span class="chip port">42016</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+    <p class="entry-notes"><span class="row-note">Invalid interval</span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state warning">Expiring soon</span></div><span class="relative-expiry">in 10 minutes</span><span class="row-note">Time remaining unavailable</span><time class="row-note" datetime="2026-01-01T12:10:00Z">2026-01-01T12:10:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"></div>
+</article>
+    </div>
+  </section>
+</main>

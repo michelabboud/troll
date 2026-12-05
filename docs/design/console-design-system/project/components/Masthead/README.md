@@ -1,45 +1,73 @@
-The one piece of persistent chrome: the mark, which machine address you are
-looking at, and when the page last refreshed.
+The one piece of persistent chrome: the cube wordmark, the address the page was
+served from, the theme picker, and the refresh controls.
 
 It is a `<header class="masthead">` wrapping a `.wrap.masthead-inner` flex row
-that pushes brand left and tools right, wrapping to two lines when narrow.
+that puts `.brand` on the left and `.header-tools` on the right, and wraps to
+two lines when the window is narrow. The preview shows three states of it:
+running, paused with a named palette, and before the first successful read.
 
 ## The parts
 
-**The mark** is CSS, not a file. `.brand-mark` is a 1.6rem (22.4px) tile in
-`accent-soft` at `radius-md`, and its `::before` is an 8px square rotated 45°
-with a 2px `accent` border — a diamond. It carries `aria-hidden="true"` because
-the wordmark beside it already says the name.
+**The cube wordmark** is CSS, not a file. `.cube` is a 1.4rem (19.6px) square
+holding three `<i>` faces, `.top`, `.front` and `.side`, each placed with
+`translateZ(.7rem)` and filled from `mark-top`, `mark-front` and `mark-side`.
+`.cube` itself is turned with `rotateX(-22deg) rotateY(-34deg)`. It carries
+`aria-hidden="true"` because the `<strong>troll</strong>` beside it already
+says the name. Under `prefers-reduced-motion: reduce` the transform is removed
+and `.top` and `.side` are hidden, leaving the front face flat. In
+forced-colors mode each face gets a 1px `CanvasText` border.
 
-**The address** is the single most important thing in this bar. A person may
-have two troll instances open, and `127.0.0.1:7201` is how they know which
-machine's registry they are reading. It is monospace, muted, and separated from
-the wordmark by a 1px `rule` divider rather than by space alone.
+**The address** is `127.0.0.1:` followed by the port the service was started
+on. `index.html` holds a `{{TROLL_PORT}}` placeholder and the service replaces
+it when it serves the page. It is `#listening-address`, set in `mono`, muted,
+and separated from the wordmark by a 1px `rule` border on its start side.
 
-**The theme picker** is a labelled native select offering System, Slate, Graphite,
-Harbor, Daylight, Meridian and Parchment. System follows the operating system:
-Daylight in light mode and Slate in dark mode. Selecting a palette applies it
-until System is selected. The console stores an explicit selection in browser
-localStorage; System removes the stored choice. If storage is unavailable, the
-selection works for the open page.
+**The theme picker** is a labelled native `<select>` (`#theme-picker`) offering
+System, Slate, Graphite, Harbor, Daylight, Meridian and Parchment, in that
+order. A named palette is applied by setting `data-theme` on `<html>`. System
+removes the attribute, and the stylesheet then gives Daylight in light mode and
+Slate in dark mode. An explicit choice is stored in browser `localStorage`
+under `troll.console.theme`; choosing System removes the stored value. A stored
+value that is not one of the six names is read as System. If storage refuses a
+read or a write, the choice still applies to the open page (`readTheme`,
+`saveTheme` in `app.js`; `tests/browser/test_theme.py`). The decision is ADR
+0015.
 
-**The pause control** is a plain secondary button that toggles its own label
-between *Pause refresh* and *Resume refresh*. It ships `disabled` and is enabled
-at startup before the first refresh, so the automatic cycle can be paused before
-the first snapshot arrives.
+**The last-refreshed time** is a `<time id="last-refresh">` inside a muted
+label. It reads `Never` until the first refresh succeeds. Each successful
+refresh writes the local time with seconds as its text and an ISO instant in
+its `datetime` attribute. A failed refresh leaves both as they were. The value
+is `text`-coloured and the words around it are muted.
 
-**The timestamp** is `text`, not `muted`, while the words around it are muted —
-the value outranks its label. It reads `Never` until the first refresh.
+**Refresh now** (`#refresh-now`) starts a fresh read of the registry at once,
+and works while the automatic refresh is paused.
+
+**Pause refresh** (`#refresh-toggle`) swaps its own label between *Pause
+refresh* and *Resume refresh*. While paused, the five-second timer and a tab
+becoming visible again start no read. Pausing aborts a pending read that the
+timer started; a read from *Refresh now*, *Retry*, the first load or an open
+action dialog is not aborted. Resuming starts a read immediately
+(`refreshToggle` handler in `actions.js`).
+
+## Startup
+
+`index.html` ships *Refresh now* and *Pause refresh* with the `disabled`
+attribute. The last lines of `actions.js` enable both, register the
+five-second timer and call `refresh()` once, in that order, in the same
+script run. The first read is therefore started with both controls already
+enabled. It requests `/api/v1/ports`, `/api/v1/drift`, `/api/v1/apps` and
+`/api/v1/zones` together, and the time stays `Never` until all four arrive.
+`test_both_screens_load_once_with_production_headers_and_no_violations` in
+`tests/browser/test_console.py` pins one such read at startup and no timer read
+before the first poll is due.
 
 ## Rules
 
-- The 3px `accent` top border is the system's only heavy edge. Do not add a
-  second one anywhere else; it is what makes this bar read as the top of the
-  application rather than as a panel.
-- The address is machine text: `mono`, and never abbreviated. Do not drop the
-  port because it looks repetitive.
-- Keep the refresh status and two controls on the right: *Refresh now* forces an
-  immediate refresh, and *Pause refresh* stops the automatic cycle (then
-  *Resume refresh* starts it again). Manual refresh works while paused.
-- `min-height: 4rem` (56px) holds the bar steady while the timestamp changes
-  width.
+- The 3px `accent` top border (`.masthead`) is the masthead's own edge.
+- The address is machine text: `mono`, and the port is part of it.
+- The refresh status and the two buttons stay on the right. The theme picker
+  sits to their left, in the same `.header-tools` row.
+- `min-height: 4rem` (56px) on `.masthead-inner` holds the bar at one height
+  while the time changes width.
+- The Cards / List switch is not in the masthead. It is in the toolbar under
+  the summary; see the RegistryPanel card.
