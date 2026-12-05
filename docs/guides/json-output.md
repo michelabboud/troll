@@ -31,8 +31,10 @@ Declining to continue interactively returns `cancelled: true` and exits 0.
 {"schema":1,"cancelled":false,"config":{"path":"/home/demo/.config/troll/config.toml","status":"written"},"claim":{"status":"created","entry":{"port":7201,"bind":"127.0.0.1","project":"troll","service":"troll serve","claimed":"2026-11-30","claimed_by":"demo","role":"service"}},"zone":{"zone":{"label":"well-known","reason":"system ports","ports":["0-1023"],"enabled":true},"conflicts":[]},"service":null}
 ```
 
-With an existing configuration and `--yes`, both `claim` and `zone` are `null`. Add `--service` to install the unit without activating
-it. With terminal input, `--json` alone leaves prompts on standard error.
+With an existing configuration and `--yes`, both `claim` and `zone` are
+`null`. To install the unit without activation, follow the
+[unit file review](#setup-service) before adding `--service`. With terminal
+input, `--json` alone leaves prompts on standard error.
 Without terminal input, it returns `Usage` and exits 2 unless `--yes` is
 also present.
 
@@ -43,13 +45,21 @@ If publishing `config.toml` fails after the registry commit, `SetupIo`
 undo the entries init created. Before using the guarded commands, verify the
 registry and match each claim or zone against that invocation's report.
 Other entries and all processes stay in place. If a saved service port belongs
-to an enabled zone, interactive init names the zone and offers a replacement. `--yes`
-returns `InZone` (exit 3) with the zone name.
+to an enabled zone, interactive init names the zone and offers a replacement.
+Verify the configuration and registry, then review the old and proposed port
+before accepting. The new setting leaves existing claims and running services
+in place. Init `--yes` returns `InZone` (exit 3) when it checks that port.
+
+Before accepting a wizard replacement of `config.toml`, confirm the exact file
+and the registry it selects, review the diff, and preserve a copy. The
+replacement retains other supported settings. A running service keeps its
+startup settings.
 
 Init refuses a lease range containing a running service port verified by
 `serve.status` and listener ownership, even if the registry has no claim.
 Confirming reuse of the listening port requires troll's permanent service
-claim and a matching canonical `registry_home` in the status file. If the
+claim (`project: "troll"`, `service: "troll serve"`, `role: "service"`,
+`bind: "127.0.0.1"`) and a matching canonical `registry_home` in the status file. If the
 recorded registry differs, init refuses the listening port with `PortTaken`.
 If the field is absent and the listener is on a candidate service port,
 interactive init and `init --yes` exit 3 with `ServiceIdentityUnknown` without
@@ -57,12 +67,38 @@ changing configuration, claims or a unit, or activating the service. It may
 create an empty registry lock file. Report the port and PID to the operator
 and leave the service running. The operator can verify ownership and the
 startup registry using the original launch details before following the
-[runbook recovery procedure](../../RUNBOOK.md#failure-modes).
+[runbook recovery procedure](../../RUNBOOK.md#recover-a-service-with-unknown-startup-identity).
 `init --yes` keeps an existing configuration.
 
 ### `setup claude` and `setup codex`
 
-The result has `directory`, a `files` array of objects with absolute `path` and `status` (`written` or `unchanged`), and `next_commands`, the two commands to run manually. A differing file returns `PluginExists` (exit 3); `--force` replaces it. Example (file list abbreviated):
+The result has `directory`, a `files` array of objects with absolute `path`
+and `status` (`written` or `unchanged`), and `next_commands`, the host commands
+printed by setup. An existing, differing file returns `PluginExists` (exit 3).
+Before using `--force`, resolve the marketplace directory for the chosen host.
+Troll uses the absolute `XDG_DATA_HOME`, or `.local/share` under an absolute
+`HOME`, then appends `troll/plugins/<host>`. Resolve symlinked parent
+directories and inspect each of the five destination entries below. Preserve
+the files and symlinks you need before proceeding.
+
+| File | Claude Code path | Codex path |
+|---|---|---|
+| Marketplace | `.claude-plugin/marketplace.json` | `.agents/plugins/marketplace.json` |
+| Plugin manifest | `integrations/claude-code/.claude-plugin/plugin.json` | `integrations/codex/.codex-plugin/plugin.json` |
+| MCP config | `integrations/claude-code/.mcp.json` | `integrations/codex/.mcp.json` |
+| Skill | `integrations/claude-code/skills/troll/SKILL.md` | `integrations/codex/skills/troll/SKILL.md` |
+| README | `integrations/claude-code/README.md` | `integrations/codex/README.md` |
+
+One forced run can replace several differing package files. A differing
+symlink at one of those paths is replaced at that path, leaving its target
+intact. Identical files, files outside this list, the other host's marketplace,
+host configuration and running services stay in place. Before using the printed
+host commands, check the target host and account, and verify that the marketplace
+`troll-local` and plugin `troll@troll-local` refer to the package you reviewed.
+If they are already registered, verify what the host would replace and what
+it would preserve before proceeding.
+
+Output example with an abbreviated file list.
 
 ```json
 {"schema":1,"directory":"/home/user/.local/share/troll/plugins/claude","files":[{"path":"/home/user/.local/share/troll/plugins/claude/.claude-plugin/marketplace.json","status":"written"}],"next_commands":["claude plugin marketplace add '/home/user/.local/share/troll/plugins/claude'","claude plugin install troll@troll-local --scope user"]}
@@ -77,13 +113,29 @@ Its `status` is `written`, `unchanged`, or `updated`. Setup and init report
 if a differing regular unit file exactly matches a 0.0.33 rendering for the
 same executable. Either, both or neither of the two XDG assignments may appear
 in the earlier unit. The bases that appear must match the currently resolved
-absolute bases. Other differences return
-`UnitExists` (exit 3) and require `troll setup service --force` to replace the unit.
+absolute bases. Other differences return `UnitExists` (exit 3).
+
+Before updating or forcing a replacement, resolve the exact `troll.service`
+entry under `systemd/user` in the setup process's configuration base. Use its
+absolute `XDG_CONFIG_HOME` or `.config` under its absolute `HOME`. Follow
+symlinked parent directories and inspect the destination entry itself. Read
+its current contents, check any symlink and preserve what you need. With
+`troll setup service --force`, a differing unit is replaced. When the entry
+is a symlink, setup replaces the link and leaves its target intact. Identical
+units, other unit files, drop-ins, enablement, Troll's configuration and
+registry, and running services stay in place.
+
 `InvalidExecutablePath` (exit 3) means systemd cannot load the executable
 path. Install troll under a plain absolute UTF-8 path without quotes,
 backslashes, control characters or the glob characters `*`, `?` and `[`.
 Spaces and literal percent signs are supported. An unsupported operating
 system returns `Unsupported` (exit 1).
+
+Output example. `next_commands` lists what Troll printed. Use the
+[runbook activation preflight](../../RUNBOOK.md#activate-a-systemd-user-service)
+before enabling or starting the service. The automatic sweep checks the whole
+registry the launched process opens. Permanent claims, active, overdue and
+unknown leases, and all processes stay in place.
 
 ```json
 {"schema":1,"path":"/home/demo/.config/systemd/user/troll.service","status":"written","next_commands":["systemctl --user daemon-reload","systemctl --user enable --now troll.service"],"activation":[]}
@@ -99,7 +151,11 @@ noncharacters, returns `SetupIo` (exit 1) before installation. When
 systemd user manager reads units from its own config home and may need the
 unit under `~/.config/systemd/user`.
 
-When the user explicitly enables the service in interactive init,
+Interactive init can offer to activate the new unit. Decline activation there
+and use the [runbook activation preflight](../../RUNBOOK.md#activate-a-systemd-user-service)
+for the installed unit. The sweep acts on the whole registry the service opens
+and preserves permanent claims, active, overdue and unknown leases, and all
+processes. If interactive init ran activation,
 `activation` lists the attempted commands in order, with `command`,
 `success`, `exit_code` and a human-readable `status` for each. `exit_code`
 is `null` if a command cannot start or terminates by signal.
@@ -201,7 +257,9 @@ claims. Lease-only API release and `renew` search leases.
 `troll with --json -- <command...>` writes each troll diagnostic as a JSON
 object with `"schema": 1`, one per line on standard error. The child inherits
 standard input, standard output and standard error. Its output on standard
-error can appear alongside troll's diagnostics.
+error can appear alongside troll's diagnostics. Automatic cleanup attempts
+to release the lease or stack acquired by that invocation. Other allocations
+and unrelated processes stay in place.
 
 - `started` follows a successful spawn. `lease` contains the lease fields
   above, including troll's own process ID in `holder_pid`. The child receives
@@ -367,8 +425,10 @@ registry or probe could not be read. If the listener scan skips rows, the
 drift-count check warns and reports how many rows were skipped. If the
 registry holds the same port more than once, a warning names the port.
 Troll refuses to choose. Agents report the duplicate to the maintainer.
-The maintainer can inspect and preserve the registry and its backup, then
-repair the chosen entry under that registry's write lock.
+The maintainer can verify the registry path and identify the duplicate
+entry to repair. Preserve the registry and its backup before repairing
+that entry under its write lock. Keep other entries and running processes
+in place.
 A dangling registry-home link fails the registry check. Doctor leaves an absent
 registry home and registry file absent.
 
@@ -514,14 +574,16 @@ command error format.
 
 ## Service
 
+Before launching `troll serve`, complete the
+[startup preflight](../../RUNBOOK.md#startup-preflight) for the intended launch
+environment. The automatic sweep evaluates the whole registry the process
+actually opens and preserves permanent claims, active, overdue and unknown
+leases, and all processes.
+
 `troll serve [--port N] [--bind 127.0.0.1]` listens only on IPv4 loopback.
 `--port` takes precedence over `service_port` in config. Pass `--port 0` to
 let the operating system pick the port. Standard error announces the actual
 address. With `--json`, the announcement is a JSON event.
-
-Before starting a service, confirm that its configuration selects the
-registry you administer. The automatic sweep evaluates all leases in that
-registry and leaves permanent claims and processes in place.
 
 ```json
 {"schema":1,"event":"listening","addr":"127.0.0.1:7201"}
@@ -540,7 +602,8 @@ The service sends no cross-origin resource sharing (CORS) headers.
 
 Read the 64-character token
 from `$XDG_STATE_HOME/troll/serve.token` if `XDG_STATE_HOME` is absolute,
-or from `$HOME/.local/state/troll/serve.token` otherwise. The service holds
+or from `$HOME/.local/state/troll/serve.token` otherwise, using the service
+process's absolute `HOME`. The service holds
 an exclusive `serve.lock` in that state directory until it exits. A second
 instance using the same directory retries for up to one second and exits 1
 before binding or publishing a token if the lock stays busy. After acquiring
@@ -608,8 +671,9 @@ return 400. An absent tag on `PATCH` returns 428. A stale tag returns 412.
 Read the target again and review the intended change before retrying
 with its current tag.
 
-For example, after setting `TOKEN` to the session token and substituting
-the bound port for `<port>`, preview a sweep with these headers.
+For the verified service and registry, set `TOKEN` to that instance's session
+token and substitute its bound port for `<port>`. This example previews the
+sweep and preserves the allocations and processes.
 
 ```sh
 curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
@@ -654,13 +718,13 @@ and send its tag in `If-Match`. Review any dependents before forcing a
 shared-service release. Any process on the port keeps running.
 
 A claim edit keeps the port and project fixed and leaves omitted fields
-intact. Pass `"container": null` to clear the container name. Only the
-`service` role accepts a nonempty `used_by` list. Before clearing a field,
-confirm the current claim and the field you intend to clear. Use its matching
-boolean and send the reviewed tag in `If-Match`. The allocation and any
-process on the port stay in place. Review dependent projects before clearing
-them in a separate edit to change a service's role to `app`. Use the claim's
-port in the same `PATCH` route to edit a component.
+intact. Before clearing a field, confirm you manage the current claim and
+review the field to clear. Send its matching boolean, or `"container": null`
+for the container name, with the reviewed tag in `If-Match`. The allocation
+and any process on the port stay in place. Only the `service` role accepts a
+nonempty `used_by` list. Review dependent projects before clearing them in a
+separate edit to change a service's role to `app`. Use the claim's port in
+the same `PATCH` route to edit a component.
 
 #### Borrow and return ports
 
@@ -708,9 +772,10 @@ Each zone lists its `label`, `ports`, `enabled` state and optional `reason`.
 A conflict names the zone `label` and affected `port`, `tier` and
 `project`. The list route reports an allocation once per overlapping enabled
 zone in `conflicts` and counts that allocation once in `conflict_count`.
-Before disabling or deleting a zone you manage, confirm its label, ranges
-and state with `GET /api/v1/zones` and send its tag in `If-Match`. Existing
-allocations stay registered and their processes keep running.
+Before enabling, disabling or deleting a zone you manage, replacing its ranges or
+clearing its reason, confirm its label, ranges, state and relevant fields
+with `GET /api/v1/zones` and send its tag in `If-Match`. Existing allocations
+stay registered and their processes keep running.
 
 #### Reserve and manage a project's ports
 
@@ -722,6 +787,11 @@ allocations stay registered and their processes keep running.
 | `POST /api/v1/apps/{app}/components` | `components`, and optional `bind` and `pins`, as on reservation. The project comes from the path. | 201, `app`, the added `entries`, and `contiguous`. |
 | `DELETE /api/v1/apps/{app}/components/{component}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, `app` and an `entries` array containing the removed component. |
 | `DELETE /api/v1/apps/{app}` | Required query `confirm={app}` with the exact project name. External dependents cause a refusal. | 200, `app` and the removed `entries`. |
+
+Before supplying a pin, use `GET /api/v1/ports/{port}` and `GET /api/v1/zones`
+to check for claims, leases, live listeners and enabled zones. Choose a free
+port outside enabled zones, the lease range and the operating system's
+ephemeral range. See the [fixed-port check](../../RUNBOOK.md#check-a-fixed-port).
 
 Before deleting a component or app, use `GET /api/v1/apps/{app}` to confirm
 you manage that component or every permanent member of the project, including
@@ -820,30 +890,33 @@ you no longer have it, let the lease expire. A stale timestamp returns
 Set `group` to an array of component names on `troll_lease` to lease a
 temporary stack. Pass the returned group ID as `group` to `troll_renew`
 or `troll_release` after confirming the current members of your stack with
-`troll_list`. Both use the server's holder and act on the entire stack.
+`troll_list`. Both use the server's holder and act on the entire stack. Group
+release preserves other allocations and all processes.
 To release a permanent claim you manage, confirm it with `troll_check` and pass
 `claim: {port, tag}` to `troll_release`. A release leaves all processes running.
 If the service has dependents, confirm them before adding
 `claim.force_shared: true`.
 
 The edit tools take the current `tag` from `troll_check`. If you get
-`Stale`, re-read before editing. The `changes` object for a permanent
-edit uses the same fields as the [claim PATCH body](#register-and-edit-permanent-claims).
+`Stale`, re-read before editing. The `changes` object and the steps for
+reviewing fields to clear are the same as for the
+[claim PATCH body](#register-and-edit-permanent-claims).
 
 For `troll_zone`, the actions are `add`, `list`, `edit`, `enable`,
 `disable` and `remove`. Supply `label` except for `list`. On `add`, pass
-`ports` and optionally `reason` or `disabled: true`. For `edit`, pass the
-current zone `tag` from `list` and the fields to change. Pass `ports` to
-replace the ranges, and pass `reason: null` to clear the reason.
-The `tag` is optional in the `remove` request schema. Before disabling or
-removing a zone you manage, use `list` to confirm its label, ranges and
-state. Always send the reviewed tag with `remove`. Disable by label only
+`ports` and optionally `reason` or `disabled: true`. Before enabling, disabling or
+removing a zone you manage, replacing its ranges or clearing its reason,
+use `list` to verify its label, ranges and state and review the relevant
+fields. For `edit`, pass the reviewed `tag`, `ports` to replace the ranges or
+`reason: null` to clear the reason. The `tag` is optional in the `remove`
+request schema. Always send the reviewed tag with `remove`. Disable by label only
 where you control changes to that label, or use tagged disable through HTTP.
 Existing allocations and processes stay in place.
 
 For `troll_app`, the actions are `reserve`, `show`, `add`, `remove`,
 `edit` and `release`. For `reserve` or `add`, pass `components` and
-optionally `bind` or `pins`, as with the HTTP routes. For `remove` or
+optionally `bind` or `pins`, with the same [pin checks as HTTP](#reserve-and-manage-a-projects-ports).
+For `remove` or
 `edit`, pass `component`. A shared component removal accepts
 `force_shared: true`. An edit requires `tag` and `changes` as for
 `troll_edit`. App release also requires `confirm` with the exact app name.
@@ -876,7 +949,8 @@ the registry lock timeout (10 seconds by default), then read the port with
 still be on its way to the lock and can commit after that read. Check again
 later if the outcome is uncertain. For a single lease, retry renew or release
 only with the `leased_at` you already had. For a claim, app or zone, compare
-the current entry with the approved target before retrying with its tag.
+the current entry with the approved target before retrying with its tag. A
+release or zone removal leaves all processes and unrelated allocations in place.
 
 If a lease reply was lost, do not renew or release any lease you find. Take
 a new lease if needed and let the unknown one expire. To clean up reclaimable
