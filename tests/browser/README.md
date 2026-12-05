@@ -1,0 +1,39 @@
+# Console browser tests
+
+Run these contributor tests on a Linux host with Python 3.10 or later,
+Chromium's system libraries, and permission to bind loopback sockets. The
+suite runs separately from `just ci`.
+
+From the repository root, install the pinned test packages and Chromium
+headless shell, then build the console's binary.
+
+```sh
+python3 -m venv tests/browser/.venv
+tests/browser/.venv/bin/python -m pip install -r tests/browser/requirements.txt
+tests/browser/.venv/bin/python -m playwright install --only-shell chromium
+cargo build -p troll
+```
+
+Run the suite from the repository root.
+
+```sh
+tests/browser/.venv/bin/python -B -m unittest discover -s tests/browser -p 'test_*.py' -v
+```
+
+The fixture defaults to `target/debug/troll` relative to the repository root.
+Set `TROLL_BIN` to test a binary at a different path. You can use the Python
+executable from an existing environment with the same pins and browser build.
+
+For each test the fixture creates a temporary home, XDG directories and
+registry. It seeds a synthetic claim through the CLI and starts `troll serve
+--port 0`. It checks the resolved directory paths before starting the CLI or
+service, stops its own child, and removes its temporary directory at teardown.
+
+`LiveConsoleTests` uses un-intercepted requests to verify the HTTP guards, CSP,
+and cancellation and confirmation of a seeded claim's release.
+`RouteControlledConsoleTests` holds or fails reads through Playwright and
+advances the page clock through polling ticks. Successful preflight reads and
+the confirmed release in these timing tests reach the fixture service. The
+listener filter and endpoint join use synthetic API responses.
+
+[Dependency vetting](../../docs/reports/console-browser-test-tooling.md) · [Batch E ruling](../../docs/reviews/2026-12-04-batch-E-review.md#the-ruling--batch-e-is-ruled-2026-12-05)
