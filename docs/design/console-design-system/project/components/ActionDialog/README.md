@@ -17,14 +17,14 @@ Fixed, top to bottom, each part hidden until it has something to say:
 4. **Access inset** — a warning when the page's write token has gone, with its
    own *Reload*.
 5. **Status inset** — the request in flight.
-6. **Scope** — a list of exactly what the action will affect, for anything
-   touching more than one port.
+6. **Scope** — a summary of what the action affects, with a list of entries
+   when applicable.
 7. **Current values** — a `.pairs` list of what the record holds now.
 8. **Fields** — in a `<fieldset>` with its border and padding removed.
 9. **Actions** — `.form-actions`, right-aligned.
 
-A reader meets the stakes before the inputs. On a destructive action the scope
-list is the whole point: *Release stack* names every lease it will drop.
+A reader meets the stakes before the inputs. *Release stack* names the stack
+by group ID and lists every lease it will remove from the registry.
 
 ## The buttons
 
@@ -57,5 +57,10 @@ it must read the same over either theme.
   allocation. Existing claims and leases stay allocated.* — not *Add a zone.*
 - A destructive dialog names its targets in the scope list. "Are you sure?" is
   not a confirmation; a list of what you are about to lose is.
+- Claim, component, shared service, app, lease and stack releases name the
+  target in the scope summary and say what the registry removes. The summary
+  says that processes listening on the affected ports keep running. A shared
+  service lists its dependent projects, and app release requires typing the
+  app name.
 - Being native buys Escape-to-close, focus trapping and the backdrop for free.
   Do not rebuild it as a positioned div.

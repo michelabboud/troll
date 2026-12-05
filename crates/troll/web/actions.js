@@ -3,6 +3,8 @@
 class InputError extends Error {}
 
 const AMBIGUOUS_PORT = Symbol("ambiguous port");
+const SINGLE_PORT_RELEASE_EFFECT = " Anything listening on this port keeps running. Troll never stops or signals it.";
+const LISTED_PORTS_RELEASE_EFFECT = " Anything listening on any of the listed ports keeps running. Troll never stops or signals it.";
 
 async function startAction(opener, open, target) {
   if (active || opener.disabled || !canWrite()) return;
@@ -742,11 +744,19 @@ function openClaimRelease(opener, entry) {
     submit: "Confirm removal", danger: true, tagRequired: true,
     scope: () => claimScope(selectedClaim(entry)),
     scopeChanges: claimChanges,
-    describeScope: row => ({
-      text: row.used_by?.length ? "Confirm removal of this shared service and review its dependent projects." :
-        "Confirm removal of this claim from the registry.",
-      items: [claimSummary(row)],
-    }),
+    describeScope: row => {
+      const shared = Boolean(row.used_by?.length);
+      const target = row.component ?
+        [isolatedText(row.component), " component of ", isolatedText(row.project)] :
+        [shared ? "shared service claim for " : "claim for ", isolatedText(row.service)];
+      return {
+        text: [
+          "Remove the ", ...target, " on port ", isolatedText(row.port), " from the registry.",
+          SINGLE_PORT_RELEASE_EFFECT, shared ? " Review its dependent projects below." : "",
+        ],
+        items: [claimSummary(row)],
+      };
+    },
     request: (_, session) => {
       const row = session.reviewedScope;
       const path = row.component ? endpoint("apps", row.project, "components", row.component) :
@@ -851,7 +861,7 @@ function openAppRelease(opener, name) {
     describeScope: ({ entries: rows }) => ({
       text: [
         `Remove ${rows.length} ${rows.length === 1 ? "claim" : "claims"} for `, isolatedText(name),
-        " from the registry. Listening processes keep running.",
+        " from the registry.", LISTED_PORTS_RELEASE_EFFECT,
       ],
       items: rows.map(claimSummary),
     }),
@@ -946,7 +956,13 @@ function openLeaseRelease(opener, entry) {
   openAction(opener, {
     title: `Release lease on port ${entry.port}`, submit: "Release lease", danger: true,
     scope: () => leaseScope(selectedLease(entry)),
-    describeScope: row => ({ text: "Remove this lease from the registry.", items: [leaseSummary(row)] }),
+    describeScope: row => ({
+      text: [
+        "Remove the lease for ", isolatedText(row.project), " on port ", isolatedText(row.port),
+        " from the registry.", SINGLE_PORT_RELEASE_EFFECT,
+      ],
+      items: [leaseSummary(row)],
+    }),
     request: (_, session) => ({
       path: withQuery(endpoint("leases", entry.port), { leased_at: session.scope.leased_at }), method: "DELETE",
     }),
@@ -974,7 +990,7 @@ function openStackRelease(opener, group) {
     title: ["Release stack ", isolatedText(group)], submit: "Release stack", danger: true,
     scope: () => snapshot.stacks.get(group)?.map(leaseScope) ?? null,
     describeScope: rows => ({
-      text: ["Remove all leases in ", isolatedText(group), " from the registry."],
+      text: ["Remove all leases in stack ", isolatedText(group), " from the registry.", LISTED_PORTS_RELEASE_EFFECT],
       items: rows.map(leaseSummary),
     }),
     request: () => ({ path: endpoint("lease-groups", group), method: "DELETE" }),
