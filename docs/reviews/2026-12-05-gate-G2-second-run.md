@@ -77,4 +77,4 @@ B-3 class remained in `docs/handoffs/2026-12-01-console-phase-start.md`, so the
 ruling's "deleted across the tree" was not accurate at 0.0.91. The same check
 found that 0.0.91 also deleted several content-free pointers from that handoff,
 so "content-free pointers … stay" was not accurate either. Both remaining
-sentences, and the minor residue it listed, are removed at 0.0.93.
+sentences are removed at 0.0.93.

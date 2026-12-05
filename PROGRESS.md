@@ -49,4 +49,5 @@
 | 5 release | plan row 4.1 records the timing check (planner patch) | done 2026-12-05 | `checkpoint/0.0.90` |
 | 5 release | G2-F fixes for the gate G2 second run (README token sentence, host detail in tracked files, runbook, D14 planner patch, MCP array test) | done 2026-12-05; focused re-check owed | `checkpoint/0.0.91` |
 | 5 release | pre-release dependency audit: two yanked transitive crates moved to patch releases | done 2026-12-05 | `checkpoint/0.0.92` |
-| 5 release | gate G2 focused re-check residue: two handoff sentences and minor bookkeeping | done 2026-12-05; second focused re-check owed | `checkpoint/0.0.93` |
+| 5 release | gate G2 focused re-check residue: two handoff sentences and minor bookkeeping | done 2026-12-05; second focused re-check Yes (`gate/0.0.93`) | `checkpoint/0.0.93` |
+| 5 release | **v0.1.0 released** (Linux): version-only commit over the gate G2 candidate; the maintainer kept finding 5's model line | done 2026-12-06 | `v0.1.0` |

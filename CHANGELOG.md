@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0 — 2026-12-06
+
+The first release: troll for Linux. The source is 0.0.93, which release gate
+G2 passed (`docs/reviews/2026-12-05-gate-G2-second-run.md`); this version
+changes only the version number and these records.
+
 ## 0.0.93 — 2026-12-05
 
 Fixes for the focused re-check of 0.0.91 (release gate G2), which returned No
