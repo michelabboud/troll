@@ -248,8 +248,9 @@ person or agent. An empty variable is treated as unset.
 
 Returns the new lease and its `tag` at the top level. In human mode the
 output for a single lease is the port and a newline, suitable for command
-substitution. With `--group`, JSON instead returns `group`, `contiguous`
-and a `leases` array of tagged entries.
+substitution. With `--group`, JSON instead returns `group`, `group_tag`,
+`contiguous` and a `leases` array of tagged entries. The `group_tag`
+covers all member entry tags and is independent of their order.
 
 Keep the `leased_at` from your own `troll lease --json` or MCP lease reply.
 A port lookup shows the current lease, which may belong to someone else.
@@ -264,7 +265,8 @@ or releasing it.
 
 Returns the updated lease and its `tag` at the top level. `leased_at` records the original
 creation time. `expires_at` is reset from the current time, with the requested
-duration capped at `lease_max`.
+duration capped at `lease_max`. A group renewal returns `group`,
+`group_tag` and `leases` with the updated member tags.
 
 Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
 to renew only that lease. The timestamp uses the same [format](#json-endpoints)
@@ -285,7 +287,7 @@ and identifies the entry fields. A service with dependents requires
 Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
 to release only that lease. It has the same format and refusal behavior as
 [`renew`](#renew). To release a permanent claim you manage, verify it with
-`troll check` and pass its tag as `--if-tag TAG`. Review any dependents before
+`troll check PORT --json` and pass its tag as `--if-tag TAG`. Review any dependents before
 using `--force-shared`. A mismatch returns `Stale` (exit 3).
 
 Registries written by troll 0.0.16 or earlier can hold the same port on
@@ -402,6 +404,8 @@ include a `link`. See [Entry tags and web links](#entry-tags-and-web-links).
 - `services` and `apps` contain permanent entries by role. Each row adds
   `status` and `listeners` to the entry fields.
 - `leases` contains lease entries with `status`, `listeners` and `state`.
+  Each stack member also includes `group_tag`, computed from every member
+  in the registry snapshot before filters are applied.
 - `unregistered` contains listener objects for sockets that overlap no
   registry entry. Every socket in this section is listening.
 
@@ -536,6 +540,8 @@ these files. Markdown claims have no release marker. In TOML and JSON, a
 `released` (case-insensitive) after leading whitespace, followed by the end
 of the text or a non-alphanumeric character.
 
+In this example, the configured lease range is 8123–8124.
+
 ```json
 {
   "schema": 1,
@@ -560,6 +566,21 @@ of the text or a non-alphanumeric character.
       "reason": "marked released (released)"
     }
   ],
+  "live_lease_range_claims": [
+    {
+      "source": {"file": "viewer.toml", "section": "port", "entry": 1},
+      "port": 8123,
+      "project": "viewer"
+    }
+  ],
+  "unknown_lease_range_claims": [
+    {
+      "source": {"file": "retired.json", "entry": 1},
+      "port": 8124,
+      "project": "retired",
+      "listener_check_error": "listener scan was incomplete (1 unreadable rows)"
+    }
+  ],
   "unparseable": [],
   "conflicts": [],
   "already_registered": [],
@@ -569,6 +590,8 @@ of the text or a non-alphanumeric character.
   "summary": {
     "permanent_candidates": 1,
     "dead_claims": 1,
+    "live_lease_range_claims": 1,
+    "unknown_lease_range_claims": 1,
     "unparseable": 0,
     "conflicts": 0,
     "already_registered": 0,
@@ -598,6 +621,11 @@ of the text or a non-alphanumeric character.
   flat claim and may invalidate it. A named TOML table outside the flat claim
   with a `port` field and no description field is skipped with a reason naming
   its table.
+- `live_lease_range_claims` lists the `source`, `port` and `project` of each
+  classified legacy claim whose port is inside the configured lease range and
+  has a TCP listener. `unknown_lease_range_claims` uses the same fields and
+  adds `listener_check_error` when the listener probe returns an error. A claim
+  can appear in a lease-range list as well as its import category.
 - `conflicts` has one group per port. Each group includes `port`, `reason`,
   `candidates` and a `registry` list of current allocations with `project`,
   `bind` and `service` (`null` for leases). The optional `invalid_claimants`
@@ -710,8 +738,8 @@ unscoped behavior below. Durations are strings
 such as `"30m"` or `"1h"`. API replies are JSON with `schema: 1`.
 
 Every `PATCH` requires one `If-Match` header with the tag from the last
-read. Claim, component, app and zone deletions accept the same header
-optionally. Use the app tag from `GET /api/v1/apps/{app}` or
+read. Claim, component, app, lease, lease group and zone deletions accept
+the same header optionally. Use the app tag from `GET /api/v1/apps/{app}` or
 `GET /api/v1/apps` to confirm the entire app. Send a bare tag or enclose
 it in double quotes. Weak tags, wildcards, lists and repeated headers
 return 400. An absent tag on `PATCH` returns 428. A stale tag returns 412.
@@ -776,12 +804,12 @@ the same `PATCH` route to edit a component.
 
 | Method and path | Request | Successful reply |
 |---|---|---|
-| `POST /api/v1/leases` | Strings `project` and `purpose`. Optional string `duration`, positive integer `pid`, IP address string `bind`, and `group` (array of component names). | 201, the [lease](#lease) object, or `group`, `contiguous` and tagged `leases` for a stack. |
+| `POST /api/v1/leases` | Strings `project` and `purpose`. Optional string `duration`, positive integer `pid`, IP address string `bind`, and `group` (array of component names). | 201, the [lease](#lease) object, or `group`, `group_tag`, `contiguous` and tagged `leases` for a stack. |
 | `PATCH /api/v1/leases/{port}` | Optional strings `purpose` and `duration`. A supplied duration resets expiry from now and is capped at `lease_max`. Omit it to retain the expiry. | 200, the updated lease with `tag`. |
 | `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at`. | 200, the [renew](#renew) object. |
-| `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter. | 200, the [release](#release) object with `tier: "lease"`. |
-| `POST /api/v1/lease-groups/{group}/renew` | Optional string `duration`. Omit for the configured default. Renew caps durations at `lease_max`. | 200, `group` and the renewed, tagged `leases`. |
-| `DELETE /api/v1/lease-groups/{group}` | Group ID in the path. | 200, `group` and the removed `leases`. |
+| `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter and optional `If-Match` with the lease's `tag`. | 200, the [release](#release) object with `tier: "lease"`. |
+| `POST /api/v1/lease-groups/{group}/renew` | Optional string `duration`. Omit for the configured default. Renew caps durations at `lease_max`. | 200, `group`, `group_tag` and the renewed, tagged `leases`. |
+| `DELETE /api/v1/lease-groups/{group}` | Group ID in the path and optional `If-Match` with the stack's `group_tag`. | 200, `group` and the removed `leases`. |
 
 Lease creation uses the service process's nonempty `TROLL_HOLDER`, then
 `USER`, then `unknown`. Group renew and release check that holder on
@@ -795,15 +823,24 @@ or releasing it. For group release, start with the group ID from your
 own stack reply and compare its members with `GET /api/v1/ports`. The
 service's current holder must match the stack's original holder. Deleting a
 lease or group leaves permanent claims, other leases and processes in place.
+
+For single-lease deletion, troll compares a supplied `If-Match` with the
+lease's current `tag` before checking any supplied `leased_at`. For stack
+deletion, troll compares a supplied `If-Match` with the current
+`group_tag`. Read the lease tag from `GET /api/v1/ports/{port}` and the
+group tag from any member row in `GET /api/v1/ports`. The group tag changes
+when a member tag changes or a member is added or removed. Troll compares
+tags under the registry lock. If the supplied tag differs, troll returns
+`412 Stale` and removes no leases.
+
 Renew takes an RFC 3339 string in the JSON body. Delete takes it in
 the query string, with `+` in a numeric offset encoded as `%2B`. The
 timestamp may have a fractional second with 1–9 digits. Seconds must be
 `00`–`59`, and the offset must be `Z`, `z`, or a numeric offset in `±hh:mm`
 form. Every `leased_at` emitted by troll qualifies. If a renew or delete
 request omits `leased_at`, the server targets whichever lease currently
-occupies the port. A malformed timestamp returns 400. A timestamp that differs
-from the current lease's `leased_at` returns 409 `Changed` and leaves the lease
-untouched.
+occupies the port. A malformed timestamp returns 400. A mismatch in the
+start-time check returns `409 Changed`.
 
 #### Set aside ports with red zones
 
@@ -1013,7 +1050,11 @@ line's `--json` output. The result also carries that object as JSON text in
 [CLI error envelope](#errors-and-exit-codes) in both forms, including the CLI's
 exit code for the error. Invalid arguments to a known tool also use this
 envelope with `InvalidRequest` and exit code 2. An unknown tool or malformed
-call envelope returns JSON-RPC invalid params (`-32602`).
+call envelope returns JSON-RPC invalid params (`-32602`). The rmcp SDK decodes
+explicit `arguments: null` and inline `requestState: null` or
+`inputResponses: null` as omission, so such a spec-invalid call envelope
+reaches the tool instead; for example, `troll_list` answers and `troll_check`
+returns an `InvalidRequest` tool error.
 
 ## Errors and exit codes
 

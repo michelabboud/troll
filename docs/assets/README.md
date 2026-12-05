@@ -5,8 +5,7 @@ Every image here records how it was made, so it can be regenerated or replaced.
 ## `troll-hero.png`
 
 - **Used by:** the top of `README.md`.
-- **Made:** 2026-11-29, AI-generated with the `genie` image tool on its Codex route
-  (model `gpt-6-luna`), one of four variants; chosen by the maintainer.
+- **Made:** 2026-11-29, AI-generated with model `gpt-6-luna`, one of four variants; chosen by the maintainer.
 - **Processing:** resized from 1774×887 to 1200×600, metadata stripped, reduced to a
   256-colour palette (ImageMagick `convert -resize 1200x -strip -colors 256`), 444 KB.
 - **SHA-256:** `ebbb1a539fd10f08d60d0588eedc06b9e2cb6859debb8466689967460f776489`
@@ -28,8 +27,7 @@ Every image here records how it was made, so it can be regenerated or replaced.
 
 - **Used by:** `README.md`. The earlier plain README, kept at
   `docs/archive/2026-11-29-README-plain.md`, still uses `troll-hero.png`.
-- **Made:** 2026-11-29, AI-generated with the `genie` image tool on its Codex route
-  (model `gpt-6-luna`), one image per prompt; the maintainer asked for a cute, funny,
+- **Made:** 2026-11-29, AI-generated with model `gpt-6-luna`, one image per prompt; the maintainer asked for a cute, funny,
   anime-flavoured mascot.
 - **Processing:** WebP, quality 82, method 6, metadata stripped (`cwebp -q 82 -m 6
   -resize W 0 -metadata none`); the hero at 1200 px wide, the others at 520 px.
@@ -75,3 +73,30 @@ SHA-256 `b6898a7d449d886bfb95eaa50384f726e96c2870fb245a19ad50fcdcc8dd462f`
 
 > Square composition. [character] He sits cross-legged hugging a big thick ledger book with a small padlock on it and the words "registry.toml" on the cover, his giant club resting on the ground beside him with a little flower growing on it, eyes closed with a peaceful happy smile, little hearts floating around, as if solemnly promising to protect it and never swing the club. Light pastel background. [style]
 
+## The console screenshots: `console/console-light.png` and `console/console-dark.png`
+
+- **Used by:** `README.md` (light) and `docs/guides/console.md` (both).
+- **Made:** 2026-12-05, by Playwright's headless Chromium against `troll serve`
+  built at 0.0.82, whose console files are unchanged at 0.0.85. Each image is a
+  full-page capture of a 1280 px wide viewport, one per `prefers-color-scheme`
+  value, 1280×2025, unprocessed.
+- **Data:** a throwaway registry and state directory, seeded under the holder
+  `demo` with these commands:
+
+  ```sh
+  troll app reserve storefront --components web,api,postgres:service,redis:service --port web=13000 --port api=13001 --port postgres=13002 --port redis=13003
+  troll edit 13000 --web /
+  troll claim 47100 --project grafana --service "metrics dashboards" --role service --used-by storefront --web /
+  troll claim 47110 --project docs-site --service "documentation preview" --web /guide
+  troll claim 47120 --project mailhog --service "local mail catcher" --role service --bind ::1 --web /
+  troll lease --project ci-runner --purpose "integration tests" --for 2h
+  troll lease --project storefront --purpose "review app for a pull request" --for 90m --group web,api
+  troll zone add vendor-range --ports 47110,47500-47599 --reason "reserved for the vendor VPN"
+  ```
+
+  `troll serve` and the listeners ran inside a private network namespace
+  (`unshare(1)` with `-rn`), with Python sockets listening on 127.0.0.1 ports
+  13000, 13001, 13002, 47100, 5173, 8088 and the first lease's port.
+- **SHA-256:** light `4b170a5fdf57893da6f82e604e7c0d2a5b83765ca3b632e4c817602aba2c0e8f`,
+  dark `4e2edb41ab5b212f601a2f45060d1b488bf63b7c7af70693f5bb7d6b4a43fa86`.
+- **Licence:** distributed with this repository under its MIT licence.

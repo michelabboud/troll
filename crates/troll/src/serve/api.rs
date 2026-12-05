@@ -1,4 +1,4 @@
-use std::{fmt, marker::PhantomData, net::IpAddr, num::NonZeroU16, sync::Arc, time::Instant};
+use std::{net::IpAddr, num::NonZeroU16, sync::Arc, time::Instant};
 
 use axum::{
     Json, Router,
@@ -13,10 +13,7 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use clap::ValueEnum;
-use serde::{
-    Deserialize, Deserializer, Serialize,
-    de::{MapAccess, Visitor, value::MapAccessDeserializer},
-};
+use serde::{Deserialize, Deserializer, Serialize};
 use time::{OffsetDateTime, SignedDuration};
 use tokio::task::spawn_blocking;
 use troll_core::{Role, Zone, ZoneChanges, parse_duration};
@@ -31,6 +28,7 @@ use crate::{
         zone,
     },
     error::{CliError, ErrorOutput},
+    json_object::JsonObject,
     output::SCHEMA,
 };
 
@@ -519,11 +517,13 @@ async fn release(
     State(context): State<Arc<Context>>,
     port: Result<Path<u16>, PathRejection>,
     uri: Uri,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let tag = optional_if_match(&headers)?;
     let port = path_port(port)?;
     let leased_at = release_leased_at(uri.query())?;
     let result = blocking(context, move |context| {
-        registry::build_release_lease(context, port, leased_at)
+        registry::build_release_lease(context, port, leased_at, tag.as_deref())
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -552,10 +552,12 @@ async fn renew_group(
 async fn release_group(
     State(context): State<Arc<Context>>,
     group: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let tag = optional_if_match(&headers)?;
     let group = path_value(group)?;
     let result = blocking(context, move |context| {
-        registry::build_release_group(context, group)
+        registry::build_release_group(context, group, tag.as_deref())
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -886,30 +888,6 @@ fn optional_if_match(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
         return Err(invalid_tag());
     }
     Ok(Some(tag.to_owned()))
-}
-
-// Serde structs can also deserialize from positional arrays. The HTTP
-// contract only accepts objects, while retaining each struct's field checks.
-struct JsonObject<T>(T);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ObjectVisitor<T>(PhantomData<T>);
-
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
-            type Value = JsonObject<T>;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON object")
-            }
-
-            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
-                T::deserialize(MapAccessDeserializer::new(map)).map(JsonObject)
-            }
-        }
-
-        deserializer.deserialize_map(ObjectVisitor(PhantomData))
-    }
 }
 
 fn json_body<T>(body: Result<Json<JsonObject<T>>, JsonRejection>) -> Result<T, ApiError> {
@@ -2510,6 +2488,9 @@ mod tests {
             .call(Method::GET, "/ports", None, None, StatusCode::OK)
             .await;
         assert_eq!(list["leases"][0]["tag"], tag);
+        let group_tag = list["leases"][0]["group_tag"].as_str().unwrap();
+        assert_eq!(list["leases"][1]["group_tag"], group_tag);
+        assert_eq!(created["group_tag"], group_tag);
         let edited = console
             .call(
                 Method::PATCH,
@@ -2538,6 +2519,15 @@ mod tests {
             stale["error"]["message"],
             format!("entry tag for port {port} is stale")
         );
+        let leased_at = edited["leased_at"].as_str().unwrap();
+        console
+            .stale_delete(
+                &fixture,
+                &format!("{lease_path}?leased_at={leased_at}"),
+                tag,
+            )
+            .await;
+        console.stale_delete(&fixture, &group_path, group_tag).await;
         console
             .call(
                 Method::PATCH,
@@ -2569,6 +2559,12 @@ mod tests {
             .await;
         let upper_bound = OffsetDateTime::now_utc() + troll_core::DEFAULT_LEASE_MAX;
         assert_eq!(renewed["group"], group);
+        assert_ne!(renewed["group_tag"], group_tag);
+        let list = console
+            .call(Method::GET, "/ports", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(list["leases"][0]["group_tag"], renewed["group_tag"]);
+        assert_eq!(list["leases"][1]["group_tag"], renewed["group_tag"]);
         assert_eq!(renewed["leases"][0]["purpose"], "New purpose");
         assert_eq!(renewed["leases"][1]["purpose"], "Stack preview");
         assert_eq!(
@@ -2583,7 +2579,13 @@ mod tests {
         assert!((lower_bound..=upper_bound).contains(&expiry));
 
         let released = console
-            .call(Method::DELETE, &group_path, None, None, StatusCode::OK)
+            .call(
+                Method::DELETE,
+                &group_path,
+                None,
+                Some(renewed["group_tag"].as_str().unwrap()),
+                StatusCode::OK,
+            )
             .await;
         for lease in renewed["leases"].as_array_mut().unwrap() {
             let tag = lease.as_object_mut().unwrap().remove("tag").unwrap();
@@ -2756,6 +2758,7 @@ mod tests {
                     "/api/v1/leases/20000?leased_at={}",
                     offset.replace('+', "%2B")
                 ))
+                .header(header::IF_MATCH, body["tag"].as_str().unwrap())
                 .body(Body::empty())
                 .unwrap(),
         ));

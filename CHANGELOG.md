@@ -1,5 +1,130 @@
 # Changelog
 
+## 0.0.86 — 2026-12-05
+
+The three blocking findings of the console redesign's batch R1 deep review
+that were also present on `main` are fixed here (record:
+`docs/reviews/2026-12-05-console-redesign-R1.md` on the redesign line). The
+lease and stack fix had its own deep review, which held.
+
+### Fixed
+
+- The console sends the reviewed lease or stack tag on release. Troll
+  compares a supplied tag under the registry lock and refuses a mismatch
+  with `412 Stale`. Stack replies include a tag for the full member set.
+- The offline console palette guard reports the line of any unquoted `url()`
+  token in the shipped stylesheet and continues to accept quoted URLs.
+
+## 0.0.85 — 2026-12-05
+
+### Changed
+
+- **The two console screenshots are recaptured** with the 2026-12-05 palette,
+  against a throwaway registry seeded with demo data and inside a private
+  network namespace, so every claim, lease, listener and count in them is
+  synthetic. `docs/assets/README.md` records how they were made and their
+  hashes. This closes the screenshot part of gate G2's fifth finding.
+
+## 0.0.84 — 2026-12-05
+
+Gate G2's third finding is fixed. It is not ruled until the gate re-runs.
+
+### Fixed
+
+- **`troll import-legacy` reports old claims inside the lease range whose
+  port has a listener**, as decision D6 requires. The classifier receives the
+  configured lease range and the listener probe and checks each lease-range
+  port once. Two new report categories: `live_lease_range_claims` (human:
+  "Live listeners in the lease range") and `unknown_lease_range_claims`
+  ("Unknown listener state in the lease range"), the second carrying the
+  probe's error in `listener_check_error`. Each entry names the claim's source,
+  port and project. Allocation still excludes those ports; no claim is moved or
+  dropped. Documented in the command-line, JSON and both LLM guides.
+
+## 0.0.83 — 2026-12-05
+
+The troll plan is revised where gate G2 found it wrong about the code.
+
+### Changed
+
+- **`docs/plans/2026-11-29-troll-plan.md`**, a patch from the planner applied
+  as written: the threat sketch (the Host allowlist's bare loopback names on
+  port 80, the first write by hard link with no backup, the injection and
+  token-redaction limits), decisions D4, D8, D12, D14, D15 and D17, the rmcp
+  pin, the `unknown` lease state, the command summary, rows 4.1, 4.2, 4.8 and
+  4.12, the manual checklist's per-operation registry resolution (ADR 0019),
+  and the redesign line. Decision D6 is unchanged; the code is being brought
+  to it (gate G2 finding 3). Row 4.1's 1,000-entry timing check is marked as
+  awaiting the maintainer's decision.
+
+## 0.0.82 — 2026-12-05
+
+Gate G2's findings 5 (confirmed items) and 6 are fixed. They are not ruled
+until the gate re-runs.
+
+### Fixed
+
+- **Release and field-clear guidance names `troll check PORT --json` or MCP
+  `troll_check`.** Plain `troll check` does not print `used_by`, container or
+  component, the fields those two operations need.
+- **The registry's write path is described as it runs.** The first write
+  publishes by hard link and creates no backup; later writes stage a backup and
+  rename the new registry into place (`README.md`, `ARCHITECTURE.md`,
+  `docs/llm-guide-full.md`).
+- **`.env.example` lists the eight operator variables troll reads**:
+  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `HOME`, `NO_COLOR`,
+  `TROLL_HOLDER`, `USER`, `GIT_CEILING_DIRECTORIES`.
+- The JSON-RPC `-32602` statement in the JSON and full LLM guides carries the
+  rmcp exception for explicit `null` arguments.
+- `ARCHITECTURE.md` states when the console refreshes and that a stack renews
+  and releases as a group.
+- Three passages no longer describe the maintainer's machine or local tooling.
+
+## 0.0.81 — 2026-12-05
+
+Gate G2's second finding is fixed. It is not ruled until the gate re-runs.
+
+### Fixed
+
+- **Three nested MCP fields accept only a JSON object**, as their published
+  input schemas already said: `troll_release`'s `claim`, `troll_edit`'s
+  `changes`, and the `changes` of `troll_app`'s edit action
+  (`crates/troll/src/mcp.rs`). A derived Serde struct also deserializes from a
+  JSON array, so before this change a client could send these fields
+  positionally, `force_shared` and `clear_used_by` included. The call now
+  returns `InvalidRequest` with exit code 2 and leaves the registry and its
+  backup unchanged. The error message does not repeat the submitted
+  arguments. The published schemas are byte-identical.
+- The HTTP API's object-only wrapper moved to `crates/troll/src/json_object.rs`
+  and serves both surfaces; HTTP behaviour is unchanged.
+
+## 0.0.80 — 2026-12-05
+
+Gate G2's first finding is fixed. It is not ruled until the gate re-runs.
+
+### Fixed
+
+- **One store operation now works on one registry folder**
+  (`crates/troll-core/src/store.rs`, ADR 0019). `Store::load` and
+  `Store::update` resolve the configured registry home once, on entry, take
+  `registry.lock` under the resolved path, and read, stage, replace and sync
+  through that path for the rest of the operation. Before, every step joined
+  the configured path again, so a symlink repointed during an update sent its
+  staged files, backup replacement and registry replacement to another folder.
+  A failure to resolve the home still names the path as configured; errors
+  after resolution name the resolved folder. An absent home still loads as an
+  empty registry.
+- Two regression tests pause an update after the change and after the
+  registry is staged, repoint the home, and check that the second folder's
+  registry and backup are byte-for-byte unchanged. Both failed on the unfixed
+  store and pass with the fix.
+
+### Changed
+
+- `RUNBOOK.md` states that each registry operation resolves the configured
+  path once, when it starts, in the three passages that described per-access
+  resolution.
+
 ## 0.0.79 — 2026-12-05
 
 The first two console-redesign tasks land in the v0.1.0 candidate, at the

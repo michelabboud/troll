@@ -16,6 +16,8 @@ Keep `palette_meets_contrast_minimums` inside the offline Rust gate. Replace its
 
 Regression evidence includes a failing later override, a missing palette/token, a wrong automatic fallback, a text pair below 4.5, an operable edge below 3 and a stale published ratio. Keep failing variations in test inputs, separate from the shipped CSS.
 
+**Format note (2026-12-05).** The palette guard rejects unquoted `url()` tokens and reports the line where the token opens.
+
 ## Alternatives rejected
 
 - **Extend the two splits to six and copy the pair list six times.** Simple to write, but later rules still escape the test and the six lists can diverge.

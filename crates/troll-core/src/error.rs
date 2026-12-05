@@ -81,6 +81,9 @@ pub enum Refused {
     GroupNotFound {
         group: String,
     },
+    StaleGroup {
+        group: String,
+    },
 }
 
 impl fmt::Display for Refused {
@@ -135,6 +138,7 @@ impl fmt::Display for Refused {
                 used_by.join(", ")
             ),
             Self::GroupNotFound { group } => write!(f, "no leases match group {group:?}"),
+            Self::StaleGroup { group } => write!(f, "entry tag for lease group {group:?} is stale"),
         }
     }
 }

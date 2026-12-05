@@ -40,6 +40,7 @@ pub struct ReleaseOutput {
 pub(crate) struct LeaseGroupOutput {
     pub schema: u32,
     pub group: String,
+    pub group_tag: String,
     pub contiguous: bool,
     pub leases: Vec<TaggedLease>,
 }
@@ -48,6 +49,8 @@ pub(crate) struct LeaseGroupOutput {
 pub(crate) struct LeaseGroupChangeOutput<T> {
     pub schema: u32,
     pub group: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_tag: Option<String>,
     pub leases: Vec<T>,
 }
 
@@ -195,6 +198,8 @@ pub struct PermanentRow {
 pub struct LeaseRow {
     #[serde(flatten)]
     pub lease: TaggedLease,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_tag: Option<String>,
     pub status: &'static str,
     pub state: &'static str,
     pub listeners: Vec<ListenerOutput>,

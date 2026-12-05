@@ -1,6 +1,6 @@
 //! Parse and classify legacy claims without filesystem or platform access.
 
-use std::{collections::BTreeMap, net::IpAddr, path::Path, str::FromStr};
+use std::{collections::BTreeMap, net::IpAddr, ops::RangeInclusive, path::Path, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::IgnoredAny};
 use time::{
@@ -10,7 +10,7 @@ use time::{
 use toml::{Table, Value};
 
 use crate::{
-    DEFAULT_BIND, Entry, ProbeError, ProcessCheck, Registry, Role, Tier,
+    DEFAULT_BIND, Entry, ListenerCheck, ProbeError, ProcessCheck, Registry, Role, Tier,
     validate::validate_permanent_fields,
 };
 
@@ -223,6 +223,20 @@ pub struct DeadClaim {
     pub reason: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct LeaseRangeClaim {
+    pub source: Source,
+    pub port: u16,
+    pub project: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UnknownLeaseRangeClaim {
+    #[serde(flatten)]
+    pub claim: LeaseRangeClaim,
+    pub listener_check_error: String,
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Registered<'a> {
     pub project: &'a str,
@@ -245,6 +259,8 @@ pub struct Conflict<'a> {
 pub struct Report<'a> {
     pub permanent_candidates: Vec<Candidate>,
     pub dead_claims: Vec<DeadClaim>,
+    pub live_lease_range_claims: Vec<LeaseRangeClaim>,
+    pub unknown_lease_range_claims: Vec<UnknownLeaseRangeClaim>,
     pub unparseable: Vec<Diagnostic>,
     pub conflicts: Vec<Conflict<'a>>,
     pub already_registered: Vec<Candidate>,
@@ -518,9 +534,12 @@ impl Input {
 
     /// Classify a snapshot. For a recorded start time, look up the live process's
     /// start ticks directly so a reused PID is never mistaken for the old holder.
+    /// Report lease-range listeners independently of the claim's import category.
     pub fn classify<'a>(
         self,
         registry: &'a Registry,
+        lease_range: &RangeInclusive<u16>,
+        listeners: &dyn ListenerCheck,
         processes: &dyn ProcessCheck,
         start_ticks: impl Fn(u32) -> Result<Option<u64>, ProbeError>,
     ) -> Report<'a> {
@@ -531,6 +550,7 @@ impl Input {
         };
         let mut candidates: BTreeMap<u16, Vec<Candidate>> = BTreeMap::new();
         let mut invalid_by_port: BTreeMap<u16, Vec<Diagnostic>> = BTreeMap::new();
+        let mut listener_checks = BTreeMap::new();
         let mut report_invalid = |error: Diagnostic, port: Option<u16>| {
             if let Some(port) = port {
                 invalid_by_port.entry(port).or_default().push(error.clone());
@@ -539,7 +559,27 @@ impl Input {
         };
         for (source, record) in self.records {
             let port = record.port;
-            match record.classify(source, processes, &start_ticks) {
+            let classified = record.classify(source, processes, &start_ticks);
+            if lease_range.contains(&port)
+                && let Ok(claim) = &classified
+            {
+                let check = listener_checks
+                    .entry(port)
+                    .or_insert_with(|| listeners.is_listening(port));
+                match check {
+                    Ok(true) => report
+                        .live_lease_range_claims
+                        .push(claim.lease_range_claim()),
+                    Ok(false) => {}
+                    Err(error) => report
+                        .unknown_lease_range_claims
+                        .push(UnknownLeaseRangeClaim {
+                            claim: claim.lease_range_claim(),
+                            listener_check_error: error.to_string(),
+                        }),
+                }
+            }
+            match classified {
                 Ok(Classified::Candidate(candidate)) => {
                     candidates
                         .entry(candidate.port)
@@ -636,6 +676,20 @@ impl Input {
 enum Classified {
     Candidate(Candidate),
     Dead(DeadClaim),
+}
+
+impl Classified {
+    fn lease_range_claim(&self) -> LeaseRangeClaim {
+        let (source, port, project) = match self {
+            Self::Candidate(claim) => (&claim.source, claim.port, &claim.project),
+            Self::Dead(claim) => (&claim.source, claim.port, &claim.project),
+        };
+        LeaseRangeClaim {
+            source: source.clone(),
+            port,
+            project: project.clone(),
+        }
+    }
 }
 
 impl Record {

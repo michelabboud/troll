@@ -14,7 +14,7 @@ Use `troll with -- your-dev-server` to lease a port and set the child's `PORT` a
 
 For manual leases, keep the `port` and `leased_at` from your own `troll lease --json` or MCP lease reply. Pass both when renewing or releasing. A port lookup can show someone else's replacement lease. If you no longer have your lease's timestamp, let it expire without renewing or releasing it. Release leaves any process on the port running.
 
-Edit, never release and re-claim. Editing keeps the port allocated and preserves the original claim or lease history and omitted fields. Read the content tag with `troll check` and pass it as `--tag` to `troll edit` or `troll lease-edit` to guard against ordinary concurrent edits. If the tag is stale, read again and retry only if the edit still makes sense. To clear a container, first verify your claim and its current container with `troll check` or `troll_check`. Send the reviewed tag with `--clear-container` or `container: null` in Model Context Protocol (MCP) edit changes. The claim stays allocated and its process keeps running.
+Edit, never release and re-claim. Editing keeps the port allocated and preserves the original claim or lease history and omitted fields. Read the content tag with `troll check` and pass it as `--tag` to `troll edit` or `troll lease-edit` to guard against ordinary concurrent edits. If the tag is stale, read again and retry only if the edit still makes sense. To clear a container, first verify your claim and its current container with `troll check PORT --json` or `troll_check`. Send the reviewed tag with `--clear-container` or `container: null` in Model Context Protocol (MCP) edit changes. The claim stays allocated and its process keeps running.
 
 Set `--web /path` and optionally `--web-scheme http|https` on a permanent claim. Troll builds the local URL shown by `check` and `list` from the scheme, path, port and bind. The registry stores the web scheme and path.
 
@@ -22,7 +22,7 @@ Run `troll zone list` to see excluded ports and ranges. Enabled red zones block 
 
 MCP tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to reserve and manage app components, `troll_zone` to manage red zones, and the `group` array on `troll_lease` for a temporary stack. Keep the returned group ID and review its members with `troll_list` before using it as `group` with `troll_renew` or `troll_release`, or as `--group` on the command line. Group actions use the holder that originally took the stack. Group release leaves every process running.
 
-Before releasing a permanent claim you manage, confirm it with `troll check` or `troll_check`. Pass its tag with `--if-tag` to `troll release` or send `claim: {port, tag}` to `troll_release`. Review any dependent projects before using `--force-shared` or `claim.force_shared`. Release leaves any process on the port running.
+Before releasing a permanent claim you manage, confirm it and its dependents with `troll check PORT --json` or `troll_check`. Pass its tag with `--if-tag` to `troll release` or send `claim: {port, tag}` to `troll_release`. Review any dependent projects before using `--force-shared` or `claim.force_shared`. Release leaves any process on the port running.
 
 For app release and component removal, run `troll_app` with `action: "show"` or `troll app show`. Confirm the component you manage, or every permanent claim under the project for whole-app release. Always send the component tag for removal or the app tag for release (`tag` in MCP, `--if-tag` in the CLI). Repeat the exact app name in `confirm` for app release. These releases leave all processes running.
 
@@ -62,6 +62,11 @@ forms preserve permanent claims, active, overdue and unknown leases, and all
 processes.
 
 Registry command exit codes are 0 for success, 1 for failure, 2 for usage errors, 3 for refusal, and 4 for a registry lock timeout. After spawning, `troll with` normally returns the child's code. Run `troll --llm-guide --full` for the manual and see `docs/guides/json-output.md` in the troll repository for every response field.
+
+`troll import-legacy <dir> --json` lists legacy claims with a TCP listener in
+the configured lease range under `live_lease_range_claims`. It lists in-range
+claims whose listener check failed under `unknown_lease_range_claims` with
+`listener_check_error`.
 
 If `troll init` or `troll init --yes` finds a service with an unknown startup registry at a candidate port, it exits 3 (`ServiceIdentityUnknown`). The registry can be unknown for a service of any version, not only an older one: the status file omits `registry_home` whenever troll could not resolve or represent that path. It may create an empty registry lock file. Report the port and PID to the operator and leave the service running. The diagnostic verifies a listener. The operator must establish ownership and the startup registry from the original launch details before following the service recovery procedure in `RUNBOOK.md`. `init --yes` keeps an existing configuration. Init refuses the listening port when the service reports a different registry.
 
