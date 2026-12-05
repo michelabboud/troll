@@ -2471,6 +2471,11 @@ mod tests {
             )
             .await;
         let port = created["leases"][0]["port"].as_u64().unwrap();
+        // With a listener row the probe reads `<proc>/self` for the current
+        // uid. The row has no owning process directory, so the classifier
+        // reports `system` for it (`ClassifierConfig::classify`), and the
+        // other stack member, with no listener, stays out of `kind=system`.
+        std::fs::create_dir(fixture.path().join("proc/self")).unwrap();
         std::fs::write(
             fixture.path().join("proc/net/tcp"),
             format!(
