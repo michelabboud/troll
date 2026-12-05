@@ -404,9 +404,22 @@ mod palettes {
         end: char,
     }
 
+    fn ends_with_url_identifier(text: &str) -> bool {
+        let Some(name) = text.as_bytes().last_chunk::<3>() else {
+            return false;
+        };
+        // A longer CSS name, hash token, or at-keyword can also end in "url".
+        name.eq_ignore_ascii_case(b"url")
+            && !text[..text.len() - name.len()].ends_with(|ch: char| {
+                ch.is_ascii_alphanumeric()
+                    || !ch.is_ascii()
+                    || matches!(ch, '-' | '_' | '#' | '@' | '\0')
+            })
+    }
+
     // Read block and declaration boundaries outside comments, strings, and
-    // parenthesized or bracketed values. CSS escapes and other at-rules are
-    // outside this format and are rejected before they can hide a declaration.
+    // parenthesized or bracketed values. Reject CSS escapes and unquoted URL
+    // tokens before they can hide a declaration.
     fn css_items(css: &str) -> Result<Vec<CssItem>, String> {
         let mut items = Vec::new();
         let mut chars = css.chars().peekable();
@@ -451,6 +464,16 @@ mod palettes {
             } else {
                 match ch {
                     '\'' | '"' => quote = Some(ch),
+                    '(' if ends_with_url_identifier(&pending)
+                        && !matches!(
+                            chars.clone().find(|next| !next.is_ascii_whitespace()),
+                            Some('\'' | '"')
+                        ) =>
+                    {
+                        return Err(format!(
+                            "line {line}: unquoted url() is outside the palette format"
+                        ));
+                    }
                     '(' => groups.push(')'),
                     '[' => groups.push(']'),
                     ')' | ']' => {
@@ -802,7 +825,7 @@ mod palettes {
         );
         assert_ne!(css, STYLE, "fixture must exercise palette formatting");
         let css = format!(
-            "{css}\n@media (max-width: 40rem) {{ @media (orientation: landscape) {{\n  .brand::before {{ content: \"}}; --control: #000;\" }}\n}} }}"
+            "{css}\n@media (max-width: 40rem) {{ @media (orientation: landscape) {{\n  .brand::before {{ content: \"}}; --control: #000; url(/images/*)\"; --sample: custom-url(icon) }}\n}} }}"
         );
         let expected = parse_palettes(STYLE).unwrap();
         let parsed = parse_palettes(&css).unwrap();
@@ -895,6 +918,40 @@ mod palettes {
             println!("{fixture}: {error}");
             assert!(error.contains(expected), "{fixture}: {error}");
         }
+    }
+
+    #[test]
+    fn palette_parser_rejects_unquoted_urls() {
+        let prefix = format!("{STYLE}\n#zone-table {{\n");
+        let url_line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+        for declarations in [
+            "  --sample-first: url(/images/*);\n  --control: var(--canvas);\n  --sample-last: url(/images*/icon);",
+            "  --sample-first: URL(/images/icon);",
+            "  --sample-first: url(\n  /images/icon);",
+            r#"  --sample-first: url(/* comment */ "image");"#,
+        ] {
+            let css = format!("{prefix}{declarations}\n}}");
+            let error = parse_palettes(&css).expect_err(declarations);
+            assert_eq!(
+                error,
+                format!("line {url_line}: unquoted url() is outside the palette format"),
+                "{declarations}"
+            );
+        }
+    }
+
+    #[test]
+    fn palette_parser_handles_quoted_urls() {
+        let urls = "--sample-first: url(\n \"/images/*\"); --sample-last: URL('/images/*');";
+        let css = format!("{STYLE}\n#zone-table {{ {urls} }}");
+        parse_palettes(&css).expect("quoted URLs are allowed");
+
+        let css = format!("{STYLE}\n#zone-table {{ {urls} --control: var(--canvas); }}");
+        let error = parse_palettes(&css).expect_err("protected declaration after a quoted URL");
+        assert!(
+            error.contains("protected --control outside a palette in #zone-table"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -7,6 +7,8 @@
 - The console sends the reviewed lease or stack tag on release. Troll
   compares a supplied tag under the registry lock and refuses a mismatch
   with `412 Stale`. Stack replies include a tag for the full member set.
+- The offline console palette guard reports the line of any unquoted `url()`
+  token in the shipped stylesheet and continues to accept quoted URLs.
 
 ## 0.0.85 — 2026-12-05
 
