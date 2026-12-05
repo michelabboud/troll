@@ -1,12 +1,77 @@
 # Changelog
 
+## 0.0.73 — 2026-12-05
+
+Documentation only. The eight blocking findings of the tenth batch F review,
+each validated against source first. Several correct the previous round's own
+sentences, which is the pattern worth naming: four rounds running, the fixes
+have carried the next round's findings.
+
+- **Two private artifact links were tracked in a public repository**, in a
+  file that labelled them private itself. They are in the maintainer's ignored
+  notes now, and the saved design-system copy is the public record of the same
+  content. The console handoff's start line, which named the maintainer's local
+  orchestrator, moved to the git-ignored companion beside it; two state files
+  no longer name that tool either. The backlog row marked this class done after
+  0.0.72, when only two files had been swept.
+- **Replacing `serve.token` is not a revocation, and the previous round said it
+  was.** A running service validates requests against the token it holds in
+  memory from its own startup; the file is where a new process publishes one.
+  A previous instance's tokens stop working because that instance is gone.
+- **The launch diagnostic invented last round is gone.** "A token newer than
+  `serve.status` means a failed launch" is not sound: a healthy startup passes
+  through the same window, and a first launch that fails can leave a token with
+  no status file at all. The identity check, which matches the process and its
+  listener, is the way to establish whether a service runs.
+- **The unit decision is stated as four ordered branches** — nothing at the
+  path (hard link, `written`), contents equal to the template (kept,
+  `unchanged`, through a symlink too, force or not), a differing regular file
+  matching a known rendering (rename, `updated`), anything else (`UnitExists`,
+  or a forced rename reported `written`). The previous round omitted the create
+  branch, claimed a symlink differs at every step while its own `unchanged`
+  branch treats links and files alike, and called the three statuses ordered
+  when `written` covers the first branch and the last. A status is reported
+  only after the write succeeds.
+- **Each registry access resolves the configured path again.** The previous
+  round said every sweep uses "the registry the launch opened"; the store
+  reopens the configured path, so a parent symlink repointed under a running
+  service sends a later sweep elsewhere. The path must stay stable, and the
+  preservation assurance covers the registry established at startup.
+- **`registry_home` is present when troll can resolve *and represent* the
+  path.** The previous round's condition — an unresolvable canonical directory
+  — was wrong on both halves: the helper appends missing components to a
+  canonical ancestor and makes no directory-type check, and a path that
+  resolves but is not UTF-8 is omitted because JSON cannot carry it. The JSON
+  guide already had this right.
+- **`--force` suppresses one refusal, not every failure.** A read or metadata
+  check in the plugin preflight can still fail with `SetupIo`, and publication
+  afterwards can still fail — `PluginExists` included, for a path that appeared
+  between the check and the write, by which point earlier entries are written.
+  The no-partial-update guarantee covers a conflict found in preflight, where
+  nothing has been written yet. A skipped entry is not published at all.
+- **The cleanup note still used a status listing as an inventory**, the same
+  false claim the worktree section had already been corrected for and the
+  backlog had already recorded. It inventories the resolved directory directly
+  now, and uses git only to classify paths inside the checkout.
+- `HANDOFF.md` still reported version 0.0.71 and named the ninth review as the
+  next step after recording its result, and the revised 0.0.68 entry credited
+  0.0.70 with closing findings it had explicitly held. Both corrected, with the
+  three other 0.0.72 entries that overstated what that round established.
+
+**Not changed, with the reason:** the task 3.2 browser report names the model
+that produced it, and the console handoff names a lane's worktree and lock
+owner. The review grouped these with the disclosures. A model that produced an
+evidence record is provenance, like a reviewer's model in a review record, and
+the lane path follows the project's own published convention — neither is a
+machine detail. Said here rather than silently declined.
+
 ## 0.0.72 — 2026-12-05
 
 Documentation only. The seven blocking findings of the ninth batch F review,
 each validated against source first.
 
 - **Local review-lane bindings were still in two tracked public files.** The
-  console redesign plan named three of the maintainer's hexe profiles, one
+  console redesign plan named three of the maintainer's local review lanes, one
   with its effort, and the console handoff carried a private routing order and
   named reviewer models outside `docs/reviews/`. The plan and handoff now name
   tiers and seats; the bindings live in the maintainer's ignored notes;
@@ -22,21 +87,26 @@ each validated against source first.
   **regular file** at the path, so a symlink never qualifies even when its
   target matches a known rendering. Everything else is `UnitExists` without
   `--force` and a rename with it. The runbook had said a symlink to a
-  rendering is refused unless forced, which is wrong in both halves.
+  rendering is refused unless forced, which is wrong in both halves. This
+  entry's own summary was still incomplete — it omitted the create branch and
+  left a sentence claiming a symlink behaves differently at every step, which
+  contradicts the `unchanged` branch — so 0.0.73 restates all four branches.
 - **The startup sequence publishes its two state files separately.** The
   process binds, writes the session token, opens its log writer and starts its
   logger, and only then writes `serve.status`. A failure in between leaves the
-  new token beside the stale status, so a token newer than `serve.status` means
-  a failed launch, not a running one. The runbook had promised both
-  replacements together.
+  new token with no matching status. The runbook had promised both replacements
+  together. This entry then added that a token newer than `serve.status` means
+  a failed launch; that inference is wrong, and 0.0.73 removes it.
 - **Sweeping is not a one-off at launch.** The service keeps sweeping on its
   configured interval, the first a full interval after startup, so a
   reclaimable lease can be removed at any point while it runs. The runbook had
   described only the sweep "on the next launch".
 - **`registry_home` can be absent from a status file written by any version**,
-  not only an older one: the field is omitted whenever startup could not
-  resolve a canonical directory for the configured registry home. The full
-  guide had implied only older binaries omit it.
+  not only an older one. The full guide had implied only older binaries omit
+  it. This entry gave the wrong condition — "could not resolve a canonical
+  directory" — which 0.0.73 replaces with the JSON guide's existing and correct
+  formulation: the field is present when troll can both resolve and represent
+  the startup path.
 - **Plugin setup's refusal is conditional on `--force`.** The preflight checks
   all five destinations before writing any of them and returns `PluginExists`
   only for an entry that exists, differs **and** is not forced — so a conflict
@@ -123,7 +193,7 @@ Documentation only. The eighth batch F review's findings, except one class held
 for the maintainer's decision (below).
 
 - **Machine-specific detail had entered a tracked file.** `HANDOFF.md` carried
-  a hexe profile name with its configured model and effort, and a rule from the
+  a local review-lane name with its configured model and effort, and a rule from the
   maintainer's private notes. The project's own `CLAUDE.md` forbids that, and
   the coordinator put it there at `d61504d`. It is gone; the milestone it was
   attached to stays, pointing at the local notes without quoting them.
@@ -224,8 +294,10 @@ recorded in `BACKLOG.md` rather than fixed; eight such findings are recorded
 there. This entry first said it closed *every* remaining source contradiction.
 The seventh review found seven more, all of them imprecisions in these very
 fixes. This entry first said 0.0.69 closed those; 0.0.69 addressed all seven
-and the eighth review then found eight errors inside that round's own fixes,
-which 0.0.70 closed.
+and the eighth review then found eight errors inside that round's own fixes.
+0.0.70 closed all but one class of those, holding the third-party-semantics
+findings for the maintainer, and 0.0.71 closed that class by citing the
+manuals.
 
 - **A tagged zone toggle does not exist outside the page and the HTTP API.**
   0.0.66's D14 note said an agent needing one must use the command line.

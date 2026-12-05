@@ -4,17 +4,16 @@ Written by the coordinator session at the maintainer's order to write full
 handoffs before tokens run out. Private coordination notes for this machine
 are in the git-ignored `docs/handoffs/2026-12-01-console-phase-start.local.md`.
 
-## Resume with hexe-orc
+## Resuming
 
-Start line (run only on the maintainer's word; the 2026-12-01 order is
-"finish running jobs, start nothing new"). Resolve `<checkout>` to the troll
-checkout you mean before running it — `git rev-parse --show-toplevel` from
-inside that checkout prints it — because `-C` decides which repository every
-later instruction in this handoff acts on:
+Resume only on the maintainer's word; the 2026-12-01 order is "finish running
+jobs, start nothing new". The start line itself is the maintainer's local
+tooling and lives in the git-ignored companion beside this file.
 
-```sh
-hexe-orc -C <checkout> -n troll-console docs/handoffs/2026-12-01-console-phase-start.md
-```
+Whatever launches it, resolve the checkout first — `git rev-parse
+--show-toplevel` from inside the checkout you mean prints it — because every
+later instruction in this handoff acts on that repository, and a launcher's
+working-directory option decides which one it is.
 
 Instructions for the orchestrator:
 
@@ -189,10 +188,14 @@ Instructions for the orchestrator:
 > Then take an inventory of that directory before cleaning anything, because
 > `cargo clean --target-dir` removes the whole directory and makes no
 > distinction between what the toolchain can rebuild and what someone left
-> inside it. `git status --short --ignored --untracked-files=all -- <the
-> verified directory>` lists what is there without collapsing it to one line.
-> Read that list and move anything the toolchain cannot regenerate out of the
-> directory first — a log, a report, a lane's own evidence, an `.env`, a local
+> inside it. **Inventory the directory itself**, with `find <the verified
+> directory> -maxdepth 2` or an equivalent listing: a `git status` run is not
+> an inventory — it reports what differs plus untracked and ignored entries,
+> never a clean tracked file, and it says nothing at all about a directory
+> outside the checkout. Use git only to classify what the listing found, and
+> only for paths inside the checkout. Read the listing and move anything the
+> toolchain cannot regenerate out of the directory first — a log, a report, a
+> lane's own evidence, an `.env`, a local
 > registry or database. Only once the inventory shows nothing but build output
 > does `cargo clean --target-dir <the verified directory>` remove exactly what
 > it is meant to.

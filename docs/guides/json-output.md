@@ -78,13 +78,20 @@ printed by setup. **Setup checks the whole package before it writes any of
 it:** for each of the five destinations it reads the path's current contents
 and notes whether they already match and whether the path exists at all. An
 entry that exists, differs, and is not forced returns `PluginExists` (exit 3)
-from that preflight, so a conflict aborts the run before the first write and
-cannot leave the package half-updated. With `--force` the preflight raises
-nothing and every differing entry is written. Each entry's own preflight
-result then decides how it is published: an entry whose contents already match
-is skipped, an entry that did not exist is hard-linked, and an entry being
-replaced is renamed over. The contents comparison follows a symlink, so a link
-whose target already matches is skipped as a match.
+from that preflight. **A conflict found in preflight is the case that cannot
+leave the package half-updated** — nothing has been written yet. `--force`
+suppresses only that refusal: a read or metadata check can still fail there
+with `SetupIo`, and publication afterwards can still fail, including with
+`PluginExists` for a path that appeared between the check and the write, by
+which point earlier entries have been written.
+
+Each entry's own preflight result decides how it is published: an entry whose
+contents already match is skipped and not published at all, an entry that did
+not exist is hard-linked, and an entry being replaced is renamed over. The
+contents comparison follows a symlink, so a link whose target already matches
+is skipped as a match — and if that target is another of the five
+destinations, the link reads different bytes once setup replaces it.
+
 Before using `--force`, resolve the marketplace directory for the chosen host.
 Troll uses the absolute `XDG_DATA_HOME`, or `.local/share` under an absolute
 `HOME`, then appends `troll/plugins/<host>`. Resolve symlinked parent
@@ -100,33 +107,22 @@ the files and symlinks you need before proceeding.
 | README | `integrations/claude-code/README.md` | `integrations/codex/README.md` |
 
 The five paths above are the destinations setup *may* write, not the ones it
-will: the preflight described above decides each entry separately, so a run
-touches only the differing ones and a forced run can replace several. One
-point is specific to this list — each destination's parent is resolved on its
-own, so a symlinked directory redirects the paths beneath it and no others.
+will: the preflight above decides each one separately. Each destination's
+parent is resolved on its own, so a symlinked directory — the plugin directory
+itself, `troll/`, or anything above it — redirects the destinations beneath
+that directory and no others, into whatever installation the link leads to,
+under the same names. `path_resolution(7)`, `link(2)` and `rename(2)` are
+where to read what traversal, a second name for one file, and replacement by
+rename mean on disk; the decisions above are setup's.
 
-Those are setup's choices; what they mean on disk is the operating system's,
-and `path_resolution(7)`, `link(2)` and `rename(2)` are where to read it —
-how a symlinked component is traversed, what a second name for one file
-implies, and what replacing a path by rename does to a symlink sitting there
-rather than to the file it points at.
-
-A differing symlink at one of those paths is replaced at that path. Whether
-its target survives the run is a separate question: if the link points at
-another of the five destinations, that destination is written too when it
-differs from what setup would put there, and skipped when it matches. So check
-the five resolved paths against each other as well as against the directory
-around them.
-
-What the run preserves depends on where those five paths resolve to, so
-establish that before forcing one. A symlinked parent — the plugin directory
-itself, `troll/`, or any directory above it — redirects the destinations
-beneath it into whatever installation the link leads to, under the same names.
-Resolve each of the five destinations fully, confirm that every one lands
-inside the package you intend, and inspect any link you find. Once that holds,
-identical files, files outside this list, the other host's marketplace, host
-configuration and running services stay in place. Until it holds, those files
-are not established as being outside the run's reach.
+**What the run preserves therefore depends on where those five paths resolve
+to, so establish that before forcing one.** Resolve each destination fully,
+confirm every one lands inside the package you intend, inspect any link you
+find, and check the five resolved paths against each other as well as against
+the directory around them. Once that holds, identical files, files outside
+this list, the other host's marketplace, host configuration and running
+services stay in place. Until it holds, those files are not established as
+being outside the run's reach.
 
 Before using the printed host commands, check the target host and account, and
 verify that the marketplace `troll-local` and plugin `troll@troll-local` refer
@@ -143,17 +139,28 @@ Output example with an abbreviated file list.
 
 The service result is at the top level when running
 `troll setup service --json` and nested under `service` in an init result.
-Its `status` is `written`, `unchanged`, or `updated`, decided in that order.
-Setup and init report `unchanged` whenever the path's contents match the
-current template — including when the path is a symlink whose target matches,
-and `--force` does not replace that either, because the decision is reached
-before the force branch. They report `updated` only if a differing **regular**
-file at the path exactly matches a 0.0.33 rendering for the same executable; a
-symlink never qualifies, because that check tests the path's own entry rather
-than the target it leads to. Either, both or neither of the two XDG assignments
-may appear in the earlier unit. The bases that appear must match the currently
-resolved absolute bases. Any other difference returns `UnitExists` (exit 3)
-without `--force`, and is replaced with it.
+Its `status` is `written`, `unchanged`, or `updated`. Setup and init take the
+first of these branches that applies, and report a status only once the write
+has succeeded:
+
+1. **Nothing at the path** — published by hard link, `written`. If an entry
+   appears there first, the link fails and the result is `UnitExists`
+   (exit 3).
+2. **Contents equal to the current template** — kept, `unchanged`, nothing
+   written. The comparison reads through a symlink, so a link whose target
+   matches is kept too, and `--force` does not change this branch.
+3. **A differing regular file whose bytes exactly match a 0.0.33 rendering for
+   the same executable** — replaced, `updated`. A symlink never qualifies,
+   because that check tests the path's own entry rather than the target it
+   leads to. Either, both or neither of the two XDG assignments may appear in
+   that earlier unit, and the bases that do appear must match the currently
+   resolved absolute bases.
+4. **Anything else** — `UnitExists` (exit 3) without `--force`; with
+   `--force`, replaced and reported `written`.
+
+So `written` covers both the first branch and the last, and an inspection or
+write failing for any other reason is a `SetupIo` error with nothing
+published.
 
 Before updating or forcing a replacement, resolve the exact `troll.service`
 entry under `systemd/user` in the setup process's configuration base. Use its
@@ -650,8 +657,10 @@ process's absolute `HOME`. The service holds
 an exclusive `serve.lock` in that state directory until it exits. A second
 instance using the same directory retries for up to one second and exits 1
 before binding or publishing a token if the lock stays busy. After acquiring
-the lock and binding, startup atomically replaces both `serve.token` and
-`serve.status` with mode 0600. The status file is a JSON object containing
+the lock and binding, startup replaces `serve.token`, then opens its log writer
+and starts its logger, and then replaces `serve.status`. Each file is written
+atomically with mode 0600, but the two writes are separate steps rather than
+one act. The status file is a JSON object containing
 `schema`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id`
 (the trimmed string from `/proc/sys/kernel/random/boot_id`), the actual bound
 `port`, and the canonical `registry_home` selected at startup, when it can be

@@ -1,12 +1,11 @@
 # Console design system — saved copy
 
-The troll console's design system, as published to the maintainer's Claude
-artifact on 2026-12-04, saved here so it lives in version control rather than
-only in an artifact.
+The troll console's design system, first published to a private artifact of the
+maintainer's on 2026-12-04 and saved here so it lives in version control rather
+than only there. This copy is the public record; the artifact's address is in
+the maintainer's own notes, since it is private and a link in a public
+repository is not.
 
-- **Artifact:** `https://claude.ai/code/artifact/5defd271-9ebb-44b7-b4f4-fb731aa47d8c`
-  (private to the maintainer; the short link `claude.ai/artifact/CbnT1cCNk6z855tjypWZGo`
-  resolves to the same one)
 - **Built from:** `crates/troll/web/style.css`, `index.html` and `app.js` at
   v0.0.53, and verified against the console running on this machine
 - **Companion:** the 4.11 design brief in `../2026-12-04-console-design.md` and

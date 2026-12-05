@@ -47,11 +47,9 @@ For systemd, use the effective unit settings checked below.
    `registry_home` relative to that directory if needed and follow symlinks.
    If the file or field is absent, the configuration directory is the registry.
    Confirm the path is stable, you administer the whole registry, and the
-   state directory belongs to this installation. A successful startup replaces
-   any `serve.token` and then any `serve.status` in that verified state
-   directory, as two separate writes; a startup that fails between them leaves
-   the new token beside the previous status. Other installations' state stays
-   in place.
+   state directory belongs to this installation. Startup replaces any
+   `serve.token` in that verified state directory, and then, as a separate
+   write, any `serve.status`. Other installations' state stays in place.
 3. Keep activation pending if you cannot establish the effective environment,
    state directory or registry. The automatic sweep starts after one full
    interval and reevaluates the whole registry the process actually opens.
@@ -144,22 +142,28 @@ carries both — and `WantedBy=default.target`. It declares no `ExecStartPre=`,
 `[Install] Also=`. Some older renderings Troll still recognises carry one of
 the two `Environment=` assignments, or neither.
 
-**When Troll replaces an existing unit**, in the order Troll decides it:
+**What Troll does about an entry already at the unit path**, in the order it
+decides, taking the first branch that applies:
 
-1. **Contents matching the current template are kept**, reported `unchanged`,
-   and not rewritten. This is read through a symlink, so a link whose target
-   matches is also left alone — and `--force` does not change that, because
-   the decision is reached before the force branch.
-2. **An automatic upgrade needs a regular file at the path** whose bytes
-   exactly match one of the renderings Troll recognises. A symlink never
-   qualifies, even when its target matches a rendering, because this check
-   tests the path's own entry rather than what it leads to.
-3. **Anything else is refused with `UnitExists`** unless you force it, and a
-   forced replacement is written by rename at that path.
+1. **Nothing there** — the unit is published by hard link and reported
+   `written`. If something appears at the path first, that link fails and the
+   result is `UnitExists`.
+2. **Contents equal to the current template** — kept, reported `unchanged`,
+   nothing written. The comparison reads *through* a symlink, so a link whose
+   target matches is kept too, and `--force` does not change this branch,
+   because it is decided before force is consulted.
+3. **A regular file whose bytes exactly match one of the earlier renderings
+   Troll recognises** — replaced by rename and reported `updated`. A symlink
+   never reaches this branch even when its target matches a rendering, because
+   this check tests the path's own entry rather than what it leads to.
+4. **Anything else** — `UnitExists` without `--force`; with `--force`,
+   replaced by rename and reported `written`.
 
+A status is reported only after the write succeeded; an inspection or write
+that fails for another reason is a `SetupIo` error and nothing is published.
 Resembling the template is therefore not evidence that Troll wrote the file,
-and a symlink at the unit path behaves differently from a file at every step
-above.
+and branches 1, 3 and 4 treat a symlink differently from a regular file while
+branch 2 treats them alike.
 
 **Compare, then account for every difference.** Compare the properties printed
 above against what Troll writes. If anything is added — a hook, a dependency
@@ -190,26 +194,38 @@ command does.
 order and not together.** Having bound its listener, the process generates a
 fresh session token and overwrites the token file; it then opens its log
 writer and starts its logger, and only after that overwrites `serve.status`.
-Any token a previously running instance handed out stops working the moment
-the token file is replaced, so close an open console page and read the new
-token from the new file rather than reusing the old one. **Two consequences of
-the order:** a startup that fails after the token write but before the status
-write — a log writer that cannot be opened, for instance — leaves the new
-token beside the stale status, so treat a token newer than `serve.status` as a
-failed launch rather than a running one; and a launch that fails before it
-binds reaches neither write. Whether a given `start` launches a new process at
-all is a question for `systemctl(1)` and the unit's current state, not for
-Troll. Keep the verified paths and effective
+Each write is atomic on its own; the pair is not. A launch that fails before
+it binds reaches neither write, and one that fails in between leaves the new
+token with no matching status.
+
+**Replacing the token file is not a revocation.** A running service validates
+requests against the token it holds in memory from its own startup, so
+rewriting the file does not affect it: the tokens a previous instance handed
+out stop working because that instance is gone, not because the file changed.
+Read the new token from the new file rather than reusing an old one, and when
+you need to end a session, stop the service rather than editing its state.
+
+**Do not diagnose a launch from these two files' timestamps.** A healthy
+startup passes through the same window as a failed one, and a first launch
+that fails can leave a token with no status file at all. Use the
+[startup identity check](#verify-the-running-service), which matches the
+process and its listener, to establish whether a service is running. Keep the
+verified paths and effective
 configuration stable
 for future automatic launches, including after reboot or a service failure.
 Check them again before changing the settings of an enabled unit or starting
 it manually. For a restart, also verify the running target using the
 [stop procedure](#stop-a-systemd-user-service). A running process keeps its
-startup configuration. Every sweep uses the registry the launch opened,
-preserving permanent claims, active, overdue and unknown leases, and all
-processes. Sweeping is not a one-off at launch: the service keeps sweeping on
-its configured interval, the first one a full interval after startup, so a
-reclaimable lease can be removed at any point while the service runs.
+startup configuration. The startup sweep evaluates the registry the launch
+resolved, preserving permanent claims, active, overdue and unknown leases, and
+all processes. **Sweeping is not a one-off at launch:** the service keeps
+sweeping on its configured interval, the first one a full interval after
+startup, so a reclaimable lease can be removed at any point while it runs.
+Each access resolves the configured registry path again rather than holding
+the directory it opened at startup, so that path must stay stable for the
+service's lifetime — if a parent symlink is repointed under a running service,
+a later sweep acts on whatever the path then leads to, and the assurance above
+covers only the registry established at startup.
 
 ### Stop a systemd user service
 
