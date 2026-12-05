@@ -39,7 +39,7 @@ Build `troll`: one Rust binary that owns the machine's port registry. It gives o
 
 ### 3.1 The problem
 
-On a development machine shared by many coding agents, each project kept its port claims as a hand-written file in a shared folder, and every test run wrote one more. The machine that prompted troll had on the order of a thousand claim files, claiming roughly twice as many distinct ports, of which only a couple of dozen were actually listening; most of the rest sat inside the range the operating system hands out by itself (32768–60999). A few dozen further ports were listening with no claim at all, the majority of them the fixed services a development machine runs all the time. The files used three extensions and at least two schemas. A registry in that state cannot answer "is this port free?".
+On a development machine shared by many coding agents, each project kept its port claims as a hand-written file in a shared folder, and every test run wrote one more. The shape of the problem, in illustrative figures: on the order of a thousand claim files, claiming roughly twice as many distinct ports, of which only a couple of dozen are actually listening; most of the rest sit inside the range the operating system hands out by itself, which on Linux defaults to 32768–60999. A few dozen further ports listen with no claim at all. The files use several extensions and more than one schema. A registry in that state cannot answer "is this port free?".
 
 ### 3.2 Decisions
 

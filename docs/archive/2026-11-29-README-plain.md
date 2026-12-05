@@ -17,7 +17,7 @@ The port manager that guards the bridge: nothing crosses without paying the toll
 
 ## The problem
 
-On a machine shared by coding agents and development servers, everyone needs ports. Claims get written by hand, but nobody remembers to release them. The list grows stale, and port collisions follow. On one machine, around a thousand claim files listed roughly twice as many ports, only a couple of dozen of which were listening; a few dozen further ports were listening without a claim.
+On a machine shared by coding agents and development servers, everyone needs ports. Claims get written by hand, but nobody remembers to release them. The list grows stale, and port collisions follow. In illustrative figures: around a thousand claim files listing roughly twice as many ports, only a couple of dozen of which are listening; a few dozen further ports listening without a claim.
 
 ## How troll fixes it
 

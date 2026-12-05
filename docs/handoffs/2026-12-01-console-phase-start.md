@@ -40,7 +40,8 @@ Instructions for the orchestrator:
   green, 422 tests. Rulings: `docs/reviews/2026-12-04-task-4.6-deep-review.md`.
 - Michel's order of 2026-12-04 (relayed on the roundtable): Claude
   orchestrates only, all dev and review on `ari-*` profiles through hexe; run
-  hygiene before starting; builds wait for 40 GB free disk.
+  hygiene before starting; builds wait until the working filesystem has the
+  free space the maintainer's private notes set for this machine.
 - Task 4.7, apps and stacks (core, app range, `troll with --group`), merged
   as **0.0.46**. The `troll app` and `troll env` commands and
   `lease --group` are task 4.9's (the plan lists them there too).
@@ -83,11 +84,12 @@ Instructions for the orchestrator:
   to compare against are recorded privately. Task 4.4: the playbook session
   could not read the shared channel, so the text went to it directly, and it
   will put the rule change to the maintainer.
-- 0.0.53 installed and checked on the maintainer's machine with his approval
-  (2026-12-04): user service restarted, health check passed, `troll doctor` all
-  ok, page and Origin rule checked. The live registry was still schema 1 and
-  migrates on its first write; a `.bak` is kept and a pre-install copy was
-  saved. Specifics of that installation are in the private record.
+- 0.0.53 was installed and checked on the maintainer's machine with his
+  approval (2026-12-04): the service came back, the health check and
+  `troll doctor` passed, and the page and its Origin rule were verified. A
+  copy of the registry was saved before the install. What was installed
+  where, and the state that machine was in, are in the maintainer's private
+  record.
 - Next: task 5.1 (docs), then 5.2 (release gate G2: the maintainer's high
   deep review, then `v0.1.0`).
 
@@ -98,8 +100,11 @@ Instructions for the orchestrator:
   removed. Its **deep review is running** (review folder
   `../troll_lanes/reviews/4.6-core-9e71832/`, writes `review.md`). Next:
   rule on it; then task 4.7, apps and stacks.
-- Disk is at 99% (about 15 GB free) from growth outside troll; clean every
-  build output right after its gate.
+- The working filesystem was short of space from growth outside troll. See the
+  superseding note under Gotchas before removing any build output: resolve the
+  exact output directory, confirm it is idle and regenerable, and remove that
+  one directory. Logs, reports, registries and anything git cannot give back
+  stay in place.
 
 ## Repository state
 
@@ -154,10 +159,20 @@ Instructions for the orchestrator:
 
 ## Gotchas
 
-> **Editorial note (2026-12-05).** The cleanup command below is historical.
-> For current builds, resolve the exact Cargo output path (normally `target/`
-> under the main checkout). Verify that directory is idle and regenerable
-> before using `cargo clean --target-dir <verified-directory>`.
+> **Editorial note (2026-12-05).** This note supersedes **every** cleanup
+> instruction in this handoff — the one below and the one under "Update
+> 2026-12-04" — because neither establishes what it would remove.
+>
+> Resolve the exact Cargo output path first (normally `target/` under the
+> checkout you mean). Confirm that directory is idle, that no build or test is
+> running in it, and that the toolchain regenerates it. Then remove that one
+> directory, by `cargo clean --target-dir <the verified directory>`.
+>
+> It leaves everything else in place: the registry and its backups, logs,
+> reports, review records, any `.env` or local database, every git-ignored
+> file that is not build output, and every process on the machine. If you
+> cannot establish that a directory is regenerable build output, leave it and
+> say so.
 
 - **Version bump touches five files:** `VERSION`, line 8 of the root
   `Cargo.toml`, `integrations/claude-code/.claude-plugin/plugin.json`,
@@ -169,9 +184,10 @@ Instructions for the orchestrator:
 - **Lane briefs must name every file a change forces**, including production
   constructors of any struct that gains a field (grep `Name {` across all
   crates) and tests that assert a changed string.
-- **Disk is tight** (about 36 GB free, 97% used): `cargo clean` the main
-  target after each gate; measure load before builds (green below 25 on this
-  28-core host).
+- **Disk was tight:** reclaim the main build output after each gate by the
+  superseding note below, and measure host load before a build, reading it as
+  a factor of the machine's core count rather than an absolute number. The
+  bands for this machine are in the maintainer's private notes.
 - Lanes in the sandbox cannot run `--test commands`, `serve`, `mcp` or
   `with`; the coordinator runs those on the host.
 
@@ -180,9 +196,16 @@ Instructions for the orchestrator:
 > **Editorial note (2026-12-05).** The teardown commands below are historical.
 > Use the runbook's [verified unit stop procedure](../../RUNBOOK.md#stop-a-systemd-user-service)
 > for a current service. For a lane, use `git worktree list --porcelain` to
-> verify the exact worktree and branch. Inspect its tracked, untracked and
-> ignored files, confirm that its commits are preserved and that the worktree
-> is idle, then use `git worktree remove` without force. Before deleting the
+> verify the exact worktree and branch. List its tracked, untracked **and
+> ignored** files — `git status --short --ignored --untracked-files=all`,
+> because without the last flag an ignored directory collapses to one line and
+> hides what is inside it. `git worktree remove` deletes ignored files
+> silently, so anything there that is not regenerable build output — an
+> `.env`, a local registry or database, a log, a report — must be preserved or
+> set aside **before** you remove the worktree, and a modified tracked file
+> restored to its committed version afterwards. Confirm its commits are
+> reachable from a branch or tag and that the worktree is idle, then use
+> `git worktree remove` without force. Before deleting the
 > branch, separately resolve the exact `refs/heads/` ref, confirm its tip and
 > commits are reachable from another local branch or tag, and check that no
 > worktree uses it. Use `git branch -d` for that verified branch.

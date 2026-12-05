@@ -10,10 +10,10 @@ review fixes, in the sections the earlier rounds had not opened.
   than from the unit file you think it loaded, and each saying what it leaves
   running. It also gained a registry recovery procedure and a path for a
   service whose startup identity cannot be established.
-- A bare `troll sweep` re-evaluates the whole registry; the console's and the
-  HTTP API's scoped sweep act only on the identities in their preview. Both
-  agent guides said only the first thing, so an agent reading them would
-  reach for the wider command.
+- The full agent guide's advice for a lost lease reply sent the reader to a
+  bare `troll sweep`, which re-evaluates the whole registry. It now points at
+  the scoped sweep instead, as that guide's own command-line section and the
+  short guide already did at 0.0.63.
 - A renew or release that omits `leased_at` acts on whichever lease occupies
   the port at that moment, which the HTTP reference now states rather than
   implies.
@@ -51,9 +51,10 @@ Documentation only; no code and no pixel changes.
   should not carry. The proportions that motivated this program — claims far
   outnumbering listeners, and listeners nobody claimed — are unchanged, because
   they are the point.
-- The plan's opening paragraph and the archived README describe that machine in
-  the same qualitative terms, without its exact counts or the fixed services it
-  runs.
+- The plan's opening paragraph and the archived README had their exact counts
+  replaced with rounded ones. They still attributed those figures to a real
+  machine, and the plan still named the services it runs; 0.0.65 finished
+  that.
 - Two review records cited their findings by absolute path under a home
   directory; those are repository-relative now. No finding, figure or sentence
   changed, and each record says so.
@@ -100,8 +101,7 @@ Documentation only; no code and no pixel changes. Batch F review fixes.
 - The README, runbook, command-line and console guides, agent guides, MCP
   procedures and bundled skills describe how to identify the claim, lease or
   group before releasing it. They use the applicable tag or lease identity
-  and explain that processes keep running. The zone walkthroughs check for an
-  unused label and the port examples check enabled ranges before claiming.
+  and explain that processes keep running.
 - The runbook treats "address in use" and "another service holds the state lock"
   as the different problems they are: the service takes its state lock before it
   binds, so choosing another port does not clear a lock. Recovery checks the
@@ -124,7 +124,7 @@ Documentation only; no code and no pixel changes.
 
 - A new `RUNBOOK.md` covers running the local service: how to start and stop it
   in a terminal or as a systemd user service, which port it uses and how one is
-  chosen, what to check after a reboot, seven failure modes with their fixes,
+  chosen, what to check after a reboot, six failure modes with their fixes,
   and how to tear the whole thing down.
 - A new [command-line guide](docs/guides/command-line.md) walks through claiming
   a port, taking and renewing a lease, running a child with `troll with`, seeing
@@ -233,9 +233,11 @@ Fixes from the review of the whole console batch (batch D, ruled).
   server compares it under the lock. The command line (`--if-tag`) and MCP
   (`tag`) also support tagged deletion. A confirmed console sweep removes
   only the leases shown in its preview.
-- Agents can do what the page can: `troll_renew` and `troll_release` take a
-  stack's group ID, `troll_release` can release one claim, and `troll_zone`
-  can edit a zone.
+- Agents gained three of the page's abilities: `troll_renew` and
+  `troll_release` take a stack's group ID, `troll_release` can release one
+  claim, and `troll_zone` can edit a zone. This was not parity: the page sent
+  a tag with a zone disable where `troll_zone` took only a label, and there
+  was no MCP sweep tool — which is still true today.
 - Every HTTP write needs the page's `Origin`; a missing one is refused, as
   the plan says.
 - When someone else edits a claim first, the page keeps recognising it after
