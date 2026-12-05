@@ -2,7 +2,8 @@
 
 ## 0.0.88 — 2026-12-05
 
-Follow-ups from the task deep review of 0.0.86.
+Follow-ups from the task deep review of 0.0.86, now recorded in
+`docs/reviews/2026-12-05-task-R1-B12-deep-review.md`.
 
 ### Changed
 
