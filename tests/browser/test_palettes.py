@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from playwright.async_api import expect
 
 from fixture import CLAIM_PORT, CLAIM_PROJECT, CLAIM_SERVICE
-from test_console import ConsoleTestCase, PORTS, fail_read, listener_responses, mutations_from
+from test_console import CLAIM_PATH, ConsoleTestCase, PORTS, fail_read, listener_responses, mutations_from
 
 
 DRIFT = "/api/v1/drift"
@@ -75,9 +75,7 @@ READ_PAINT = r"""(node, {kind, pseudo, tokens}) => {
     let ink, painted = true, under = layers, ground = layers;
     switch (kind) {
         case 'text':
-            ink = style.color;
-            break;
-        case 'text fill':
+            // The fill paints the glyphs; it computes to color when unset.
             ink = style.getPropertyValue('-webkit-text-fill-color');
             break;
         case 'dot':
@@ -168,7 +166,7 @@ class Measurements:
             foreground = composite(paint["ink"], effective_background(paint["under"]))
         else:
             self.failures.append(f"{pair}: {kind} was not painted in the requested state")
-        minimum = TEXT_MINIMUM if kind in ("text", "text fill") else NON_TEXT_MINIMUM
+        minimum = TEXT_MINIMUM if kind == "text" else NON_TEXT_MINIMUM
         result = Result(self.palette, pair, contrast(foreground, background), minimum)
         self.rows.append(result)
         self.colours.append((pair, foreground, background))
@@ -300,6 +298,7 @@ class PaletteTests(ConsoleTestCase):
             await self.check_counts(page, checks, positive=True)
             await self.check_matched_row(page, checks)
             await self.check_dialogs(page, checks)
+            await self.check_success_banner(page, claim, checks)
 
             responses.update(palette_responses(claim))
             await page.get_by_role("button", name="Refresh now").click()
@@ -314,7 +313,8 @@ class PaletteTests(ConsoleTestCase):
             await self.check_error_feedback(page, checks)
             responses[PORTS] = ports_snapshot
             await self.check_read_only(page, checks)
-            self.assertEqual(writes, [])
+            # The only write is the release answered by check_success_banner.
+            self.assertEqual(writes, [("DELETE", CLAIM_PATH)])
             self.assertEqual(self.registered_services(), [CLAIM_SERVICE])
 
     async def check_page_controls(self, page, picker, checks):
@@ -474,19 +474,33 @@ class PaletteTests(ConsoleTestCase):
         await expect(confirm).to_be_enabled()
         await page.mouse.move(0, 0)
         await take("Release confirmation text / resting fill", confirm, ink="dFillInk", ground="dFill")
-        await take("Release confirmation text fill / resting fill", confirm, "text fill", ink="dFillInk", ground="dFill")
         await take("Release confirmation edge / dialog surface", confirm, "outer edge")
         await confirm.hover()
         await expect(confirm).to_have_css("text-decoration-line", "underline")
         await take("Release confirmation text / hover fill", confirm, ink="dFillInk", ground="dFill")
-        await take("Release confirmation text fill / hover fill", confirm, "text fill", ink="dFillInk", ground="dFill")
         await page.mouse.move(0, 0)
         await keyboard_focus(page, confirm, last=True)
         await take("Release confirmation text / keyboard focus", confirm, ink="dFillInk", ground="dFill")
-        await take("Release confirmation text fill / keyboard focus", confirm, "text fill", ink="dFillInk", ground="dFill")
         await take("Release confirmation focus / dialog surface", confirm, "focus")
         await dialog.get_by_role("button", name="Cancel").click()
         await expect(dialog).to_be_hidden()
+
+    async def check_success_banner(self, page, claim, checks):
+        # Answer the release with the entry the service returns, so the registry
+        # stays untouched and the page renders its success banner.
+        async def release(route):
+            await route.fulfill(json=claim)
+
+        await page.route(self.troll.origin + CLAIM_PATH, release)
+        dialog = await self.open_release(page)
+        await dialog.get_by_role("button", name="Confirm removal").click()
+        await expect(dialog).to_be_hidden()
+        banner = page.locator("#action-result")
+        await expect(banner).to_contain_text("Claim released.")
+        await expect(banner).to_have_class("banner success")
+        await page.mouse.move(0, 0)
+        await checks.take("Success banner indicator", banner, "inner edge", ink="live", ground="surface")
+        await page.unroute(self.troll.origin + CLAIM_PATH, release)
 
     async def check_error_feedback(self, page, checks):
         take = checks.take

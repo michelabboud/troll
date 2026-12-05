@@ -36,8 +36,13 @@ stack through the CLI. It checks each dialog's visible and accessible scope,
 registry bytes after cancellation, and the live app, lease and stack releases.
 It adds a dependent through the CLI while the shared-service dialog is open.
 `RouteControlledConsoleTests` holds or fails reads through Playwright and
-advances the page clock through polling ticks. Successful preflight reads and
-the confirmed release in these timing tests reach the fixture service. The
-listener filter and endpoint join use synthetic API responses.
+advances the page clock through polling ticks. Successful preflight reads in
+these timing tests reach the fixture service. The release `DELETE` in the
+held-submit test reaches the fixture service, and Playwright answers the one in
+the durability-error test with a `500`. The listener filter and endpoint join
+use synthetic API responses. `PaletteTests` measures the shipped palettes,
+answers one release `DELETE` with a synthetic `200` to render the success
+banner, and checks in forced-colours mode that a pressed filter label is
+underlined.
 
 [Dependency vetting](../../docs/reports/console-browser-test-tooling.md) · [Batch E ruling](../../docs/reviews/2026-12-04-batch-E-review.md#the-ruling--batch-e-is-ruled-2026-12-05)

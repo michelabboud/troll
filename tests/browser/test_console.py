@@ -81,7 +81,9 @@ def mutations_from(page):
 
 
 async def expect_release_description(dialog, description):
-    await expect(dialog.locator("#dialog-scope > p")).to_have_text(description)
+    summary = dialog.locator("#dialog-scope > p")
+    await expect(summary).to_be_visible()
+    await expect(summary).to_have_text(description)
     await expect(dialog).to_have_accessible_description(description)
 
 
@@ -233,19 +235,25 @@ class LiveReleaseTests(ConsoleTestCase):
         group, = {row["group"] for row in leases if row["project"] == STACK_PROJECT}
         before = self.troll.registry_bytes()
 
-        for kind, opener, menu, description in (
+        app_ports = [row["port"] for row in entries]
+        for kind, opener, menu, title, ports, description in (
             ("component", f"Remove component {component_target}", component_target,
+             f"Remove component {RELEASE_COMPONENT}", [port],
              f"Remove the {RELEASE_COMPONENT} component of {RELEASE_APP} on port {port} "
              f"from the registry. {SINGLE_PORT_EFFECT}"),
             ("shared service", f"Release {SHARED_PROJECT} on port {SHARED_PORT}", None,
+             f"Release port {SHARED_PORT} · {SHARED_SERVICE}", [SHARED_PORT],
              f"Remove the shared service claim for {SHARED_SERVICE} on port {SHARED_PORT} "
              f"from the registry. {SINGLE_PORT_EFFECT} Review its dependent projects below."),
             ("app", f"Release app {RELEASE_APP}", None,
+             f"Release app {RELEASE_APP}", app_ports,
              f"Remove {len(entries)} claims for {RELEASE_APP} from the registry. {LISTED_PORTS_EFFECT}"),
             ("lease", f"Release {lease_target}", lease_target,
+             f"Release lease on port {solo['port']}", [solo["port"]],
              f"Remove the lease for {LEASE_PROJECT} on port {solo['port']} "
              f"from the registry. {SINGLE_PORT_EFFECT}"),
             ("stack", f"Release stack {group}", None,
+             f"Release stack {group}", [row["port"] for row in leases if row.get("group") == group],
              f"Remove all leases in stack {group} from the registry. {LISTED_PORTS_EFFECT}"),
         ):
             with self.subTest(release=kind):
@@ -253,7 +261,12 @@ class LiveReleaseTests(ConsoleTestCase):
                     writes = mutations_from(page)
                     await self.load_paused_console(page)
                     dialog = await self.open_target_release(page, opener, menu=menu)
+                    await expect(dialog).to_have_accessible_name(title)
                     await expect_release_description(dialog, description)
+                    listed = dialog.locator("#dialog-scope > ul > li")
+                    await expect(listed).to_have_count(len(ports))
+                    for listed_port in ports:
+                        await expect(listed.filter(has_text=f"Port {listed_port} (")).to_have_count(1)
                     await dialog.get_by_role("button", name="Cancel").click()
                     await expect(dialog).to_be_hidden()
                     self.assertEqual(writes, [])
