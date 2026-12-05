@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+
+- Added a timing check for loading a generated 1,000-entry registry and adding
+  a lease in a locked update. The test checks both median timings and reloads
+  the registry to verify the lease was saved.
+
 ## 0.0.88 — 2026-12-05
 
 Follow-ups from the task deep review of 0.0.86, now recorded in
