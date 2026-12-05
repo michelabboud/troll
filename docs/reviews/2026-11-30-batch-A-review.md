@@ -1,5 +1,11 @@
 # Batch A review (tasks 1.1–2.4)
 
+> **One edit after the fact, declared.** On 2026-12-05 the batch F review found
+> that this record cited one path under the maintainer's home directory, which a
+> public repository should not carry. On his decision the same day it was
+> replaced with a `<cargo registry>/`-relative reference. No finding, class,
+> figure, line number or sentence was changed.
+
 - **Target:** `5a95181` (`checkpoint/0.0.16`). **Base:** `c53e0a6` (`checkpoint/0.0.8`) for the command-line crate, `26289f3` for core and probe.
 - **Why:** batch boundary before phase 3, whose HTTP service, web page and MCP server reuse the core operations and the JSON shapes reviewed here.
 - **Reviewers:** four lanes on Ari through hexe, each a separate process with a fresh context, reading a snapshot of the target and the change only, with a cold-read note written before the earlier reviews and backlogs were opened.
@@ -753,7 +759,7 @@ Target `7ac6798` (`checkpoint/0.0.25`), base `067343b` (`checkpoint/0.0.24`). Al
 
 ##### Blocking · A UTF-8 byte order mark before the header can still cost the backup
 
-At `tree/crates/troll-core/src/store.rs:309`, `trim_ascii_start()` leaves the leading U+FEFF in place. The pinned TOML lexer consumes a UTF-8 byte order mark at offset zero before it lexes the first comment. Thus `"\u{FEFF}# a\n\n# b\n\nschema = 1\n"` parses and validates as an empty schema-1 registry, but `registry_body` stops at byte zero. The new serialized body is exactly `"schema = 1\n"`. The skipped-write comparison fails even though only the header and encoding signature differ. [Pinned parser version](tree/Cargo.lock#L336) · [Pinned lexer source](/home/michel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/toml_parser-1.1.7+spec-1.1.0/src/lexer/mod.rs:33) · [Read and validation](tree/crates/troll-core/src/store.rs#L173) · [Comparison](tree/crates/troll-core/src/store.rs#L225)
+At `tree/crates/troll-core/src/store.rs:309`, `trim_ascii_start()` leaves the leading U+FEFF in place. The pinned TOML lexer consumes a UTF-8 byte order mark at offset zero before it lexes the first comment. Thus `"\u{FEFF}# a\n\n# b\n\nschema = 1\n"` parses and validates as an empty schema-1 registry, but `registry_body` stops at byte zero. The new serialized body is exactly `"schema = 1\n"`. The skipped-write comparison fails even though only the header and encoding signature differ. [Pinned parser version](tree/Cargo.lock#L336) · [Pinned lexer source](<cargo registry>/toml_parser-1.1.7+spec-1.1.0/src/lexer/mod.rs:33) · [Read and validation](tree/crates/troll-core/src/store.rs#L173) · [Comparison](tree/crates/troll-core/src/store.rs#L225)
 
 For example, manually release a running `troll with` session's only lease, leaving the preceding snapshot with that lease in the backup. Save the empty primary with the header bytes above. When the child exits, cleanup finds the lease already absent and returns success from the update closure. The store then replaces the distinct backup with the empty primary and publishes the same empty body under the generated header. The preceding snapshot is lost. This is a deterministic registry backup loss under the stopping rule. [Cleanup](tree/crates/troll/src/commands/with.rs#L245) · [Backup replacement](tree/crates/troll-core/src/store.rs#L241)
 

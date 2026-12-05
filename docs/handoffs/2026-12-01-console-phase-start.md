@@ -71,22 +71,23 @@ Instructions for the orchestrator:
   focused reviews; **ruled 2026-12-04** and merged as **0.0.53**
   (`docs/reviews/2026-12-04-batch-D-review.md`). The planner's section 3.5
   patch is applied with it.
-- Letters sent 2026-12-04: task 4.4 (ports rule text) on `pub:foxy-roundtable`
-  to the playbook sessions (`1796392966313-0`); task 4.5 to
-  `dm:claude@telefox-gateway` (`1796392971692-0`) and, for jobseek-ai (no
-  bridge address found), on the roundtable (`1796392976369-0`). Each closes on
-  an acknowledgement to `dm:coordinator@troll`; 4.5 also needs a week with no
-  new claim files.
-- Acknowledged 2026-12-04: telefox-gateway (port 0 since its 0.15.2, writes no
-  claim files) and jobseek-ai (no claim file; its fix waits on the
-  maintainer's go). Task 4.5's week runs to 2026-12-11: compare the registry
-  folder with the listing saved in the lanes' reports folder. Task 4.4: the
-  claude-code-playbook session could not read the roundtable; the text went
-  to it directly, and it will put the rule change to the maintainer.
-- 0.0.53 installed on the maintainer's machine on his yes (2026-12-04): user
-  service restarted, health 200, `troll doctor` all ok, page and Origin rule
-  checked. The live registry is still schema 1 and migrates on its first
-  write (a `.bak` is kept; a pre-install copy is in the lanes' reports folder).
+- Letters sent 2026-12-04 for tasks 4.4 (the ports rule text) and 4.5 (two
+  harnesses that write claim files). Each closes on an acknowledgement; 4.5 also
+  needs a week with no new claim files. **The recipients, their addresses, the
+  message identifiers and the acknowledgement route are in the maintainer's
+  private rollout record** — see the git-ignored `CLAUDE.local.md` for its
+  path. Do not copy them back into a tracked file.
+- Acknowledged 2026-12-04 by both 4.5 recipients: one already binds port 0 and
+  writes no claim files, the other has no claim file and its fix waits on the
+  maintainer's go. Task 4.5's verification window and the saved folder listing
+  to compare against are recorded privately. Task 4.4: the playbook session
+  could not read the shared channel, so the text went to it directly, and it
+  will put the rule change to the maintainer.
+- 0.0.53 installed and checked on the maintainer's machine with his approval
+  (2026-12-04): user service restarted, health check passed, `troll doctor` all
+  ok, page and Origin rule checked. The live registry was still schema 1 and
+  migrates on its first write; a `.bak` is kept and a pre-install copy was
+  saved. Specifics of that installation are in the private record.
 - Next: task 5.1 (docs), then 5.2 (release gate G2: the maintainer's high
   deep review, then `v0.1.0`).
 

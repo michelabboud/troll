@@ -1,8 +1,8 @@
 # HANDOFF.md
 
-Current tape: `docs/handoffs/2026-12-01-console-phase-start.md` (2026-12-01, updated 2026-12-04).
+Current tape: `docs/handoffs/2026-12-01-console-phase-start.md` (2026-12-01, updated 2026-12-05).
 
-- Version 0.0.53; batch B ruled; the maintainer's migration (task 4.3) done; troll runs as a user service on 7201.
-- Web console phase (tasks 4.6–4.13): core (0.0.45, deep-reviewed), apps and stacks (0.0.46), red zones (0.0.47), command line and MCP (0.0.49), HTTP routes (0.0.50, deep-reviewed) the page (0.0.51, deep-reviewed, built from the design approved at gate G3) its docs and skills (0.0.52) and the batch D fixes (0.0.53, batch ruled) are merged.
-- 0.0.53 installed on the maintainer's machine on his yes (2026-12-04); the user service runs it on 7201, `troll doctor` green.
-- Next: acknowledgements of the letters 4.4 and 4.5 (sent 2026-12-04), docs (5.1), then the release gate (5.2).
+- Version 0.0.62. Batches A–E ruled. The web console phase (tasks 4.6–4.13) is merged, and the maintainer's migration (task 4.3) is done.
+- Phase 5: task 5.1 (docs) done at 0.0.60; batch F's review fixes landed at 0.0.61 and 0.0.62. Batch F is **not ruled** — its second focused re-review returned a bounded set of blocking findings, and they are the next work.
+- The console redesign is planned and approved (`docs/plans/2026-12-04-console-redesign-plan.md`), to follow the v0.1.0 release. Letters 4.4 and 4.5 sit with their recipients; their details are in the maintainer's private rollout record.
+- Next: fix batch F's remaining findings, rule the batch, then the release gate (5.2 / G2) for `v0.1.0`.

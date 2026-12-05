@@ -103,12 +103,16 @@ repository-relative path throughout, and the one descriptive mention of that
 prefix with `/home/<user>`, because this is a public repository and one of the
 findings below is that two earlier review records carry those paths.
 
-The second edit was the coordinator's own mistake, caught by the focused
-re-review of the fixes: the mechanical lane's disclosure finding quoted the two
-other fleet projects **by name**, and persisting it verbatim republished exactly
-what the finding said not to publish. Those two names are now described rather
-than quoted. The irony is recorded on purpose — a record that only catches other
-people's errors is worth less.
+The second and third edits were the coordinator's own mistakes, both caught by
+focused re-reviews: the mechanical lane's disclosure finding quoted the two
+other fleet projects **by name**, and then named two of the maintainer's fixed
+services with their ports. Persisting it verbatim republished exactly what the
+finding said not to publish — twice, because the first correction searched for
+one of those service names with a literal space and the record spells it inside
+backticks. All four are now described rather than quoted. The irony is recorded
+on purpose: a record that only catches other people's errors is worth less, and
+a verification pattern narrower than the text it checks is how both slipped
+through.
 
 Nothing else in either body was changed: no finding, class, figure, line number
 or sentence. The two earlier review records stay as they were, pending the
@@ -219,7 +223,7 @@ A contributor with a fresh checkout can install rustup, put Cargo’s bin direct
 
 ### 5. Private or machine-specific content — Fail, blocking
 
-- **Blocking — `README.md:21-25` and `docs/plans/2026-11-29-troll-plan.md:42`:** The README’s exact ledger counts are from the actual machine inventory; the plan explicitly calls them counts from “the machine that prompted troll.” The plan also names actual services and port claims, including PostgreSQL `5432` and Redis `6379`. **Fix:** remove the real inventory or replace it with clearly synthetic data. These README and plan details predate Batch F.
+- **Blocking — `README.md:21-25` and `docs/plans/2026-11-29-troll-plan.md:42`:** The README’s exact ledger counts are from the actual machine inventory; the plan explicitly calls them counts from “the machine that prompted troll.” The plan also names two of the actual fixed services running on that machine, with their port numbers. **Fix:** remove the real inventory or replace it with clearly synthetic data. These README and plan details predate Batch F.
 
 - **Blocking — `PROGRESS.md:36`:** The new Batch F progress line exposes rollout status, two other fleet projects by name, and a registry-folder check deadline. The plan says this maintainer rollout is kept in private notes (`docs/plans/2026-11-29-troll-plan.md:9,218`). `PROGRESS.md:22` already contains related details. **Fix:** keep only public task status in tracked progress and move rollout details to ignored local notes.
 

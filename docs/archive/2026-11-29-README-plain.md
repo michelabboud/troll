@@ -7,7 +7,9 @@
 > [README](../../README.md) and the [command-line guide](../guides/command-line.md);
 > two of them — a server bound to every interface, and a port released without
 > establishing which entry is there — were corrected after the batch F review on
-> 2026-12-05. Follow the current documents, not this page.
+> 2026-12-05, and the figures in the opening paragraph were made illustrative
+> the same day rather than describing a real machine. Follow the current
+> documents, not this page.
 
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
@@ -15,7 +17,7 @@ The port manager that guards the bridge: nothing crosses without paying the toll
 
 ## The problem
 
-On a machine shared by coding agents and development servers, everyone needs ports. Claims get written by hand, but nobody remembers to release them. The list grows stale, and port collisions follow. On one machine, 1,232 claim files listed 2,511 ports, only 24 of which were listening; another 29 ports were listening without a claim.
+On a machine shared by coding agents and development servers, everyone needs ports. Claims get written by hand, but nobody remembers to release them. The list grows stale, and port collisions follow. On one machine, around a thousand claim files listed roughly twice as many ports, only a couple of dozen of which were listening; a few dozen further ports were listening without a claim.
 
 ## How troll fixes it
 

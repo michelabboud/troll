@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.63 — 2026-12-05
+
+Documentation only; no code and no pixel changes.
+
+- The figures in the README's opening ledger are now illustrative. They used to
+  be the real inventory of one development machine, which a public repository
+  should not carry. The proportions that motivated this program — claims far
+  outnumbering listeners, and listeners nobody claimed — are unchanged, because
+  they are the point.
+- The plan's opening paragraph and the archived README describe that machine in
+  the same qualitative terms, without its exact counts or the fixed services it
+  runs.
+- Two review records cited their findings by absolute path under a home
+  directory; those are repository-relative now. No finding, figure or sentence
+  changed, and each record says so.
+- The handoffs and the progress log record what state the rollout tasks are in,
+  and leave their recipients, addresses, message identifiers and dates to the
+  maintainer's private notes.
+- `HANDOFF.md` points at the current state again rather than at version 0.0.53.
+
 ## 0.0.62 — 2026-12-05
 
 Documentation only; no code and no pixel changes. Batch F review fixes, round

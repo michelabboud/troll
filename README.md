@@ -18,11 +18,15 @@ The port manager that guards the bridge: nothing crosses without paying the toll
 
 *In which the bridge gets rather crowded.*
 
-On a machine full of development servers and coding agents, handwritten port claims can outlive the work that needed them. Troll peers at one anonymised ledger, eyes sparkling with concern:
+On a machine full of development servers and coding agents, handwritten port claims can outlive the work that needed them. Troll peers at an illustrative ledger, eyes sparkling with concern:
 
 | Claim files | Ports claimed | Claimed ports listening | Listening without a claim |
 | ---: | ---: | ---: | ---: |
-| 1,232 | 2,511 | 24 | 29 |
+| ~1,000 | ~2,000 | a couple of dozen | a few dozen |
+
+Those proportions are the point, and they are what prompted this program: claims
+outnumbering listeners by two orders of magnitude, and listeners nobody claimed
+at all.
 
 `troll` is one Rust binary for managing ports on one machine. Claim long-lived ports, lease expiring ones, and see what's listening and who owns it.
 
