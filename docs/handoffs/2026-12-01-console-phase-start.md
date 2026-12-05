@@ -32,9 +32,11 @@ Instructions for the orchestrator:
   keeps (a deep review on a security-floor task, a blocking finding, anything
   on the maintainer's approval list). Gate G3, the page design, was approved on
   2026-12-04.
-- Never stop or signal a process from troll's code, never add a dependency
-  without a vetting note, never put platform code in `troll-core`, never put
-  anything machine-specific or private in tracked files.
+- Never stop or signal a process from troll's code — the one exception is
+  `troll with` passing a stop signal it received to its own child, ADR 0004,
+  and it is strict. Never add a dependency without a vetting note, never put
+  platform code in `troll-core`, never put anything machine-specific or
+  private in tracked files.
 
 ## Update 2026-12-04, later
 
@@ -189,9 +191,10 @@ Instructions for the orchestrator:
 > Then take an inventory of that directory before cleaning anything, because
 > `cargo clean --target-dir` removes the whole directory and makes no
 > distinction between what the toolchain can rebuild and what someone left
-> inside it. **Inventory the directory itself, recursively** — `find <the
-> verified directory> -type f` or an equivalent full listing, not a depth-
-> limited one, because anything left inside it can sit at any depth: a
+> inside it. **Inventory the directory itself, recursively and by entry, not
+> by file** — `find -P "$verified_target" -print`, which lists every entry at
+> every depth without following symlinks. `-type f` is not enough: it hides a
+> symlink, a directory and a socket, any of which the cleanup would remove. A
 > `git status` run is not
 > an inventory — it reports what differs plus untracked and ignored entries,
 > never a clean tracked file, and it says nothing at all about a directory

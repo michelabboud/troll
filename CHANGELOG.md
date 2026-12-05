@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.0.76 — 2026-12-05
+
+Documentation only. The twelfth batch F review's findings, each validated
+against source first. **Four of its nine were introduced by 0.0.75; five
+predate batch F.** The newly-introduced count across this sequence is 8, 8, 3,
+4 — the reduction the eleventh review expected. The five standing ones are
+recorded rather than fixed: two are errors in the 2026-11-29 plan, due at the
+release gate's high deep review, which re-reads the plan against reality.
+
+- **Two facts about the registry path, which 0.0.75 ran together into one
+  wrong one.** The `registry_home` setting is read once into the command
+  context, so editing it reaches a running service on its next start, like
+  every other setting. The path it already holds is re-resolved on every
+  registry access, so a symlink repointed along that path redirects a later
+  sweep with no configuration change at all. 0.0.75 called the second an
+  exception to the first, which reads as editing the setting redirecting a
+  running service.
+- **The bind rule no longer claims anything about when a token exists.** A
+  previous run's `serve.token` persists after shutdown. Validation accepts
+  exactly `127.0.0.1` whatever the state directory holds, and runs before this
+  invocation generates its session token.
+- **The cleanup inventory lists every entry, not only regular files.** `find
+  … -type f` skips a symlink, a directory and a socket, each of which the
+  cleanup can still remove. It is `find -P "$verified_target" -print` now, with
+  the omission named.
+- **The counts for the surviving sweep summaries are gone.** Both the 0.0.74
+  and 0.0.75 entries gave figures for how many places repeat the sweep's
+  remove-and-keep contract, and both were wrong. A count that changes with
+  every round is a claim each round has to re-verify; what the repetitions are
+  for is stated without one.
+- **The console handoff's never-list carries ADR 0004's exception.** Its
+  absolute "never signal a process" contradicted the one documented case:
+  `troll with` forwards a stop signal it received to its own child. Fixed
+  regardless of round scope, because an orchestrator instruction that
+  contradicts a project rule is not a scope question.
+- Recorded in `BACKLOG.md` against gate G2: the plan's threat sketch
+  understating the Host allowlist and calling the first registry write a
+  rename, and decisions D8 and D17 giving the wrong app-range fallback
+  ordering and promising release at exit where the code attempts it and can
+  report failure. The shipped guides are right in every case; the plan is not.
+
 ## 0.0.75 — 2026-12-05
 
 Documentation only. The nine blocking findings of the eleventh batch F review,
@@ -38,9 +79,10 @@ that round carried, found by the review that was asked to look for it.
   meant to stop. Its "troll never signals or stops a process" is absolute and
   contradicts ADR 0004, the one exception: `troll with` forwards a stop signal
   it received to its own child. Its "once per document" claim about the sweep
-  contract was wrong — two places in the runbook, three in each guide — and
-  those repetitions are now described rather than claimed away, on the same
-  reasoning that keeps the release contract at each point of use. The 40-line
+  contract was wrong, and those repetitions are now described rather than
+  claimed away, on the same reasoning that keeps the release contract at each
+  point of use. The counts this entry first gave for them were themselves
+  wrong; 0.0.76 drops them. The 40-line
   reduction is the documentation; counting the entry itself it is one line.
 - The cleanup note's inventory was depth-limited, so anything left deeper in a
   Cargo output directory was absent from it. It is recursive now.
@@ -86,9 +128,10 @@ needs it at the point of use. The narrow scope statements that follow directly
 from what the code touches stayed too: a dry run leaves the registry
 unchanged, importing legacy files leaves the sources untouched, releasing a
 lease leaves permanent claims intact. The sweep's remove-and-keep contract
-stayed at each point of use — two places in the runbook and three in each
-guide — on the same reasoning as the release contract: an operator or agent
-reads one section.
+stayed at each point of use, on the same reasoning as the release contract: an
+operator or agent reads one section, not the whole document. This entry first
+gave counts for those repetitions and miscounted them; 0.0.76 drops the
+counts.
 
 **The method, now a line in the project's `CLAUDE.md`:** state what troll
 writes, refuses, skips or replaces; do not add what the reader should conclude

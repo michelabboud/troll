@@ -27,7 +27,7 @@ Build `troll`: one Rust binary that owns the machine's port registry. It gives o
 - **Trust boundary:** the local user is trusted. A web page open in the user's browser is not.
 - **Attacker:** a hostile web page in the browser, reaching 127.0.0.1 by cross-site request or by DNS rebinding. What it gets if unguarded: releasing or leasing ports, and reading the process IDs and names behind local listeners.
 - **Floor items touched and how they are met:**
-  - *Nothing reachable beyond localhost without login:* the service binds 127.0.0.1 only. A non-loopback bind address is refused at start, unconditionally and before any token exists, and binding anywhere else is out of scope for version one.
+  - *Nothing reachable beyond localhost without login:* the service binds 127.0.0.1 only. A bind address other than exactly `127.0.0.1` is refused at start, whatever token state the state directory is in, and before this invocation generates its session token; binding anywhere else is out of scope for version one.
   - *No endpoint skips its peers' check:* every request is checked against a `Host` allowlist (`127.0.0.1:<port>`, `localhost:<port>`), which defeats DNS rebinding. Every mutating request needs the session token in an `X-Troll-Token` header. The token is random, generated at `serve` start, stored in the state directory at mode 0600, and embedded in the served page.
   - *No data-loss path:* every registry write is lock, write a temporary file, fsync, rename. The previous registry is kept as `registry.toml.bak` on every write.
   - *No injection:* names and notes are validated against a fixed character set and length at the boundary; nothing is passed to a shell.

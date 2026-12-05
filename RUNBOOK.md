@@ -15,9 +15,11 @@ confirming. Init reads the existing file through any symlink and publishes the
 replacement at the `config.toml` entry in the configuration home, by rename;
 `path_resolution(7)` and `rename(2)` cover what that does to a link at that
 path. The replacement retains other supported settings. A service already
-running keeps the settings it loaded at launch, so a configuration change
-reaches it only on its next start — the exception is the registry path, which
-every access resolves again (see the
+running keeps the settings it loaded at launch, so editing `config.toml` —
+`registry_home` included — reaches that service only on its next start. What
+*is* re-read while it runs is the filesystem under the path it already holds:
+every registry access resolves that path again, so a symlink repointed along
+it redirects a later sweep with no configuration change at all (see the
 [sweep note](#activate-a-systemd-user-service)).
 The wizard's unit question is **Background service — write a systemd user unit
 for troll serve?**, and it reads the same whether or not a unit is already
