@@ -2,9 +2,9 @@
 
 Current tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Work resumed at the maintainer's word, 2026-12-05.** Version 0.0.81 on
-  `main`; last host gate 26 suites, 548 passed, 0 failed. Findings 1 and 2
-  fixed (0.0.80, 0.0.81). The
+- **Work resumed at the maintainer's word, 2026-12-05.** Version 0.0.82 on
+  `main`; last host gate 26 suites, 548 passed, 0 failed. Findings 1, 2, 5
+  (confirmed items) and 6 fixed (0.0.80–0.0.82). The
   tape's "paused" status and its G2-1 steps are done: the fix is validated,
   gated and merged (ADR 0019); finding 1 is fixed, not yet ruled.
 - **Next on the release line:** G2 findings 2–6, the plan revision, a fresh

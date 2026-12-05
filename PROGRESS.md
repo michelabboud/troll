@@ -38,3 +38,4 @@
 | 7 Windows | 7.1 to 7.4 | | |
 | 5 release | G2-1 registry home resolved once per operation (gate G2 finding 1, ADR 0019) | done 2026-12-05; fixed, not ruled until the gate re-runs | `checkpoint/0.0.80` |
 | 5 release | G2-2 MCP nested fields accept only JSON objects (gate G2 finding 2) | done 2026-12-05; fixed, not ruled until the gate re-runs | `checkpoint/0.0.81` |
+| 5 release | G2-5/6 published claims and disclosure (gate G2 findings 5 confirmed items, 6) | done 2026-12-05; fixed, not ruled until the gate re-runs | `checkpoint/0.0.82` |

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.0.82 — 2026-12-05
+
+Gate G2's findings 5 (confirmed items) and 6 are fixed. They are not ruled
+until the gate re-runs.
+
+### Fixed
+
+- **Release and field-clear guidance names `troll check PORT --json` or MCP
+  `troll_check`.** Plain `troll check` does not print `used_by`, container or
+  component, the fields those two operations need.
+- **The registry's write path is described as it runs.** The first write
+  publishes by hard link and creates no backup; later writes stage a backup and
+  rename the new registry into place (`README.md`, `ARCHITECTURE.md`,
+  `docs/llm-guide-full.md`).
+- **`.env.example` lists the eight operator variables troll reads**:
+  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `HOME`, `NO_COLOR`,
+  `TROLL_HOLDER`, `USER`, `GIT_CEILING_DIRECTORIES`.
+- The JSON-RPC `-32602` statement in the JSON and full LLM guides carries the
+  rmcp exception for explicit `null` arguments.
+- `ARCHITECTURE.md` states when the console refreshes and that a stack renews
+  and releases as a group.
+- Three passages no longer describe the maintainer's machine or local tooling.
+
 ## 0.0.81 — 2026-12-05
 
 Gate G2's second finding is fixed. It is not ruled until the gate re-runs.
