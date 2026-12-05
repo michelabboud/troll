@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import socket as net
 import unittest
 from contextlib import ExitStack, asynccontextmanager, closing
 from http.client import HTTPConnection
@@ -650,3 +651,316 @@ def listener_responses():
         APPS: {"schema": 1, "apps": []},
         "/api/v1/zones": {"schema": 1, "zones": [], "conflicts": []},
     }
+
+
+# ---------------------------------------------------------------------------
+# Task 9.5: the acceptance matrix on the integrated binary
+# ---------------------------------------------------------------------------
+
+APPS_SCREEN = "/?screen=apps"
+ASSET_TYPES = {
+    "/style.css": "text/css; charset=utf-8",
+    "/app.js": "text/javascript; charset=utf-8",
+    "/actions.js": "text/javascript; charset=utf-8",
+}
+BROWSER_HEADERS = {
+    "content-security-policy": EXPECTED_CSP,
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "x-frame-options": "DENY",
+}
+HOSTILE_PORT = CLAIM_PORT + 50
+BIDI_PORT = CLAIM_PORT + 51
+HOSTILE_TEXT = "<img src=x onerror=alert(1)>"
+# Arabic, a right-to-left override and an isolate, written as escapes.
+BIDI_TEXT = "\u062e\u062f\u0645\u0629 \u202etxt.exe\u202c \u2067mixed\u2069"
+
+# Recorded before the page's scripts run: CSP violations and every listener
+# registration on a static element, the window or the document.
+RECORD_PAGE = """() => {
+    window.cspViolations = [];
+    document.addEventListener('securitypolicyviolation', event => {
+        window.cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`);
+    });
+    window.registrations = [];
+    const add = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function(type, ...rest) {
+        const owner = this === window ? 'window' : this === document ? 'document' : this.id;
+        if (owner) window.registrations.push(`${owner}:${type}`);
+        return add.call(this, type, ...rest);
+    };
+}"""
+
+# Inline style and event-handler attributes anywhere in the live document.
+DOCUMENT_INLINE_ATTRIBUTES = """() => [...document.querySelectorAll('*')].flatMap(node => [...node.attributes]
+    .filter(attribute => attribute.name === 'style' || attribute.name.startsWith('on'))
+    .map(attribute => `${node.id || node.localName} ${attribute.name}`))"""
+
+# The registry text a selector's isolated nodes carry, and the direction of each.
+ISOLATED_TEXT = """(text) => [...document.querySelectorAll('#registry-rows bdi')]
+    .filter(node => node.textContent === text && node.offsetParent !== null)
+    .map(node => ({dir: node.dir, children: node.childElementCount}))"""
+
+
+class LiveInstallationTests(ConsoleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.troll.cli("claim", str(HOSTILE_PORT), "--project", "hostile-text", "--service", HOSTILE_TEXT,
+                       "--bind", LOOPBACK)
+        self.troll.cli("claim", str(BIDI_PORT), "--project", "bidi-text", "--service", BIDI_TEXT,
+                       "--bind", LOOPBACK)
+
+    async def test_both_screens_load_once_with_production_headers_and_no_violations(self):
+        for path, title in (("/", "Port registry"), (APPS_SCREEN, "Apps and local ports")):
+            with self.subTest(screen=path):
+                async with self.console_page() as page:
+                    requests, responses, dialogs, errors = [], {}, [], []
+                    page.on("request", lambda request: requests.append(request))
+                    page.on("response", lambda reply: responses.setdefault(urlsplit(reply.url).path, reply))
+                    page.on("dialog", lambda dialog: dialogs.append(dialog.message))
+                    page.on("console", lambda message: message.type == "error" and errors.append(message.text))
+                    await page.add_init_script(f"({RECORD_PAGE})()")
+                    await page.clock.install(time="2026-01-01T00:00:00Z")
+                    await page.clock.pause_at("2026-01-01T01:00:00Z")
+                    reply = await page.goto(self.troll.origin + path)
+                    self.assertEqual(reply.status, 200)
+                    await expect(page.locator("#claim-port")).to_be_enabled()
+                    await expect(page.locator("main > h1")).to_have_text(title)
+                    await expect(page.locator("#loading-status")).to_be_hidden()
+
+                    headers = await reply.all_headers()
+                    self.assertEqual(headers.get("content-type"), "text/html; charset=utf-8")
+                    self.assertEqual(headers.get("cache-control"), "no-store")
+                    for name, value in BROWSER_HEADERS.items():
+                        self.assertEqual(headers.get(name), value, name)
+                    token = await page.locator('meta[name="troll-token"]').get_attribute("content")
+                    self.assertTrue(token == self.troll.session_token(), "the page token is not the service token")
+                    for asset, content_type in ASSET_TYPES.items():
+                        self.assertIn(asset, responses)
+                        asset_headers = await responses[asset].all_headers()
+                        self.assertEqual(responses[asset].status, 200, asset)
+                        self.assertEqual(asset_headers.get("content-type"), content_type, asset)
+                        for name, value in BROWSER_HEADERS.items():
+                            self.assertEqual(asset_headers.get(name), value, f"{asset} {name}")
+                        body = await responses[asset].text()
+                        self.assertNotIn(self.troll.session_token(), body, asset)
+
+                    # Every request stays on the service's origin, and none fetches a font.
+                    self.assertEqual([request.url for request in requests
+                                      if not request.url.startswith(self.troll.origin + "/")], [])
+                    self.assertEqual([request.url for request in requests if request.resource_type == "font"], [])
+                    # One startup refresh: each of the four reads once, with the poll clock paused.
+                    reads = [urlsplit(request.url).path for request in requests
+                             if urlsplit(request.url).path.startswith("/api/")]
+                    self.assertEqual(sorted(reads), sorted([PORTS, "/api/v1/drift", APPS, "/api/v1/zones"]))
+                    registrations = await page.evaluate("() => window.registrations")
+                    self.assertEqual(sorted({key for key in registrations if registrations.count(key) > 1}), [])
+
+                    await self.check_registry_text(page, path)
+                    self.assertEqual(await page.evaluate(DOCUMENT_INLINE_ATTRIBUTES), [])
+                    # Dialog content is built at runtime too.
+                    await page.get_by_role("button", name=f"Release bidi-text on port {BIDI_PORT}").click()
+                    dialog = page.get_by_role("dialog")
+                    await expect(dialog.locator("#dialog-scope bdi").filter(has_text="txt.exe").first).to_have_attribute("dir", "auto")
+                    self.assertEqual(await page.evaluate(DOCUMENT_INLINE_ATTRIBUTES), [])
+                    await dialog.get_by_role("button", name="Cancel").click()
+                    self.assertEqual(await page.evaluate("() => window.cspViolations"), [])
+                    self.assertEqual(errors, [])
+                    self.assertEqual(dialogs, [])
+
+    async def check_registry_text(self, page, path):
+        # The Console names a single claim by its project and shows the service as a
+        # note; the Apps screen names it by its service.
+        for text in (HOSTILE_TEXT, BIDI_TEXT):
+            isolated = await page.evaluate(ISOLATED_TEXT, text)
+            self.assertTrue(isolated, f"{path}: no isolated node holds {text!r}")
+            self.assertEqual({(node["dir"], node["children"]) for node in isolated}, {("auto", 0)})
+        rows = page.locator("#registry-rows")
+        self.assertEqual(await rows.locator("img, script, iframe, object, embed").count(), 0)
+
+
+class LivePollingTests(ConsoleTestCase):
+    async def start_clocked(self, page):
+        await page.clock.install(time="2026-01-01T00:00:00Z")
+        await page.clock.pause_at("2026-01-01T01:00:00Z")
+        await self.load_console(page)
+
+    async def poll(self, page):
+        last_refresh = page.locator("#last-refresh")
+        previous = await last_refresh.get_attribute("datetime")
+        await page.clock.run_for(POLL_INTERVAL_MS)
+        await expect(last_refresh).not_to_have_attribute("datetime", previous)
+
+    def seeded(self, port=CLAIM_PORT):
+        status, check = self.http(f"{PORTS}/{port}")
+        self.assertEqual(status, 200)
+        row, = check["permanent"]
+        return row
+
+    async def test_an_open_edit_keeps_its_draft_over_two_polls_and_reviews_a_concurrent_edit(self):
+        original = self.seeded()
+        draft = "Draft service text"
+        async with self.console_page() as page:
+            await self.start_clocked(page)
+            await page.get_by_role("button", name=f"Edit {CLAIM_PROJECT} on port {CLAIM_PORT}").click()
+            dialog = page.get_by_role("dialog")
+            service = dialog.locator('[name="service"]')
+            await service.fill(draft)
+            await service.evaluate("node => { window.draftInput = node; node.focus(); node.setSelectionRange(0, 5); }")
+
+            self.troll.cli("edit", str(CLAIM_PORT), "--container", "concurrent-box")
+            concurrent = self.seeded()
+            await self.poll(page)
+            await self.poll(page)
+            # The row behind the dialog shows the concurrent edit ...
+            await expect(page.locator(f'[id="permanent-port-{CLAIM_PORT}-127-0-0-1"]')).to_contain_text(
+                "Container concurrent-box")
+            # ... and the form keeps its node, draft, focus and selection.
+            state = await service.evaluate("""node => ({
+                same: node === window.draftInput, focused: document.activeElement === node,
+                value: node.value, start: node.selectionStart, end: node.selectionEnd})""")
+            self.assertEqual(state, {"same": True, "focused": True, "value": draft, "start": 0, "end": 5})
+
+            save = dialog.get_by_role("button", name="Save claim", exact=True)
+            async with page.expect_response(lambda reply: reply.request.method == "PATCH") as answer:
+                await save.click()
+            refused = await answer.value
+            self.assertEqual(refused.status, 412)
+            self.assertEqual(await refused.request.header_value("if-match"), original["tag"])
+            current = dialog.locator("#dialog-current")
+            await expect(current).to_contain_text("Changes since last review")
+            await expect(current).to_contain_text("concurrent-box")
+            await expect(page.locator("#dialog-status")).to_have_text(
+                "Compare these values with your draft, then review the draft on the current version to resume.")
+            await expect(save).to_be_disabled()
+            await expect(service).to_have_value(draft)
+            self.assertEqual(self.seeded()["service"], CLAIM_SERVICE)
+
+            await dialog.get_by_role("button", name="Review draft on current version", exact=True).click()
+            await expect(page.locator("#dialog-status")).to_have_text(
+                "Current version reviewed. Save to submit the draft.")
+            async with page.expect_response(lambda reply: reply.request.method == "PATCH") as answer:
+                await save.click()
+            saved = await answer.value
+            self.assertEqual(saved.status, 200)
+            self.assertEqual(await saved.request.header_value("if-match"), concurrent["tag"])
+            self.assertEqual(saved.request.post_data_json, {"service": draft})
+            await expect(dialog).to_be_hidden()
+            final = self.seeded()
+            self.assertEqual((final["service"], final["container"]), (draft, "concurrent-box"))
+
+    async def test_a_replaced_component_cannot_receive_the_old_edit(self):
+        self.troll.seed_release_targets()
+        status, app = self.http(f"{APPS}/{RELEASE_APP}")
+        self.assertEqual(status, 200)
+        component, = (row for row in app["entries"] if row["component"] == RELEASE_COMPONENT)
+        port = component["port"]
+        async with self.console_page() as page:
+            await self.start_clocked(page)
+            await page.get_by_role("button", name=f"Edit {RELEASE_APP} component {RELEASE_COMPONENT} on port {port}").click()
+            dialog = page.get_by_role("dialog")
+            await dialog.locator('[name="service"]').fill("Old edit")
+            # The component is removed and a new one takes its key and port.
+            self.troll.cli("app", "remove", RELEASE_APP, RELEASE_COMPONENT)
+            self.troll.cli("claim", str(port), "--project", RELEASE_APP, "--service", "Replacement frontend",
+                           "--component", RELEASE_COMPONENT, "--bind", LOOPBACK)
+            replaced = self.troll.registry_bytes()
+            await self.poll(page)
+            save = dialog.get_by_role("button", name="Save claim", exact=True)
+            async with page.expect_response(lambda reply: reply.request.method == "PATCH") as answer:
+                await save.click()
+            refused = await answer.value
+            self.assertEqual(refused.status, 412)
+            self.assertEqual(await refused.request.header_value("if-match"), component["tag"])
+            await expect(dialog.locator("#dialog-current")).to_contain_text("Replacement frontend")
+            await expect(save).to_be_disabled()
+            await dialog.get_by_role("button", name="Cancel", exact=True).click()
+            self.assertEqual(self.troll.registry_bytes(), replaced)
+            self.assertEqual(self.seeded(port)["service"], "Replacement frontend")
+
+    async def test_a_network_failure_keeps_stale_rows_until_retry(self):
+        async with self.console_page() as page:
+            await self.start_clocked(page)
+            entry = page.locator(f'[id="permanent-port-{CLAIM_PORT}-127-0-0-1"]')
+            await expect(entry).to_be_visible()
+
+            async def drop(route):
+                await route.abort("connectionrefused")
+
+            await page.route(self.troll.origin + PORTS, drop)
+            await self.poll_failure(page)
+            banner = page.locator("#fetch-error")
+            await expect(banner.get_by_role("alert")).to_contain_text("Could not refresh the registry.")
+            await expect(banner.get_by_role("alert")).to_contain_text(
+                "Showing stale data from the last successful refresh.")
+            await expect(page.locator("#registry-rows")).to_have_class(re.compile(r"\bstale\b"))
+            await expect(entry).to_be_visible()
+            await page.unroute(self.troll.origin + PORTS, drop)
+            await banner.get_by_role("button", name="Retry", exact=True).click()
+            await expect(banner).to_be_hidden()
+            await expect(page.locator("#registry-rows")).not_to_have_class(re.compile(r"\bstale\b"))
+            await expect(entry).to_be_visible()
+
+    async def poll_failure(self, page):
+        await page.clock.run_for(POLL_INTERVAL_MS)
+        await expect(page.locator("#fetch-error")).to_be_visible()
+
+
+class LiveLinkTests(ConsoleTestCase):
+    """Rendering either screen opens no connection to a displayed port."""
+
+    def setUp(self):
+        super().setUp()
+        self.sockets = {}
+        for name, family, host in (("claimed", net.AF_INET, LOOPBACK), ("unclaimed", net.AF_INET, LOOPBACK),
+                                   ("claimed-v6", net.AF_INET6, "::1")):
+            listener = net.socket(family)
+            self.addCleanup(listener.close)
+            try:
+                listener.bind((host, 0))
+            except OSError:
+                if family == net.AF_INET6:
+                    continue
+                raise
+            listener.listen()
+            listener.setblocking(False)
+            self.sockets[name] = (listener, host, listener.getsockname()[1])
+        for name in ("claimed", "claimed-v6"):
+            if name in self.sockets:
+                _, host, port = self.sockets[name]
+                self.troll.cli("claim", str(port), "--project", f"link-{name}", "--service", f"Link {name}",
+                               "--bind", host, "--web", "/ui")
+
+    def assert_not_contacted(self):
+        for name, (listener, _, _) in self.sockets.items():
+            with self.subTest(socket=name), self.assertRaises(BlockingIOError):
+                listener.accept()
+
+    async def test_rendering_both_screens_and_layouts_contacts_no_displayed_port(self):
+        async with self.console_page() as page:
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            await page.clock.install(time="2026-01-01T00:00:00Z")
+            await page.clock.pause_at("2026-01-01T01:00:00Z")
+            await self.load_console(page)
+            _, _, port = self.sockets["claimed"]
+            link = page.get_by_role("link", name=f"Open link-claimed on port {port} (opens in a new tab)")
+            await expect(link).to_have_attribute("href", f"http://127.0.0.1:{port}/ui")
+            if "claimed-v6" in self.sockets:
+                _, _, v6 = self.sockets["claimed-v6"]
+                await expect(page.get_by_role("link", name=re.compile(rf"^Open link-claimed-v6 on port {v6}"))
+                             ).to_have_attribute("href", f"http://[::1]:{v6}/ui")
+            _, _, unclaimed = self.sockets["unclaimed"]
+            await expect(page.get_by_role("button", name=f"Claim unregistered port {unclaimed} on {LOOPBACK}")
+                         ).to_be_visible()
+            for layout in ("List", "Cards"):
+                await page.get_by_role("button", name=layout, exact=True).click()
+                await page.clock.run_for(POLL_INTERVAL_MS)
+            await page.get_by_role("link", name="Apps and local ports", exact=True).click()
+            await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
+            for layout in ("List", "Cards"):
+                await page.get_by_role("button", name=layout, exact=True).click()
+                await page.clock.run_for(POLL_INTERVAL_MS)
+            await expect(page.locator("#last-refresh")).not_to_have_text("Never")
+            self.assertEqual([url for url in requests if not url.startswith(self.troll.origin + "/")], [])
+            self.assert_not_contacted()

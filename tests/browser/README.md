@@ -82,7 +82,67 @@ controls work after two polls and in a paused tab, that the standalone leases
 have a labelled region, that action and dialog names include the bind on a
 shared port, and that **Release app** is offered only for a project in the
 apps read. `DenseTests` checks on the dense registry that no two write buttons
-share an accessible name on either screen. `LiveSummaryTests` compares the four
+share an accessible name on either screen. It measures the Cards and List
+layouts at the baseline's viewport and font size and compares each List
+section with the table figures in the density baseline, allowing one entry
+fewer. At a 360 px wide viewport and at 200% zoom it checks, on both screens
+and in both layouts, that every control in the registry fits inside the
+viewport and inside every ancestor that clips it, that no focusable element is
+invisible, that every control has a name and that the page has no horizontal
+overflow; in List it checks that rows do not overlap and that names, notes,
+facts, binds and zone ranges are not cut, and that a focused row draws no
+focus panel. It reaches the skip link and a release dialog by keyboard there,
+and repeats the layout checks with reduced motion and forced colours. It
+searches for the last lease and for a middle stack and operates each by
+keyboard, keeps focus and scroll position across a refresh, and checks that
+every bidirectional fixture text, with its own isolates and overrides, is in
+an isolated element on both screens. `LiveInstallationTests` in `test_console.py` loads both screens from the
+live service with the poll clock paused and checks the page and asset headers
+the browser receives, that every request stays on the service's origin and
+none is a font, that each of the four reads is made once, that no element has
+a listener registered twice, that no CSP violation, console error or browser
+dialog occurs, that no element anywhere in the document, the open dialog
+included, has a `style` or `on*` attribute, and that a seeded claim with
+markup and one with bidirectional text each render as text in an isolated
+element. `LivePollingTests` keeps an edit dialog open over two polls while
+the claim is changed from the command line and checks that the input node,
+draft, focus and selection survive; the save that follows answers `412`, the
+dialog shows the change and resumes only after **Review draft on current
+version**. It checks that an edit of a component replaced at the same port is
+refused with `412`, and that a refused connection keeps stale rows until
+**Retry**. `LiveLinkTests` claims two listening sockets with a web path,
+leaves a third unclaimed, renders both screens in both layouts over polls and
+checks that no socket received a connection and no request left the
+service's origin.
+
+`test_mutations.py` drives every write the console offers against the live
+service and compares the request Chromium sent (method, route, query,
+`If-Match`, token, Origin and JSON body) with the API handler, then reads the
+result with `troll ... --json`. `LiveWriteTests` covers claim create, edit and
+release; app reserve, add components, remove component and release; lease
+take, edit, renew and release, including the meter after renewal; stack take,
+renew and release; zone add, edit, disable, enable and remove; and a claim of
+a listening socket, which still accepts a connection afterwards.
+`LiveConcurrencyTests` holds a write at the browser boundary, changes the
+registry from the command line and releases the write. A dependent added to a
+shared service and a component added to an app each get `412` and leave the
+registry file as the command line left it; the dialog keeps its confirmation
+disabled until **Review updated details**, and the release that follows sends
+the current tag. A lease released and leased again at the same port gets
+`412` for the reviewed start time and tag, and the new lease is kept. `LiveSweepTests` cancels a preview without
+a write, then holds the sweep while one reviewed lease is released and a new
+reclaimable lease appears: the sweep removes only the reviewed lease still
+present and reports the other as skipped. It also checks that a change found
+by the registry read or by the second preview disables **Run sweep** until the
+updated preview is reviewed. `LiveGuardTests` sends each write route's valid
+request with one guard changed (no token, a wrong token, no Origin, a foreign
+Origin, no `If-Match` where the handler requires one, a stale `If-Match` where
+the request carries one), checks the status and that the registry file is
+byte-identical, then sends the valid request and checks it succeeds. It also
+serves the page with a wrong token and checks that the one release it sends is
+refused with `401` and changes nothing.
+
+`LiveSummaryTests` compares the four
 drift counts on the page with `troll list --drift --json` on the same live
 registry. `LiveViewTests` releases the seeded claim from List through the live
 service. `LiveAppsTests` adds a lease to the seeded app, releases the app from
@@ -106,7 +166,8 @@ and counts whole entries in the density measurement in Cards and in List.
 `DensityMeasurementGeometryTests` runs the measurement on a page of fixed
 geometry, a three-column grid and a single column, and compares every figure
 exactly. `python tests/browser/scale_fixture.py` prints the density measurement
-of the default Cards view for the dense case as JSON. The
+of the Cards view for the dense case as JSON; with the argument `List` it
+measures the List view. The
 [density baseline](../../docs/reviews/2026-12-05-console-density-baseline.md)
 records the same measurement taken on the earlier table layout.
 
