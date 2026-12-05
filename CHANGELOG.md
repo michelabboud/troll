@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.0.72 — 2026-12-05
+
+Documentation only. The seven blocking findings of the ninth batch F review,
+each validated against source first.
+
+- **Local review-lane bindings were still in two tracked public files.** The
+  console redesign plan named three of the maintainer's hexe profiles, one
+  with its effort, and the console handoff carried a private routing order and
+  named reviewer models outside `docs/reviews/`. The plan and handoff now name
+  tiers and seats; the bindings live in the maintainer's ignored notes;
+  reviewer models stay in the review records, where the provenance belongs.
+  The backlog row that had recorded this said the plan held "bare profile
+  names with no path, model or effort" — itself wrong, since one line stated
+  an effort.
+- **The unit outcomes are stated in the order troll decides them, and the
+  symlink case is no longer wrong.** Contents matching the current template are
+  kept `unchanged` — read *through* a symlink, so a link whose target matches
+  is left alone, and `--force` does not replace it either, because that
+  decision is reached before the force branch. An automatic upgrade needs a
+  **regular file** at the path, so a symlink never qualifies even when its
+  target matches a known rendering. Everything else is `UnitExists` without
+  `--force` and a rename with it. The runbook had said a symlink to a
+  rendering is refused unless forced, which is wrong in both halves.
+- **The startup sequence publishes its two state files separately.** The
+  process binds, writes the session token, opens its log writer and starts its
+  logger, and only then writes `serve.status`. A failure in between leaves the
+  new token beside the stale status, so a token newer than `serve.status` means
+  a failed launch, not a running one. The runbook had promised both
+  replacements together.
+- **Sweeping is not a one-off at launch.** The service keeps sweeping on its
+  configured interval, the first a full interval after startup, so a
+  reclaimable lease can be removed at any point while it runs. The runbook had
+  described only the sweep "on the next launch".
+- **`registry_home` can be absent from a status file written by any version**,
+  not only an older one: the field is omitted whenever startup could not
+  resolve a canonical directory for the configured registry home. The full
+  guide had implied only older binaries omit it.
+- **Plugin setup's refusal is conditional on `--force`.** The preflight checks
+  all five destinations before writing any of them and returns `PluginExists`
+  only for an entry that exists, differs **and** is not forced — so a conflict
+  aborts before the first write and cannot half-update the package. Each
+  entry's own preflight result then decides skip, hard link or rename, and the
+  contents comparison follows a symlink. Both guides said an existing differing
+  file returns `PluginExists` without that condition, and `AGENTS.md` promised
+  the other packages stay in place without the resolved-path qualification the
+  JSON guide requires.
+- **`InvalidExecutablePath` is troll's own refusal**, raised by the renderer
+  before any `systemctl` command exists. The JSON guide had attributed it to
+  systemd failing to load the executable.
+- **A status listing is not an inventory.** The console handoff told a reader
+  to list a worktree's tracked, untracked and ignored files with
+  `git status --short --ignored --untracked-files=all`; a clean tracked file
+  appears in no status output. It now takes the inventory in two steps, with
+  `git ls-files` for the tracked side — a limitation the backlog had already
+  recorded and the note repeated anyway.
+- **The redesign line started before the order the maintainer approved.**
+  ADR 0017 has R1 starting from a tip containing the released v0.1.0
+  candidate; `redesign/r1` was cut at `307bcfa`, which predates it. The work is
+  preserved and merged into nothing. The handoff says so now, and the choice
+  between re-cutting, rebasing and superseding the ADR is recorded for the
+  maintainer.
+- The 0.0.71 entry overstated which properties each systemd check gained; the
+  0.0.70 entry claimed corrections to 0.0.67 and 0.0.68 that it never made,
+  and those two entries are corrected here, along with 0.0.68's claim that
+  0.0.69 closed the seventh review's findings.
+- The state files now report one fix range, the real backlog composition
+  (nine rows from the sixth review, eight instruction-shape and one a source
+  follow-up), and the ninth review.
+
 ## 0.0.71 — 2026-12-05
 
 Documentation only. The class held at 0.0.70 is closed the way the eighth
@@ -15,9 +84,12 @@ decides and cites the manual for the rest.
   `systemd.unit(5)` and `systemd.service(5)`. The restated effects of `Also=`,
   `Requires=`, `Wants=`, `BindsTo=` and `PartOf=` are gone — three rounds found
   one of them wrong each time.
-- **The activation and stop checks now read the reverse direction too.** Both
-  property lists gained `WantedBy`, `RequiredBy`, `BoundBy`, `ConsistsOf` and
-  `ConflictedBy`, because an install link in a `.wants/` or `.requires/`
+- **The activation and stop checks now read the reverse direction too.** The
+  activation list gained `WantedBy`, `RequiredBy`, `BoundBy`, `ConsistsOf` and
+  `ConflictedBy`; the stop list gained `PartOf`, `BindsTo`, `ConsistsOf`,
+  `BoundBy` and `ConflictedBy`, which is what that procedure needs and not the
+  same five — this entry first claimed both lists gained all five. The reason
+  is that an install link in a `.wants/` or `.requires/`
   directory and a relation another unit declares toward `troll.service` belong
   to the effective unit without appearing in the file troll wrote. The eighth
   review's blocking finding was that the procedure could not see them; it can
@@ -78,8 +150,9 @@ for the maintainer's decision (below).
   note disagreed with each other about which review round was current. They
   describe the state rather than counting rounds now, which is what kept going
   stale.
-- The 0.0.69 entry is corrected on four points, and 0.0.67 and 0.0.68 on one
-  more each.
+- The 0.0.69 entry is corrected on four points. This line first said 0.0.67
+  and 0.0.68 were corrected too; that round edited neither, and 0.0.72 makes
+  those corrections.
 
 **Held, not fixed:** the eighth review's remaining findings are all cases where
 troll's documentation restates systemd, git or kernel semantics rather than
@@ -150,7 +223,9 @@ rules on source contradictions, with the review's instruction-shape findings
 recorded in `BACKLOG.md` rather than fixed; eight such findings are recorded
 there. This entry first said it closed *every* remaining source contradiction.
 The seventh review found seven more, all of them imprecisions in these very
-fixes, and 0.0.69 closed those.
+fixes. This entry first said 0.0.69 closed those; 0.0.69 addressed all seven
+and the eighth review then found eight errors inside that round's own fixes,
+which 0.0.70 closed.
 
 - **A tagged zone toggle does not exist outside the page and the HTTP API.**
   0.0.66's D14 note said an agent needing one must use the command line.
@@ -163,9 +238,12 @@ fixes, and 0.0.69 closed those.
   did before 0.0.67. The unit question reads the same whether or not a unit is
   installed, so the unit-file review belongs *before* answering it; and
   declining **Enable the service now** does not spare the unit file. That last
-  clause was still too strong: a fourth question, the final summary, gates
-  every write, and a unit already matching the template is kept unchanged.
-  0.0.69 says so.
+  clause was still too strong: the final summary confirmation gates every
+  write, and a unit already matching the template is kept unchanged. 0.0.69
+  says so. Both entries then called that confirmation "a fourth question";
+  interactive init has nine prompt sites, five of them conditional, and the
+  summary is the last — 0.0.70 established the count and 0.0.72 corrects the
+  wording here.
 - **The activation guarantees were the stock template's, stated as though they
   were systemd's.** On a unit that adds anything they do not carry over, and
   the runbook no longer implies otherwise. Two of the effects this entry listed
@@ -206,9 +284,11 @@ source, two of them errors 0.0.66 introduced.
 - **The README gave the wrong effect for init's activation answer.** The wizard
   asks whether to write the unit *first*, and only then whether to enable it,
   so answering no to **Enable the service now** does not spare the unit file.
-  That replacement was itself incomplete — a fourth question, the final
-  summary, gates every write, and a unit matching the current template is kept
-  unchanged — which 0.0.69 corrected. 0.0.66 said answering no to either prompt left the file
+  That replacement was itself incomplete — the final summary confirmation
+  gates every write, and a unit matching the current template is kept
+  unchanged — which 0.0.69 corrected. This entry called that confirmation "a
+  fourth question"; init has nine prompt sites and the summary is the last, as
+  0.0.70 established and 0.0.72 corrects here. 0.0.66 said answering no to either prompt left the file
   untouched. The README now separates all three questions and says which thing
   each one governs.
 - **Starting the stock unit does not leave the verified state alone.** The

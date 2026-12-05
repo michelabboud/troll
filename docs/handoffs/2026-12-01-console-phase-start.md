@@ -44,10 +44,11 @@ Instructions for the orchestrator:
   fix round 1 and merged as **0.0.45** with the planner's plan patch (console
   phase marked approved; example registry says `schema = 2`). Host `just ci`
   green, 422 tests. Rulings: `docs/reviews/2026-12-04-task-4.6-deep-review.md`.
-- Michel's order of 2026-12-04 (relayed on the roundtable): Claude
-  orchestrates only, all dev and review on `ari-*` profiles through hexe; run
+- The maintainer's standing order of 2026-12-04: the coordinating session
+  orchestrates only, with all development and review in separate lanes; run
   hygiene before starting; builds wait until the working filesystem has the
-  free space the maintainer's private notes set for this machine.
+  free space required for this machine. Which lanes, and the free-space
+  figure, are in the maintainer's private notes.
 - Task 4.7, apps and stacks (core, app range, `troll with --group`), merged
   as **0.0.46**. The `troll app` and `troll env` commands and
   `lease --group` are task 4.9's (the plan lists them there too).
@@ -74,7 +75,8 @@ Instructions for the orchestrator:
   screenshots from a demo registry, skills naming all ten MCP tools), merged
   as **0.0.52**.
 - Batch D (tasks 4.6–4.13 and the 0.0.42 port change), reviewed in three
-  slices by Ari (Luna mechanical, Sol deep), four fix rounds and three
+  slices (a mechanical seat and the Strong tier's deep seat, both named with
+  their models in the review record), four fix rounds and three
   focused reviews; **ruled 2026-12-04** and merged as **0.0.53**
   (`docs/reviews/2026-12-04-batch-D-review.md`). The planner's section 3.5
   patch is applied with it.
@@ -230,19 +232,26 @@ Instructions for the orchestrator:
 > `git-status(1)`.
 >
 > **The worktree.** Use `git worktree list --porcelain` to verify the exact
-> worktree and branch. List its tracked, untracked **and ignored** files with
-> `git status --short --ignored --untracked-files=all`; the last flag is there
-> because of how `git-status(1)` reports the contents of an untracked or
-> ignored directory, and without it such a directory can hide what is inside
-> it. Removal takes ignored files and uncommitted changes with it, and a
-> worktree's changes exist only there, so anything that is not regenerable
-> build output — an `.env`, a local registry or database, a log, a report, a
-> modified tracked file — is committed, copied outside the worktree, or set
-> aside **before** you remove it. Confirm the commits are reachable from a
-> branch or tag and that the worktree is idle, then run `git worktree remove`
-> without `--force`. A refusal is the check working: answer it by preserving
-> whatever it is protecting, never by forcing past it — which is also what
-> rule 13.3 requires.
+> worktree and branch. Then take the inventory in **two** steps, because
+> neither command alone gives it:
+>
+> - `git status --short --ignored --untracked-files=all` for what has changed
+>   and for untracked and ignored entries. The last flag is there because of
+>   how `git-status(1)` reports the contents of an untracked or ignored
+>   directory; without it such a directory can hide what is inside it.
+> - `git ls-files` for the tracked files themselves. A clean tracked file
+>   appears in no status output, so a status listing is not an inventory of
+>   what the worktree holds — only of what differs.
+>
+> Whatever is in the worktree and not in git exists only there, and
+> `git-worktree(1)` states what removal takes with it. So anything that is not
+> regenerable build output — an `.env`, a local registry or database, a log, a
+> report, a modified tracked file — is committed, copied outside the worktree,
+> or set aside **before** you remove it. Confirm the commits are reachable from
+> a branch or tag and that the worktree is idle, then run
+> `git worktree remove` without `--force`. A refusal is the check working:
+> answer it by preserving whatever it is protecting, never by forcing past it —
+> which is also what rule 13.3 requires.
 >
 > **The branch.** Separately resolve the exact `refs/heads/` ref, confirm its
 > tip and commits are reachable from another local branch or tag, and check

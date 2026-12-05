@@ -74,7 +74,17 @@ startup registry using the original launch details before following the
 
 The result has `directory`, a `files` array of objects with absolute `path`
 and `status` (`written` or `unchanged`), and `next_commands`, the host commands
-printed by setup. An existing, differing file returns `PluginExists` (exit 3).
+printed by setup. **Setup checks the whole package before it writes any of
+it:** for each of the five destinations it reads the path's current contents
+and notes whether they already match and whether the path exists at all. An
+entry that exists, differs, and is not forced returns `PluginExists` (exit 3)
+from that preflight, so a conflict aborts the run before the first write and
+cannot leave the package half-updated. With `--force` the preflight raises
+nothing and every differing entry is written. Each entry's own preflight
+result then decides how it is published: an entry whose contents already match
+is skipped, an entry that did not exist is hard-linked, and an entry being
+replaced is renamed over. The contents comparison follows a symlink, so a link
+whose target already matches is skipped as a match.
 Before using `--force`, resolve the marketplace directory for the chosen host.
 Troll uses the absolute `XDG_DATA_HOME`, or `.local/share` under an absolute
 `HOME`, then appends `troll/plugins/<host>`. Resolve symlinked parent
@@ -90,12 +100,10 @@ the files and symlinks you need before proceeding.
 | README | `integrations/claude-code/README.md` | `integrations/codex/README.md` |
 
 The five paths above are the destinations setup *may* write, not the ones it
-will. Setup compares each one's contents with what it would write and skips
-every path that already matches, so a run touches only the differing ones; a
-forced run can replace several of them. A path that does not exist yet is
-published by hard link, and only a path being replaced is published by rename.
-Each destination's parent is resolved on its own, so a symlinked directory
-redirects the paths beneath it and no others.
+will: the preflight described above decides each entry separately, so a run
+touches only the differing ones and a forced run can replace several. One
+point is specific to this list — each destination's parent is resolved on its
+own, so a symlinked directory redirects the paths beneath it and no others.
 
 Those are setup's choices; what they mean on disk is the operating system's,
 and `path_resolution(7)`, `link(2)` and `rename(2)` are where to read it —
@@ -135,12 +143,17 @@ Output example with an abbreviated file list.
 
 The service result is at the top level when running
 `troll setup service --json` and nested under `service` in an init result.
-Its `status` is `written`, `unchanged`, or `updated`. Setup and init report
-`unchanged` for a unit that matches the current template. They report `updated`
-if a differing regular unit file exactly matches a 0.0.33 rendering for the
-same executable. Either, both or neither of the two XDG assignments may appear
-in the earlier unit. The bases that appear must match the currently resolved
-absolute bases. Other differences return `UnitExists` (exit 3).
+Its `status` is `written`, `unchanged`, or `updated`, decided in that order.
+Setup and init report `unchanged` whenever the path's contents match the
+current template — including when the path is a symlink whose target matches,
+and `--force` does not replace that either, because the decision is reached
+before the force branch. They report `updated` only if a differing **regular**
+file at the path exactly matches a 0.0.33 rendering for the same executable; a
+symlink never qualifies, because that check tests the path's own entry rather
+than the target it leads to. Either, both or neither of the two XDG assignments
+may appear in the earlier unit. The bases that appear must match the currently
+resolved absolute bases. Any other difference returns `UnitExists` (exit 3)
+without `--force`, and is replaced with it.
 
 Before updating or forcing a replacement, resolve the exact `troll.service`
 entry under `systemd/user` in the setup process's configuration base. Use its
@@ -154,8 +167,9 @@ parent directory is one. Identical
 units, other unit files, drop-ins, enablement, Troll's configuration and
 registry, and running services stay in place.
 
-`InvalidExecutablePath` (exit 3) means systemd cannot load the executable
-path. Install troll under a plain absolute UTF-8 path without quotes,
+`InvalidExecutablePath` (exit 3) means troll's own renderer refused to put
+that path in a unit, before any `systemctl` command is involved. Install troll
+under a plain absolute UTF-8 path without quotes,
 backslashes, control characters or the glob characters `*`, `?` and `[`.
 Spaces and literal percent signs are supported. An unsupported operating
 system returns `Unsupported` (exit 1).
