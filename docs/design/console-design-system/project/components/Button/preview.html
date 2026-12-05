@@ -1,14 +1,113 @@
-<!-- @dsCard group="Controls" height=190 width=700 subtitle="Primary, secondary, danger, disabled" -->
-<div style="padding:16px; display:grid; gap:14px; justify-items:start">
-  <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center">
-    <button class="button primary" type="button">Reserve app</button>
-    <button class="button" type="button">Add components</button>
-    <button class="button danger" type="button">Release app</button>
-    <button class="button" type="button" disabled>Take lease</button>
+<!-- @dsCard group="Controls" height=830 width=720 subtitle="Primary, secondary, danger, link, icon action, disabled, pressed" -->
+<link rel="stylesheet" href="../bundle.css">
+<main class="wrap panels">
+  <div>
+    <p class="small muted">Section header: primary, then secondary</p>
+    <header class="section-head">
+      <h3>Apps</h3>
+      <button class="button primary" type="button">Reserve app</button>
+    </header>
+    <header class="section-head">
+      <h3>Services and single claims</h3>
+      <button class="button" type="button">Claim port</button>
+    </header>
   </div>
-  <div class="actions" style="justify-content:start">
-    <button class="button" type="button">Renew stack</button>
-    <button class="button danger" type="button">Release stack</button>
+  <div>
+    <p class="small muted">Group header: icon actions, the danger one last</p>
+    <article class="group" aria-label="orchard">
+      <header class="group-head">
+        <div class="group-title">
+          <h4><bdi class="isolated-text" dir="auto">orchard</bdi></h4>
+          <span class="small">3 ports &middot; 1 listening</span>
+        </div>
+        <div class="actions">
+          <a class="button" href="#" aria-label="Show in Apps: orchard">Show in Apps</a>
+          <button class="button icon-action" type="button" aria-label="Add components to orchard"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button>
+          <button class="button icon-action danger" type="button" aria-label="Release app orchard"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release app</span></button>
+        </div>
+      </header>
+    </article>
   </div>
-  <a class="button" href="#">A link wearing the button</a>
-</div>
+  <div>
+    <p class="small muted">Entry actions: link, neutral, danger</p>
+    <div class="entry-actions">
+      <a class="button icon-action open-link" href="#" aria-label="Open orchard on port 41010 (opens in a new tab)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a>
+      <button class="button icon-action" type="button" aria-label="Edit orchard on port 41010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+      <button class="button icon-action" type="button" aria-label="Renew lease on port 42010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew</span></button>
+      <button class="button icon-action danger" type="button" aria-label="Release orchard on port 41010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button>
+      <button class="button icon-action primary" type="button" aria-label="Claim unregistered port 43010 on 127.0.0.1"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 13.6V2.6"/><path d="M4 3h7.6L10 5.7l1.6 2.7H4"/></svg><span class="action-label">Claim</span></button>
+    </div>
+  </div>
+  <div>
+    <p class="small muted">Before the first read, or without an accepted token: every write control is disabled</p>
+    <header class="section-head">
+      <h3>Leases</h3>
+      <div class="actions">
+        <button class="button" type="button" disabled>Take lease</button>
+        <button class="button" type="button" disabled>Take stack</button>
+      </div>
+    </header>
+  </div>
+  <div class="panels">
+    <div>
+      <p class="small muted">Dialog footer, destructive: Cancel first, the filled committing button last</p>
+      <form method="dialog">
+        <div class="form-actions">
+          <button class="button" type="button">Cancel</button>
+          <button id="dialog-submit" class="button danger" type="submit">Confirm removal</button>
+        </div>
+      </form>
+  
+    </div>
+    <div>
+      <p class="small muted">Dialog footer, not destructive</p>
+      <form method="dialog">
+        <div class="form-actions">
+          <button class="button" type="button">Cancel</button>
+          <button class="button primary" type="submit">Claim port</button>
+        </div>
+      </form>
+  
+    </div>
+    <div>
+      <p class="small muted">Pending write: Cancel and the committing button are disabled</p>
+      <form method="dialog" aria-busy="true">
+        <div class="form-actions">
+          <button class="button" type="button" disabled>Cancel</button>
+          <button class="button danger" type="submit" disabled>Release lease</button>
+        </div>
+      </form>
+  
+    </div>
+    <div>
+      <p class="small muted">Recovery after a failed read: Retry read appears, the committing button stays disabled</p>
+      <form method="dialog">
+        <div class="form-actions">
+          <button class="button" type="button">Cancel</button>
+          <button class="button" type="button">Retry read</button>
+          <button class="button danger" type="submit" disabled>Release lease</button>
+        </div>
+      </form>
+  
+    </div>
+    <div>
+      <p class="small muted">Review after a concurrent change to an edit</p>
+      <form method="dialog">
+        <div class="form-actions">
+          <button class="button" type="button">Cancel</button>
+          <button class="button" type="button">Use current values</button>
+          <button class="button primary" type="button">Review draft on current version</button>
+          <button class="button primary" type="submit" disabled>Save claim</button>
+        </div>
+      </form>
+  
+    </div>
+  </div>
+  <div>
+    <p class="small muted">Pressed: the current layout</p>
+    <div class="segmented" role="group" aria-label="Layout">
+      <button class="button" type="button" aria-pressed="true"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.3 2.3h5v5h-5z"/><path d="M8.7 2.3h5v5h-5z"/><path d="M2.3 8.7h5v5h-5z"/><path d="M8.7 8.7h5v5h-5z"/></svg>Cards</button>
+      <button class="button" type="button" aria-pressed="false"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.6 4h10.8"/><path d="M2.6 8h10.8"/><path d="M2.6 12h10.8"/></svg>List</button>
+    </div>
+  </div>
+</main>

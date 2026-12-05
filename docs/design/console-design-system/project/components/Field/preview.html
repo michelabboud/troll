@@ -1,33 +1,40 @@
-<!-- @dsCard group="Forms" height=420 width=640 subtitle="Labels, hints, checkbox, repeating rows" -->
-<div style="padding:16px">
-  <div class="form-grid">
-    <label class="field">App name
-      <input type="text" value="stagecoach">
-      <span class="small">Use 1&#8211;64 lowercase letters, digits, dots, underscores or hyphens.</span>
-    </label>
-    <label class="field">Bind address
-      <input type="text" placeholder="127.0.0.1">
-      <small>Optional IPv4 or IPv6 address. Defaults to 127.0.0.1.</small>
-    </label>
-    <label class="field wide">Purpose
-      <input type="text" value="integration run">
-    </label>
-    <label class="field">Holder
-      <input type="text" value="the build account" readonly>
-    </label>
-    <label class="check-field">
-      <input type="checkbox" checked>
-      Renew automatically while the process lives
-    </label>
-  </div>
-  <fieldset class="component-list">
-    <legend>Components</legend>
-    <p class="small">Use a name or add :service for the service role. Leave the port blank for automatic allocation.</p>
-    <div class="component-fields">
-      <label class="field">Component 1<input type="text" value="web"></label>
-      <label class="field">Pinned port 1<input type="text" placeholder="auto"></label>
-      <button class="button" type="button">Remove row</button>
+<!-- @dsCard group="Forms" height=890 width=640 subtitle="Label, control, hint; read-only, disabled, checkbox, repeating rows" -->
+<link rel="stylesheet" href="../bundle.css">
+<main class="wrap">
+  <p class="small muted">Edit claim: label, control, hint; read-only, disabled and checkbox forms</p>
+  <form method="dialog" aria-label="Edit claim">
+    <div class="form-grid">
+      <label class="field"><span>Port</span><input name="port" id="field-port" value="41010" readonly aria-readonly="true" required inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Project</span><input name="project" id="field-project" value="orchard" readonly aria-readonly="true" required autocomplete="off" spellcheck="false"></label>
+      <label class="field wide"><span>Service description</span><input name="service" id="field-service" value="Orchard web" required autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Role</span><select name="role" id="field-role"><option value="app" selected>App</option><option value="service">Service</option></select></label>
+      <label class="field"><span>Bind address</span><input name="bind" id="field-bind" value="127.0.0.1" required autocomplete="off" spellcheck="false" aria-describedby="field-bind-hint"><small id="field-bind-hint">An IPv4 or IPv6 address.</small></label>
+      <label class="field"><span>Dependent projects</span><input name="used_by" id="field-used_by" autocomplete="off" spellcheck="false" aria-describedby="field-used_by-hint"><small id="field-used_by-hint">Service only. Separate dependent project names with commas. Clear and save this field before changing a shared service to App.</small></label>
+      <label class="field"><span>Container</span><input name="container" id="field-container" value="orchard-web-1" disabled autocomplete="off" spellcheck="false" aria-describedby="field-container-hint"><small id="field-container-hint">Enter a new name to replace the container. Leave blank to keep it.</small></label>
+      <label class="field"><span>Web scheme</span><select name="web_scheme" id="field-web_scheme"><option value="http" selected>HTTP</option><option value="https">HTTPS</option></select></label>
+      <label class="field"><span>Web path</span><input name="web" id="field-web" value="/" autocomplete="off" spellcheck="false" aria-describedby="field-web-hint"><small id="field-web-hint">Optional. Starts with / and uses letters, digits, . _ ~ / or -. Up to 128 characters. An empty path on an existing link uses /.</small></label>
+      <label class="check-field wide"><input type="checkbox" name="clear_container" id="field-clear_container" checked><span>Clear container</span></label>
+      <label class="check-field wide"><input type="checkbox" name="no_web" id="field-no_web"><span>Clear web link</span></label>
     </div>
-    <button class="button" type="button">Add component</button>
-  </fieldset>
-</div>
+  </form>
+  <p class="small muted">Reserve app and Add components: repeating rows</p>
+  <form method="dialog" aria-label="Reserve app">
+    <fieldset class="component-list">
+      <legend>Components</legend>
+      <p class="small">Use a name or add :service for the service role. Leave the port blank for automatic allocation.</p>
+      <div>
+        <div class="component-fields">
+          <label class="field"><span>Component 1</span><input name="component_1" id="field-component_1" value="web" required autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span>Pinned port 1</span><input name="pin_1" id="field-pin_1" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+          <button class="button" type="button" aria-label="Remove component row 1">Remove row</button>
+        </div>
+        <div class="component-fields">
+          <label class="field"><span>Component 2</span><input name="component_2" id="field-component_2" value="worker:service" required autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span>Pinned port 2</span><input name="pin_2" id="field-pin_2" value="41011" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+          <button class="button" type="button" aria-label="Remove component row 2">Remove row</button>
+        </div>
+      </div>
+      <button class="button" type="button">Add component</button>
+    </fieldset>
+  </form>
+</main>
