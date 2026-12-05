@@ -1455,9 +1455,10 @@ class SearchTests(SyntheticPage):
                 ("service, any case", "ARCHIVE REPLICATION", ["permanent-port-41021-0-0-0-0"]),
                 ("claim owner and project", "beacon fixture-user", ["permanent-port-41020-127-0-0-1"]),
                 ("component", "worker", ["permanent-port-41011-127-0-0-1"]),
-                # Queries that only the project field, or only the component field, can satisfy.
+                # Queries that only the project field, or only the component field, can satisfy,
+                # except "atlas": the stack lease also holds it in its purpose and its group.
                 ("claim project only", "lan-only", ["permanent-port-41022-192-0-2-10"]),
-                ("lease project only", "atlas", atlas_leases),
+                ("lease project, and the stack's purpose and group", "atlas", atlas_leases),
                 ("claim component only", "cron", ["permanent-port-41014-127-0-0-1"]),
                 ("lease component only", "frontend", [lease_id(frontend)]),
                 ("process name", "orchard-web", ["permanent-port-41010-127-0-0-1"]),
@@ -1964,16 +1965,23 @@ FOCUS_STOP = """() => {
 }"""
 
 SHARED = 41060
+COMPONENT_APP = "shared-app"
+COMPONENT_BINDS = {"web": "192.0.2.20", "api": "2001:db8::20"}
 
 
 def share_a_port(responses):
-    """Put a claim, a lease and a listener on each of two binds of one port."""
+    """Put a claim, a lease and a listener on each of two binds of one port, and two components of one app."""
     ports = responses[PORTS]
     ports["apps"] += [
         claim(SHARED, "shared-one", "Shared service one", bind=LOOPBACK),
         claim(SHARED, "shared-two", "Shared service two", bind="::1", status="silent"),
+        # Two component claims of one app on two more binds of the same port.
+        claim(SHARED, COMPONENT_APP, "Shared app web", bind=COMPONENT_BINDS["web"], component="web",
+              tag="claim-web"),
+        claim(SHARED, COMPONENT_APP, "Shared app api", bind=COMPONENT_BINDS["api"], component="api",
+              tag="claim-api"),
     ]
-    # Two leases of one project and two claims: without the bind their names would be the same.
+    # Two leases of one project and one purpose: without the bind their names would be the same.
     ports["leases"] += [lease(SHARED, "shared-three", "Shared lease", leased=-600, expires=3000, bind="192.0.2.10"),
                         lease(SHARED, "shared-three", "Shared lease", leased=-600, expires=3000, bind="::1")]
     ports["unregistered"] += [socket(SHARED, "504", bind="0.0.0.0", kind="third-party", owners=[(900, "proxy")])]
@@ -2142,12 +2150,24 @@ class PresentationTests(SyntheticPage):
                             "() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
                         self.assertLessEqual(overflow, 0, (width, layout))
                         if layout == "List":
-                            # Every action fits inside the List row's actions column.
+                            # Every action lies inside the List row's actions column. The column is end-aligned
+                            # and does not wrap, so a button that does not fit spills past its start edge, which
+                            # `scrollWidth` does not count: compare each button's edges with the column's.
                             columns = await page.evaluate("""() => [...document.querySelectorAll('.entry-actions')]
                                 .filter(node => node.getClientRects().length)
-                                .map(node => [node.closest('.entry').id, node.scrollWidth, node.clientWidth])""")
+                                .map(node => {
+                                    const column = node.getBoundingClientRect();
+                                    const outside = [...node.querySelectorAll('button, a')]
+                                        .filter(control => control.getClientRects().length)
+                                        .map(control => control.getBoundingClientRect())
+                                        .filter(box => box.left < column.left - 1 || box.right > column.right + 1);
+                                    return [node.closest('.entry').id, node.scrollWidth, node.clientWidth,
+                                        node.querySelectorAll('button, a').length, outside.length];
+                                })""")
                             self.assertGreater(len(columns), 20)
+                            self.assertTrue(all(column[3] for column in columns), columns)
                             self.assertEqual([column for column in columns if column[1] > column[2]], [], width)
+                            self.assertEqual([column for column in columns if column[4]], [], width)
 
     async def test_new_controls_work_after_two_polls_and_register_once(self):
         with_drift(self.responses)
@@ -2202,7 +2222,7 @@ class PresentationTests(SyntheticPage):
             await expect(search_box(page)).to_have_value("orchard-web")
             await expect(page.get_by_label("Process kind", exact=True)).to_have_value("ours")
 
-    async def test_standalone_leases_have_a_labelled_region_on_both_screens(self):
+    async def test_standalone_leases_are_a_region_on_the_console_and_a_group_on_apps(self):
         # Two projects with leases outside a stack.
         self.responses[PORTS]["leases"].append(lease(42040, "beacon", "Beacon solo", leased=-600, expires=3000))
         server_members(self.responses)
@@ -2269,6 +2289,15 @@ class PresentationTests(SyntheticPage):
                 (f"Edit shared-two on port {SHARED} on ::1", f"Edit claim on port {SHARED} on ::1 · Shared service two"),
                 (f"Release shared-one on port {SHARED} on {LOOPBACK}",
                  f"Release port {SHARED} on {LOOPBACK} · Shared service one"),
+                # A component's title names the component and the bind, not the service.
+                (f"Edit {COMPONENT_APP} component web on port {SHARED} on {COMPONENT_BINDS['web']}",
+                 f"Edit web on port {SHARED} on {COMPONENT_BINDS['web']}"),
+                (f"Edit {COMPONENT_APP} component api on port {SHARED} on {COMPONENT_BINDS['api']}",
+                 f"Edit api on port {SHARED} on {COMPONENT_BINDS['api']}"),
+                (f"Remove component {COMPONENT_APP} component web on port {SHARED} on {COMPONENT_BINDS['web']}",
+                 f"Remove component web on port {SHARED} on {COMPONENT_BINDS['web']}"),
+                (f"Remove component {COMPONENT_APP} component api on port {SHARED} on {COMPONENT_BINDS['api']}",
+                 f"Remove component api on port {SHARED} on {COMPONENT_BINDS['api']}"),
             ):
                 with self.subTest(button=button):
                     await page.get_by_role("button", name=button, exact=True).click()
@@ -2566,9 +2595,9 @@ class DenseTests(ConsoleTestCase):
                 await self.keyboard_operates_the_last_entry_and_a_middle_stack(await self.dense_page(viewport, scale))
 
     async def keyboard_operates_the_last_entry_and_a_middle_stack(self, page):
-        # The last lease stands in for the page's last entry: the entries after it are
-        # unregistered sockets, whose one action opens the Claim form, and red zones,
-        # which the search does not match.
+        # The last lease stands in for the page's last entry; the last unregistered socket,
+        # whose one action opens the Claim form prefilled with its port and bind, is the
+        # third target. The red zones after them are not matched by the search.
         last = page.locator("#lease-rows .entry").last
         port = await last.locator(".entry-port .port").inner_text()
         release = await last.get_by_role("button", name=re.compile(r"^Release lease ")).get_attribute("aria-label")
@@ -2577,9 +2606,16 @@ class DenseTests(ConsoleTestCase):
         self.assertGreaterEqual(count, 3)
         renew = stacks.nth(count // 2).get_by_role("button", name=re.compile(r"^Renew stack "))
         group = (await renew.get_attribute("aria-label")).removeprefix("Renew stack ")
-        # Both targets are pinned by name before the search changes the rows.
-        for term, name, title in ((port, release, re.compile(rf"^Release lease on port {port}( on \S+)?$")),
-                                  (group, f"Renew stack {group}", f"Renew stack {group}")):
+        socket = page.locator("#unregistered-rows .entry").last
+        socket_port = await socket.locator(".entry-port .port").inner_text()
+        socket_bind = await socket.locator(".entry-port .bind").inner_text()
+        claim_name = f"Claim unregistered port {socket_port} on {socket_bind}"
+        # The targets are pinned by name before the search changes the rows.
+        for term, name, title, prefilled in (
+            (port, release, re.compile(rf"^Release lease on port {port}( on \S+)?$"), {}),
+            (group, f"Renew stack {group}", f"Renew stack {group}", {}),
+            (socket_port, claim_name, "Claim port", {"#field-port": socket_port, "#field-bind": socket_bind}),
+        ):
             with self.subTest(search=term):
                 target = page.get_by_role("button", name=name, exact=True)
                 box = search_box(page)
@@ -2596,6 +2632,8 @@ class DenseTests(ConsoleTestCase):
                 dialog = page.get_by_role("dialog")
                 await expect(dialog).to_be_visible()
                 await expect(dialog).to_have_accessible_name(title)
+                for field, value in prefilled.items():
+                    await expect(dialog.locator(field)).to_have_value(value)
                 await page.keyboard.press("Escape")
                 await expect(dialog).to_be_hidden()
                 await expect(target).to_be_focused()

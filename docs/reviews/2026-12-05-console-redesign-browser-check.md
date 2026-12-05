@@ -3,8 +3,10 @@
 **Date:** 2026-12-05 · **Ran on:** `bb2c427` (tasks 9.1–9.4 merged) plus this
 task's tests, in the commit that adds this record; run again by task R2cd-F
 (the batch R2c and R2d review fixes) on `be7ee05` with that task's changes,
-and the palette table, the dense layouts and the results below are from that
-run · **Dev mode:** mvp ·
+which gave the dense layouts below, and again by task R2-F2 (the minor rows of
+the re-review) on `82811e5` with that task's test changes, which gave the
+palette table and the results below; task R2-F2 changed no product code ·
+**Dev mode:** mvp ·
 **Plan:** the [console redesign plan](../plans/2026-12-04-console-redesign-plan.md),
 row 9.5 and the table "Acceptance evidence on the integrated binary".
 
@@ -51,13 +53,12 @@ New tests from this task are marked **new**.
 
 ## Row 2 — Mutations and concurrency
 
-Every write test below that drives the page compares the request Chromium
+A write test below that uses `assert_write` compares the request Chromium
 sent (method, path, query, `If-Match`, token, Origin, `Content-Type` and JSON
-body) with the handler in `crates/troll/src/serve/api.rs` and reads the
-result back with `troll list --json`, `troll app list --json` or
-`troll zone list --json`; each `LiveWriteTests` test also counts the writes
-the page sent. The `LiveGuardTests` HTTP test sends its requests from Python
-and checks each status, error message and the registry file's bytes.
+body) with the request the test expects; each `LiveWriteTests` test also
+counts the writes the page sent. The `LiveGuardTests` HTTP test sends its
+requests from Python and checks each status, error message and the registry
+file's bytes.
 
 | Requirement | Test | Reads |
 |---|---|---|
@@ -113,7 +114,7 @@ and checks each status, error message and the registry file's bytes.
 |---|---|---|
 | Same fixture, font size and viewport; List at least the table's full entries within one row | **new** `test_views.py` `DenseTests.test_list_fits_the_table_baseline_in_the_same_area` | Controlled listener view over the live registry |
 | All entries and actions reachable | **new** `DenseTests.test_narrow_and_zoomed_layouts_keep_every_action_reachable`; `DenseCaseTests.test_console_renders_expected_sections_states_and_drift` | Controlled listener view |
-| Search for and operate the last entry and a middle stack by keyboard | **new** `DenseTests.test_keyboard_operates_the_last_entry_and_a_middle_stack`, at 1280 × 900, at 360 × 780 and at 640 × 450 with device scale 2: the last lease's release and the middle stack's renew, each found by its accessible name before the search; Tab from the search box, Enter, a dialog named with the lease's port or the stack, Escape, focus back on the control. The last lease stands in for the page's last entry: the entries after it are unregistered sockets, whose one action opens the **Claim port** form, and red zones, which the search does not match | Controlled listener view |
+| Search for and operate the last entry and a middle stack by keyboard | **new** `DenseTests.test_keyboard_operates_the_last_entry_and_a_middle_stack`, at 1280 × 900, at 360 × 780 and at 640 × 450 with device scale 2: the last lease's release, the middle stack's renew and the last unregistered socket's claim, each found by its accessible name before the search; Tab from the search box, Enter, a dialog named with the lease's port, the stack, or **Claim port**, Escape, focus back on the control. The claim dialog's port and bind fields hold the socket's port and bind. The red zones after the last socket are not matched by the search | Controlled listener view |
 | Scroll and focus survive a refresh | **new** `DenseTests.test_scroll_and_focus_survive_a_refresh` (Cards and List at the same three sizes; the focused control's focus key is present before the refresh and equal after it); `SyntheticViewTests.test_entry_focus_survives_a_poll` | Controlled |
 | Narrow viewport and 200% zoom | **new** `DenseTests.test_narrow_and_zoomed_layouts_keep_every_action_reachable` (360 × 780; 640 × 450 at device scale 2) | Controlled listener view |
 | Narrow-screen List rule (R2b row RH4) | same test, List on both screens: rows in a list do not overlap, no row's `scrollHeight` exceeds its `clientHeight` by more than 1 px, name, notes, facts, bind and zone ranges are not cut or ellipsized, rows differ in height, a focused row draws no focus panel | Controlled listener view |
@@ -123,7 +124,7 @@ and checks each status, error message and the registry file's bytes.
 | Visible focus | `PresentationTests.test_every_tab_stop_shows_focus`; the narrow and zoom test (`:focus-visible` and a 2 px outline on the returned control) | Controlled |
 | Reduced motion | `PresentationTests.test_reduced_motion_is_flat_and_stationary`; the narrow and zoom test (no running animation, both screens) | Controlled |
 | Forced colours | `PresentationTests.test_forced_colours_keep_controls_legible`; `PaletteTests.test_pressed_filter_label_is_underlined_in_forced_colours`; the narrow and zoom test (layout checks repeated on both screens) | Controlled |
-| No clipped action, hidden duplicate focus target or page-wide horizontal scroll | the narrow and zoom test (both screens, both layouts; the registry's controls and the page's own: search, process kind, listener, Cards, List, theme, Refresh now, Pause refresh, the four drift filters, and **Preview sweep** on the Console); `PresentationTests.test_list_rows_are_compact_and_aligned` (overflow at three widths, and every List row's actions inside its actions column) | Controlled |
+| No clipped action, hidden duplicate focus target or page-wide horizontal scroll | the narrow and zoom test (both screens, both layouts; the registry's controls and the page's own: search, process kind, listener, Cards, List, theme, Refresh now, Pause refresh, the four drift filters, and **Preview sweep** on the Console); `PresentationTests.test_list_rows_are_compact_and_aligned` (overflow at three widths, and the edges of every List row's actions inside its actions column) | Controlled |
 | Isolation at scale (R2a ruling, row m4) | **new** `DenseTests.test_bidirectional_text_stays_isolated_at_scale`: every bidirectional text the dense fixture puts in a field the page renders (service or purpose, claim owner, lease holder, and the process owner of a registered or an unclaimed socket), with its own isolates and override, equals the text of a `bdi dir="auto"` in its entry on both screens, and each bidirectional zone reason equals one in its zone entry on the Console | Controlled listener view |
 
 ### Both dense layouts
@@ -178,22 +179,22 @@ Text pairs use the 4.5:1 threshold, boundary and focus pairs 3:1.
 
 | Palette | Pairs measured | Text pairs | Lowest text ratio | Boundary and focus pairs | Lowest boundary ratio | Failures |
 |---|---|---|---|---|---|---|
-| Slate | 133 | 82 | 4.81 (Pressed layout text / hover fill) | 51 | 4.58 (Primary edge / resting fill) | 0 |
-| Graphite | 133 | 82 | 5.20 (Pressed layout text / hover fill) | 51 | 4.70 (Primary edge / resting fill) | 0 |
-| Harbor | 133 | 82 | 4.96 (Pressed layout text / hover fill) | 51 | 5.05 (Refresh edge / resting fill) | 0 |
-| Daylight | 133 | 82 | 4.77 (Listening pill) | 51 | 3.18 (Primary edge / resting fill) | 0 |
-| Meridian | 133 | 82 | 4.86 (Pressed layout text / hover fill) | 51 | 3.29 (Primary edge / resting fill) | 0 |
-| Parchment | 133 | 82 | 4.58 (Pressed layout text / hover fill) | 51 | 3.22 (Primary edge / resting fill) | 0 |
-| System light | 133 | 82 | 4.77 (Listening pill) | 51 | 3.18 (Primary edge / resting fill) | 0 |
-| System dark | 133 | 82 | 4.81 (Pressed layout text / hover fill) | 51 | 4.58 (Primary edge / resting fill) | 0 |
+| Slate | 134 | 83 | 4.81 (Pressed layout text / hover fill) | 51 | 4.58 (Primary edge / resting fill) | 0 |
+| Graphite | 134 | 83 | 5.20 (Pressed layout text / hover fill) | 51 | 4.70 (Primary edge / resting fill) | 0 |
+| Harbor | 134 | 83 | 4.96 (Pressed layout text / hover fill) | 51 | 5.05 (Refresh edge / resting fill) | 0 |
+| Daylight | 134 | 83 | 4.77 (Listening pill) | 51 | 3.18 (Primary edge / resting fill) | 0 |
+| Meridian | 134 | 83 | 4.86 (Pressed layout text / hover fill) | 51 | 3.29 (Primary edge / resting fill) | 0 |
+| Parchment | 134 | 83 | 4.58 (Pressed layout text / hover fill) | 51 | 3.22 (Primary edge / resting fill) | 0 |
+| System light | 134 | 83 | 4.77 (Listening pill) | 51 | 3.18 (Primary edge / resting fill) | 0 |
+| System dark | 134 | 83 | 4.81 (Pressed layout text / hover fill) | 51 | 4.58 (Primary edge / resting fill) | 0 |
 
 The test measures the same pairs for every palette and asserts that System
 light's measured colours equal Daylight's and System dark's equal Slate's,
 pair for pair. The task 9.5 version of this table gave System dark 133 pairs
-and 50 boundary pairs; that run's log holds 134 and 51 System dark rows, one
-of them with other output of the run written onto the end of its line.
-Task R2cd-F removed one text pair, the **Listening now** tile's note, with the
-note itself.
+and 50 boundary pairs. Task R2cd-F removed one text pair, the **Listening now**
+tile's note, with the note itself; task R2-F2 added one, the lease note in its
+ordinary state (no lease within five minutes: `Lease calm note / tile`, from
+6.42:1 on Slate to 7.53:1 on Parchment).
 
 The test also prints a wrong-token regression pair (Daylight page heading with
 the wrong canvas ink, 1.00:1, FAIL), which the test expects to fail; it is not
@@ -205,7 +206,7 @@ in the table above.
 |---|---|
 | `CARGO_NET_OFFLINE=true just ci` | exit 0; `test result` lines summed: 26 suites, 562 passed, 0 failed |
 | `cargo build -p troll` | exit 0, the dev profile finished |
-| full browser suite, as given under "How it ran" | `Ran 107 tests in 216.712s`, `OK` (79 tests before task 9.5, 23 added by task 9.5, 3 by task R2b-F and 2 by task R2cd-F) |
+| full browser suite, as given under "How it ran" | `Ran 107 tests in 222.137s`, `OK` (79 tests before task 9.5, 23 added by task 9.5, 3 by task R2b-F and 2 by task R2cd-F; task R2-F2 added none) |
 
 New tests from task 9.5 by file: `test_mutations.py` 13, `test_console.py` 5,
 `test_views.py` 5. Task R2cd-F added
@@ -216,4 +217,4 @@ in `test_views.py`.
 
 ## Product failures
 
-None of the matrix requirements above failed against `bb2c427`.
+None of the matrix requirements above failed in the runs this record reports: task R2cd-F's, for the dense layouts, and task R2-F2's, for the palette table and the results.
