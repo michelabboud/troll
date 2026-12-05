@@ -5,13 +5,22 @@ import json
 import re
 import socket as net
 import subprocess
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.async_api import expect
 
 from fixture import CLAIM_PORT, CLAIM_PROJECT, LOOPBACK, RELEASE_APP, WAIT_SECONDS
-from scale_fixture import DENSE, open_scale_console, running_scale_troll, seed_scale_case
+from scale_fixture import (
+    DENSE,
+    DENSITY_AREA_PX,
+    DENSITY_VIEWPORT,
+    measure_entry_density,
+    open_scale_console,
+    running_scale_troll,
+    seed_scale_case,
+)
 from test_console import (
     CLAIM_PATH,
     LISTED_PORTS_EFFECT,
@@ -2135,6 +2144,91 @@ class PresentationTests(SyntheticPage):
             await expect(project(page, "fresh").get_by_role("button", name=re.compile("Release app"))).to_have_count(0)
 
 
+# The shipped table layout measured by task 9.2 on the same fixture, viewport and
+# area: docs/reviews/2026-12-05-console-density-baseline.md, "Results".
+TABLE_BASELINE_FONT = "14px"
+TABLE_BASELINE = {
+    "apps": {"fit_from_section_top": 5, "fit_rows_only": 7, "fit_at_median_height": 8},
+    "services_and_singles": {"fit_from_section_top": 3, "fit_rows_only": 4, "fit_at_median_height": 4},
+    "leases": {"fit_from_section_top": 4, "fit_rows_only": 7, "fit_at_median_height": 6},
+    "unclaimed": {"fit_from_section_top": 10, "fit_rows_only": 11, "fit_at_median_height": 11},
+    "zones": {"fit_from_section_top": 0, "fit_rows_only": 1, "fit_at_median_height": 1},
+}
+NARROW_VIEWPORT = {"width": 360, "height": 780}
+# 200% zoom of the desktop viewport: half the CSS pixels at twice the device scale.
+ZOOMED_VIEWPORT = {"width": DENSITY_VIEWPORT["width"] // 2, "height": DENSITY_VIEWPORT["height"] // 2}
+
+# Every control on the visible screen: whether it fits inside the viewport and
+# inside every ancestor that clips it, whether a focusable element is invisible,
+# and whether it has an accessible name; plus the page-wide horizontal overflow.
+REACHABILITY = """() => {
+    const shown = node => node.getClientRects().length > 0;
+    const tabbable = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+        .filter(node => !node.disabled && node.tabIndex >= 0 && !node.closest('[hidden], dialog:not([open]), [inert]'));
+    const controls = [...document.querySelectorAll('#registry-rows :is(a[href], button)')]
+        .filter(node => !node.closest('[hidden]'));
+    const width = document.documentElement.clientWidth;
+    const clipped = controls.filter(node => {
+        const box = node.getBoundingClientRect();
+        if (!box.width || !box.height || box.left < -0.5 || box.right > width + 0.5) return true;
+        for (let at = node.parentElement; at; at = at.parentElement) {
+            const style = getComputedStyle(at);
+            if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+            const edge = at.getBoundingClientRect();
+            if (box.left < edge.left - 0.5 || box.right > edge.right + 0.5) return true;
+            if (style.overflowY !== 'visible' && (box.top < edge.top - 0.5 || box.bottom > edge.bottom + 0.5)) return true;
+        }
+        return false;
+    }).map(node => node.getAttribute('aria-label') || node.textContent.trim());
+    const hiddenFocus = tabbable.filter(node => {
+        if (node.matches('.skip')) return false;
+        const style = getComputedStyle(node);
+        return !shown(node) || style.visibility !== 'visible' || Number(style.opacity) === 0;
+    }).map(node => node.id || node.getAttribute('aria-label') || node.textContent.trim());
+    const unnamed = controls.filter(node => !(node.getAttribute('aria-label') || node.textContent.trim()))
+        .map(node => node.outerHTML.slice(0, 80));
+    return {controls: controls.length, clipped, hiddenFocus, unnamed,
+            overflow: document.documentElement.scrollWidth - width};
+}"""
+
+# Visible List rows on a narrow screen: rows in one list that overlap the next,
+# and value fields that clip or ellipsize their text.
+NARROW_LIST_ROWS = """() => {
+    const lists = [...document.querySelectorAll('#registry-rows .entries')].filter(node => node.getClientRects().length);
+    const overlaps = [], cut = [], heights = [];
+    for (const list of lists) {
+        const rows = [...list.querySelectorAll(':scope > .entry')];
+        rows.forEach((row, index) => {
+            const box = row.getBoundingClientRect();
+            heights.push(box.height);
+            const next = rows[index + 1]?.getBoundingClientRect();
+            if (next && box.bottom > next.top + 0.5) overlaps.push(`${row.id} over ${rows[index + 1].id}`);
+            for (const field of row.querySelectorAll('.entry-name, .entry-notes, .entry-facts, .bind, .zone-ranges')) {
+                const style = getComputedStyle(field);
+                if (field.scrollWidth > field.clientWidth + 1 || style.textOverflow === 'ellipsis' && style.overflow !== 'visible'
+                    || style.whiteSpace === 'nowrap') cut.push(`${row.id} ${field.className}`);
+            }
+        });
+    }
+    return {rows: heights.length, overlaps, cut, tallest: Math.max(...heights), shortest: Math.min(...heights)};
+}"""
+
+# Each visible entry's isolated text, keyed by its port and bind.
+ISOLATED_ENTRY_TEXT = """() => {
+    const found = {};
+    for (const entry of document.querySelectorAll('#registry-rows .entry')) {
+        if (!entry.getClientRects().length) continue;
+        const port = entry.querySelector('.entry-port .port')?.textContent;
+        const bind = entry.querySelector('.entry-port .bind')?.textContent;
+        const texts = [...entry.querySelectorAll('bdi')]
+            .filter(node => node.dir === 'auto' && node.childElementCount === 0)
+            .map(node => node.textContent);
+        (found[`${port}/${bind}`] ??= []).push(...texts);
+    }
+    return found;
+}"""
+
+
 class DenseTests(ConsoleTestCase):
     def setUp(self):
         super().setUp()
@@ -2156,3 +2250,167 @@ class DenseTests(ConsoleTestCase):
                     names = await page.evaluate(WRITE_NAMES)
                     self.assertGreater(len(names), 100)
                     self.assertEqual(sorted(name for name in set(names) if names.count(name) > 1), [])
+
+    # -- Task 9.5: density and access on the dense registry -----------------
+
+    async def dense_page(self, viewport, scale=1):
+        context = await self.browser.new_context(viewport=viewport, device_scale_factor=scale)
+        self.addAsyncCleanup(context.close)
+        page = await context.new_page()
+        page.set_default_timeout(WAIT_SECONDS * 1_000)
+        await open_scale_console(page, self.troll, self.expected)
+        return page
+
+    async def test_list_fits_the_table_baseline_in_the_same_area(self):
+        page = await self.dense_page(DENSITY_VIEWPORT)
+        self.assertEqual(await page.evaluate("getComputedStyle(document.documentElement).fontSize"),
+                         TABLE_BASELINE_FONT)
+        measured = {}
+        for layout in ("Cards", "List"):
+            await page.get_by_role("button", name=layout, exact=True).click()
+            await expect(page.locator("#registry-rows")).to_have_class(
+                "list-view" if layout == "List" else re.compile(r"^(?!.*list-view)"))
+            measured[layout] = await measure_entry_density(page)
+        print(f"\nDensity, {DENSITY_VIEWPORT['width']} x {DENSITY_VIEWPORT['height']}, "
+              f"{DENSITY_AREA_PX} px area: {json.dumps(measured, sort_keys=True)}")
+        for section, baseline in TABLE_BASELINE.items():
+            listed = measured["List"][section]
+            with self.subTest(section=section):
+                self.assertEqual(listed["entries"], self.expected["sections"][section]["entries"])
+                self.assertEqual(listed["max_entries_per_row"], 1)
+                for figure, table in baseline.items():
+                    self.assertGreaterEqual(listed[figure], table - 1, figure)
+
+    async def test_narrow_and_zoomed_layouts_keep_every_action_reachable(self):
+        for label, viewport, scale in (("narrow", NARROW_VIEWPORT, 1), ("200% zoom", ZOOMED_VIEWPORT, 2)):
+            page = await self.dense_page(viewport, scale)
+            for screen in ("Console", "Apps and local ports"):
+                await page.get_by_role("link", name=screen, exact=True).click()
+                await expect(page.locator("main > h1")).to_have_text(
+                    "Port registry" if screen == "Console" else "Apps and local ports")
+                for layout in ("Cards", "List"):
+                    with self.subTest(view=label, screen=screen, layout=layout):
+                        await page.get_by_role("button", name=layout, exact=True).click()
+                        found = await page.evaluate(REACHABILITY)
+                        self.assertGreater(found["controls"], 100)
+                        self.assertLessEqual(found["overflow"], 0)
+                        self.assertEqual(found["clipped"], [])
+                        self.assertEqual(found["hiddenFocus"], [])
+                        self.assertEqual(found["unnamed"], [])
+                        if layout == "List":
+                            await self.check_narrow_list_rows(page)
+            with self.subTest(view=label, check="keyboard"):
+                await self.check_keyboard_dialog_and_skip_link(page)
+            with self.subTest(view=label, check="reduced motion and forced colours"):
+                await page.emulate_media(reduced_motion="reduce", forced_colors="active")
+                for layout in ("Cards", "List"):
+                    await page.get_by_role("button", name=layout, exact=True).click()
+                    found = await page.evaluate(REACHABILITY)
+                    self.assertLessEqual(found["overflow"], 0)
+                    self.assertEqual((found["clipped"], found["hiddenFocus"]), ([], []))
+                    self.assertEqual(await page.evaluate("() => document.getAnimations().length"), 0)
+
+    async def check_narrow_list_rows(self, page):
+        """The narrow-screen List rule: rows grow to show whole values and do not overlap."""
+        rows = await page.evaluate(NARROW_LIST_ROWS)
+        self.assertGreater(rows["rows"], 50)
+        self.assertEqual(rows["overlaps"], [])
+        self.assertEqual(rows["cut"], [])
+        # Some long fixture values wrap onto more lines: the rows are not one fixed height.
+        self.assertGreater(rows["tallest"], rows["shortest"])
+        entry = page.locator("#registry-rows .entry:visible").first
+        await entry.get_by_role("button").first.focus()
+        self.assertEqual(await entry.evaluate("node => getComputedStyle(node, '::before').content"), "none")
+
+    async def check_keyboard_dialog_and_skip_link(self, page):
+        await page.get_by_role("link", name="Console", exact=True).click()
+        await page.get_by_role("button", name="List", exact=True).click()
+        # The first control after the skip link, then one step back by keyboard.
+        await page.locator("#theme-picker").focus()
+        await page.keyboard.press("Shift+Tab")
+        skip = page.get_by_role("link", name="Skip to registry")
+        await expect(skip).to_be_focused()
+        await expect(skip).to_be_in_viewport()
+        await page.keyboard.press("Enter")
+        await expect(page.locator("#console")).to_be_focused()
+        opener = page.locator("#lease-rows .entry").last.get_by_role("button", name=re.compile(r"^Release "))
+        await opener.focus()
+        await page.keyboard.press("Enter")
+        dialog = page.get_by_role("dialog")
+        await expect(dialog).to_be_visible()
+        await expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+        await expect(dialog.get_by_role("button", name="Cancel")).to_be_in_viewport()
+        await page.keyboard.press("Escape")
+        await expect(dialog).to_be_hidden()
+        await expect(opener).to_be_focused()
+        self.assertTrue(await opener.evaluate("node => node.matches(':focus-visible')"))
+        self.assertGreaterEqual(float(await opener.evaluate("node => parseFloat(getComputedStyle(node).outlineWidth)")), 2)
+
+    async def test_keyboard_operates_the_last_entry_and_a_middle_stack(self):
+        page = await self.dense_page(DENSITY_VIEWPORT)
+        last = page.locator("#lease-rows .entry").last
+        port = await last.locator(".entry-port .port").inner_text()
+        stacks = page.locator("#lease-rows article.group")
+        count = await stacks.count()
+        self.assertGreaterEqual(count, 3)
+        renew = stacks.nth(count // 2).get_by_role("button", name=re.compile(r"^Renew stack "))
+        group = (await renew.get_attribute("aria-label")).removeprefix("Renew stack ")
+        for term, target in ((port, last.get_by_role("button", name=re.compile(r"^Release lease "))),
+                             (group, page.get_by_role("button", name=f"Renew stack {group}", exact=True))):
+            with self.subTest(search=term):
+                box = search_box(page)
+                await box.focus()
+                await page.keyboard.press("Control+A")
+                await page.keyboard.type(term)
+                await expect(target).to_be_visible()
+                name = await target.get_attribute("aria-label")
+                for _ in range(200):
+                    await page.keyboard.press("Tab")
+                    if await page.evaluate("() => document.activeElement.getAttribute('aria-label')") == name:
+                        break
+                await expect(target).to_be_focused()
+                await page.keyboard.press("Enter")
+                dialog = page.get_by_role("dialog")
+                await expect(dialog).to_be_visible()
+                await page.keyboard.press("Escape")
+                await expect(dialog).to_be_hidden()
+                await expect(target).to_be_focused()
+        await search_box(page).fill("")
+
+    async def test_scroll_and_focus_survive_a_refresh(self):
+        page = await self.dense_page(DENSITY_VIEWPORT)
+        for layout in ("Cards", "List"):
+            with self.subTest(layout=layout):
+                await page.get_by_role("button", name=layout, exact=True).click()
+                target = page.locator("#lease-rows .entry").nth(10).get_by_role("button", name=re.compile(r"^Edit "))
+                await target.focus()
+                await target.evaluate("node => node.scrollIntoView({block: 'center'})")
+                key = await target.get_attribute("data-focus-key")
+                before = await page.evaluate("() => window.scrollY")
+                self.assertGreater(before, 0)
+                stamp = await page.locator("#last-refresh").get_attribute("datetime")
+                await page.evaluate("() => refresh({fresh: true})")
+                await expect(page.locator("#last-refresh")).not_to_have_attribute("datetime", stamp)
+                self.assertEqual(await page.evaluate("() => document.activeElement.dataset.focusKey"), key)
+                self.assertLessEqual(abs(await page.evaluate("() => window.scrollY") - before), 1)
+
+    async def test_bidirectional_text_stays_isolated_at_scale(self):
+        page = await self.dense_page(DENSITY_VIEWPORT)
+        texts = {}
+        for entry in self.expected["entries"].values():
+            if entry["text_kind"] == "bidirectional" and entry["section"] != "apps":
+                texts.setdefault((str(entry["port"]), entry["bind"]), set()).add(entry["text"])
+            for owner in entry.get("owners") or []:
+                if any(unicodedata.bidirectional(char) in ("R", "AL") for char in owner["name"]):
+                    texts.setdefault((str(entry["port"]), entry["bind"]), set()).add(owner["name"])
+        # The texts carry their own isolates and overrides: the comparison keeps them.
+        self.assertTrue(any("\u2067" in text for found in texts.values() for text in found))
+        self.assertTrue(any("\u202e" in text for found in texts.values() for text in found))
+        for screen in ("Console", "Apps and local ports"):
+            with self.subTest(screen=screen):
+                await page.get_by_role("link", name=screen, exact=True).click()
+                shown = await page.evaluate(ISOLATED_ENTRY_TEXT)
+                missing = {where: sorted(found - set(shown.get(f"{where[0]}/{where[1]}", [])))
+                           for where, found in texts.items()}
+                self.assertEqual({where: left for where, left in missing.items() if left}, {})
+                self.assertGreaterEqual(len(texts), 10)

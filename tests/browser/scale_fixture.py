@@ -35,7 +35,8 @@ reports them. Lease ports are chosen by troll's allocator and are read back
 from its reply; every other port is pinned by the fixture.
 
 Run `python tests/browser/scale_fixture.py` from the repository root to print
-the density measurement of the console's default (Cards) view as JSON.
+the density measurement of the console's Cards view as JSON, or
+`python tests/browser/scale_fixture.py List` for the List view.
 """
 
 import asyncio
@@ -530,7 +531,7 @@ async def measure_entry_density(page) -> dict:
     return {name: await measure_density(page, *selectors) for name, selectors in ENTRY_LAYOUT.items()}
 
 
-async def _baseline() -> dict:
+async def _baseline(layout: str = "Cards") -> dict:
     from playwright.async_api import async_playwright
 
     with running_scale_troll(DENSE) as (troll, expected):
@@ -540,9 +541,11 @@ async def _baseline() -> dict:
                 page = await browser.new_page(viewport=DENSITY_VIEWPORT)
                 page.set_default_timeout(WAIT_SECONDS * 1_000)
                 await open_scale_console(page, troll, expected)
+                await page.get_by_role("button", name=layout, exact=True).click()
                 root_font = await page.evaluate("getComputedStyle(document.documentElement).fontSize")
                 return {
                     "viewport": DENSITY_VIEWPORT, "area_px": DENSITY_AREA_PX, "root_font_size": root_font,
+                    "layout": layout,
                     "browser": browser.version, "case": expected["case"],
                     "port_entries": expected["port_entries"], "sections": await measure_entry_density(page),
                 }
@@ -551,5 +554,9 @@ async def _baseline() -> dict:
 
 
 if __name__ == "__main__":
-    json.dump(asyncio.run(_baseline()), sys.stdout, indent=2)
+    # An optional argument, Cards or List, selects the layout; Cards is the default.
+    chosen = sys.argv[1] if len(sys.argv) > 1 else "Cards"
+    if chosen not in ("Cards", "List"):
+        sys.exit("usage: scale_fixture.py [Cards|List]")
+    json.dump(asyncio.run(_baseline(chosen)), sys.stdout, indent=2)
     sys.stdout.write("\n")
