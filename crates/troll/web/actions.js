@@ -729,7 +729,7 @@ function openClaimEdit(opener, target) {
   if (!entry) throw new Error("This claim is gone. Open a current row to edit a claim.");
   let original = entry;
   openAction(opener, {
-    title: row => row.component ? ["Edit ", isolatedText(row.component)] :
+    title: row => row.component ? ["Edit ", isolatedText(row.component), ` on ${portLabel(row)}`] :
       [`Edit claim on ${portLabel(row)} · `, isolatedText(row.service)],
     description: [isolatedText(entry.project), ` · Port ${entry.port}${bindNote(entry)}`], submit: "Save claim", base: entry,
     renderFields: row => claimForm(row, true),
@@ -752,7 +752,7 @@ function claimScope(row) {
 
 function openClaimRelease(opener, entry) {
   openAction(opener, {
-    title: row => row.component ? ["Remove component ", isolatedText(row.component)] :
+    title: row => row.component ? ["Remove component ", isolatedText(row.component), ` on ${portLabel(row)}`] :
       [`Release ${portLabel(row)} · `, isolatedText(row.service)],
     submit: "Confirm removal", danger: true, tagRequired: true,
     scope: () => claimScope(selectedClaim(entry)),

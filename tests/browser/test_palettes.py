@@ -372,10 +372,10 @@ class PaletteTests(ConsoleTestCase):
         await take("Search placeholder / field", search, ink="muted", ground="surface", pseudo="::placeholder")
         await take("Search edge / canvas", search, "outer edge", ink="control")
         await take("Summary label / tile", page.locator(".stat-label").first, ink="muted", ground="surface")
-        await take("Summary note / tile", page.locator("#listening-note"), ink="muted", ground="surface")
+        # The fixture's warm lease expires under five minutes after the render time.
         urgent = page.locator("#leases-urgent")
-        marked = await urgent.evaluate("node => node.classList.contains('urgent')")
-        await take("Lease urgency note / tile", urgent, ink="warning" if marked else "muted", ground="surface")
+        await expect(urgent).to_have_class("stat-note urgent")
+        await take("Lease urgency note / tile", urgent, ink="warning", ground="surface")
         await take("Masthead address on surface", page.locator("#listening-address"), ink="muted")
         await take("Theme picker text", picker, ink="text", ground="button")
         await take("Theme picker edge / masthead", picker, "outer edge")

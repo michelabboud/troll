@@ -237,7 +237,7 @@ class LiveReleaseTests(ConsoleTestCase):
         app_ports = [row["port"] for row in entries]
         for kind, opener, title, ports, description in (
             ("component", f"Remove component {component_target}",
-             f"Remove component {RELEASE_COMPONENT}", [port],
+             f"Remove component {RELEASE_COMPONENT} on port {port}", [port],
              f"Remove the {RELEASE_COMPONENT} component of {RELEASE_APP} on port {port} "
              f"from the registry. {SINGLE_PORT_EFFECT}"),
             ("shared service", f"Release {SHARED_PROJECT} on port {SHARED_PORT}",
@@ -675,20 +675,62 @@ HOSTILE_TEXT = "<img src=x onerror=alert(1)>"
 # Arabic, a right-to-left override and an isolate, written as escapes.
 BIDI_TEXT = "\u062e\u062f\u0645\u0629 \u202etxt.exe\u202c \u2067mixed\u2069"
 
-# Recorded before the page's scripts run: CSP violations and every listener
-# registration on a static element, the window or the document.
+# Every addEventListener call, recorded before the page's scripts run and keyed
+# by node identity, so a node without an id counts as well as one with an id.
+# Only DOM nodes and the window are recorded.
+# `window.listenerRegistrations()` returns the registrations on the page's own
+# markup (the nodes present when parsing ends, before the deferred scripts run,
+# plus the window and the document) as "node:type" in call order, and every
+# node, static or built at runtime, that has one event type registered twice.
+RECORD_LISTENERS = """() => {
+    const add = EventTarget.prototype.addEventListener;
+    const log = [];
+    let staticNodes = null;
+    const describe = node => node === window ? 'window' : node === document ? 'document'
+        : node.id ? `#${node.id}` : node.localName + [...(node.attributes ?? [])]
+            .filter(attribute => attribute.name.startsWith('data-') || attribute.name === 'href')
+            .map(attribute => `[${attribute.name}="${attribute.value}"]`).join('');
+    EventTarget.prototype.addEventListener = function(type, ...rest) {
+        // DOM nodes and the window; not the abort signals that several requests share.
+        if (this instanceof Node || this === window) log.push({node: this, type, key: `${describe(this)}:${type}`});
+        return add.call(this, type, ...rest);
+    };
+    add.call(document, 'readystatechange', () => {
+        if (document.readyState === 'interactive') {
+            staticNodes = new Set([window, document, ...document.querySelectorAll('*')]);
+        }
+    });
+    window.listenerRegistrations = () => {
+        const counts = new Map();
+        for (const {node, type, key} of log) {
+            const types = counts.get(node) ?? new Map();
+            types.set(type, {key, count: (types.get(type)?.count ?? 0) + 1});
+            counts.set(node, types);
+        }
+        const duplicates = [...counts.values()].flatMap(types => [...types.values()])
+            .filter(({count}) => count > 1).map(({key, count}) => `${key} x${count}`);
+        return {
+            ready: staticNodes !== null, total: log.length, duplicates,
+            static: log.filter(({node}) => staticNodes?.has(node)).map(({key}) => key),
+        };
+    };
+}"""
+
+# The static controls without an id: a registration on each must be recorded.
+UNNAMED_STATIC_CONTROLS = (
+    'a[href="/"][data-screen="console"]:click', 'a[href="/?screen=apps"][data-screen="apps"]:click',
+    'button[data-drift="claimed_silent"]:click', 'button[data-drift="leases_expiring"]:click',
+    'button[data-drift="listening_unclaimed"]:click', 'button[data-drift="zone_conflicts"]:click',
+    'button[data-density="cards"]:click', 'button[data-density="list"]:click',
+)
+
+# Recorded before the page's scripts run: CSP violations and every listener registration.
 RECORD_PAGE = """() => {
     window.cspViolations = [];
     document.addEventListener('securitypolicyviolation', event => {
         window.cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`);
     });
-    window.registrations = [];
-    const add = EventTarget.prototype.addEventListener;
-    EventTarget.prototype.addEventListener = function(type, ...rest) {
-        const owner = this === window ? 'window' : this === document ? 'document' : this.id;
-        if (owner) window.registrations.push(`${owner}:${type}`);
-        return add.call(this, type, ...rest);
-    };
+    (""" + RECORD_LISTENERS + """)();
 }"""
 
 # Inline style and event-handler attributes anywhere in the live document.
@@ -743,18 +785,29 @@ class LiveInstallationTests(ConsoleTestCase):
                         for name, value in BROWSER_HEADERS.items():
                             self.assertEqual(asset_headers.get(name), value, f"{asset} {name}")
                         body = await responses[asset].text()
-                        self.assertNotIn(self.troll.session_token(), body, asset)
+                        self.assertFalse(self.troll.session_token() in body, f"{asset} holds the session token")
 
                     # Every request stays on the service's origin, and none fetches a font.
                     self.assertEqual([request.url for request in requests
                                       if not request.url.startswith(self.troll.origin + "/")], [])
                     self.assertEqual([request.url for request in requests if request.resource_type == "font"], [])
                     # One startup refresh: each of the four reads once, with the poll clock paused.
-                    reads = [urlsplit(request.url).path for request in requests
-                             if urlsplit(request.url).path.startswith("/api/")]
-                    self.assertEqual(sorted(reads), sorted([PORTS, "/api/v1/drift", APPS, "/api/v1/zones"]))
-                    registrations = await page.evaluate("() => window.registrations")
-                    self.assertEqual(sorted({key for key in registrations if registrations.count(key) > 1}), [])
+                    startup = sorted([PORTS, "/api/v1/drift", APPS, "/api/v1/zones"])
+                    self.assertEqual(self.reads(requests), startup)
+                    # A read scheduled by a timer would run before the first poll is due.
+                    await page.clock.run_for(POLL_INTERVAL_MS - 1)
+                    await asyncio.sleep(0.5)
+                    self.assertEqual(self.reads(requests), startup)
+                    # The poll itself reads all four once more.
+                    stamp = await page.locator("#last-refresh").get_attribute("datetime")
+                    await page.clock.run_for(1)
+                    await expect(page.locator("#last-refresh")).not_to_have_attribute("datetime", stamp)
+                    self.assertEqual(self.reads(requests), sorted(startup * 2))
+                    registrations = await page.evaluate("() => window.listenerRegistrations()")
+                    self.assertTrue(registrations["ready"])
+                    self.assertEqual(registrations["duplicates"], [])
+                    for key in UNNAMED_STATIC_CONTROLS:
+                        self.assertEqual(registrations["static"].count(key), 1, key)
 
                     await self.check_registry_text(page, path)
                     self.assertEqual(await page.evaluate(DOCUMENT_INLINE_ATTRIBUTES), [])
@@ -767,6 +820,11 @@ class LiveInstallationTests(ConsoleTestCase):
                     self.assertEqual(await page.evaluate("() => window.cspViolations"), [])
                     self.assertEqual(errors, [])
                     self.assertEqual(dialogs, [])
+
+    @staticmethod
+    def reads(requests):
+        paths = (urlsplit(request.url).path for request in requests)
+        return sorted(path for path in paths if path.startswith("/api/"))
 
     async def check_registry_text(self, page, path):
         # The Console names a single claim by its project and shows the service as a
@@ -912,14 +970,16 @@ class LiveLinkTests(ConsoleTestCase):
     def setUp(self):
         super().setUp()
         self.sockets = {}
+        self.ipv6_unavailable = None
         for name, family, host in (("claimed", net.AF_INET, LOOPBACK), ("unclaimed", net.AF_INET, LOOPBACK),
                                    ("claimed-v6", net.AF_INET6, "::1")):
             listener = net.socket(family)
             self.addCleanup(listener.close)
             try:
                 listener.bind((host, 0))
-            except OSError:
+            except OSError as error:
                 if family == net.AF_INET6:
+                    self.ipv6_unavailable = f"::1 cannot be bound on this host: {error.strerror}"
                     continue
                 raise
             listener.listen()
@@ -930,6 +990,12 @@ class LiveLinkTests(ConsoleTestCase):
                 _, host, port = self.sockets[name]
                 self.troll.cli("claim", str(port), "--project", f"link-{name}", "--service", f"Link {name}",
                                "--bind", host, "--web", "/ui")
+
+    async def poll(self, page):
+        last_refresh = page.locator("#last-refresh")
+        previous = await last_refresh.get_attribute("datetime")
+        await page.clock.run_for(POLL_INTERVAL_MS)
+        await expect(last_refresh).not_to_have_attribute("datetime", previous)
 
     def assert_not_contacted(self):
         for name, (listener, _, _) in self.sockets.items():
@@ -946,21 +1012,21 @@ class LiveLinkTests(ConsoleTestCase):
             _, _, port = self.sockets["claimed"]
             link = page.get_by_role("link", name=f"Open link-claimed on port {port} (opens in a new tab)")
             await expect(link).to_have_attribute("href", f"http://127.0.0.1:{port}/ui")
-            if "claimed-v6" in self.sockets:
+            with self.subTest(case="IPv6 loopback claim"):
+                if self.ipv6_unavailable:
+                    self.skipTest(self.ipv6_unavailable)
                 _, _, v6 = self.sockets["claimed-v6"]
                 await expect(page.get_by_role("link", name=re.compile(rf"^Open link-claimed-v6 on port {v6}"))
                              ).to_have_attribute("href", f"http://[::1]:{v6}/ui")
             _, _, unclaimed = self.sockets["unclaimed"]
             await expect(page.get_by_role("button", name=f"Claim unregistered port {unclaimed} on {LOOPBACK}")
                          ).to_be_visible()
-            for layout in ("List", "Cards"):
-                await page.get_by_role("button", name=layout, exact=True).click()
-                await page.clock.run_for(POLL_INTERVAL_MS)
-            await page.get_by_role("link", name="Apps and local ports", exact=True).click()
-            await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
-            for layout in ("List", "Cards"):
-                await page.get_by_role("button", name=layout, exact=True).click()
-                await page.clock.run_for(POLL_INTERVAL_MS)
-            await expect(page.locator("#last-refresh")).not_to_have_text("Never")
+            for screen in ("Console", "Apps and local ports"):
+                await page.get_by_role("link", name=screen, exact=True).click()
+                await expect(page.locator("main > h1")).to_have_text(
+                    "Port registry" if screen == "Console" else screen)
+                for layout in ("List", "Cards"):
+                    await page.get_by_role("button", name=layout, exact=True).click()
+                    await self.poll(page)
             self.assertEqual([url for url in requests if not url.startswith(self.troll.origin + "/")], [])
             self.assert_not_contacted()

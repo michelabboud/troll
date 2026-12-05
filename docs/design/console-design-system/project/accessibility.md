@@ -95,7 +95,8 @@ served console.
 - User-supplied names use directional isolation to keep their text in order.
 - State pills pair their status words with a dot. Forced-colours mode keeps
   the dot outline and uses a system highlight for focus and selected edges.
-- Cards lift on hover with a transform transition. Under
-  `prefers-reduced-motion: reduce` they stay flat and still. Forced-colours
+- On hover a card's shadow changes, with a shadow transition; the card's
+  transform does not change. Under `prefers-reduced-motion: reduce` cards
+  have no transform and no transition. Forced-colours
   mode underlines the pressed layout button and restores the meter's native
   appearance.

@@ -65,42 +65,53 @@ kept when a fragment names a removed entry, and Back under an open dialog. `Sear
 the search box and the page's summary tiles. Search matches port, service or
 purpose, project, component, stack, claim owner or lease holder and process
 name, with every term required, and is checked on both screens. A test applies
-every pair of search, drift filter, process kind and listener state in both
-orders and compares the shown rows, the marked matches and the match summary
-with the intersection of the single filters; another checks that **Any
-listener state** clears only the listener state. The loading, incomplete-scan,
+every pair of search, drift filter, process kind (System included) and
+listener state in both orders, checks that both orders give the same shown
+rows, marked matches and match summary, and compares the marked matches and
+the number in the match summary with the intersection of the single filters;
+another checks that **Any listener state** clears only the listener state. The loading, incomplete-scan,
 stale, retry, empty and filtered-empty states are checked with a search
 typed. `SummaryTests` measures the five-minute urgency apart from the two-hour
-drift count (a lease at four minutes and one at ninety), and the zero-count ink.
+drift count (a lease at four minutes and one at ninety), the zero-count ink,
+and the top and bottom of the Zone conflicts tile against the tiles in its row.
 `PresentationTests` checks that a card and its controls do not move under the
 pointer on hover, that reduced motion leaves no transform, transition or
 animation, that controls keep text contrast, an edge and a focus outline in
 forced-colours mode, that every Tab stop on the Console and Apps screens shows
 focus, that List rows share a height and column positions with no horizontal
-overflow at three widths, that no listener is registered twice and the new
-controls work after two polls and in a paused tab, that the standalone leases
-have a labelled region, that action and dialog names include the bind on a
-shared port, and that **Release app** is offered only for a project in the
+overflow at three widths, that no node, with or without an id, has a listener
+for one event type registered twice, that the new controls work after two
+polls and in a paused tab, that the standalone leases are a labelled region on
+the Console and a group inside each project's Leases group on the Apps screen,
+that action and dialog names and the release and edit dialogs' sentences
+include the bind on a shared port, that zone conflict links include the bind
+on a shared port, and that **Release app** is offered only for a project in the
 apps read. `DenseTests` checks on the dense registry that no two write buttons
 share an accessible name on either screen. It measures the Cards and List
 layouts at the baseline's viewport and font size and compares each List
 section with the table figures in the density baseline, allowing one entry
 fewer. At a 360 px wide viewport and at 200% zoom it checks, on both screens
-and in both layouts, that every control in the registry fits inside the
+and in both layouts, that every control, in the registry and on the page
+(search, filters, selects, layout, theme, refresh and sweep), fits inside the
 viewport and inside every ancestor that clips it, that no focusable element is
 invisible, that every control has a name and that the page has no horizontal
-overflow; in List it checks that rows do not overlap and that names, notes,
-facts, binds and zone ranges are not cut, and that a focused row draws no
-focus panel. It reaches the skip link and a release dialog by keyboard there,
-and repeats the layout checks with reduced motion and forced colours. It
-searches for the last lease and for a middle stack and operates each by
-keyboard, keeps focus and scroll position across a refresh, and checks that
-every bidirectional fixture text, with its own isolates and overrides, is in
-an isolated element on both screens. `LiveInstallationTests` in `test_console.py` loads both screens from the
+overflow; in List it checks that rows do not overlap, that no row's content
+overflows it, that names, notes, facts, binds and zone ranges are not cut, and
+that a focused row draws no focus panel. It reaches the skip link and a
+release dialog by keyboard there on both screens, and repeats the layout
+checks on both screens with reduced motion and forced colours. At the
+baseline's viewport, at 360 px and at 200% zoom it searches for the last lease
+and for a middle stack and operates each by keyboard, checking the name of
+the dialog that opens, and keeps focus and scroll position across a refresh.
+It checks that every bidirectional text the dense fixture puts in a field the
+page renders (service or purpose, claim owner, lease holder, process owner
+and zone reason), with its own isolates and overrides, is in an isolated
+element on both screens. `LiveInstallationTests` in `test_console.py` loads both screens from the
 live service with the poll clock paused and checks the page and asset headers
 the browser receives, that every request stays on the service's origin and
-none is a font, that each of the four reads is made once, that no element has
-a listener registered twice, that no CSP violation, console error or browser
+none is a font, that each of the four reads is made once with the clock run
+to one millisecond before the first poll and once more at the poll, that no
+node has a listener for one event type registered twice, that no CSP violation, console error or browser
 dialog occurs, that no element anywhere in the document, the open dialog
 included, has a `style` or `on*` attribute, and that a seeded claim with
 markup and one with bidirectional text each render as text in an isolated
@@ -111,9 +122,10 @@ dialog shows the change and resumes only after **Review draft on current
 version**. It checks that an edit of a component replaced at the same port is
 refused with `412`, and that a refused connection keeps stale rows until
 **Retry**. `LiveLinkTests` claims two listening sockets with a web path,
-leaves a third unclaimed, renders both screens in both layouts over polls and
-checks that no socket received a connection and no request left the
-service's origin.
+one of them on `::1`, leaves a third unclaimed, renders both screens in both
+layouts over polls and checks that no socket received a connection and no
+request left the service's origin. When `::1` cannot be bound, the IPv6 link
+check is reported as a skipped subtest.
 
 `test_mutations.py` drives every write the console offers against the live
 service and compares the request Chromium sent (method, route, query,
@@ -122,14 +134,17 @@ result with `troll ... --json`. `LiveWriteTests` covers claim create, edit and
 release; app reserve, add components, remove component and release; lease
 take, edit, renew and release, including the meter after renewal; stack take,
 renew and release; zone add, edit, disable, enable and remove; and a claim of
-a listening socket, which still accepts a connection afterwards.
+a listening socket, which still accepts a connection afterwards. Each of these
+tests counts the writes the page sent.
 `LiveConcurrencyTests` holds a write at the browser boundary, changes the
 registry from the command line and releases the write. A dependent added to a
 shared service and a component added to an app each get `412` and leave the
 registry file as the command line left it; the dialog keeps its confirmation
 disabled until **Review updated details**, and the release that follows sends
-the current tag. A lease released and leased again at the same port gets
-`412` for the reviewed start time and tag, and the new lease is kept. `LiveSweepTests` cancels a preview without
+the current tag. A release held while its lease is released and leased again
+at the same port sends the reviewed tag and start time and gets `412`; a renew
+held the same way sends the reviewed start time, and no tag, and gets `409`.
+Both keep the new lease. `LiveSweepTests` cancels a preview without
 a write, then holds the sweep while one reviewed lease is released and a new
 reclaimable lease appears: the sweep removes only the reviewed lease still
 present and reports the other as skipped. It also checks that a change found

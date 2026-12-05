@@ -93,6 +93,8 @@ main > h1 { margin-block-end: 1rem; }
 .rack i:nth-child(8) { block-size: 11px; }
 /* The conflict count is its own headline: the button is the tile. */
 .stat-drift, .stat-drift:hover { padding: 0; background: none; border: 0; box-shadow: none; }
+/* The button fills the tile, so the tile is as tall as its neighbours in the row. */
+.stat-drift { align-content: stretch; }
 .metric {
   display: flex;
   align-items: baseline;
