@@ -21,6 +21,16 @@
         <span id="listening-address" class="address small">127.0.0.1:{{TROLL_PORT}}</span>
       </div>
       <div class="header-tools">
+        <label for="theme-picker">Theme</label>
+        <select id="theme-picker">
+          <option value="system">System</option>
+          <option value="slate">Slate</option>
+          <option value="graphite">Graphite</option>
+          <option value="harbor">Harbor</option>
+          <option value="daylight">Daylight</option>
+          <option value="meridian">Meridian</option>
+          <option value="parchment">Parchment</option>
+        </select>
         <span class="muted small">Last refreshed <time id="last-refresh">Never</time></span>
         <button id="refresh-now" class="button" type="button" disabled>Refresh now</button>
         <button id="refresh-toggle" class="button" type="button" disabled>Pause refresh</button>

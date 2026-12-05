@@ -352,7 +352,7 @@ main > h1 { margin-block-end: 1rem; }
 
 button, input, select, summary { font: inherit; }
 button, select, summary { cursor: pointer; }
-.button, .menu summary, .toolbar select {
+.button, .menu summary, .toolbar select, .header-tools select {
   min-height: 2.2rem;
   display: inline-flex;
   align-items: center;

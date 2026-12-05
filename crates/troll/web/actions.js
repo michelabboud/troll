@@ -1191,6 +1191,12 @@ function openSweep(opener) {
   });
 }
 
+const themePicker = byId("theme-picker");
+themePicker.value = readTheme();
+themePicker.addEventListener("change", () => {
+  themePicker.value = saveTheme(themePicker.value);
+});
+
 for (const node of driftButtons) {
   node.addEventListener("click", () => {
     driftFilter = driftFilter === node.dataset.drift ? null : node.dataset.drift;

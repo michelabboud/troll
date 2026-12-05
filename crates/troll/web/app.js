@@ -26,6 +26,35 @@ const HEADINGS = {
   "zone-rows": "zones-heading",
 };
 
+const THEME_KEY = "troll.console.theme";
+const THEMES = new Set(["slate", "graphite", "harbor", "daylight", "meridian", "parchment"]);
+
+function applyTheme(value) {
+  const theme = THEMES.has(value) ? value : "system";
+  if (theme === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.dataset.theme = theme;
+  return theme;
+}
+
+function readTheme() {
+  try {
+    return applyTheme(localStorage.getItem(THEME_KEY));
+  } catch (_) {
+    return applyTheme("system");
+  }
+}
+
+function saveTheme(value) {
+  const theme = applyTheme(value);
+  try {
+    if (theme === "system") localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, theme);
+  } catch (_) {
+    // The selection still applies in this page when storage is unavailable.
+  }
+  return theme;
+}
+
 const byId = id => document.getElementById(id);
 const token = document.querySelector('meta[name="troll-token"]')?.content;
 const refreshToggle = byId("refresh-toggle");
