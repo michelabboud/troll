@@ -418,8 +418,9 @@ mod palettes {
     }
 
     // Read block and declaration boundaries outside comments, strings, and
-    // parenthesized or bracketed values. Reject CSS escapes and unquoted URL
-    // tokens before they can hide a declaration.
+    // parenthesized or bracketed values. Reject CSS escapes, unquoted URL
+    // tokens and the HTML comment tokens `<!--` and `-->` before they can hide
+    // a declaration.
     fn css_items(css: &str) -> Result<Vec<CssItem>, String> {
         let mut items = Vec::new();
         let mut chars = css.chars().peekable();
@@ -464,6 +465,16 @@ mod palettes {
             } else {
                 match ch {
                     '\'' | '"' => quote = Some(ch),
+                    '<' if chars.clone().take(3).eq("!--".chars()) => {
+                        return Err(format!(
+                            "line {line}: HTML comment tokens are outside the palette format"
+                        ));
+                    }
+                    '>' if pending.ends_with("--") => {
+                        return Err(format!(
+                            "line {line}: HTML comment tokens are outside the palette format"
+                        ));
+                    }
                     '(' if ends_with_url_identifier(&pending)
                         && !matches!(
                             chars.clone().find(|next| !next.is_ascii_whitespace()),
@@ -938,6 +949,46 @@ mod palettes {
                 "{declarations}"
             );
         }
+    }
+
+    #[test]
+    fn palette_parser_rejects_html_comment_tokens() {
+        let prefix = format!("{STYLE}\n#zone-table {{\n");
+        let token_line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+        for declarations in [
+            "  --a: <!--url(/images/*);\n  --control: var(--canvas);\n  --b: <!--url(x*/);",
+            "  --a: x <!-- y;",
+            "  --a: x --> y;",
+            "  --a: (x -->);",
+        ] {
+            let css = format!("{prefix}{declarations}\n}}");
+            let error = parse_palettes(&css).expect_err(declarations);
+            assert_eq!(
+                error,
+                format!("line {token_line}: HTML comment tokens are outside the palette format"),
+                "{declarations}"
+            );
+        }
+
+        // The line is the token's own line, not the declaration's first line.
+        let css = format!("{prefix}  --a: x\n  y -->;\n}}");
+        let error = parse_palettes(&css).expect_err("token on a later line");
+        assert_eq!(
+            error,
+            format!(
+                "line {}: HTML comment tokens are outside the palette format",
+                token_line + 1
+            )
+        );
+    }
+
+    #[test]
+    fn palette_parser_accepts_html_comment_tokens_in_strings_and_comments() {
+        parse_palettes(STYLE).expect("the shipped stylesheet is in the palette format");
+        let css = format!(
+            "{STYLE}\n#zone-table {{ content: \"<!-- -->\"; /* <!-- --> */ --a: 1 /* --> */; }}"
+        );
+        parse_palettes(&css).expect("tokens in strings and comments are inert");
     }
 
     #[test]
