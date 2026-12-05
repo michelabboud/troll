@@ -1,17 +1,35 @@
-<!-- @dsCard group="Overlays" height=440 width=640 subtitle="Where every write happens" -->
-<dialog open aria-labelledby="dialog-title" aria-describedby="release-effect">
-  <h2 id="dialog-title">Release stack <bdi class="isolated-text" dir="auto">g-7f3a</bdi></h2>
+<!-- @dsCard group="Overlays" height=340 width=640 subtitle="Release app: the effect, the targets, the typed confirmation" -->
+<link rel="stylesheet" href="../bundle.css">
+<dialog id="action-dialog" open aria-labelledby="dialog-title" aria-describedby="dialog-scope-summary">
+  <h2 id="dialog-title">Release app <bdi class="isolated-text" dir="auto">orchard</bdi></h2>
+  <p id="dialog-description" class="muted"></p>
+  <div id="dialog-error-box" class="inset error" hidden>
+    <p id="dialog-error" class="error-copy" role="alert"></p>
+  </div>
+  <div id="dialog-access" class="inset warning" hidden>
+    <p>Page access token unavailable. Reload the console.</p>
+    <button id="dialog-reload" class="button" type="button">Reload</button>
+  </div>
+  <p id="dialog-status" class="inset" role="status" hidden></p>
   <div id="dialog-scope">
-    <p id="release-effect">Remove all leases in stack <bdi class="isolated-text" dir="auto">g-7f3a</bdi> from the registry. Anything listening on any of the listed ports keeps running. Troll never stops or signals it.</p>
+    <p id="dialog-scope-summary">Remove 3 claims for <bdi class="isolated-text" dir="auto">orchard</bdi> from the registry. Anything listening on any of the listed ports keeps running. Troll never stops or signals it.</p>
     <ul>
-      <li>Port 20001 (127.0.0.1) · <bdi class="isolated-text" dir="auto">preview</bdi> · <bdi class="isolated-text" dir="auto">web</bdi> · <bdi class="isolated-text" dir="auto">Review frontend</bdi></li>
-      <li>Port 20002 (127.0.0.1) · <bdi class="isolated-text" dir="auto">preview</bdi> · <bdi class="isolated-text" dir="auto">api</bdi> · <bdi class="isolated-text" dir="auto">Review API</bdi></li>
+      <li>Port 41010 (127.0.0.1) &middot; <bdi class="isolated-text" dir="auto">orchard</bdi> &middot; <bdi class="isolated-text" dir="auto">web</bdi> &middot; <bdi class="isolated-text" dir="auto">Orchard web</bdi></li>
+      <li>Port 41011 (127.0.0.1) &middot; <bdi class="isolated-text" dir="auto">orchard</bdi> &middot; <bdi class="isolated-text" dir="auto">worker</bdi> &middot; <bdi class="isolated-text" dir="auto">Orchard worker</bdi></li>
+      <li>Port 41012 (::1) &middot; <bdi class="isolated-text" dir="auto">orchard</bdi> &middot; <bdi class="isolated-text" dir="auto">api</bdi> &middot; <bdi class="isolated-text" dir="auto">Orchard API</bdi></li>
     </ul>
   </div>
-  <form method="dialog">
+  <div id="dialog-current" class="inset" hidden></div>
+  <form id="action-form" method="dialog">
+    <fieldset id="dialog-fields">
+      <label class="field"><span>Type <bdi class="isolated-text" dir="auto">orchard</bdi> to confirm</span><input name="confirm_name" id="field-confirm_name" value="orchard" required autocomplete="off" spellcheck="false"></label>
+    </fieldset>
     <div class="form-actions">
-      <button class="button" type="button">Cancel</button>
-      <button id="dialog-submit" class="button danger" type="submit">Release stack</button>
+      <button id="dialog-cancel" class="button" type="button">Cancel</button>
+      <button id="dialog-recover" class="button" type="button" hidden>Retry read</button>
+      <button id="dialog-use-current" class="button" type="button" hidden>Use current values</button>
+      <button id="dialog-review" class="button primary" type="button" hidden></button>
+      <button id="dialog-submit" class="button danger" type="submit">Release app</button>
     </div>
   </form>
 </dialog>

@@ -1,20 +1,50 @@
-<!-- @dsCard group="Feedback" height=330 width=640 subtitle="Dialog-scoped notices and the current-values block" -->
-<div style="padding:4px 16px 16px">
-  <div class="inset error">
-    <p class="error-copy" role="alert">Port 4760 is already claimed by “afterglow”.</p>
+<!-- @dsCard group="Feedback" height=740 width=640 subtitle="Dialog notices: error, access, status, current values, changes" -->
+<link rel="stylesheet" href="../bundle.css">
+<main class="wrap panels">
+  <div>
+    <p class="small muted">Error: a refused write or an input check; the draft stays in the form</p>
+    <div class="inset error">
+      <p class="error-copy" role="alert">Port must be a whole number from 1 through 65535.</p>
+    </div>
   </div>
-  <div class="inset warning">
-    <p>Page access token unavailable. Reload the console.</p>
-    <button class="button" type="button">Reload</button>
+  <div>
+    <p class="small muted">Access: no write token, or the server rejected it</p>
+    <div class="inset warning">
+      <p>Page access token unavailable. Reload the console.</p>
+      <button class="button" type="button">Reload</button>
+    </div>
   </div>
-  <p class="inset" role="status">Reserving…</p>
-  <div class="inset">
-    <p>Currently claimed</p>
-    <dl class="pairs">
-      <dt>Project</dt><dd>stagecoach</dd>
-      <dt>Port</dt><dd>10420</dd>
-      <dt>Bind address</dt><dd>127.0.0.1</dd>
-      <dt>Claimed by</dt><dd>the build account</dd>
-    </dl>
+  <div>
+    <p class="small muted">Status: where the action stands</p>
+    <p class="inset" role="status">Could not read the current registry. Retry the read before submitting.</p>
   </div>
-</div>
+  <div>
+    <p class="small muted">Current values: a record after a refused edit</p>
+    <div class="inset">
+      <strong>Current values</strong>
+      <dl class="pairs">
+        <dt>Bind address</dt><dd><bdi class="isolated-text" dir="auto">127.0.0.1</bdi></dd>
+        <dt>Port</dt><dd><bdi class="isolated-text" dir="auto">41010</bdi></dd>
+        <dt>Project</dt><dd><bdi class="isolated-text" dir="auto">orchard</bdi></dd>
+        <dt>Component label</dt><dd><bdi class="isolated-text" dir="auto">&mdash;</bdi></dd>
+      </dl>
+    </div>
+  </div>
+  <div>
+    <p class="small muted">Changes since last review: before, an arrow, after</p>
+    <div class="inset">
+      <strong>Changes since last review</strong>
+      <dl class="pairs">
+        <dt>Service description</dt><dd><bdi class="isolated-text" dir="auto">Orchard web</bdi> &rarr; <bdi class="isolated-text" dir="auto">Orchard web v2</bdi></dd>
+        <dt>Web path</dt><dd><bdi class="isolated-text" dir="auto">/</bdi> &rarr; <bdi class="isolated-text" dir="auto">/status</bdi></dd>
+      </dl>
+    </div>
+  </div>
+  <div>
+    <p class="small muted">Current values as one sentence</p>
+    <div class="inset">
+      <strong>Current values</strong>
+      <p>The entry is gone. Your draft is still in the form.</p>
+    </div>
+  </div>
+</main>

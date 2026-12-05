@@ -1,57 +1,80 @@
-A label, its control and its hint, stacked in one grid cell — the only form
-pattern in the system.
+A label, its control and its hint, stacked in one grid cell: the form pattern of
+the action dialog.
 
-`.field` is a `<label>` wrapping its own input, so there is no `for`/`id` pair
-to keep in sync and the whole block is a click target. It is a grid with a
-0.25rem gap, `align-content: start` so fields in a row align at the top however
-long their hints run, and `min-width: 0` so a long value cannot push the grid
-wider than the dialog.
+`textField`, `selectField` and `checkField` in `actions.js` build every field.
+`.field` is a `<label>` wrapping a `<span>` (the label text), the `<input>` or
+`<select>`, and an optional `<small>` hint. There is no `for`/`id` pair to keep in
+step. When a hint exists the input points at it with `aria-describedby`
+(`field-NAME-hint`). `.field` is a grid with a `.25rem` gap, `align-content: start`
+and `min-width: 0`.
 
 ## Layout
 
-`.form-grid` is two equal columns with a 0.65rem gap, collapsing to one column
-below 27rem. `.wide` spans both. Inputs are full-width, `min-height: 2.45rem`
-(34px), `radius-md`, 1px `control` border, and weight 450 — lighter than the
-label above them, so typed values read as content rather than as more chrome.
+`.form-grid` is two equal columns with a `.65rem` gap; below 27rem it is one
+column. `.wide` spans both. Inputs and selects are full width, `min-height:
+2.45rem`, radius `.35rem`, a 1px `--control` border, weight 450. A `readonly`
+input takes a `--soft` ground.
 
-A read-only input takes a `soft` ground. The border stays, so it still looks
-like a field; the fill says you cannot change it.
+**Read-only.** *Port* and *Project* in *Edit claim*, *App name* in *Add
+components* and *Label* in *Edit zone* are `readonly`; the edit claim form also
+sets `aria-readonly="true"` on *Port* and *Project*. A read-only field has no
+hint.
 
-**Checkbox** — `.check-field` is a horizontal label, 1.12rem box, with
-`accent-color: var(--accent)` so the native control is themed without being
-rebuilt. The system does not restyle checkboxes beyond that, and should not.
+**Disabled.** Ticking *Clear container* disables *Container*; ticking *Clear web
+link* disables *Web path* and *Web scheme*.
 
-**Repeating rows** — `.component-list` is a `<fieldset>` for a variable-length
-list, with `.component-fields` as a wrapping flex row whose first child flexes
-2:1 against the second. The name field gets twice the width of the port field,
-because names are long and ports are four digits. Port inputs are `mono`.
+**Checkbox.** `.check-field.wide` is a horizontal label holding the checkbox and a
+`<span>`, with `accent-color: var(--accent)` and a 1.12rem box.
 
-## Rules
+**Repeating rows.** *Reserve app* and *Add components* use `fieldset.component-list`
+with a `legend` (*Components*), a `p.small` introduction, and one
+`.component-fields` row per component: *Component N*, *Pinned port N* and a
+*Remove row* button named *Remove component row N*. The first field takes `2 1
+10rem` of the row and the second `1 1 6rem`; their inputs are monospace. *Remove
+row* is disabled while one row remains, and *Add component* adds a row and
+focuses it.
 
-- The label is weight 650, the hint is 12px `muted` at weight 400, the value is
-  weight 450. Three ranks, always in that order.
-- Hints say the constraint, not the obvious: *Use 1–64 lowercase letters,
-  digits, dots, underscores or hyphens.* Never *Enter the app name.*
-- A blank optional field states its default in the hint or the placeholder —
-  *Leave the port blank for automatic allocation.* Never leave a person
-  guessing what empty means.
-- Validation failures appear in the dialog's error **Inset**, not under the
-  field. The form keeps everything that was typed.
+## Weights
 
-## Both hint forms, one style
+The label is weight 650, the hint 12px `--muted` at weight 400, the value 450.
+The rule is `.field :is(.small, small), .component-list legend + p`, so it covers
+the dialog's bare `<small>` hints, a `span.small`, and the paragraph after a
+legend. `field_hints_and_drift_ink_match_their_markup` in `web.rs` asserts the
+rule and that `actions.js` still builds hints as `element("small", …)`;
+`test_shipped_palettes` in `test_palettes.py` reads a hint's computed weight and
+ink.
 
-The two hints in the top row are written differently on purpose: the left field
-uses `span.small`, the right one a bare `<small>`. They render identically, and
-that is the point of the card — the rule covers both.
+## Hints
 
-It did not until 0.0.55. The stylesheet carried
-`.field .small { font-weight: 400; color: var(--muted) }`, a class selector,
-while the dialog builds every field hint as a bare `<small>`
-(`element("small", options.hint)` in `actions.js`). So the rule matched
-**nothing** on the live page, and hints inherited `.field`'s weight 650 in full
-`text` ink, competing with the label above them.
+Hints are the shipped text. A field with no entry here has no hint.
 
-The selector is `.field :is(.small, small)` now. Measured in a browser against
-a running console: a dialog hint computes to **weight 400 in `#505e73`**, where
-it was **650 in `#edf1f8`**. A test asserts both the rule and that the dialog
-still creates `small` hints, so the two cannot drift apart again.
+| Field | Hint |
+|---|---|
+| Port, creating | Use a port from 1 through 65535. |
+| Project, App name, Label, creating | Use 1–64 lowercase letters, digits, dots, underscores or hyphens. |
+| Bind address, optional | Optional IPv4 or IPv6 address. Defaults to 127.0.0.1. |
+| Bind address, required (*Edit claim*) | An IPv4 or IPv6 address. |
+| Dependent projects | Service only. Separate dependent project names with commas. |
+| Dependent projects, editing | the sentence above, then *Clear and save this field before changing a shared service to App.* |
+| Container, creating | Optional container name. |
+| Container, editing | Enter a new name to replace the container. Leave blank to keep it. |
+| Web path | Optional. Starts with / and uses letters, digits, . _ ~ / or -. Up to 128 characters. |
+| Web path, editing | the sentence above, then *An empty path on an existing link uses /.* |
+| Component label (*Edit claim* of a component) | Use 1–32 lowercase letters, digits or hyphens. Clear to remove the label. |
+| Duration | Optional. Use a positive number followed by s, m, h or d. |
+| Expires in (*Edit lease*) | Optional. A duration resets expiry from now. Leave blank to keep the current expiry. |
+| Holder process ID | Optional positive process ID. |
+| Stack components | Separate names such as frontend, backend with commas. Use 1–32 lowercase letters, digits or hyphens per name. |
+| Ports and inclusive ranges (zone) | For example, 21000-21049, 21100. Use bounds from 0 through 65535. |
+| Reason (zone) | Optional. Up to 120 characters. |
+| Components (introduction) | Use a name or add :service for the service role. Leave the port blank for automatic allocation. |
+
+*Service description*, *Purpose*, *Role*, *Web scheme* and the confirmation field
+(*Type NAME to confirm*) have none. No dialog field has a placeholder.
+
+## Validation
+
+`submitAction` calls `form.reportValidity()` first, so the browser's own message
+covers `required` and `pattern`. A value the script rejects (for example *Port
+must be a whole number from 1 through 65535.*) goes to the dialog's error
+**Inset**, not under the field, and the form keeps everything typed.
