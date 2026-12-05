@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.92 — 2026-12-05
+
+### Dependencies
+
+- The pre-release dependency audit (`cargo audit`, 129 crates) found no
+  vulnerability and two yanked transitive crates. `Cargo.lock` moves them to
+  their patch releases: `sha2` 0.11.2 → 0.11.3 (through `rmcp`) and
+  `pin-project-lite` 0.2.18 → 0.2.19 (through `axum`). No `Cargo.toml`
+  changed.
+
 ## 0.0.91 — 2026-12-05
 
 Fixes for the second run of release gate G2, which returned No at

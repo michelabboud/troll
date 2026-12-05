@@ -48,3 +48,4 @@
 | 5 release | G2-4 timing check: a generated 1,000-entry registry, timed load and locked update, limits about 15× the debug medians (gate G2 finding 4) | done 2026-12-05; not ruled until the gate re-runs | `checkpoint/0.0.89` |
 | 5 release | plan row 4.1 records the timing check (planner patch) | done 2026-12-05 | `checkpoint/0.0.90` |
 | 5 release | G2-F fixes for the gate G2 second run (README token sentence, host detail in tracked files, runbook, D14 planner patch, MCP array test) | done 2026-12-05; focused re-check owed | `checkpoint/0.0.91` |
+| 5 release | pre-release dependency audit: two yanked transitive crates moved to patch releases | done 2026-12-05 | `checkpoint/0.0.92` |
