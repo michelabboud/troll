@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.0.68 — 2026-12-05
+
+Documentation only. Every remaining source contradiction the sixth batch F
+review found, validated against source first. The maintainer ruled on
+2026-12-05 that batch F rules on source contradictions, with the review's
+instruction-shape findings recorded in `BACKLOG.md` rather than fixed; eight
+such findings are recorded there.
+
+- **A tagged zone toggle does not exist outside the page and the HTTP API.**
+  0.0.66's D14 note said an agent needing one must use the command line.
+  `troll zone enable` and `troll zone disable` take a label alone, exactly as
+  `troll_zone`'s `enable` and `disable` actions do. The plan now says the
+  tagged toggle is a `PATCH` with `If-Match` and nothing else, and the five
+  pieces of guidance that cautioned about label-only *disable* now cover
+  **enable** too, which was equally label-only all along.
+- **The runbook conflated the wizard's two systemd questions**, as the README
+  did before 0.0.67. The unit question reads the same whether or not a unit is
+  installed, so the unit-file review belongs *before* answering it; and
+  declining **Enable the service now** still leaves the unit written or
+  upgraded.
+- **The activation guarantees were the stock template's, stated as though they
+  were systemd's.** On a unit that adds anything, an `[Install] Also=` makes
+  `enable` change another unit's enablement, and a start hook or a `Requires=`,
+  `Wants=`, `BindsTo=` or `PartOf=` relation makes `start` reach other units.
+  Accounting for an addition says what it does; it does not make it harmless,
+  and the runbook no longer implies otherwise.
+- **The symlink-target claim held for one rename, not for the run.** Replacing
+  a link at one of the five plugin destinations leaves its target intact at
+  that step — but if the link points at another of the five, the same run
+  writes that one directly. The JSON guide and the full agent guide now say to
+  check the five paths against each other, not only against the directory
+  around them.
+- **`git branch -d` was described wrongly** in the console handoff, by 0.0.66.
+  It refuses when the branch is not merged into its upstream, or into `HEAD`
+  when it has none — which is not the question of whether the work survives: a
+  tag can hold every commit and `-d` will still refuse. The note now has the
+  reader establish reachability themselves and says the deletion takes the
+  branch's reflog with it.
+- **The console handoff's "Next steps, in order" still dispatched a finished
+  task.** Steps 1 to 3 are marked historical: task 4.6 landed at 0.0.44, its
+  blocking finding was fixed at 0.0.45, tasks 4.7 to 4.13 are done, batch D was
+  ruled on 2026-12-04, and gate G3 was approved the same day. The note points
+  at `PROGRESS.md` and `HANDOFF.md` for the live state.
+- The app-pin example in the command-line guide pinned a literal `8300` one
+  sentence after telling the reader to use the port their own check cleared.
+
 ## 0.0.67 — 2026-12-05
 
 Documentation only. The three things the sixth batch F review confirmed against

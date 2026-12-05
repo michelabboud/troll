@@ -26,7 +26,7 @@ Before releasing a permanent claim you manage, confirm it with `troll check` or 
 
 For app release and component removal, run `troll_app` with `action: "show"` or `troll app show`. Confirm the component you manage, or every permanent claim under the project for whole-app release. Always send the component tag for removal or the app tag for release (`tag` in MCP, `--if-tag` in the CLI). Repeat the exact app name in `confirm` for app release. These releases leave all processes running.
 
-Before changing a zone you manage, confirm its label, ranges and state with `troll_zone` and `action: "list"`, or `troll zone list --json`. Pass the current tag for MCP edits and for CLI or MCP removal. For a CLI edit or a CLI or MCP disable by label, use a registry where you control changes to that label. The console supports tagged edits and disable. Existing allocations and processes stay in place.
+Before changing a zone you manage, confirm its label, ranges and state with `troll_zone` and `action: "list"`, or `troll zone list --json`. Pass the current tag for MCP edits and for CLI or MCP removal. Enable and disable take the label alone on both the CLI and MCP; a CLI edit does too. Use those in a registry where you control changes to that label, and otherwise use the console or the HTTP API, which carry the tag on an edit and on either toggle. Existing allocations and processes stay in place.
 
 Use `--json` for machine-readable results. For the fixed-port example, run
 `troll check 8123` and `troll zone list` first. Use a port and project you

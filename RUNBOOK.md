@@ -13,10 +13,16 @@ offers to replace an existing `config.toml`, verify its path and registry,
 review the proposed changes, and preserve the existing file or symlink before
 confirming. The replacement retains other supported settings and leaves any
 symlink target intact. A running service keeps its startup settings.
-If the wizard offers to install a unit over an existing one, follow the
-[unit file review](docs/guides/json-output.md#setup-service) first. Decline
-activation in the wizard. Use the preflight below before starting in a
-dedicated terminal or [as a systemd user service](#activate-a-systemd-user-service).
+The wizard's unit question is **Background service — write a systemd user unit
+for troll serve?**, and it reads the same whether or not a unit is already
+installed, so work through the
+[unit file review](docs/guides/json-output.md#setup-service) *before* you
+answer it rather than waiting to be told an existing unit is there. Answering
+no means no unit is written or upgraded. The separate **Enable the service
+now** question governs only enablement and startup: answering no there still
+leaves the unit written or upgraded. Decline that one, then use the preflight
+below before starting in a dedicated terminal or
+[as a systemd user service](#activate-a-systemd-user-service).
 
 ### Startup preflight
 
@@ -119,12 +125,21 @@ read each relation and the units it names, and resolve any `Also=` to the
 units `enable` would enable alongside this one. Keep activation pending until
 every addition is accounted for.
 
-For a unit that matches the stock template, or once you have accounted for its
-additions, use `systemctl --user enable troll.service` if you want automatic
-startup for this unit. Enabling creates the symlink that
+For a unit that matches the stock template, use
+`systemctl --user enable troll.service` if you want automatic startup for this
+unit. On the stock template, enabling creates the symlink that
 `WantedBy=default.target` asks for and starts nothing; it leaves other units'
 enablement, the unit file and drop-ins, Troll's configuration and registry,
-and every running process as they are. Recheck the loaded unit and launch
+and every running process as they are.
+
+**Those guarantees are the stock template's, not systemd's.** On a unit that
+adds anything, they do not carry over: an `[Install] Also=` makes `enable`
+change another unit's enablement, and a start hook or a `Requires=`,
+`Wants=`, `BindsTo=` or `PartOf=` relation makes `start` reach other units.
+Accounting for an addition tells you what it does; it does not make it
+harmless. So for a customized unit, write down what its own additions enable,
+start and touch, and treat that as the scope of these two commands rather than
+the paragraph above. Recheck the loaded unit and launch
 settings before running `systemctl --user start troll.service`, which launches
 this unit only and leaves other units, the configuration and the registry's
 own contents alone. **Starting it does replace two state files:** the launched

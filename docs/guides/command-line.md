@@ -146,8 +146,9 @@ Name a supporting service by suffixing its component with `:service`. Before
 pinning a port, use `troll check <port>` for allocations and live listeners
 and `troll zone list` for enabled zones. Choose a free port outside enabled
 zones, the configured lease range and the operating system's ephemeral range.
-See the [fixed-port check](../../RUNBOOK.md#check-a-fixed-port). Use the
-repeatable flag `--port web=8300` to pin the checked port to a component. The
+See the [fixed-port check](../../RUNBOOK.md#check-a-fixed-port). Set
+`PIN_PORT` to the port that check cleared, then use the repeatable flag
+`--port web="$PIN_PORT"` to pin that port to a component. The
 app reservation checks enabled zones and existing allocations again under the
 registry write lock. Set the bind address with `--bind`. `troll env "$APP"`
 prints the component ports as environment assignments.

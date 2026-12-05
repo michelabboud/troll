@@ -147,6 +147,17 @@ Instructions for the orchestrator:
 
 ## Next steps, in order
 
+> **Steps 1 to 3 are historical (noted 2026-12-05).** Do not dispatch from
+> them. Task 4.6 landed at `checkpoint/0.0.44`, its deep review was ruled and
+> its blocking finding fixed at `0.0.45`, and tasks 4.7 to 4.13 are all done;
+> batch D was ruled on 2026-12-04 and merged at `0.0.53`. Gate G3, the
+> maintainer's approval of the page design, was given on 2026-12-04. Step 4 is
+> the only live one, and `PROGRESS.md` and `HANDOFF.md` carry its current
+> state: task 5.1 is done, batch F is unruled and in its sixth review round,
+> letter 4.4 is awaiting a response and 4.5 is in its verification window, and
+> gate 5.2 / G2 and `v0.1.0` follow the ruling. Read those two files for where
+> things stand, not this list.
+
 1. When the 4.6 lane returns: read its diff, run the host gate (`just ci`,
    which includes the socket, signal and terminal tests the lane sandbox
    cannot run), commit on `lane/4.6-core`, merge with `--no-ff`, bump the
@@ -228,12 +239,22 @@ Instructions for the orchestrator:
 >
 > Before deleting the branch, separately resolve the exact `refs/heads/` ref,
 > confirm its tip and commits are reachable from another local branch or tag,
-> and check that no worktree uses it. Use `git branch -d` for that verified
-> branch: it removes one local ref and nothing else — the commits stay
-> reachable through whatever else names them, and the remote's own branch,
-> every tag and every other local branch are untouched. If `git branch -d`
-> refuses, the work is not reachable elsewhere; preserve it rather than
-> reaching for `-D`.
+> and check that no worktree uses it. Then `git branch -d` removes that one
+> local ref and its reflog, and nothing more: the commits stay reachable
+> through whatever else names them, and the remote's own branch, every tag and
+> every other local branch are untouched. The reflog is the part worth
+> noticing — if you need the branch's own record of commits it moved away
+> from, read `git reflog <branch>` before deleting it.
+>
+> **Read a refusal for what it is.** `git branch -d` refuses when the branch
+> is not merged into its upstream, or into `HEAD` when it has no upstream —
+> which is not the same question as whether the work survives. A tag or
+> another branch can hold every commit and `-d` will still refuse, and a
+> pushed branch its upstream merged will be deleted even though the default
+> branch never took it. So establish reachability yourself with
+> `git for-each-ref --contains <branch> refs/heads refs/tags` and
+> `git merge-base --is-ancestor <branch> main`, and treat `-d` as the last
+> step rather than the proof. Never reach for `-D` to get past a refusal.
 
 - The 4.6 development lane (background). Teardown if it must be abandoned:
   let it exit; then, after checking the worktree is the lane's own and holds

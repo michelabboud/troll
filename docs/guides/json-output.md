@@ -90,8 +90,11 @@ the files and symlinks you need before proceeding.
 | README | `integrations/claude-code/README.md` | `integrations/codex/README.md` |
 
 One forced run can replace several differing package files. A differing
-symlink at one of those paths is replaced at that path, leaving its target
-intact.
+symlink at one of those paths is replaced at that path, and *that rename*
+leaves its target intact. The run as a whole is a different question: if the
+link points at another of the five destinations, the same run writes that
+destination directly, so the target does not survive. Check the five paths
+against each other, not only against the directory around them.
 
 What the run preserves depends on where those five paths resolve to, so
 establish that before forcing one. Setup renames each file into the parent
@@ -921,9 +924,11 @@ removing a zone you manage, replacing its ranges or clearing its reason,
 use `list` to verify its label, ranges and state and review the relevant
 fields. For `edit`, pass the reviewed `tag`, `ports` to replace the ranges or
 `reason: null` to clear the reason. The `tag` is optional in the `remove`
-request schema. Always send the reviewed tag with `remove`. Disable by label only
-where you control changes to that label, or use tagged disable through HTTP.
-Existing allocations and processes stay in place.
+request schema. Always send the reviewed tag with `remove`. **Neither `enable`
+nor `disable` accepts a tag** — both take the label alone, here and on the
+command line — so toggle by label only in a registry where you control changes
+to that label, and otherwise use the tagged toggle through HTTP, a `PATCH` with
+`If-Match`. Existing allocations and processes stay in place.
 
 For `troll_app`, the actions are `reserve`, `show`, `add`, `remove`,
 `edit` and `release`. For `reserve` or `add`, pass `components` and
