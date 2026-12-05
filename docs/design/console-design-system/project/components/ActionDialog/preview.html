@@ -1,29 +1,17 @@
 <!-- @dsCard group="Overlays" height=440 width=640 subtitle="Where every write happens" -->
-<div style="padding:8px">
-  <dialog open aria-labelledby="t" aria-describedby="d">
-    <h2 id="t">Reserve app</h2>
-    <p id="d" class="muted">Troll allocates all requested components together. The configured app range defaults to 10000&#8211;19999.</p>
-    <div class="inset error">
-      <p class="error-copy" role="alert">Port 10420 is already claimed by &#8220;afterglow&#8221;.</p>
+<dialog open aria-labelledby="dialog-title" aria-describedby="release-effect">
+  <h2 id="dialog-title">Release stack <bdi class="isolated-text" dir="auto">g-7f3a</bdi></h2>
+  <div id="dialog-scope">
+    <p id="release-effect">Remove all leases in stack <bdi class="isolated-text" dir="auto">g-7f3a</bdi> from the registry. Anything listening on any of the listed ports keeps running. Troll never stops or signals it.</p>
+    <ul>
+      <li>Port 20001 (127.0.0.1) · <bdi class="isolated-text" dir="auto">preview</bdi> · <bdi class="isolated-text" dir="auto">web</bdi> · <bdi class="isolated-text" dir="auto">Review frontend</bdi></li>
+      <li>Port 20002 (127.0.0.1) · <bdi class="isolated-text" dir="auto">preview</bdi> · <bdi class="isolated-text" dir="auto">api</bdi> · <bdi class="isolated-text" dir="auto">Review API</bdi></li>
+    </ul>
+  </div>
+  <form method="dialog">
+    <div class="form-actions">
+      <button class="button" type="button">Cancel</button>
+      <button id="dialog-submit" class="button danger" type="submit">Release stack</button>
     </div>
-    <form method="dialog">
-      <fieldset style="border:0; padding:0; margin:.8rem 0 0; min-inline-size:0">
-        <div class="form-grid">
-          <label class="field">App name
-            <input type="text" value="stagecoach">
-            <span class="small">Use 1&#8211;64 lowercase letters, digits, dots, underscores or hyphens.</span>
-          </label>
-          <label class="field">Bind address
-            <input type="text" placeholder="127.0.0.1">
-            <span class="small">Optional IPv4 or IPv6 address.</span>
-          </label>
-        </div>
-      </fieldset>
-      <div class="form-actions">
-        <button class="button" type="button">Cancel</button>
-        <button class="button" type="button">Use current values</button>
-        <button class="button primary" type="button">Reserve app</button>
-      </div>
-    </form>
-  </dialog>
-</div>
+  </form>
+</dialog>
