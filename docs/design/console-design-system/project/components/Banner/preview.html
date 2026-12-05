@@ -1,14 +1,17 @@
-<!-- @dsCard group="Feedback" height=330 width=760 subtitle="Page-level status, error, warning, success" -->
-<div style="padding:4px 16px 16px">
-  <p class="banner" role="status">Loading registry…</p>
+<!-- @dsCard group="Feedback" height=500 width=760 subtitle="Page-level: loading, stale, scan, access, action result" -->
+<link rel="stylesheet" href="../bundle.css">
+<main class="wrap">
+  <p class="banner" role="status">Loading registry&hellip;</p>
   <div class="banner error">
-    <p role="alert">Could not reach the registry: connection refused.</p>
+    <p role="alert">Could not refresh the registry. Fixture registry read failed. Showing stale data from the last successful refresh.</p>
     <button class="button" type="button">Retry</button>
   </div>
-  <p class="banner warning">Port scan was partial — 12 sockets could not be attributed to a process.</p>
+  <p class="banner warning">Listener scan incomplete: up to 12 rows per scan could not be read. Ports or owners may be missing.</p>
   <div class="banner warning">
-    <p>Read-only: this page was opened without a write token.</p>
+    <p>Page access token unavailable. Reload the console.</p>
+    <p>The page access token was rejected.</p>
     <button class="button" type="button">Reload</button>
   </div>
-  <p class="banner success" role="status">Reserved app “stagecoach” with 3 components on ports 10420–10422.</p>
-</div>
+  <p class="banner success" role="status">Lease released. Port 42010 (127.0.0.1) &middot; <bdi class="isolated-text" dir="auto">atlas</bdi> &middot; <bdi class="isolated-text" dir="auto">Soak run</bdi></p>
+  <p class="banner error" role="status">Could not open this action: the registry could not be refreshed. Retry, then try again.</p>
+</main>

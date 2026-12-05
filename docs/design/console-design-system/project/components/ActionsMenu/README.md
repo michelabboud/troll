@@ -1,42 +1,78 @@
-A `<details>` disclosure holding the actions for one row, collapsed until
-someone wants it.
+The per-entry actions: named icon buttons on every entry. They replaced the
+Actions menu of the old port table, and this card describes that change.
 
-A registry on a busy machine runs to dozens of rows. Two visible buttons per
-row would put a hundred buttons on the page and bury the data the page exists
-to show. Collapsing them to one control per row is what keeps the table
-readable.
+## What changed
 
-## Construction
+The first console put one `<details class="menu">`, labelled `Actions ▾`, in the
+last cell of each table row. The shipped page has no port table. Its markup has
+no `<details class="menu">`, and `style.css` has no rule for `.menu`,
+`.menu-items` or `.row-actions`. Each entry is an `<article class="entry">`
+(`entry()` in `app.js`) whose last child, `.entry-actions`, holds the buttons
+themselves; there is no disclosure to open. What the render loop keeps across a
+rebuild is focus (see *Focus*).
 
-`<details class="menu">` with a `<summary>` styled by the same rule as
-`.button`, so the trigger is visually a secondary button. The native marker is
-removed (`list-style: none` plus the `-webkit-details-marker` reset) and
-replaced by a literal `▾` in the label. When open, the summary's border becomes
-`accent` — the one place `accent` is used as a pure state indicator.
+The buttons are the ones the **Button** card describes: `.button.icon-action`,
+an icon and a label, built by `writeButton`.
 
-`.menu-items` is a column with a 0.25rem gap; `.menu-items .button` overrides
-the shape's centring to `justify-content: start`, so the labels form a readable
-left edge.
+## Controls by entry
 
-## Why `<details>`
+| Entry | Controls, in order |
+|---|---|
+| Claim in an app group or project | Open (when the claim has a valid web link), Edit, Release; a component claim says Remove |
+| Claim outside a group (a service or a single claim) | Open (as above), Add components, Edit, Release |
+| Lease, in a stack or alone | Edit, Renew, Release |
+| Unregistered listener | Claim |
+| Red zone | Edit, Disable or Enable, Remove |
 
-It is keyboard-operable, screen-reader-announced and closes on Escape without a
-line of JavaScript. The page re-renders itself every few seconds from a fresh
-snapshot, and the render loop explicitly reopens any menu that was open before
-the rebuild and restores its focus — a menu that collapsed under the reader's
-hand on every refresh would make the table unusable.
+Group headers carry their own: an app group, or a project with a permanent
+claim, has *Show in Apps* (on the Console only), *Add components* and *Release
+app*; a project with only leases has none; a stack has *Show in Apps* (on
+the Console only), *Renew stack* and *Release stack*. *Release app* appears only
+for a project the `/apps` read lists. A listener entry has *Claim* and no release
+control.
+
+The zones named `.` and `..` have their three buttons disabled and a note,
+*Manage this zone with the command line.*
+
+## Names
+
+Each button's accessible name starts with its visible label and adds its target:
+*Edit orchard on port 41010*, *Renew lease on port 42010*, *Remove component
+orchard component web on port 41010*. When another claim, lease or listener holds
+the same port, the name of an *Open*, *Edit*, *Renew*, *Release* or *Remove*
+control ends with the bind, as in *Release shared-one on port 41060 on
+127.0.0.1*; *Add components* names the project only. A release or removal dialog
+names the bind in its title and in its scope sentence, and an edit dialog in its
+title. A listener's *Claim* name always includes the bind.
+
+## Cards and List
+
+The preview shows both layouts from the same markup. In Cards, each button shows
+its icon and its label. In List, `#registry-rows` carries `.list-view`, the label
+is hidden, and a button shows its label in a small panel under it on `:hover` and
+on `:focus-visible`. Switching layout changes that one class; the entry nodes are
+kept (`test_density_toggle_keeps_nodes_and_makes_no_requests` in `test_views.py`).
+
+## Disabled
+
+Every button on an entry is `[data-write]`, except on the zones named `.` and
+`..`, whose buttons have the attribute removed and stay disabled. A
+`[data-write]` button is disabled until the first read has loaded and the page
+has a token, and again after the server rejects the token (`renderAccess`).
+
+## Focus
+
+Each control has a `data-focus-key`. When a poll replaces the entry nodes,
+`restoreFocus` focuses the control with the same key; when that control is gone it
+focuses the heading of the nearest labelled section. Closing the action dialog
+returns focus to the button that opened it. Tests:
+`test_entry_focus_survives_a_poll` and
+`test_keyboard_focus_after_poll_modal_close_and_target_removal` in
+`test_views.py`.
 
 ## Rules
 
-- The summary always reads `Actions ▾`, never the name of the first action. Its
-  `aria-label` carries the specifics — *Actions for preview on port 4391* — so
-  a screen-reader user hears which row they are on.
-- Same order as a button row: least destructive first, `danger` last.
-- Grouped rows (inside an app or stack panel) get the menu; ungrouped rows show
-  their buttons inline, because there is room. That is the only rule deciding
-  between the two.
-- Keep it to two or three items. This is a row's actions, not a command
-  palette.
-- The menu is in the last cell, `.row-actions`, which is `width: 1%` and
-  end-aligned — it takes only the space it needs so the data columns keep the
-  rest.
+- Buttons on an entry are in the entry's `.entry-actions`, the least destructive
+  first and *Release* or *Remove* last.
+- A new control on an entry is built by `writeButton`, so it has a glyph from
+  `ICONS`, a visible label, a target-specific name and a focus key.

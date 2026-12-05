@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn console_controls_are_wired_to_scripts() {
-        for id in ["listener-filter", "refresh-now"] {
+        for id in ["listener-filter", "refresh-now", "theme-picker", "density"] {
             assert!(
                 INDEX.contains(&format!("id=\"{id}\"")),
                 "missing {id} markup"
@@ -111,6 +111,78 @@ mod tests {
                 "missing {id} script reference"
             );
         }
+    }
+
+    // Registry names become element IDs after a fixed prefix. No static ID in
+    // the page may start with one of those prefixes, or a name could
+    // reproduce it.
+    #[test]
+    fn registry_derived_ids_cannot_repeat_a_static_id() {
+        let prefixes = [
+            ("permanent-port-", "`${tier}-port-${"),
+            ("lease-port-", "`${tier}-port-${"),
+            ("unregistered-socket-", "`unregistered-socket-${"),
+            ("zone-row-", "`zone-row-${"),
+            ("app-group-", "`app-group-${"),
+            ("stack-group-", "`stack-group-${"),
+            ("apps-project-", "`apps-project-${"),
+            ("apps-claims-", "`apps-claims-${"),
+            ("apps-leases-", "`apps-leases-${"),
+            ("field-", "`field-${"),
+        ];
+        for (_, source) in prefixes {
+            assert!(
+                SCRIPT.contains(source) || ACTIONS.contains(source),
+                "missing ID builder {source}"
+            );
+        }
+        let ids: Vec<_> = INDEX
+            .split(" id=\"")
+            .skip(1)
+            .map(|rest| rest.split_once('"').expect("unterminated id").0)
+            .collect();
+        assert!(ids.contains(&"project-rows"), "static IDs not found");
+        for id in ids {
+            for (prefix, _) in prefixes {
+                assert!(
+                    !id.starts_with(prefix),
+                    "static ID {id} starts with the dynamic prefix {prefix}"
+                );
+            }
+        }
+    }
+
+    // The threat sketch admits only the two display enums to browser storage.
+    #[test]
+    fn browser_storage_holds_only_display_preferences() {
+        let mut calls = 0;
+        for (asset, source) in [("app.js", SCRIPT), ("actions.js", ACTIONS)] {
+            let script: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
+            assert!(
+                !script.contains("sessionStorage"),
+                "{asset} uses sessionStorage"
+            );
+            for call in script.split("localStorage").skip(1) {
+                calls += 1;
+                assert!(
+                    [
+                        ".getItem(THEME_KEY)",
+                        ".setItem(THEME_KEY,theme)",
+                        ".removeItem(THEME_KEY)",
+                        ".getItem(DENSITY_KEY)",
+                        ".setItem(DENSITY_KEY,density)",
+                    ]
+                    .iter()
+                    .any(|allowed| call.starts_with(allowed)),
+                    "{asset} uses localStorage outside the display preferences: {}",
+                    &call[..call.len().min(40)],
+                );
+            }
+        }
+        assert_eq!(calls, 5, "expected the theme and density storage calls");
+        assert!(SCRIPT.contains(r#"const THEME_KEY = "troll.console.theme";"#));
+        assert!(SCRIPT.contains(r#"const DENSITY_KEY = "troll.console.density";"#));
+        assert!(SCRIPT.contains(r#"const DENSITIES = new Set(["cards", "list"]);"#));
     }
 
     #[test]
@@ -303,9 +375,9 @@ mod palettes {
     }
 
     const PAIRS: &[Pair] = &[
-        text("text", "surface", "Cards, inputs and dialog text"),
+        text("text", "surface", "Cards, inputs, dialogs and tooltips"),
         text("text", "canvas", "Page headings and body"),
-        text("text", "band", "Insets and hovered metrics"),
+        text("text", "band", "Insets, groups and hovered metrics"),
         text("text", "soft", "Neutral button hover and read-only fields"),
         text("text", "button", "Neutral buttons and selects"),
         text("text", "accent-soft", "Pressed metrics and matched rows"),
@@ -317,8 +389,17 @@ mod palettes {
         text("accent", "surface", "Links and dialog summary"),
         text("accent", "canvas", "Links on the page"),
         text("accent", "accent-soft", "Links in matched rows"),
-        text("accent-text", "accent-fill", "Primary actions"),
-        text("accent-text", "accent-hover", "Hovered primary actions"),
+        text("accent", "soft", "Hovered Open link"),
+        text(
+            "accent-text",
+            "accent-fill",
+            "Primary, pressed layout and current screen",
+        ),
+        text(
+            "accent-text",
+            "accent-hover",
+            "Hovered primary, layout and screen",
+        ),
         text("warning", "surface", "Positive expiry counts"),
         text("warning", "band", "Hovered expiry counts"),
         text("warning", "accent-soft", "Pressed expiry counts"),
@@ -328,6 +409,7 @@ mod palettes {
         text("danger", "button", "Release or removal opener"),
         text("danger", "danger-bg", "Release hover, errors and pills"),
         text("dFillInk", "dFill", "Destructive confirmation states"),
+        text("chip-ink", "chip-a", "Port chips and project marks"),
         text("live", "live-bg", "Listening pills"),
         text("quiet", "quiet-bg", "Silent and unknown pills"),
         text("warning", "warning-bg", "Warning pills, banners and insets"),
@@ -340,11 +422,18 @@ mod palettes {
         edge("control", "accent-soft", "Edge in a matched row"),
         edge("control", "danger-bg", "Error banner and danger edge"),
         edge("control", "warning-bg", "Warning banner or inset edge"),
-        edge("accent", "band", "Open menu edge on a header"),
-        edge("accent", "button", "Resting open menu edge"),
-        edge("accent", "soft", "Hovered open menu edge"),
-        edge("accent-text", "canvas", "Hovered primary edge on page"),
-        edge("accent-text", "surface", "Hovered primary edge in dialog"),
+        edge("accent", "band", "Lease meter fill on its track"),
+        edge("warning", "band", "Warm lease meter fill on its track"),
+        edge(
+            "accent-text",
+            "canvas",
+            "Hovered primary, layout and screen edge",
+        ),
+        edge(
+            "accent-text",
+            "surface",
+            "Hovered primary edge on a card or dialog",
+        ),
         edge("live", "surface", "Success banner indicator"),
         edge("focus", "canvas", "Focus on the page"),
         edge("focus", "surface", "Focus on a card or dialog"),
@@ -418,8 +507,9 @@ mod palettes {
     }
 
     // Read block and declaration boundaries outside comments, strings, and
-    // parenthesized or bracketed values. Reject CSS escapes and unquoted URL
-    // tokens before they can hide a declaration.
+    // parenthesized or bracketed values. Reject CSS escapes, unquoted URL
+    // tokens and the HTML comment tokens `<!--` and `-->` before they can hide
+    // a declaration.
     fn css_items(css: &str) -> Result<Vec<CssItem>, String> {
         let mut items = Vec::new();
         let mut chars = css.chars().peekable();
@@ -464,6 +554,16 @@ mod palettes {
             } else {
                 match ch {
                     '\'' | '"' => quote = Some(ch),
+                    '<' if chars.clone().take(3).eq("!--".chars()) => {
+                        return Err(format!(
+                            "line {line}: HTML comment tokens are outside the palette format"
+                        ));
+                    }
+                    '>' if pending.ends_with("--") => {
+                        return Err(format!(
+                            "line {line}: HTML comment tokens are outside the palette format"
+                        ));
+                    }
                     '(' if ends_with_url_identifier(&pending)
                         && !matches!(
                             chars.clone().find(|next| !next.is_ascii_whitespace()),
@@ -938,6 +1038,46 @@ mod palettes {
                 "{declarations}"
             );
         }
+    }
+
+    #[test]
+    fn palette_parser_rejects_html_comment_tokens() {
+        let prefix = format!("{STYLE}\n#zone-table {{\n");
+        let token_line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+        for declarations in [
+            "  --a: <!--url(/images/*);\n  --control: var(--canvas);\n  --b: <!--url(x*/);",
+            "  --a: x <!-- y;",
+            "  --a: x --> y;",
+            "  --a: (x -->);",
+        ] {
+            let css = format!("{prefix}{declarations}\n}}");
+            let error = parse_palettes(&css).expect_err(declarations);
+            assert_eq!(
+                error,
+                format!("line {token_line}: HTML comment tokens are outside the palette format"),
+                "{declarations}"
+            );
+        }
+
+        // The line is the token's own line, not the declaration's first line.
+        let css = format!("{prefix}  --a: x\n  y -->;\n}}");
+        let error = parse_palettes(&css).expect_err("token on a later line");
+        assert_eq!(
+            error,
+            format!(
+                "line {}: HTML comment tokens are outside the palette format",
+                token_line + 1
+            )
+        );
+    }
+
+    #[test]
+    fn palette_parser_accepts_html_comment_tokens_in_strings_and_comments() {
+        parse_palettes(STYLE).expect("the shipped stylesheet is in the palette format");
+        let css = format!(
+            "{STYLE}\n#zone-table {{ content: \"<!-- -->\"; /* <!-- --> */ --a: 1 /* --> */; }}"
+        );
+        parse_palettes(&css).expect("tokens in strings and comments are inert");
     }
 
     #[test]

@@ -6,18 +6,22 @@ const AMBIGUOUS_PORT = Symbol("ambiguous port");
 const SINGLE_PORT_RELEASE_EFFECT = " Anything listening on this port keeps running. Troll never stops or signals it.";
 const LISTED_PORTS_RELEASE_EFFECT = " Anything listening on any of the listed ports keeps running. Troll never stops or signals it.";
 
+function showActionResult(message, state) {
+  const result = byId("action-result");
+  result.className = state ? `banner ${state}` : "banner";
+  setContent(result, message);
+}
+
 async function startAction(opener, open, target) {
   if (active || opener.disabled || !canWrite()) return;
-  const returnFocus = captureRowFocus(opener) ?? {
-    node: opener, heading: opener.closest("section")?.getAttribute("aria-labelledby"),
-  };
+  const returnFocus = captureRowFocus(opener) ?? { node: opener, headings: sectionHeadings(opener) };
   try {
     if (stale && !await refresh({ forAction: true })) {
       throw new Error("Could not open this action: the registry could not be refreshed. Retry, then try again.");
     }
     if (!active && canWrite()) open(returnFocus, target);
   } catch (error) {
-    setText(byId("action-result"), error.message);
+    showActionResult(error.message, "error");
     restoreFocus(returnFocus);
   }
 }
@@ -35,7 +39,8 @@ function openAction(opener, spec) {
 
   renderActionTitle(session);
   setContent(byId("dialog-description"), spec.description ?? "");
-  setText(byId("action-result"), "");
+  dialog.setAttribute("aria-describedby", spec.scope && !spec.description ? "dialog-scope-summary" : "dialog-description");
+  showActionResult("");
   showDialogError("");
   showDialogStatus("");
   showCurrent(null);
@@ -124,11 +129,9 @@ function renderScope(session) {
   node.replaceChildren();
   node.hidden = !session.spec.scope;
   if (!session.spec.scope) return;
-  if (session.scope) {
-    appendScope(node, session.spec.describeScope(session.scope));
-  } else {
-    node.append(element("p", "The target is gone. Your draft is still available."));
-  }
+  const description = session.scope ? session.spec.describeScope(session.scope) :
+    { text: "The target is gone. Your draft is still available." };
+  appendScope(node, description).id = "dialog-scope-summary";
   if (session.scopeChanged && session.reviewedScope && !session.spec.review) {
     const previous = element("details", undefined, "previous-scope");
     previous.append(element("summary", "Previously reviewed details"));
@@ -138,12 +141,14 @@ function renderScope(session) {
 }
 
 function appendScope(node, { text, items }) {
-  node.append(element("p", text));
+  const summary = element("p", text);
+  node.append(summary);
   if (items?.length) {
     const list = element("ul");
     for (const item of items) list.append(element("li", item));
     node.append(list);
   }
+  return summary;
 }
 
 function updateOpenScope() {
@@ -174,6 +179,14 @@ function closeAction() {
   dialog.close();
   renderAccess();
   restoreFocus(opener);
+  if (locationDeferred) {
+    // Back or Forward moved the address while the dialog was open. Show that
+    // screen now: its fragment target takes focus, otherwise the opener's
+    // identity on the new screen, otherwise the main region.
+    locationDeferred = false;
+    applyLocation();
+    if (focusLeftScreen()) byId("console").focus({ preventScroll: true });
+  }
 }
 
 function formValues(formNode) {
@@ -222,7 +235,7 @@ async function submitAction(event) {
     const message = spec.result(result, options.body);
     if (spec.editFocus) session.opener.key = spec.editFocus(result);
     closeAction();
-    setContent(byId("action-result"), message);
+    showActionResult(message, "success");
   } catch (error) {
     if (mutationSent && error.kind === "CommittedNotDurable") {
       const notice = "The change was saved but may not be durable yet.";
@@ -230,7 +243,7 @@ async function submitAction(event) {
       const refreshed = await refresh({ fresh: true });
       closeAction();
       const registryStatus = refreshed ? "The registry has been refreshed." : "The registry could not be refreshed.";
-      setContent(byId("action-result"), [isolatedText(error.message), ` ${notice} ${registryStatus}`]);
+      showActionResult([isolatedText(error.message), ` ${notice} ${registryStatus}`], "error");
     } else {
       session.sending = false;
       showDialogError(error.message);
@@ -716,9 +729,9 @@ function openClaimEdit(opener, target) {
   if (!entry) throw new Error("This claim is gone. Open a current row to edit a claim.");
   let original = entry;
   openAction(opener, {
-    title: row => row.component ? ["Edit ", isolatedText(row.component)] :
-      [`Edit claim on port ${row.port} · `, isolatedText(row.service)],
-    description: [isolatedText(entry.project), ` · Port ${entry.port}`], submit: "Save claim", base: entry,
+    title: row => row.component ? ["Edit ", isolatedText(row.component), ` on ${portLabel(row)}`] :
+      [`Edit claim on ${portLabel(row)} · `, isolatedText(row.service)],
+    description: [isolatedText(entry.project), ` · Port ${entry.port}${bindNote(entry)}`], submit: "Save claim", base: entry,
     renderFields: row => claimForm(row, true),
     resetDraft: current => { original = current; },
     reload: () => reloadPort("permanent", entry), currentValues: currentClaimValues, changesBetween: claimChanges,
@@ -739,8 +752,8 @@ function claimScope(row) {
 
 function openClaimRelease(opener, entry) {
   openAction(opener, {
-    title: row => row.component ? ["Remove component ", isolatedText(row.component)] :
-      [`Release port ${row.port} · `, isolatedText(row.service)],
+    title: row => row.component ? ["Remove component ", isolatedText(row.component), ` on ${portLabel(row)}`] :
+      [`Release ${portLabel(row)} · `, isolatedText(row.service)],
     submit: "Confirm removal", danger: true, tagRequired: true,
     scope: () => claimScope(selectedClaim(entry)),
     scopeChanges: claimChanges,
@@ -751,7 +764,7 @@ function openClaimRelease(opener, entry) {
         [shared ? "shared service claim for " : "claim for ", isolatedText(row.service)];
       return {
         text: [
-          "Remove the ", ...target, " on port ", isolatedText(row.port), " from the registry.",
+          "Remove the ", ...target, " on port ", isolatedText(row.port), bindNote(row), " from the registry.",
           SINGLE_PORT_RELEASE_EFFECT, shared ? " Review its dependent projects below." : "",
         ],
         items: [claimSummary(row)],
@@ -914,7 +927,7 @@ function openLeaseEdit(opener, target) {
   if (!entry) throw new Error("This lease is gone. Open a current row to edit a lease.");
   let original = entry;
   openAction(opener, {
-    title: `Edit lease on port ${entry.port}`, description: leaseWithExpiry(entry), submit: "Save lease", base: entry,
+    title: `Edit lease on ${portLabel(entry)}`, description: leaseWithExpiry(entry), submit: "Save lease", base: entry,
     renderFields: row => [formGrid(
       textField("purpose", "Purpose", { value: row.purpose, required: true, wide: true }),
       durationField("Expires in", "Optional. A duration resets expiry from now. Leave blank to keep the current expiry."),
@@ -940,7 +953,7 @@ function leaseScope(row) {
 
 function openLeaseRenew(opener, entry) {
   openAction(opener, {
-    title: `Renew lease on port ${entry.port}`, submit: "Renew lease",
+    title: `Renew lease on ${portLabel(entry)}`, submit: "Renew lease",
     scope: () => leaseScope(selectedLease(entry)),
     describeScope: row => ({ text: leaseWithExpiry(row) }),
     renderFields: () => [durationField()],
@@ -954,12 +967,12 @@ function openLeaseRenew(opener, entry) {
 
 function openLeaseRelease(opener, entry) {
   openAction(opener, {
-    title: `Release lease on port ${entry.port}`, submit: "Release lease", danger: true,
+    title: `Release lease on ${portLabel(entry)}`, submit: "Release lease", danger: true,
     tagRequired: true,
     scope: () => leaseScope(selectedLease(entry)),
     describeScope: row => ({
       text: [
-        "Remove the lease for ", isolatedText(row.project), " on port ", isolatedText(row.port),
+        "Remove the lease for ", isolatedText(row.project), " on port ", isolatedText(row.port), bindNote(row),
         " from the registry.", SINGLE_PORT_RELEASE_EFFECT,
       ],
       items: [leaseSummary(row)],
@@ -1199,12 +1212,51 @@ function openSweep(opener) {
   });
 }
 
+const themePicker = byId("theme-picker");
+themePicker.value = readTheme();
+themePicker.addEventListener("change", () => {
+  themePicker.value = saveTheme(themePicker.value);
+});
+
+// Console and Apps share the page route. A plain click switches the screen
+// in place and adds a history entry; a modified click keeps the browser's
+// default, such as opening the screen in a new tab.
+for (const link of document.querySelectorAll("#screen-nav [data-screen]")) {
+  link.addEventListener("click", event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(link.getAttribute("href"));
+  });
+}
+// Back, Forward and fragment changes all fire popstate. While an action
+// dialog is open the screen under it stays as it is, with the draft, and
+// closeAction applies the address. When the focused control left with the
+// previous screen, focus moves to the main region.
+window.addEventListener("popstate", () => {
+  if (active) {
+    locationDeferred = true;
+    return;
+  }
+  applyLocation();
+  if (!active && focusLeftScreen()) byId("console").focus({ preventScroll: true });
+});
+applyLocation();
+
+readDensity();
+for (const node of densityButtons) {
+  node.prepend(icon(node.dataset.density));
+  node.addEventListener("click", () => saveDensity(node.dataset.density));
+}
+
 for (const node of driftButtons) {
   node.addEventListener("click", () => {
     driftFilter = driftFilter === node.dataset.drift ? null : node.dataset.drift;
     renderRegistry();
   });
 }
+// Search, process kind and listener state each re-render from the snapshot, so
+// any order of the four filters reaches the same rows.
+searchInput.addEventListener("input", () => renderRegistry());
 kindSelect.addEventListener("change", () => renderRegistry());
 listenerSelect.addEventListener("change", () => renderRegistry());
 

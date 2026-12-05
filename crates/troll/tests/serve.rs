@@ -385,6 +385,11 @@ fn live_serve_delivers_the_host_guarded_page_and_assets() {
     for (path, content_type, content) in [
         ("/app.js", "text/javascript; charset=utf-8", "/api/v1/drift"),
         (
+            "/actions.js",
+            "text/javascript; charset=utf-8",
+            "function startAction(",
+        ),
+        (
             "/style.css",
             "text/css; charset=utf-8",
             "prefers-color-scheme",

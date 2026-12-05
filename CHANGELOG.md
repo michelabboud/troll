@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.1.1 — 2026-12-06
+
+The console redesign lands on `main` (`docs/plans/2026-12-04-console-redesign-plan.md`,
+phases 8–10); the redesign milestone review runs on this candidate.
+
+- The console has a second screen, **Apps and local ports**, at
+  `/?screen=apps` on the same page route, with Console and Apps links above
+  the heading. It shows one section per project, holding the project's claims
+  and its leases, with stacks grouped by their ID, and a **No claim** section
+  for unregistered listeners. **Release app** appears only on a project in the
+  `/api/v1/apps` member set and confirms that set; a project with only leases
+  has no app-wide action. Back and Forward switch screens; while an action
+  dialog is open, the switch waits until the dialog closes. A URL fragment
+  names an entry or group heading to focus. When a filter hides that entry,
+  the filters are cleared; a fragment that names nothing on the screen leaves
+  them unchanged. Console app and stack groups have a **Show in Apps** link to
+  the same group.
+- Console layout fixes from the batch R2a review: in List, a focused row shows
+  its full values on a panel over the rows below and keeps its height, and on
+  narrow screens List rows show their full values; a lease's expiry pills come
+  before its owners and zone links; in Cards a red zone's ranges have their own
+  line; a failed refresh no longer outlines the Cards grid; and an entry's
+  accessible name includes its bind when another entry has the same port.
+- Console search and summaries: a search box matches port, service or purpose,
+  project, component, stack, owner and process name together with every
+  filter, and the page shows how many rows matched apart from the context rows
+  kept for their groups; the summary tiles show claims, leases and sockets, a
+  lease's under-five-minutes marker is counted apart from the two-hour
+  expiring count, and a zero count is not shown as a warning. The page gains
+  the cube wordmark, an isometric rack, a shadow-only card lift (a card no
+  longer moves under the pointer), aligned List rows, reduced-motion and
+  forced-colour rules, a labelled **Standalone leases** region, the bind in
+  action and dialog names on a shared port, and **Release app** only for a
+  project the apps read lists.
+- Console fixes from the batch R2b review: a focused stack or app group
+  heading keeps focus across a refresh; Back or Forward from a control on the
+  screen being hidden moves focus to the main region; **Release app** and
+  **Add components** keep focus on the same project across Back and Forward;
+  `.bind` wraps anywhere, and the Cards port column is at most 9rem wide; a
+  lease's expiry block comes before its listener state; the **Show in Apps**
+  link's accessible name starts with "Show in Apps"; a project's Claims and
+  Leases on the Apps screen are groups, not regions; and the Apps empty state
+  reads "No projects."
+- Console fixes from the batch R2c and R2d reviews: the **Listening now** tile
+  no longer shows a "hold no claim" note; component Edit and Remove dialog
+  titles name the port, with its bind on a shared port; the **Zone conflicts**
+  tile is as tall as the tiles in its row; a zone conflict link names the bind
+  on a shared port; and on the Apps screen a project's standalone leases are a
+  group, not a region.
+- Correction to 0.0.79 (2026-12-05): the palette test checks the table in
+  [`docs/design/console-design-system/project/accessibility.md`](docs/design/console-design-system/project/accessibility.md),
+  not `docs/design/console-redesign/README.md`.
+- The console guide states what a shared-service release from the console
+  sends (`force_shared=true`, after the confirmation lists the dependent
+  projects), when the stale-edit refusal appears, what **Review draft on
+  current version** and **Use current values** each do, that the save button
+  stays disabled until one is chosen, and that an open claim edit keeps the
+  title it opened with until a refused save reads the entry again.
+- The console guide's claim walkthrough says **Open** is a link, that
+  **Search** narrows **Listening with no claim** to the port, what the status
+  reads after **Claim port**, why the claim is listed under **Services and
+  single claims**, and under which key `troll list --json` lists it; the red
+  zone, summary tile and lease timing rows state which zones block and which
+  leases get **Expiring soon** and the warm meter.
+
 ## 0.1.0 — 2026-12-06
 
 The first release: troll for Linux. The source is 0.0.93, which release gate

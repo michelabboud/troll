@@ -16,11 +16,21 @@
   <header class="masthead">
     <div class="wrap masthead-inner">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="cube" aria-hidden="true"><i class="top"></i><i class="front"></i><i class="side"></i></span>
         <strong>troll</strong>
         <span id="listening-address" class="address small">127.0.0.1:{{TROLL_PORT}}</span>
       </div>
       <div class="header-tools">
+        <label for="theme-picker">Theme</label>
+        <select id="theme-picker">
+          <option value="system">System</option>
+          <option value="slate">Slate</option>
+          <option value="graphite">Graphite</option>
+          <option value="harbor">Harbor</option>
+          <option value="daylight">Daylight</option>
+          <option value="meridian">Meridian</option>
+          <option value="parchment">Parchment</option>
+        </select>
         <span class="muted small">Last refreshed <time id="last-refresh">Never</time></span>
         <button id="refresh-now" class="button" type="button" disabled>Refresh now</button>
         <button id="refresh-toggle" class="button" type="button" disabled>Pause refresh</button>
@@ -29,27 +39,54 @@
   </header>
 
   <main class="wrap" id="console" tabindex="-1">
-    <h1>Port registry</h1>
-    <div id="drift-filters" class="summary" role="group" aria-label="Filter by registry summary">
-      <button class="metric" type="button" data-drift="listening_unclaimed" aria-pressed="false" disabled>
-        <span class="metric-label" id="unclaimed-label">Listening unclaimed</span>
-        <strong class="count" data-count>—</strong>
-      </button>
-      <button class="metric" type="button" data-drift="claimed_silent" aria-pressed="false" disabled>
-        <span class="metric-label" id="silent-label">Claimed silent</span>
-        <strong class="count" data-count>—</strong>
-      </button>
-      <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
-        <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
-        <strong class="count" data-count>—</strong>
-      </button>
-      <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false" disabled>
-        <span class="metric-label" id="conflicts-label">Zone conflicts</span>
-        <strong class="count" data-count>—</strong>
-      </button>
+    <nav id="screen-nav" class="segmented screens" aria-label="Screens">
+      <a class="button" href="/" data-screen="console" aria-current="page">Console</a>
+      <a class="button" href="/?screen=apps" data-screen="apps">Apps and local ports</a>
+    </nav>
+    <h1 id="screen-title">Port registry</h1>
+    <div id="drift-filters" class="summary" role="group" aria-label="Registry summary and filters">
+      <div class="stat">
+        <p class="stat-label">Claims held</p>
+        <p class="stat-value"><strong id="claims-held" class="count">—</strong></p>
+        <div class="rack-frame" aria-hidden="true">
+          <span class="rack"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        </div>
+        <button class="metric" type="button" data-drift="claimed_silent" aria-pressed="false" disabled>
+          <span class="metric-label" id="silent-label">Claimed silent</span>
+          <strong class="count" data-count>—</strong>
+        </button>
+      </div>
+      <div class="stat">
+        <p class="stat-label">Leases held</p>
+        <p class="stat-value"><strong id="leases-held" class="count">—</strong></p>
+        <p id="leases-urgent" class="stat-note"></p>
+        <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
+          <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
+          <strong class="count" data-count>—</strong>
+        </button>
+      </div>
+      <div class="stat">
+        <p class="stat-label">Listening now</p>
+        <p class="stat-value"><strong id="listening-now" class="count">—</strong></p>
+        <button class="metric" type="button" data-drift="listening_unclaimed" aria-pressed="false" disabled>
+          <span class="metric-label" id="unclaimed-label">Listening unclaimed</span>
+          <strong class="count" data-count>—</strong>
+        </button>
+      </div>
+      <div class="stat stat-drift">
+        <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false" disabled>
+          <span class="metric-label" id="conflicts-label">Zone conflicts</span>
+          <strong class="count" data-count>—</strong>
+        </button>
+      </div>
     </div>
 
     <div class="toolbar">
+      <div class="search-box">
+        <label for="search-filter">Search</label>
+        <input id="search-filter" type="search" maxlength="120" autocomplete="off" spellcheck="false"
+          placeholder="Port, service or owner" aria-describedby="search-hint">
+      </div>
       <label for="kind-filter">Process kind</label>
       <select id="kind-filter">
         <option value="all">All kinds</option>
@@ -65,8 +102,14 @@
         <option value="silent">Silent</option>
         <option value="unknown">Listener unknown</option>
       </select>
+      <div id="density" class="segmented" role="group" aria-label="Layout">
+        <button class="button" type="button" data-density="cards" aria-pressed="true">Cards</button>
+        <button class="button" type="button" data-density="list" aria-pressed="false">List</button>
+      </div>
     </div>
 
+    <p id="search-hint" class="small muted">Search matches port, service or purpose, project, component, stack, owner and process name.</p>
+    <p id="match-summary" class="small" role="status"></p>
     <p id="loading-status" class="banner" role="status">Loading registry…</p>
     <noscript><p class="banner warning">JavaScript is required to load the port registry.</p></noscript>
     <div id="fetch-error" class="banner error" hidden>
@@ -79,51 +122,74 @@
       <p id="rejected-token-message"></p>
       <button id="reload-console" class="button" type="button">Reload</button>
     </div>
-    <p id="action-result" class="banner success" role="status"></p>
+    <p id="action-result" class="banner" role="status"></p>
 
     <div id="registry-rows">
-      <section id="apps" class="registry-section" aria-labelledby="apps-heading">
-        <header class="section-head">
-          <h2 id="apps-heading" tabindex="-1">Apps</h2>
-          <button id="reserve-app" class="button primary" type="button" data-write disabled>Reserve app</button>
-        </header>
-        <div id="app-groups" class="panels"></div>
-      </section>
+      <div id="console-screen">
+        <section id="claims" class="registry-section" aria-labelledby="claims-heading">
+          <header class="section-head">
+            <h2 id="claims-heading" tabindex="-1">Claims</h2>
+          </header>
+          <section id="apps" class="registry-group" aria-labelledby="apps-heading">
+            <header class="section-head">
+              <h3 id="apps-heading" tabindex="-1">Apps</h3>
+              <button id="reserve-app" class="button primary" type="button" data-write disabled>Reserve app</button>
+            </header>
+            <div id="app-groups" class="panels"></div>
+          </section>
 
-      <section id="single-claims" class="registry-section" aria-labelledby="services-heading">
-        <header class="section-head">
-          <h2 id="services-heading" tabindex="-1">Services and single claims</h2>
-          <button id="claim-port" class="button" type="button" data-write disabled>Claim port</button>
-        </header>
-        <div id="single-claim-rows" class="panels"></div>
-      </section>
+          <section id="single-claims" class="registry-group" aria-labelledby="services-heading">
+            <header class="section-head">
+              <h3 id="services-heading" tabindex="-1">Services and single claims</h3>
+              <button id="claim-port" class="button" type="button" data-write disabled>Claim port</button>
+            </header>
+            <div id="single-claim-rows" class="panels"></div>
+          </section>
+        </section>
 
-      <section id="leases" class="registry-section" aria-labelledby="leases-heading">
-        <header class="section-head">
-          <h2 id="leases-heading" tabindex="-1">Leases and temporary stacks</h2>
-          <div class="actions">
-            <button id="take-lease" class="button" type="button" data-write disabled>Take lease</button>
-            <button id="take-stack" class="button" type="button" data-write disabled>Take stack</button>
-          </div>
-        </header>
-        <div id="lease-rows" class="panels"></div>
-      </section>
+        <section id="leases" class="registry-section" aria-labelledby="leases-heading">
+          <header class="section-head">
+            <h2 id="leases-heading" tabindex="-1">Leases</h2>
+            <div class="actions">
+              <button id="take-lease" class="button" type="button" data-write disabled>Take lease</button>
+              <button id="take-stack" class="button" type="button" data-write disabled>Take stack</button>
+            </div>
+          </header>
+          <div id="lease-rows" class="panels"></div>
+        </section>
 
-      <section id="unregistered" class="registry-section" aria-labelledby="unregistered-heading">
-        <header class="section-head">
-          <h2 id="unregistered-heading" tabindex="-1">Unregistered listeners</h2>
-        </header>
-        <div id="unregistered-rows" class="panels"></div>
-      </section>
+        <section id="unregistered" class="registry-section" aria-labelledby="unregistered-heading">
+          <header class="section-head">
+            <h2 id="unregistered-heading" tabindex="-1">Listening with no claim</h2>
+          </header>
+          <div id="unregistered-rows" class="panels"></div>
+        </section>
 
-      <section id="zones" class="registry-section" aria-labelledby="zones-heading">
-        <header class="section-head">
-          <h2 id="zones-heading" tabindex="-1">Red zones</h2>
-          <button id="add-zone" class="button" type="button" data-write disabled>Add zone</button>
-        </header>
-        <div id="zone-rows" class="panels"></div>
-        <p class="zone-policy small">Zones govern Troll allocation. Existing claims and leases stay allocated.</p>
-      </section>
+        <section id="zones" class="registry-section" aria-labelledby="zones-heading">
+          <header class="section-head">
+            <h2 id="zones-heading" tabindex="-1">Red zones</h2>
+            <button id="add-zone" class="button" type="button" data-write disabled>Add zone</button>
+          </header>
+          <div id="zone-rows" class="panels"></div>
+          <p class="zone-policy small">Zones govern Troll allocation. Existing claims and leases stay allocated.</p>
+        </section>
+      </div>
+
+      <div id="apps-screen" hidden>
+        <section id="projects" class="registry-section" aria-labelledby="projects-heading">
+          <header class="section-head">
+            <h2 id="projects-heading" tabindex="-1">Projects</h2>
+          </header>
+          <div id="project-rows" class="panels"></div>
+        </section>
+
+        <section id="no-claim" class="registry-section" aria-labelledby="no-claim-heading">
+          <header class="section-head">
+            <h2 id="no-claim-heading" tabindex="-1">No claim</h2>
+          </header>
+          <div id="no-claim-rows" class="panels"></div>
+        </section>
+      </div>
     </div>
 
     <section id="sweep" class="registry-section" aria-labelledby="sweep-heading">

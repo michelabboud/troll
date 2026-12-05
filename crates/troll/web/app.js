@@ -18,17 +18,40 @@ const DRIFT_INK = { leases_expiring: "expire-ink", zone_conflicts: "conflict-ink
 const APPS_URL = "/api/v1/apps";
 const ZONES_URL = "/api/v1/zones";
 const SWEEP_URL = "/api/v1/sweep";
-const HEADINGS = {
-  "app-groups": "apps-heading",
-  "single-claim-rows": "services-heading",
-  "lease-rows": "leases-heading",
-  "unregistered-rows": "unregistered-heading",
-  "zone-rows": "zones-heading",
-};
+
+const THEME_KEY = "troll.console.theme";
+const THEMES = new Set(["slate", "graphite", "harbor", "daylight", "meridian", "parchment"]);
+
+function applyTheme(value) {
+  const theme = THEMES.has(value) ? value : "system";
+  if (theme === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.dataset.theme = theme;
+  return theme;
+}
+
+function readTheme() {
+  try {
+    return applyTheme(localStorage.getItem(THEME_KEY));
+  } catch (_) {
+    return applyTheme("system");
+  }
+}
+
+function saveTheme(value) {
+  const theme = applyTheme(value);
+  try {
+    if (theme === "system") localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, theme);
+  } catch (_) {
+    // The selection still applies in this page when storage is unavailable.
+  }
+  return theme;
+}
 
 const byId = id => document.getElementById(id);
 const token = document.querySelector('meta[name="troll-token"]')?.content;
 const refreshToggle = byId("refresh-toggle");
+const searchInput = byId("search-filter");
 const kindSelect = byId("kind-filter");
 const listenerSelect = byId("listener-filter");
 const driftButtons = document.querySelectorAll("#drift-filters [data-drift]");
@@ -51,6 +74,12 @@ let paused = false;
 let driftFilter = null;
 let tokenRejected = null;
 let active = null;
+// The page route serves both screens; the query selects one and the fragment
+// names an entry or group to focus once it is rendered.
+let screen = "console";
+let pendingTarget = null;
+// A popstate that arrives while an action dialog is open waits for it to close.
+let locationDeferred = false;
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -337,13 +366,42 @@ function registrySnapshot(ports, drift, apps, zones) {
   const stacks = groupBy(ports.leases.filter(row => row.group), "group");
   const conflicts = zoneConflicts(zones, permanent, ports.leases);
   const appDetails = new Map(apps.apps.map(app => [app.app, app]));
-  return { ports, drift, zones: zones.zones, permanent, projects, appGroups, appDetails, singles, stacks, ...conflicts };
+  const portCounts = new Map();
+  for (const row of [...permanent, ...ports.leases, ...ports.unregistered]) {
+    portCounts.set(row.port, (portCounts.get(row.port) ?? 0) + 1);
+  }
+  const sharedPorts = new Set([...portCounts].filter(([, count]) => count > 1).map(([port]) => port));
+  return {
+    ports, drift, zones: zones.zones, permanent, projects, appGroups, appDetails, singles, stacks, sharedPorts,
+    ...conflicts,
+  };
+}
+
+// The text a search can match for one row: its port, its service or purpose,
+// the project, component and stack it is shown under, its owner, and the
+// names of the processes listening on it. Each field is matched on its own, so
+// a term never matches across the end of one field and the start of the next.
+function searchFields(tier, row) {
+  const processes = (tier === "unregistered" ? [row] : row.listeners)
+    .flatMap(listener => listener.owners.map(owner => owner.name));
+  const own = tier === "unregistered" ? [] : tier === "permanent" ?
+    [row.project, row.component, row.service, row.claimed_by] :
+    [row.project, row.component, row.purpose, row.group, row.holder];
+  return [String(row.port), ...own, ...processes]
+    .filter(field => typeof field === "string" && field)
+    .map(field => field.toLowerCase());
+}
+
+// Whitespace-separated terms; a row matches when every term is in one of its fields.
+function searchTerms() {
+  return searchInput.value.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
 function matchingRows(now) {
   const { drift, permanent, ports } = snapshot;
   const kind = kindSelect.value;
   const listener = listenerSelect.value;
+  const terms = searchTerms();
   let keys;
   if (driftFilter === "listening_unclaimed") {
     keys = drift.listening_unclaimed.map(row => driftKey("unregistered", row));
@@ -364,10 +422,14 @@ function matchingRows(now) {
   const driftKeys = keys && new Set(keys);
   return {
     now,
-    filtered: Boolean(driftKeys) || kind !== "all" || listener !== "all",
+    filtered: Boolean(driftKeys) || kind !== "all" || listener !== "all" || terms.length > 0,
     matches(tier, row) {
       const state = tier === "unregistered" ? "listening" :
         (row.status === "listening" || row.status === "silent" ? row.status : "unknown");
+      if (terms.length) {
+        const fields = searchFields(tier, row);
+        if (!terms.every(term => fields.some(field => field.includes(term)))) return false;
+      }
       return (!driftKeys || driftKeys.has(driftKey(tier, row))) &&
         (listener === "all" || listener === state) &&
         (kind === "all" || listenerKinds(tier === "unregistered" ? [row] : row.listeners).includes(kind));
@@ -379,24 +441,47 @@ function listenerKinds(listeners) {
   return listeners.length ? [...new Set(listeners.map(listener => listener.kind))] : ["unknown"];
 }
 
+// A labelled section or group: its heading takes focus when a focused node in
+// it is gone.
+const LABELLED_PART = 'section[aria-labelledby], [role="group"][aria-labelledby]';
+
+// The headings of the sections and groups around a node, nearest first.
+function sectionHeadings(node) {
+  const headings = [];
+  for (let section = node.closest(LABELLED_PART); section;
+    section = section.parentElement?.closest(LABELLED_PART)) {
+    headings.push(section.getAttribute("aria-labelledby"));
+  }
+  return headings;
+}
+
 function captureRowFocus(node) {
   if (!registryRows.contains(node)) return null;
-  const section = node.closest("section");
-  return { node, key: node.dataset.focusKey, heading: section?.getAttribute("aria-labelledby") };
+  return { node, key: node.dataset.focusKey, headings: sectionHeadings(node) };
+}
+
+// A node inside a hidden screen counts as gone.
+function isShown(node) {
+  return node.isConnected && !node.closest("[hidden]");
+}
+
+// True when focus is on the body or on a node that is no longer shown.
+function focusLeftScreen() {
+  const node = document.activeElement;
+  return !node || node === document.body || !isShown(node);
 }
 
 function restoreFocus(target) {
   if (!target) return;
   const replacement = target.key && [...registryRows.querySelectorAll("[data-focus-key]")]
-    .find(node => node.dataset.focusKey === target.key);
-  const next = target.node.isConnected ? target.node : replacement;
+    .find(node => node.dataset.focusKey === target.key && isShown(node));
+  const next = isShown(target.node) ? target.node : replacement;
   if (next && !next.disabled) {
-    const menu = next.closest("details");
-    if (menu && next !== menu.querySelector("summary")) menu.open = true;
     next.focus({ preventScroll: true });
-  } else if (target.heading) {
-    byId(target.heading).focus({ preventScroll: true });
+    return;
   }
+  const heading = target.headings.map(byId).find(node => node && isShown(node));
+  heading?.focus({ preventScroll: true });
 }
 
 function renderRegistry(now = Date.now()) {
@@ -409,93 +494,226 @@ function renderRegistry(now = Date.now()) {
     if (ink) count.classList.toggle(ink, Boolean(snapshot && snapshot.drift.counts[key] > 0));
     node.disabled = !snapshot;
   }
+  renderSummary(now);
   if (!snapshot) return;
 
   const focused = captureRowFocus(document.activeElement);
-  const openMenus = new Set([...registryRows.querySelectorAll("details[open]")].map(node => node.dataset.menu));
-  const scrolls = new Map([...registryRows.querySelectorAll(".table-scroll")]
-    .map(node => [node.dataset.focusKey, node.scrollLeft]));
   const match = matchingRows(now);
+  if (screen === "apps") renderApps(match);
+  else renderConsole(match);
+  renderMatchSummary(match);
+
+  renderAccess();
+  if (!active) restoreFocus(focused);
+  revealPendingTarget();
+}
+
+// The headline figures come from the one /ports read: the claims and leases it
+// holds, and the distinct listening sockets in its scan. The four drift counts
+// come from /drift, which scans separately, and keep their own buttons.
+function renderSummary(now) {
+  const urgent = snapshot ? snapshot.ports.leases.filter(row => leaseTiming(row, now).warm).length : null;
+  const sockets = snapshot ? new Set([
+    ...snapshot.permanent.flatMap(row => row.listeners), ...snapshot.ports.leases.flatMap(row => row.listeners),
+    ...snapshot.ports.unregistered,
+  ].map(socket => socket.id)).size : null;
+  setText(byId("claims-held"), snapshot ? String(snapshot.permanent.length) : "—");
+  setText(byId("leases-held"), snapshot ? String(snapshot.ports.leases.length) : "—");
+  setText(byId("listening-now"), snapshot ? String(sockets) : "—");
+  // Urgency is the five-minute window, separate from the two-hour drift count.
+  const urgency = byId("leases-urgent");
+  setText(urgency, snapshot ? (urgent ? `${counted(urgent, "lease expires", "leases expire")} within five minutes` :
+    "No lease expires within five minutes") : "");
+  urgency.classList.toggle("urgent", urgent > 0);
+}
+
+// Rows that match every filter, apart from the group and zone rows shown only
+// to keep their context in view.
+function renderMatchSummary(match) {
+  const { permanent, ports } = snapshot;
+  const matched = permanent.filter(row => match.matches("permanent", row)).length +
+    ports.leases.filter(row => match.matches("lease", row)).length +
+    ports.unregistered.filter(row => match.matches("unregistered", row)).length;
+  const context = registryRows.querySelectorAll(".entry").length - matched;
+  setText(byId("match-summary"), !match.filtered ? "" :
+    `${matched} matched` + (context > 0 ? ` · ${counted(context, "context row", "context rows")} shown` : ""));
+}
+
+const CONSOLE_PANELS = ["app-groups", "single-claim-rows", "lease-rows", "unregistered-rows", "zone-rows"];
+const APPS_PANELS = ["project-rows", "no-claim-rows"];
+
+function renderConsole(match) {
+  for (const id of APPS_PANELS) byId(id).replaceChildren();
   const { appGroups, singles, stacks, ports, zones } = snapshot;
   const apps = appGroups.filter(rows => rows.some(row => match.matches("permanent", row)))
     .map(rows => appPanel(rows, match));
-  const singleRows = singles.filter(row => match.matches("permanent", row))
-    .map(row => permanentRow(row, false, match));
+  const singleEntries = singles.filter(row => match.matches("permanent", row))
+    .map(row => permanentEntry(row, false, match));
   const leasePanels = [...stacks.values()]
     .filter(rows => rows.some(row => match.matches("lease", row)))
     .map(rows => stackPanel(rows, match));
   const soloLeases = ports.leases.filter(row => !row.group && match.matches("lease", row))
-    .map(row => leaseRow(row, false, match));
-  if (soloLeases.length) leasePanels.push(table(
-    "standalone-leases-table", "Standalone leases", LEASE_COLUMNS, soloLeases, true));
-  const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerRow);
-  const zoneRows = zones.filter(zone => !match.filtered || (snapshot.conflictsByZone.get(zone.label) ?? [])
-    .some(({ tier, row }) => match.matches(tier, row))).map(zoneRow);
+    .map(row => leaseEntry(row, false, match));
+  if (soloLeases.length) leasePanels.push(standaloneLeases(soloLeases));
+  const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerEntry);
+  const zoneEntries = zones.filter(zone => !match.filtered || (snapshot.conflictsByZone.get(zone.label) ?? [])
+    .some(({ tier, row }) => match.matches(tier, row))).map(zoneEntry);
 
   panels("app-groups", apps, match, "No apps. Reserve an app to allocate its component ports.");
-  panels("single-claim-rows", singleRows.length ? [
-    table("services-table", "Services and single claims", CLAIM_COLUMNS, singleRows, true),
-  ] : [], match, "No single claims. Claim a port to register it.");
+  panels("single-claim-rows", singleEntries.length ? [entryList(singleEntries)] : [], match,
+    "No single claims. Claim a port to register it.");
   panels("lease-rows", leasePanels, match, "No leases. Take a lease or stack to reserve temporary ports.");
-  panels("unregistered-rows", unregistered.length ? [
-    table("unregistered-table", "Unregistered listeners", LISTENER_COLUMNS, unregistered, true),
-  ] : [], match, "No unregistered listeners.");
-  panels("zone-rows", zoneRows.length ? [
-    table("zone-table", "Red zones", ZONE_COLUMNS, zoneRows, true),
-  ] : [], match, "No red zones. Add a zone to block allocation in its ranges.");
-
-  for (const node of registryRows.querySelectorAll("details")) {
-    if (openMenus.has(node.dataset.menu)) node.open = true;
-  }
-  for (const node of registryRows.querySelectorAll(".table-scroll")) {
-    node.scrollLeft = scrolls.get(node.dataset.focusKey) ?? 0;
-  }
-  renderAccess();
-  if (!active) restoreFocus(focused);
+  panels("unregistered-rows", unregistered.length ? [entryList(unregistered)] : [], match,
+    "No unregistered listeners.");
+  panels("zone-rows", zoneEntries.length ? [entryList(zoneEntries)] : [], match,
+    "No red zones. Add a zone to block allocation in its ranges.");
 }
 
-const CLAIM_COLUMNS = ["Project", "Port / bind", "Listener", "Web page / dependencies", "Actions"];
-const LEASE_COLUMNS = ["Project", "Port / bind", "Listener", "Expires", "Actions"];
-const LISTENER_COLUMNS = ["Port / bind", "Process", "Kind", "Actions"];
-const ZONE_COLUMNS = ["Zone", "Ports and ranges", "State / conflicts", "Actions"];
+// One section per project from the same /ports rows the Console shows: its
+// permanent entries, joined to /apps membership by projectMembership, and its
+// leases. App-wide actions use the /apps member set and tag, which hold only
+// permanent entries.
+function renderApps(match) {
+  for (const id of CONSOLE_PANELS) byId(id).replaceChildren();
+  const { projects, ports } = snapshot;
+  const leases = groupBy(ports.leases, "project");
+  const names = [...new Set([...projects.keys(), ...leases.keys()])].sort();
+  const sections = names.map(project =>
+    projectSection(project, projects.get(project) ?? [], leases.get(project) ?? [], match)).filter(Boolean);
+  panels("project-rows", sections, match, "No projects.");
+  const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerEntry);
+  panels("no-claim-rows", unregistered.length ? [entryList(unregistered)] : [], match,
+    "No unregistered listeners.");
+}
+
+// Registry-derived IDs start with a prefix that no static ID in index.html
+// starts with, so a project, label or group name cannot reproduce one.
+function projectId(project) {
+  return `apps-project-${project}`;
+}
+
+// One focus key per project for an app-wide action, the same on both screens.
+function appActionKey(action, project) {
+  return JSON.stringify(["app", action, project]);
+}
+
+function counted(count, singular, plural) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function projectSection(project, permanent, leases, match) {
+  // A matching member keeps the whole project in view as its context.
+  if (!permanent.some(row => match.matches("permanent", row)) &&
+      !leases.some(row => match.matches("lease", row))) return null;
+  const id = projectId(project);
+  const section = element("section", undefined, "group project");
+  section.setAttribute("aria-labelledby", id);
+  const heading = element("h3", [isolatedText(project)]);
+  heading.id = id;
+  heading.dataset.focusKey = id;
+  heading.tabIndex = -1;
+  const mark = element("span", [...project][0]?.toUpperCase() ?? "", "chip project-mark");
+  mark.ariaHidden = "true";
+  const listening = [...permanent, ...leases].filter(row => row.status === "listening").length;
+  const details = [];
+  if (permanent.length) details.push(counted(permanent.length, "claim", "claims"));
+  if (leases.length) details.push(counted(leases.length, "lease", "leases"));
+  details.push(`${listening} listening`);
+  const identity = element("div", undefined, "group-title");
+  identity.append(mark, heading, element("span", details.join(" · "), "small"));
+  const controls = element("div", undefined, "actions");
+  if (permanent.length) {
+    controls.append(writeButton("Add components", `Add components to ${project}`, appActionKey("add", project),
+      openAppAllocation, project, { icon: "add" }));
+    // Release app removes the server's member set. A project with only leases
+    // has none, and its leases are never part of it.
+    if (snapshot.appDetails.has(project)) {
+      controls.append(writeButton("Release app", `Release app ${project}`, appActionKey("release", project),
+        openAppRelease, project, { icon: "release", danger: true }));
+    }
+  }
+  const header = element("header", undefined, "group-head");
+  header.append(identity, controls);
+  section.append(header);
+  if (permanent.length) {
+    section.append(projectPart(`apps-claims-${project}`, "Claims",
+      [entryList(permanent.map(row => permanentEntry(row, true, match)))]));
+  }
+  if (leases.length) {
+    const parts = [...groupBy(leases.filter(row => row.group), "group").values()]
+      .map(rows => stackPanel(rows, match, true));
+    const solo = leases.filter(row => !row.group).map(row => leaseEntry(row, true, match));
+    if (solo.length) parts.push(standaloneLeases(solo, true));
+    section.append(projectPart(`apps-leases-${project}`, "Leases", parts));
+  }
+  return section;
+}
+
+// A project's Claims and Leases are groups, not landmarks: every project has
+// the same two names.
+function projectPart(id, label, children) {
+  const part = element("div", undefined, "project-part");
+  part.setAttribute("role", "group");
+  part.setAttribute("aria-labelledby", id);
+  const heading = element("h4", label);
+  heading.id = id;
+  heading.tabIndex = -1;
+  part.append(heading, element("div", children, "panels"));
+  return part;
+}
 
 function panels(id, children, match, empty) {
   const message = match.filtered ? "No matching entries." : empty;
   byId(id).replaceChildren(...(children.length ? children : [element("p", message, "panel empty")]));
 }
 
-function table(id, label, headings, rows, standalone = false) {
-  const container = element("div", undefined, standalone ? "panel table-scroll" : "table-scroll");
-  container.tabIndex = 0;
-  container.setAttribute("role", "region");
-  container.ariaLabel = label;
-  container.dataset.focusKey = id;
-  const grid = element("table");
-  grid.id = id;
-  const headingsRow = grid.createTHead().insertRow();
-  for (const heading of headings) {
-    const cell = element("th", heading);
-    cell.scope = "col";
-    if (heading === "Actions") cell.className = "row-actions";
-    headingsRow.append(cell);
-  }
-  grid.createTBody().append(...rows);
-  container.append(grid);
-  return container;
+// Cards and List are two layouts of these nodes. The density control changes
+// one class on #registry-rows and never rebuilds an entry.
+function entryList(entries) {
+  return element("div", entries, "entries");
 }
 
-function groupPanel(title, details, actions, contents, id) {
-  const panel = element("article", undefined, "panel");
+// Leases outside a stack share one labelled region on the Console, as the old
+// table did. In a project section on the Apps screen they are a group, not a
+// landmark: every project with such leases would repeat the region's name.
+function standaloneLeases(entries, grouped = false) {
+  const part = element(grouped ? "div" : "section", [entryList(entries)]);
+  if (grouped) part.setAttribute("role", "group");
+  part.ariaLabel = "Standalone leases";
+  return part;
+}
+
+function entry(id, { label, port, name, notes, facts, actions, matched = false, kind }) {
+  const node = element("article", undefined, ["entry", kind, matched && "match"].filter(Boolean).join(" "));
+  node.id = id;
+  node.dataset.focusKey = id;
+  node.tabIndex = -1;
+  node.ariaLabel = label;
+  const title = element("div", undefined, "entry-title");
+  title.append(element("p", name, "entry-name"), element("p", notes, "entry-notes"));
+  node.append(element("div", port, "entry-port"), title, element("div", facts, "entry-facts"),
+    element("div", actions, "entry-actions"));
+  return node;
+}
+
+function note(content) {
+  return element("span", content, "row-note");
+}
+
+function groupPanel(title, details, actions, entries, id, level) {
+  const panel = element("article", undefined, "group");
   const header = element("header", undefined, "group-head");
-  const heading = element("h3", [isolatedText(title)]);
+  const heading = element(level, [isolatedText(title)]);
   heading.id = id;
+  heading.dataset.focusKey = id;
+  heading.tabIndex = -1;
   panel.ariaLabel = title;
   const identity = element("div", undefined, "group-title");
   identity.append(heading, element("span", details, "small"));
   const controls = element("div", undefined, "actions");
   controls.append(...actions);
   header.append(identity, controls);
-  panel.append(header, contents);
+  panel.append(header, entryList(entries));
   return panel;
 }
 
@@ -504,44 +722,115 @@ function appPanel(rows, match) {
   const id = `app-group-${project}`;
   const listening = rows.filter(row => row.status === "listening").length;
   const count = rows.length === 1 ? "1 port" : `${rows.length} ports`;
-  return groupPanel(project, `${count} · ${listening} listening`, [
-    writeButton("Add components", `Add components to ${project}`, `add-${id}`, openAppAllocation, project),
-    writeButton("Release app", `Release app ${project}`, `release-${id}`, openAppRelease, project, true),
-  ], table(`app-table-${project}`, `${project} component ports`,
-    ["Component", ...CLAIM_COLUMNS.slice(1)], rows.map(row => permanentRow(row, true, match))), id);
+  const actions = [
+    screenLink(project, "apps", projectId(project), id),
+    writeButton("Add components", `Add components to ${project}`, appActionKey("add", project), openAppAllocation,
+      project, { icon: "add" }),
+  ];
+  // Release app removes the server's member set: a project that /apps does not
+  // list yet has none, as on the Apps screen.
+  if (snapshot.appDetails.has(project)) {
+    actions.push(writeButton("Release app", `Release app ${project}`, appActionKey("release", project),
+      openAppRelease, project, { icon: "release", danger: true }));
+  }
+  return groupPanel(project, `${count} · ${listening} listening`, actions,
+    rows.map(row => permanentEntry(row, true, match)), id, "h4");
 }
 
-function stackPanel(rows, match) {
+function stackPanel(rows, match, inProject = false) {
   const { project, group } = rows[0];
   const id = `stack-group-${group}`;
-  return groupPanel(project, [isolatedText(group)], [
-    writeButton("Renew stack", `Renew stack ${group}`, `renew-${id}`, openStackRenew, group),
-    writeButton("Release stack", `Release stack ${group}`, `release-${id}`, openStackRelease, group, true),
-  ], table(`stack-table-${group}`, `${project} stack ${group} leases`,
-    ["Component", ...LEASE_COLUMNS.slice(1)], rows.map(row => leaseRow(row, true, match))), id);
+  // Inside a project section the stack is named by its group ID.
+  const [title, details] = inProject ? [group, `Stack · ${counted(rows.length, "lease", "leases")}`] :
+    [project, [isolatedText(group)]];
+  return groupPanel(title, details, [
+    ...(inProject ? [] : [screenLink(`stack ${group}`, "apps", id, id)]),
+    writeButton("Renew stack", `Renew stack ${group}`, `renew-${id}`, openStackRenew, group, { icon: "renew" }),
+    writeButton("Release stack", `Release stack ${group}`, `release-${id}`, openStackRelease, group,
+      { icon: "release", danger: true }),
+  ], rows.map(row => leaseEntry(row, true, match)), id, inProject ? "h5" : "h3");
 }
 
-function writeButton(label, name, key, open, target, danger = false) {
-  const node = button(label, () => startAction(node, open, target), {
-    name, key, className: danger ? "button danger" : "button",
+// A link from a Console group to the same identity on the Apps screen.
+function screenLink(name, target, id, originId) {
+  const link = jumpLink("Show in Apps", id, originId, "button", target);
+  // The name starts with the visible words.
+  link.ariaLabel = `Show in Apps: ${name}`;
+  return link;
+}
+
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const CIRCLE = "M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8";
+// Fixed icon geometry. Registry text never reaches an SVG attribute.
+const ICONS = new Map([
+  ["open", ["M9.3 2.7h4v4", "M13.3 2.7 7.6 8.4",
+    "M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"]],
+  ["edit", ["M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z", "M9.2 4.3l2.5 2.5"]],
+  ["renew", ["M8 4.6V8l2.6 1.6", "M2.6 8a5.4 5.4 0 1 0 1.7-3.9", "M2.4 2.6V5h2.4"]],
+  ["release", [CIRCLE, "M5.4 8h5.2"]],
+  ["add", ["M8 3.2v9.6", "M3.2 8h9.6"]],
+  ["claim", ["M4 13.6V2.6", "M4 3h7.6L10 5.7l1.6 2.7H4"]],
+  ["enable", [CIRCLE, "M5.4 8.2 7.2 10l3.4-3.6"]],
+  ["disable", [CIRCLE, "M4 12 12 4"]],
+  ["remove", ["M3 4.5h10", "M6.2 4.5V3h3.6v1.5", "M4.5 4.5l.7 8.5h5.6l.7-8.5"]],
+  ["cards", ["M2.3 2.3h5v5h-5z", "M8.7 2.3h5v5h-5z", "M2.3 8.7h5v5h-5z", "M8.7 8.7h5v5h-5z"]],
+  ["list", ["M2.6 4h10.8", "M2.6 8h10.8", "M2.6 12h10.8"]],
+]);
+
+function icon(name) {
+  const svg = document.createElementNS(SVG_NAMESPACE, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  svg.setAttribute("class", "icon");
+  for (const geometry of ICONS.get(name)) {
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    path.setAttribute("d", geometry);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function iconLabel(glyph, label) {
+  return [icon(glyph), element("span", label, "action-label")];
+}
+
+function writeButton(label, name, key, open, target, { icon: glyph, danger = false, primary = false } = {}) {
+  const classes = ["button", "icon-action"];
+  if (danger) classes.push("danger");
+  if (primary) classes.push("primary");
+  const node = button(iconLabel(glyph, label), () => startAction(node, open, target), {
+    name, key, className: classes.join(" "),
   });
   node.dataset.write = "";
   return node;
 }
 
-function portCell(row, header = false) {
-  const cell = element(header ? "th" : "td");
-  if (header) cell.scope = "row";
-  cell.append(element("span", row.port, "port"), element("code", row.bind, "bind"));
-  return cell;
+// A name gives the bind when another allocation or listener has the same port,
+// so two targets on one port never share an entry, action or dialog name.
+function bindNote(row) {
+  return snapshot.sharedPorts.has(row.port) ? ` on ${row.bind}` : "";
+}
+
+function portLabel(row) {
+  return `port ${row.port}${bindNote(row)}`;
+}
+
+function onPort(row) {
+  return `on ${portLabel(row)}`;
+}
+
+function portBlock(row) {
+  return [element("span", row.port, "chip port"), element("code", row.bind, "bind")];
 }
 
 function pill(label, style) {
   return element("span", label, `state ${style}`);
 }
 
-function listenerCell(tier, row) {
-  const cell = element("td");
+// A lease's expiry block comes first, ahead of the listener state, owners and
+// zone links, so its urgency pill starts List's one clipped line.
+function listenerFacts(tier, row, expiry) {
   const status = element("div", undefined, "state-line");
   if (row.status === "listening") status.append(pill("Listening", "live"));
   else if (row.status === "silent") status.append(pill("Silent", "quiet"));
@@ -549,27 +838,21 @@ function listenerCell(tier, row) {
 
   const zones = snapshot.zonesByRow.get(rowKey(tier, row)) ?? [];
   if (zones.length) status.append(pill("Zone conflict", "conflict"));
-  cell.append(status);
-  appendOwners(cell, row.listeners);
-  for (const zone of zones) {
-    cell.append(jumpLink([isolatedText(zone.label)], zoneId(zone), rowId(tier, row), "row-note"));
-  }
-  return cell;
+  return [
+    ...(expiry ? [expiry] : []), status, ...ownerNotes(row.listeners),
+    // Red zones are listed on the Console only.
+    ...zones.map(zone => jumpLink([isolatedText(zone.label)], zoneId(zone), rowId(tier, row), "row-note", "console")),
+  ];
 }
 
-function appendOwners(cell, listeners) {
+function ownerNotes(listeners) {
   const owners = new Map();
   for (const listener of listeners) {
     for (const owner of listener.owners) {
       if (owner.name || !owners.has(owner.pid)) owners.set(owner.pid, owner.name);
     }
   }
-  for (const [pid, name] of owners) {
-    const owner = element("span", undefined, "row-note");
-    owner.append(isolatedText(name || "Unknown process"), ` · PID ${pid}`);
-    cell.append(owner);
-  }
-  return owners.size;
+  return [...owners].map(([pid, name]) => note([isolatedText(name || "Unknown process"), ` · PID ${pid}`]));
 }
 
 function claimLink(entry) {
@@ -584,204 +867,311 @@ function claimLink(entry) {
   return scheme + "://" + host + ":" + entry.port + path;
 }
 
-function permanentDetails(row) {
-  const cell = element("td");
-  const href = claimLink(row);
-  if (href) {
-    const name = row.component || row.project;
-    const link = element("a", ["Open ", isolatedText(name), " ↗"], "web-link");
-    link.href = href;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.dataset.focusKey = `web-${rowId("permanent", row)}`;
-    link.ariaLabel = `Open ${name} on port ${row.port} (opens in a new tab)`;
-    cell.append(link, element("code", href, "link-target"));
-  }
-  if (row.used_by?.length) cell.append(element("span", ["Used by ", ...isolatedNames(row.used_by)], "row-note"));
-  if (row.container) cell.append(element("span", ["Container ", isolatedText(row.container)], "row-note"));
-  if (!cell.hasChildNodes()) cell.append(element("span", "—", "muted"));
-  return cell;
+function openLink(row, href) {
+  const name = row.component || row.project;
+  const link = element("a", iconLabel("open", "Open"), "button icon-action open-link");
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.dataset.focusKey = `web-${rowId("permanent", row)}`;
+  link.ariaLabel = `Open ${name} ${onPort(row)} (opens in a new tab)`;
+  return link;
 }
 
-function actionsCell(actions, id, name, menu) {
-  const cell = element("td", undefined, "row-actions");
-  if (!menu) {
-    const controls = element("div", undefined, "actions");
-    controls.append(...actions);
-    cell.append(controls);
-    return cell;
-  }
-  const details = element("details", undefined, "menu");
-  details.dataset.menu = id;
-  const summary = element("summary", "Actions ▾");
-  summary.dataset.focusKey = `actions-${id}`;
-  summary.ariaLabel = `Actions for ${name}`;
-  const controls = element("div", undefined, "menu-items");
-  controls.append(...actions);
-  details.append(summary, controls);
-  cell.append(details);
-  return cell;
+function permanentDetails(row, href) {
+  const details = [];
+  if (href) details.push(element("code", href, "link-target"));
+  if (row.used_by?.length) details.push(note(["Used by ", ...isolatedNames(row.used_by)]));
+  if (row.container) details.push(note(["Container ", isolatedText(row.container)]));
+  return details;
 }
 
-function markMatch(row, heading, matched) {
-  if (!matched) return;
-  row.classList.add("match");
-  heading.append(element("span", "Matches filter", "row-note"));
+function matchNotes(notes, matched) {
+  // First, so List's one-line ellipsis cannot clip it.
+  if (matched) notes.unshift(element("span", "Matches filter", "row-note match-note"));
+  return notes;
 }
 
-function permanentRow(row, grouped, match) {
+function permanentEntry(row, grouped, match) {
   const id = rowId("permanent", row);
-  const tableRow = element("tr");
-  tableRow.id = id;
-  tableRow.tabIndex = -1;
-  const heading = element("th");
-  heading.scope = "row";
   const role = row.role === "service" ? "Service" : "App";
-  heading.append(isolatedText(grouped ? (row.component || row.service) : row.project));
+  const name = grouped ? (row.component || row.service) : row.project;
   const description = !grouped || row.component ? [isolatedText(row.service), ` · ${role}`] : role;
-  heading.append(element("span", description, "row-note"),
-    element("span", ["Claimed by ", isolatedText(row.claimed_by)], "row-note"));
-  markMatch(tableRow, heading, grouped && match.filtered && match.matches("permanent", row));
+  const matched = grouped && match.filtered && match.matches("permanent", row);
+  const notes = matchNotes([note(description), note(["Claimed by ", isolatedText(row.claimed_by)])], matched);
 
-  const target = row.component ? `${row.project} component ${row.component} on port ${row.port}` :
-    `${row.project} on port ${row.port}`;
-  const release = row.component ? "Remove component" : "Release port";
-  const actions = [
-    writeButton("Edit", `Edit ${target}`, `edit-${id}`, openClaimEdit, row),
-    writeButton(release, row.component ? `Remove component ${target}` : `Release ${target}`,
-      `release-${id}`, openClaimRelease, row, true),
-  ];
+  const target = row.component ? `${row.project} component ${row.component} ${onPort(row)}` :
+    `${row.project} ${onPort(row)}`;
+  const href = claimLink(row);
+  const actions = href ? [openLink(row, href)] : [];
   if (!grouped) {
-    const label = element("span", ["Add components to ", isolatedText(row.project)]);
-    actions.push(writeButton([label], `Add components to ${row.project}`, `add-${id}`, openAppAllocation, row.project));
+    actions.push(writeButton("Add components", `Add components to ${row.project}`, appActionKey("add", row.project),
+      openAppAllocation, row.project, { icon: "add" }));
   }
-  tableRow.append(heading, portCell(row), listenerCell("permanent", row), permanentDetails(row),
-    actionsCell(actions, id, target, grouped));
-  return tableRow;
+  actions.push(
+    writeButton("Edit", `Edit ${target}`, `edit-${id}`, openClaimEdit, row, { icon: "edit" }),
+    writeButton(row.component ? "Remove" : "Release", row.component ? `Remove component ${target}` : `Release ${target}`,
+      `release-${id}`, openClaimRelease, row, { icon: "release", danger: true }),
+  );
+  return entry(id, {
+    label: `${name} ${onPort(row)}`, port: portBlock(row), name: [isolatedText(name)], notes,
+    facts: [...listenerFacts("permanent", row), ...permanentDetails(row, href)], actions, matched,
+  });
 }
 
-function leaseRow(row, grouped, match) {
+function leaseEntry(row, grouped, match) {
   const id = rowId("lease", row);
-  const tableRow = element("tr");
-  tableRow.id = id;
-  tableRow.tabIndex = -1;
-  const heading = element("th");
-  heading.scope = "row";
   const holder = [isolatedText(row.holder)];
   if (row.holder_pid) holder.push(` · PID ${row.holder_pid}`);
-  heading.append(isolatedText(grouped ? row.component : row.project),
-    element("span", [isolatedText(row.purpose)], "row-note"), element("span", holder, "row-note"));
-  markMatch(tableRow, heading, grouped && match.filtered && match.matches("lease", row));
-
-  const name = `lease on port ${row.port}`;
-  tableRow.append(heading, portCell(row), listenerCell("lease", row), expiryCell(row, match.now),
-    actionsCell([
-      writeButton("Edit lease", `Edit ${name}`, `edit-${id}`, openLeaseEdit, row),
-      writeButton("Renew lease", `Renew ${name}`, `renew-${id}`, openLeaseRenew, row),
-      writeButton("Release lease", `Release ${name}`, `release-${id}`, openLeaseRelease, row, true),
-    ], id, name, true));
-  return tableRow;
-}
-
-function expiryCell(row, now) {
-  const cell = element("td", undefined, "expiry");
-  const expires = Date.parse(row.expires_at.replace(/(\.\d{3})\d+/, "$1"));
-  const seconds = (expires - now) / 1_000;
-  const [unit, size] = RELATIVE_EXPIRY_UNITS.find(([, size]) => Math.abs(seconds) >= size) ??
-    RELATIVE_EXPIRY_UNITS.at(-1);
-  const relative = Number.isFinite(seconds) ? relativeTime.format(
-    seconds < 0 ? Math.floor(seconds / size) : Math.ceil(seconds / size), unit) : "";
-  if (row.state === "overdue") cell.append(pill("Overdue", "warning"));
-  else if (row.state === "reclaimable") cell.append(pill("Reclaimable", "conflict"));
-  else if (row.state === "unknown") cell.append(pill("Lease state unknown", "quiet"));
-  else if (seconds > 0 && seconds <= EXPIRING_WINDOW_SECONDS) cell.append(pill("Expiring soon", "warning"));
-  if (relative) cell.append(element("div", relative));
-  const time = element("time", row.expires_at, "row-note");
-  time.dateTime = row.expires_at;
-  cell.append(time);
-  return cell;
+  const matched = grouped && match.filtered && match.matches("lease", row);
+  // A lease outside a stack in a project section is named by its purpose.
+  const named = grouped && !row.component;
+  const notes = matchNotes(named ? [note(holder)] : [note([isolatedText(row.purpose)]), note(holder)], matched);
+  const name = grouped ? (row.component || row.purpose) : row.project;
+  const target = `lease ${onPort(row)}`;
+  return entry(id, {
+    label: `${name} lease ${onPort(row)}`, port: portBlock(row), name: [isolatedText(name)], notes,
+    facts: listenerFacts("lease", row, expiryFacts(row, match.now)),
+    actions: [
+      writeButton("Edit", `Edit ${target}`, `edit-${id}`, openLeaseEdit, row, { icon: "edit" }),
+      writeButton("Renew", `Renew ${target}`, `renew-${id}`, openLeaseRenew, row, { icon: "renew" }),
+      writeButton("Release", `Release ${target}`, `release-${id}`, openLeaseRelease, row,
+        { icon: "release", danger: true }),
+    ],
+    matched,
+  });
 }
 
 const EXPIRING_WINDOW_SECONDS = 2 * DURATION_UNITS.get("h");
+const WARM_WINDOW_SECONDS = 5 * DURATION_UNITS.get("m");
 const RELATIVE_EXPIRY_UNITS = [
   ["day", DURATION_UNITS.get("d")], ["hour", DURATION_UNITS.get("h")],
   ["minute", DURATION_UNITS.get("m")], ["second", DURATION_UNITS.get("s")],
 ];
 
-function listenerRow(row) {
-  const id = rowId("unregistered", row);
-  const tableRow = element("tr");
-  tableRow.id = id;
-  tableRow.tabIndex = -1;
-  const owners = element("td");
-  if (!appendOwners(owners, [row])) owners.textContent = "Unknown process";
-  const kinds = new Map([["ours", "Ours"], ["system", "System"], ["third-party", "Third-party"]]);
-  tableRow.append(portCell(row, true), owners, element("td", kinds.get(row.kind) ?? "Unknown"),
-    actionsCell([writeButton("Claim port", `Claim unregistered port ${row.port} on ${row.bind}`,
-      `claim-${id}`, openClaimCreate, row)], id, "", false));
-  return tableRow;
+function instant(value) {
+  // Date.parse reads at most millisecond precision.
+  return typeof value === "string" ? Date.parse(value.replace(/(\.\d{3})\d+/, "$1")) : NaN;
 }
 
-function jumpLink(label, id, originId, className) {
+// The core's lease state decides overdue and reclaimable; the local clock only
+// selects the five-minute urgency (the page's own, apart from the two-hour
+// window the drift count uses) and the meter colour.
+function leaseTiming(row, now) {
+  const seconds = (instant(row.expires_at) - now) / 1_000;
+  const settled = row.state === "overdue" || row.state === "reclaimable";
+  return { seconds, settled, warm: !settled && seconds > 0 && seconds < WARM_WINDOW_SECONDS };
+}
+
+function expiryFacts(row, now) {
+  const block = element("div", undefined, "expiry");
+  const expires = instant(row.expires_at);
+  const { seconds, settled, warm } = leaseTiming(row, now);
+  const [unit, size] = RELATIVE_EXPIRY_UNITS.find(([, size]) => Math.abs(seconds) >= size) ??
+    RELATIVE_EXPIRY_UNITS.at(-1);
+  const relative = Number.isFinite(seconds) ? relativeTime.format(
+    seconds < 0 ? Math.floor(seconds / size) : Math.ceil(seconds / size), unit) : "";
+  const status = element("div", undefined, "state-line");
+  if (row.state === "overdue") status.append(pill("Overdue", "warning"));
+  else if (row.state === "reclaimable") status.append(pill("Reclaimable", "conflict"));
+  else if (row.state === "unknown") status.append(pill("Lease state unknown", "quiet"));
+  if (warm) status.append(pill("Expires within 5 minutes", "warning"));
+  else if (!settled && seconds > 0 && seconds <= EXPIRING_WINDOW_SECONDS) {
+    status.append(pill("Expiring soon", "warning"));
+  }
+  if (status.hasChildNodes()) block.append(status);
+  if (relative) block.append(element("span", relative, "relative-expiry"));
+
+  const total = (expires - instant(row.leased_at)) / 1_000;
+  if (Number.isFinite(total) && total > 0 && Number.isFinite(seconds)) {
+    const meter = element("meter", undefined, warm ? "lease-meter warm" : "lease-meter");
+    meter.min = 0;
+    meter.max = total;
+    meter.value = Math.min(Math.max(seconds, 0), total);
+    meter.ariaLabel = `Time remaining on lease ${onPort(row)}`;
+    meter.setAttribute("aria-valuetext", relative);
+    meter.textContent = `${Math.round(meter.value / total * 100)}% of the lease remains`;
+    block.append(meter);
+  } else {
+    block.append(note("Time remaining unavailable"));
+  }
+  const time = element("time", row.expires_at, "row-note");
+  time.dateTime = row.expires_at;
+  block.append(time);
+  return block;
+}
+
+const PROCESS_KINDS = new Map([["ours", "Ours"], ["system", "System"], ["third-party", "Third-party"]]);
+
+function listenerEntry(row) {
+  const id = rowId("unregistered", row);
+  const owners = ownerNotes([row]);
+  const names = [...new Set(row.owners.map(owner => owner.name || "Unknown process"))];
+  return entry(id, {
+    label: `Unregistered listener ${onPort(row)}`, port: portBlock(row),
+    name: names.length ? isolatedNames(names) : "Unknown process",
+    notes: [note(`Process kind · ${PROCESS_KINDS.get(row.kind) ?? "Unknown"}`)],
+    facts: [element("div", [pill("Listening", "live")], "state-line"), ...owners],
+    actions: [writeButton("Claim", `Claim unregistered port ${row.port} on ${row.bind}`,
+      `claim-${id}`, openClaimCreate, row, { icon: "claim", primary: true })],
+  });
+}
+
+function jumpLink(label, id, originId, className, target = screen) {
   const link = element("a", label, className);
-  link.href = "#" + encodeURIComponent(id);
+  link.href = screenHref(target, id);
   link.dataset.focusKey = JSON.stringify(["jump", originId, id]);
   link.addEventListener("click", event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (!byId(id)) {
-      driftFilter = null;
-      kindSelect.value = "all";
-      listenerSelect.value = "all";
-      renderRegistry();
-    }
-    const target = byId(id);
-    target?.scrollIntoView({ block: "nearest" });
-    target?.focus({ preventScroll: true });
+    if (target === screen) revealTarget(id);
+    else navigate(link.getAttribute("href"));
   });
   return link;
 }
 
-function zoneRow(zone) {
+const SCREENS = new Map([
+  ["console", { href: "/", heading: "Port registry", title: "Troll console" }],
+  ["apps", { href: "/?screen=apps", heading: "Apps and local ports", title: "Apps and local ports · Troll console" }],
+]);
+
+function screenHref(name, id) {
+  return SCREENS.get(name).href + (id ? "#" + encodeURIComponent(id) : "");
+}
+
+function locationScreen() {
+  return new URLSearchParams(window.location.search).get("screen") === "apps" ? "apps" : "console";
+}
+
+function locationTarget() {
+  try {
+    return decodeURIComponent(window.location.hash.slice(1)) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Read the screen and target from the address. Called at startup, on
+// popstate (Back, Forward and fragment changes) and after an in-page link.
+function applyLocation() {
+  screen = locationScreen();
+  const { heading, title } = SCREENS.get(screen);
+  setText(byId("screen-title"), heading);
+  document.title = title;
+  for (const link of document.querySelectorAll("#screen-nav [data-screen]")) {
+    if (link.dataset.screen === screen) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  byId("console-screen").hidden = screen !== "console";
+  byId("sweep").hidden = screen !== "console";
+  byId("apps-screen").hidden = screen !== "apps";
+  pendingTarget = locationTarget();
+  renderRegistry();
+}
+
+function navigate(href) {
+  const url = new URL(href, window.location.href);
+  if (url.href !== window.location.href) window.history.pushState(null, "", url);
+  applyLocation();
+}
+
+// The target is used at most once: it never fires on a later render.
+function revealPendingTarget() {
+  if (!pendingTarget) return;
+  const id = pendingTarget;
+  pendingTarget = null;
+  if (!active) revealTarget(id);
+}
+
+// Focus a rendered entry or group heading. Filters are cleared only when the
+// target exists on this screen and they hide it; a target that names nothing
+// on this screen leaves the filters and focus as they were.
+function revealTarget(id) {
+  const shown = node => registryRows.contains(node) && !node.closest("[hidden]");
+  if (!shown(byId(id))) {
+    const filters = [driftFilter, kindSelect.value, listenerSelect.value, searchInput.value];
+    driftFilter = null;
+    kindSelect.value = "all";
+    listenerSelect.value = "all";
+    searchInput.value = "";
+    renderRegistry();
+    if (!shown(byId(id))) {
+      [driftFilter, kindSelect.value, listenerSelect.value, searchInput.value] = filters;
+      renderRegistry();
+      return;
+    }
+  }
+  const target = byId(id);
+  target.scrollIntoView({ block: "nearest" });
+  target.focus({ preventScroll: true });
+}
+
+function zoneEntry(zone) {
   const id = zoneId(zone);
-  const row = element("tr");
-  row.id = id;
-  row.tabIndex = -1;
-  const title = element("th");
-  title.scope = "row";
-  title.append(isolatedText(zone.label));
-  if (zone.reason) title.append(element("span", [isolatedText(zone.reason)], "row-note"));
-  const ranges = element("td");
-  ranges.append(element("code", zone.ports.join(", ")));
-  const status = element("td");
+  const status = element("div", undefined, "state-line");
   status.append(zone.enabled ? pill("Enabled", "warning") : pill("Disabled", "quiet"));
+  const facts = [status];
   const conflicts = snapshot.conflictsByZone.get(zone.label) ?? [];
   if (conflicts.length) {
     const list = element("ul", undefined, "zone-conflicts");
     for (const { tier, row: allocation } of conflicts) {
       const type = tier === "permanent" ? "claim" : "lease";
       const item = element("li");
-      const label = [`Port ${allocation.port} · `, isolatedText(allocation.project), ` ${type}`];
-      item.append(jumpLink(label, rowId(tier, allocation), id));
+      const label = [`Port ${allocation.port}${bindNote(allocation)} · `, isolatedText(allocation.project), ` ${type}`];
+      item.append(jumpLink(label, rowId(tier, allocation), id, undefined, "console"));
       list.append(item);
     }
-    status.append(list);
+    facts.push(list);
   } else if (zone.enabled) {
-    status.append(element("span", "No conflicts", "row-note"));
+    facts.push(note("No conflicts"));
   }
   const verb = zone.enabled ? "Disable" : "Enable";
   const actions = [
-    writeButton("Edit", `Edit zone ${zone.label}`, `edit-${id}`, openZoneEdit, zone),
-    writeButton(verb, `${verb} zone ${zone.label}`, `toggle-${id}`, openZoneToggle, zone, zone.enabled),
-    writeButton("Remove", `Remove zone ${zone.label}`, `remove-${id}`, openZoneRemove, zone, true),
+    writeButton("Edit", `Edit zone ${zone.label}`, `edit-${id}`, openZoneEdit, zone, { icon: "edit" }),
+    writeButton(verb, `${verb} zone ${zone.label}`, `toggle-${id}`, openZoneToggle, zone,
+      { icon: zone.enabled ? "disable" : "enable", danger: zone.enabled }),
+    writeButton("Remove", `Remove zone ${zone.label}`, `remove-${id}`, openZoneRemove, zone,
+      { icon: "remove", danger: true }),
   ];
-  const controls = actionsCell(actions, id, `zone ${zone.label}`, false);
   if (zone.label === "." || zone.label === "..") {
     for (const action of actions) {
       delete action.dataset.write;
       action.disabled = true;
     }
-    controls.append(element("span", "Manage this zone with the command line.", "row-note"));
+    facts.push(note("Manage this zone with the command line."));
   }
-  row.append(title, ranges, status, controls);
-  return row;
+  return entry(id, {
+    label: `zone ${zone.label}`, port: [element("code", zone.ports.join(", "), "zone-ranges")],
+    name: [isolatedText(zone.label)], notes: zone.reason ? [note([isolatedText(zone.reason)])] : [],
+    facts, actions, kind: "zone-entry",
+  });
+}
+
+const DENSITY_KEY = "troll.console.density";
+const DENSITIES = new Set(["cards", "list"]);
+const densityButtons = byId("density").querySelectorAll("[data-density]");
+
+function applyDensity(value) {
+  const density = DENSITIES.has(value) ? value : "cards";
+  registryRows.classList.toggle("list-view", density === "list");
+  for (const node of densityButtons) node.setAttribute("aria-pressed", String(node.dataset.density === density));
+  return density;
+}
+
+function readDensity() {
+  try {
+    return applyDensity(localStorage.getItem(DENSITY_KEY));
+  } catch (_) {
+    return applyDensity("cards");
+  }
+}
+
+function saveDensity(value) {
+  const density = applyDensity(value);
+  try {
+    localStorage.setItem(DENSITY_KEY, density);
+  } catch (_) {
+    // The layout still applies in this page when storage is unavailable.
+  }
+  return density;
 }

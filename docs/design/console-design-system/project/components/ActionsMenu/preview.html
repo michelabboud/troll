@@ -1,17 +1,142 @@
-<!-- @dsCard group="Controls" height=210 width=620 subtitle="Per-row actions, collapsed until needed" -->
-<div style="padding:16px; display:flex; gap:40px; align-items:flex-start">
-  <details class="menu">
-    <summary aria-label="Actions for api on port 4760">Actions &#9662;</summary>
-    <div class="menu-items">
-      <button class="button" type="button">Edit</button>
-      <button class="button danger" type="button">Remove component</button>
+<!-- @dsCard group="Controls" height=780 width=860 subtitle="Entry actions: Cards with labels, List icon-only" -->
+<link rel="stylesheet" href="../bundle.css">
+<main class="wrap panels">
+  <div>
+    <p class="small muted">Cards: each entry carries its own named buttons, icon and label together</p>
+    <div class="entries">
+      <article class="entry" aria-label="orchard on port 41010">
+        <div class="entry-port"><span class="chip port">41010</span><code class="bind">127.0.0.1</code></div>
+        <div class="entry-title">
+          <p class="entry-name"><bdi class="isolated-text" dir="auto">orchard</bdi></p>
+          <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Orchard web</bdi> &middot; App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">build-account</bdi></span></p>
+        </div>
+        <div class="entry-facts">
+          <div class="state-line"><span class="state live">Listening</span></div>
+          <span class="row-note"><bdi class="isolated-text" dir="auto">orchard-web</bdi> &middot; PID 4100</span>
+          <code class="link-target">http://127.0.0.1:41010/</code>
+        </div>
+        <div class="entry-actions">
+          <a class="button icon-action open-link" href="#" rel="noopener noreferrer" aria-label="Open orchard on port 41010 (opens in a new tab)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a>
+          <button class="button icon-action" type="button" aria-label="Add components to orchard"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button>
+          <button class="button icon-action" type="button" aria-label="Edit orchard on port 41010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+          <button class="button icon-action danger" type="button" aria-label="Release orchard on port 41010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button>
+        </div>
+      </article>
+      <article class="entry" aria-label="atlas lease on port 42010">
+        <div class="entry-port"><span class="chip port">42010</span><code class="bind">127.0.0.1</code></div>
+        <div class="entry-title">
+          <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+          <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Soak run</bdi></span><span class="row-note"><bdi class="isolated-text" dir="auto">build-account</bdi> &middot; PID 777</span></p>
+        </div>
+        <div class="entry-facts">
+          <div class="expiry"><div class="state-line"><span class="state warning">Expiring soon</span></div><span class="relative-expiry">in 1 hour</span><meter class="lease-meter" min="0" max="7200" value="3600" aria-label="Time remaining on lease on port 42010" aria-valuetext="in 1 hour">50% of the lease remains</meter><time class="row-note" datetime="2026-01-01T13:00:00Z">2026-01-01T13:00:00Z</time></div>
+          <div class="state-line"><span class="state quiet">Silent</span></div>
+        </div>
+        <div class="entry-actions">
+          <button class="button icon-action" type="button" aria-label="Edit lease on port 42010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+          <button class="button icon-action" type="button" aria-label="Renew lease on port 42010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew</span></button>
+          <button class="button icon-action danger" type="button" aria-label="Release lease on port 42010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button>
+        </div>
+      </article>
+      <article class="entry" aria-label="Unregistered listener on port 43010">
+        <div class="entry-port"><span class="chip port">43010</span><code class="bind">127.0.0.1</code></div>
+        <div class="entry-title">
+          <p class="entry-name"><bdi class="isolated-text" dir="auto">dev-server</bdi></p>
+          <p class="entry-notes"><span class="row-note">Process kind &middot; Third-party</span></p>
+        </div>
+        <div class="entry-facts">
+          <div class="state-line"><span class="state live">Listening</span></div>
+          <span class="row-note"><bdi class="isolated-text" dir="auto">dev-server</bdi> &middot; PID 4821</span>
+        </div>
+        <div class="entry-actions">
+          <button class="button icon-action primary" type="button" aria-label="Claim unregistered port 43010 on 127.0.0.1"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 13.6V2.6"/><path d="M4 3h7.6L10 5.7l1.6 2.7H4"/></svg><span class="action-label">Claim</span></button>
+        </div>
+      </article>
+      <article class="entry" aria-label="shared-two on port 41060 on ::1">
+        <div class="entry-port"><span class="chip port">41060</span><code class="bind">::1</code></div>
+        <div class="entry-title">
+          <p class="entry-name"><bdi class="isolated-text" dir="auto">shared-two</bdi></p>
+          <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Shared service two</bdi> &middot; Service</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">build-account</bdi></span></p>
+        </div>
+        <div class="entry-facts">
+          <div class="state-line"><span class="state quiet">Silent</span></div>
+        </div>
+        <div class="entry-actions">
+          <button class="button icon-action" type="button" aria-label="Add components to shared-two"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button>
+          <button class="button icon-action" type="button" aria-label="Edit shared-two on port 41060 on ::1"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+          <button class="button icon-action danger" type="button" aria-label="Release shared-two on port 41060 on ::1"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button>
+        </div>
+      </article>
     </div>
-  </details>
-  <details class="menu" open>
-    <summary aria-label="Actions for preview on port 4391">Actions &#9662;</summary>
-    <div class="menu-items">
-      <button class="button" type="button">Edit</button>
-      <button class="button danger" type="button">Remove component</button>
+  </div>
+  <div>
+    <p class="small muted">List: the same buttons are icon-only; hover or keyboard focus shows the label</p>
+    <div class="list-view">
+      <div class="entries">
+        <article class="entry" aria-label="orchard on port 41010">
+          <div class="entry-port"><span class="chip port">41010</span><code class="bind">127.0.0.1</code></div>
+          <div class="entry-title">
+            <p class="entry-name"><bdi class="isolated-text" dir="auto">orchard</bdi></p>
+            <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Orchard web</bdi> &middot; App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">build-account</bdi></span></p>
+          </div>
+          <div class="entry-facts">
+            <div class="state-line"><span class="state live">Listening</span></div>
+            <span class="row-note"><bdi class="isolated-text" dir="auto">orchard-web</bdi> &middot; PID 4100</span>
+            <code class="link-target">http://127.0.0.1:41010/</code>
+          </div>
+          <div class="entry-actions">
+            <a class="button icon-action open-link" href="#" rel="noopener noreferrer" aria-label="Open orchard on port 41010 (opens in a new tab)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a>
+            <button class="button icon-action" type="button" aria-label="Add components to orchard"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button>
+            <button class="button icon-action" type="button" aria-label="Edit orchard on port 41010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+            <button class="button icon-action danger" type="button" aria-label="Release orchard on port 41010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button>
+          </div>
+        </article>
+        <article class="entry" aria-label="atlas lease on port 42010">
+          <div class="entry-port"><span class="chip port">42010</span><code class="bind">127.0.0.1</code></div>
+          <div class="entry-title">
+            <p class="entry-name"><bdi class="isolated-text" dir="auto">atlas</bdi></p>
+            <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Soak run</bdi></span><span class="row-note"><bdi class="isolated-text" dir="auto">build-account</bdi> &middot; PID 777</span></p>
+          </div>
+          <div class="entry-facts">
+            <div class="expiry"><div class="state-line"><span class="state warning">Expiring soon</span></div><span class="relative-expiry">in 1 hour</span><meter class="lease-meter" min="0" max="7200" value="3600" aria-label="Time remaining on lease on port 42010" aria-valuetext="in 1 hour">50% of the lease remains</meter><time class="row-note" datetime="2026-01-01T13:00:00Z">2026-01-01T13:00:00Z</time></div>
+            <div class="state-line"><span class="state quiet">Silent</span></div>
+          </div>
+          <div class="entry-actions">
+            <button class="button icon-action" type="button" aria-label="Edit lease on port 42010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+            <button class="button icon-action" type="button" aria-label="Renew lease on port 42010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew</span></button>
+            <button class="button icon-action danger" type="button" aria-label="Release lease on port 42010"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button>
+          </div>
+        </article>
+        <article class="entry" aria-label="Unregistered listener on port 43010">
+          <div class="entry-port"><span class="chip port">43010</span><code class="bind">127.0.0.1</code></div>
+          <div class="entry-title">
+            <p class="entry-name"><bdi class="isolated-text" dir="auto">dev-server</bdi></p>
+            <p class="entry-notes"><span class="row-note">Process kind &middot; Third-party</span></p>
+          </div>
+          <div class="entry-facts">
+            <div class="state-line"><span class="state live">Listening</span></div>
+            <span class="row-note"><bdi class="isolated-text" dir="auto">dev-server</bdi> &middot; PID 4821</span>
+          </div>
+          <div class="entry-actions">
+            <button class="button icon-action primary" type="button" aria-label="Claim unregistered port 43010 on 127.0.0.1"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 13.6V2.6"/><path d="M4 3h7.6L10 5.7l1.6 2.7H4"/></svg><span class="action-label">Claim</span></button>
+          </div>
+        </article>
+        <article class="entry" aria-label="shared-two on port 41060 on ::1">
+          <div class="entry-port"><span class="chip port">41060</span><code class="bind">::1</code></div>
+          <div class="entry-title">
+            <p class="entry-name"><bdi class="isolated-text" dir="auto">shared-two</bdi></p>
+            <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Shared service two</bdi> &middot; Service</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">build-account</bdi></span></p>
+          </div>
+          <div class="entry-facts">
+            <div class="state-line"><span class="state quiet">Silent</span></div>
+          </div>
+          <div class="entry-actions">
+            <button class="button icon-action" type="button" aria-label="Add components to shared-two"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button>
+            <button class="button icon-action" type="button" aria-label="Edit shared-two on port 41060 on ::1"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+            <button class="button icon-action danger" type="button" aria-label="Release shared-two on port 41060 on ::1"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button>
+          </div>
+        </article>
+      </div>
     </div>
-  </details>
-</div>
+  </div>
+</main>

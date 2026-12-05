@@ -51,3 +51,4 @@
 | 5 release | pre-release dependency audit: two yanked transitive crates moved to patch releases | done 2026-12-05 | `checkpoint/0.0.92` |
 | 5 release | gate G2 focused re-check residue: two handoff sentences and minor bookkeeping | done 2026-12-05; second focused re-check Yes (`gate/0.0.93`) | `checkpoint/0.0.93` |
 | 5 release | **v0.1.0 released** (Linux): version-only commit over the gate G2 candidate; the maintainer kept finding 5's model line | done 2026-12-06 | `v0.1.0` |
+| redesign | console redesign (phases 8–10, batches R1–R3) merged into `main` at the maintainer's word; R3 re-review and the milestone review follow | done 2026-12-06 | `checkpoint/0.1.1` |
