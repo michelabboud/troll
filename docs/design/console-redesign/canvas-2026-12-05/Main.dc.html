@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Troll console</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap">
+<style>
+body{margin:0;background:#0a1018;font:14px/1.5 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.card{background:linear-gradient(var(--c1),var(--c2));border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 0 var(--hi) inset,0 22px 36px -26px rgba(0,0,0,.55)}
+.lift{transition:transform .3s,box-shadow .3s}
+.lift:hover{transform:rotateX(0deg) translateY(-5px);box-shadow:0 1px 0 var(--hi) inset,0 34px 52px -26px rgba(0,0,0,.6)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;perspective:1200px}
+.stat{padding:18px 20px;transform:rotateX(5deg);transform-origin:50% 130%}
+.num{font:600 32px/1 "Space Grotesk",system-ui,sans-serif;letter-spacing:-.6px;color:var(--ink)}
+.lbl{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.cube{position:relative;width:34px;height:34px;flex:none;transform-style:preserve-3d;transform:rotateX(-22deg) rotateY(-34deg)}
+.cube i{position:absolute;inset:0;border-radius:3px}
+.cube .t{background:var(--m1);transform:rotateX(90deg) translateZ(17px)}
+.cube .f{background:var(--m2);transform:translateZ(17px)}
+.cube .s{background:var(--m3);transform:rotateY(90deg) translateZ(17px)}
+.rack{display:flex;gap:4px;align-items:flex-end;height:30px;transform:rotateX(54deg) rotateZ(-40deg);transform-origin:8% 100%}
+.rack i{display:block;width:10px;border-radius:2px;background:linear-gradient(var(--m2),var(--m3));box-shadow:0 0 0 1px var(--bg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:16px;perspective:1600px}
+.port{padding:16px 17px;display:flex;flex-direction:column;gap:12px;transform:rotateX(3deg);transform-origin:50% 140%}
+.chip{display:inline-flex;align-items:center;justify-content:center;min-width:64px;height:38px;padding:0 10px;border-radius:11px;font:600 15px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--chipInk);background:linear-gradient(var(--chipA),var(--chipB));border:1px solid var(--chipLine);flex:none}
+.pchip{display:inline-flex;align-items:center;justify-content:center;min-width:54px;height:28px;padding:0 8px;border-radius:8px;font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--chipInk);background:linear-gradient(var(--chipA),var(--chipB));border:1px solid var(--chipLine);flex:none}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.ib{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;padding:0 11px;border-radius:9px;border:1px solid var(--control);background:var(--btn);color:var(--ink);cursor:pointer;text-decoration:none;font:500 12px Inter,sans-serif}
+.ib:hover{background:var(--press)}
+.ib.sq{width:32px;padding:0}
+.ib.dn{color:var(--danger);border-color:var(--dLine)}
+.ib.dn:hover{background:var(--dBg)}
+.ib.go{color:var(--accent);border-color:var(--aLine);background:var(--aSoft)}
+.i{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid}
+.dot{width:7px;height:7px;border-radius:50%;flex:none}
+.meter{height:5px;border-radius:999px;background:var(--line);overflow:hidden}
+.meter i{display:block;height:100%;border-radius:999px}
+.seg{display:inline-flex;background:var(--c2);border:1px solid var(--control);border-radius:12px;padding:3px}
+.seg button{display:inline-flex;align-items:center;gap:7px;border:0;background:none;color:var(--muted);font:500 13px Inter,sans-serif;padding:7px 13px;border-radius:9px;cursor:pointer}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--press);color:var(--ink)}
+.sel{height:38px;border-radius:11px;border:1px solid var(--control);background:var(--btn);color:var(--ink);font:500 13px Inter,sans-serif;padding:0 10px;cursor:pointer}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.field{background:var(--c2);border:1px solid var(--control);border-radius:12px;display:flex;align-items:center;gap:9px;padding:0 12px;color:var(--muted)}
+.field input{background:none;border:0;color:var(--ink);font:14px Inter,sans-serif;padding:10px 0;width:100%;outline:none}
+.count{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:22px;padding:0 7px;border-radius:7px;background:var(--aSoft);border:1px solid var(--line);font:600 12px ui-monospace,Menlo,monospace;color:var(--muted)}
+h1,h2,h3{color:var(--ink)}
+h2.sec{margin:0;font:600 16px/1.2 "Space Grotesk",system-ui,sans-serif}
+</style>
+</helmet>
+
+<div style="{{vars}}position:relative;min-height:100%;padding:28px 32px 36px;display:flex;flex-direction:column;gap:22px;max-width:1700px;margin:0 auto">
+
+  <header style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">
+    <span class="cube" aria-hidden="true"><i class="t"></i><i class="f"></i><i class="s"></i></span>
+    <div style="flex-grow:1;min-width:200px">
+      <h1 style="margin:0;font:700 22px/1.1 'Space Grotesk',system-ui,sans-serif;letter-spacing:-.4px">troll</h1>
+      <p style="margin:3px 0 0;font-size:13px;color:var(--muted)">Port manager for this machine — 87 ports known, scanned {{scanned}}</p>
+    </div>
+    <span class="pill" style="border-color:var(--aLine);background:var(--aSoft);color:var(--accent)">
+      <span class="dot" style="background:var(--ok)"></span>service up · loopback only
+    </span>
+    <div style="display:flex;gap:8px">
+      <button class="ib sq" type="button" style="width:36px;height:36px;border-radius:11px" aria-label="Refresh port usage now" title="Refresh port usage">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.4 4.8A5.5 5.5 0 1 0 13.9 8"></path><path d="M13.9 2.4V5h-2.6"></path></svg>
+      </button>
+      <button class="ib sq" type="button" style="width:36px;height:36px;border-radius:11px" aria-label="Pause the automatic refresh" title="Pause refresh">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5v9M10 3.5v9"></path></svg>
+      </button>
+      <button class="ib sq" type="button" style="width:36px;height:36px;border-radius:11px" aria-label="Rescan listening sockets" title="Rescan sockets">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"></circle><circle cx="8" cy="8" r="1.9"></circle><path d="M8 8l4.1-3.1"></path></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="stats" aria-label="Registry at a glance">
+    <div class="card stat lift">
+      <p class="lbl" style="margin:0">Claims held</p>
+      <p class="num" style="margin:8px 0 0">34</p>
+      <div style="height:34px;overflow:hidden;margin-top:10px">
+        <div class="rack" aria-hidden="true"><i style="height:30px"></i><i style="height:22px"></i><i style="height:27px"></i><i style="height:14px"></i><i style="height:24px"></i><i style="height:19px"></i><i style="height:29px"></i><i style="height:11px"></i></div>
+      </div>
+    </div>
+    <div class="card stat lift">
+      <p class="lbl" style="margin:0">Leases live</p>
+      <p class="num" style="margin:8px 0 0">12</p>
+      <p style="margin:10px 0 0;font-size:13px;color:var(--warn)">2 expire within five minutes</p>
+    </div>
+    <div class="card stat lift">
+      <p class="lbl" style="margin:0">Listening now</p>
+      <p class="num" style="margin:8px 0 0">41</p>
+      <p style="margin:10px 0 0;font-size:13px;color:var(--muted)">7 of them hold no claim</p>
+    </div>
+    <div class="card stat lift">
+      <p class="lbl" style="margin:0">Zone conflicts</p>
+      <p class="num" style="margin:8px 0 0;color:var(--warn)">1</p>
+      <p style="margin:10px 0 0;font-size:13px;color:var(--muted)">two projects want 5173</p>
+    </div>
+  </section>
+
+  <div class="card" style="padding:14px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+    <div class="field" style="flex:1 1 200px">
+      <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"></circle><path d="M10.4 10.4 14 14"></path></svg>
+      <label class="sr" for="q">Search ports, services and owners</label>
+      <input id="q" type="search" placeholder="Port, service or owner" value="{{q}}" onChange="{{setQ}}">
+    </div>
+    <div class="seg" role="group" aria-label="Filter by listener state">
+      <sc-for list="{{segs}}" as="s" hint-placeholder-count="4">
+        <button type="button" aria-pressed="{{s.on}}" onClick="{{s.pick}}">{{s.name}}</button>
+      </sc-for>
+    </div>
+    <div class="seg" role="group" aria-label="Choose how ports are shown">
+      <button type="button" aria-pressed="{{isCards}}" onClick="{{showCards}}">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.3" y="2.3" width="5" height="5" rx="1.3"></rect><rect x="8.7" y="2.3" width="5" height="5" rx="1.3"></rect><rect x="2.3" y="8.7" width="5" height="5" rx="1.3"></rect><rect x="8.7" y="8.7" width="5" height="5" rx="1.3"></rect></svg>
+        Cards
+      </button>
+      <button type="button" aria-pressed="{{isList}}" onClick="{{showList}}">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 4h10.8M2.6 8h10.8M2.6 12h10.8"></path></svg>
+        List
+      </button>
+    </div>
+    <label class="sr" for="theme">Colour theme</label>
+    <select id="theme" class="sel" value="{{theme}}" onChange="{{setTheme}}">
+      <optgroup label="Dark">
+        <option value="slate">Slate</option>
+        <option value="graphite">Graphite</option>
+        <option value="harbor">Harbor</option>
+      </optgroup>
+      <optgroup label="Light">
+        <option value="daylight">Daylight</option>
+        <option value="meridian">Meridian</option>
+        <option value="parchment">Parchment</option>
+      </optgroup>
+    </select>
+    <a class="ib go" href="Apps.dc.html" style="height:38px;padding:0 14px;font-size:13px">
+      <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.3" y="2.3" width="5" height="5" rx="1.3"></rect><rect x="8.7" y="2.3" width="5" height="5" rx="1.3"></rect><rect x="2.3" y="8.7" width="5" height="5" rx="1.3"></rect><rect x="8.7" y="8.7" width="5" height="5" rx="1.3"></rect></svg>
+      Apps and local ports
+    </a>
+  </div>
+
+  <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+    <section>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;margin-bottom:12px">
+        <h2 class="sec">{{g.name}}</h2>
+        <span class="count">{{g.size}}</span>
+        <p style="margin:0;font-size:13px;color:var(--muted)">{{g.note}}</p>
+      </div>
+
+      <sc-if value="{{isCards}}" hint-placeholder-val="{{true}}">
+        <div class="grid">
+          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="4">
+            <article class="card port lift">
+              <div style="display:flex;align-items:center;gap:12px">
+                <span class="chip">{{r.port}}</span>
+                <div style="flex-grow:1;min-width:0">
+                  <h3 style="margin:0;font:600 14px/1.3 Inter,sans-serif">{{r.svc}}</h3>
+                  <p style="margin:2px 0 0;font-size:12px;color:var(--muted)">{{r.owner}}</p>
+                </div>
+              </div>
+              <p style="margin:0;font-size:12px;color:var(--muted);flex-grow:1">{{r.note}}</p>
+              <sc-if value="{{r.lease}}" hint-placeholder-val="{{true}}">
+                <div>
+                  <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px">
+                    <span style="color:var(--muted)">expires</span>
+                    <span style="{{r.leaseInk}};font-family:ui-monospace,SFMono-Regular,Menlo,monospace">{{r.until}}</span>
+                  </div>
+                  <div class="meter"><i style="{{r.meter}}"></i></div>
+                </div>
+              </sc-if>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);padding-top:12px">
+                <span class="pill" style="{{r.pill}}"><span class="dot" style="{{r.dot}}"></span>{{r.label}}</span>
+                <span style="flex-grow:1"></span>
+                <sc-if value="{{r.web}}" hint-placeholder-val="{{true}}">
+                  <a class="ib sq" href="{{r.url}}" aria-label="Open this port in a browser tab" title="Open">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.3 2.7h4v4"></path><path d="M13.3 2.7 7.6 8.4"></path><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"></path></svg>
+                  </a>
+                </sc-if>
+                <sc-if value="{{r.lease}}" hint-placeholder-val="{{true}}">
+                  <button class="ib sq" type="button" aria-label="Renew this lease" title="Renew lease">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.6V8l2.6 1.6"></path><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"></path><path d="M2.4 2.6V5h2.4"></path></svg>
+                  </button>
+                </sc-if>
+                <sc-if value="{{r.loose}}" hint-placeholder-val="{{true}}">
+                  <button class="ib go" type="button">Claim</button>
+                </sc-if>
+                <sc-if value="{{r.held}}" hint-placeholder-val="{{true}}">
+                  <button class="ib sq dn" type="button" onClick="{{r.release}}" aria-label="Release this port" title="Release">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"></circle><path d="M5.4 8h5.2"></path></svg>
+                  </button>
+                </sc-if>
+              </div>
+            </article>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isList}}" hint-placeholder-val="{{false}}">
+        <div class="card" style="padding:2px 18px 14px">
+          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="4">
+            <div class="row">
+              <span class="pchip">{{r.port}}</span>
+              <span style="flex:1 1 230px;min-width:0">
+                <span style="font-weight:600;font-size:13px;color:var(--ink)">{{r.svc}}</span>
+                <span style="display:block;font-size:12px;color:var(--muted)">{{r.owner}} · {{r.note}}</span>
+              </span>
+              <sc-if value="{{r.lease}}" hint-placeholder-val="{{true}}">
+                <span style="width:116px;flex:none">
+                  <span style="display:block;font-size:12px;margin-bottom:4px;{{r.leaseInk}};font-family:ui-monospace,SFMono-Regular,Menlo,monospace">{{r.until}}</span>
+                  <span class="meter" style="display:block"><i style="{{r.meter}}"></i></span>
+                </span>
+              </sc-if>
+              <span class="pill" style="{{r.pill}}"><span class="dot" style="{{r.dot}}"></span>{{r.label}}</span>
+              <span style="display:flex;gap:8px">
+                <sc-if value="{{r.web}}" hint-placeholder-val="{{true}}">
+                  <a class="ib sq" href="{{r.url}}" aria-label="Open this port in a browser tab" title="Open">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.3 2.7h4v4"></path><path d="M13.3 2.7 7.6 8.4"></path><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"></path></svg>
+                  </a>
+                </sc-if>
+                <sc-if value="{{r.lease}}" hint-placeholder-val="{{true}}">
+                  <button class="ib sq" type="button" aria-label="Renew this lease" title="Renew lease">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.6V8l2.6 1.6"></path><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"></path><path d="M2.4 2.6V5h2.4"></path></svg>
+                  </button>
+                </sc-if>
+                <sc-if value="{{r.loose}}" hint-placeholder-val="{{true}}">
+                  <button class="ib go" type="button">Claim</button>
+                </sc-if>
+                <sc-if value="{{r.held}}" hint-placeholder-val="{{true}}">
+                  <button class="ib sq dn" type="button" onClick="{{r.release}}" aria-label="Release this port" title="Release">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"></circle><path d="M5.4 8h5.2"></path></svg>
+                  </button>
+                </sc-if>
+              </span>
+            </div>
+          </sc-for>
+        </div>
+      </sc-if>
+    </section>
+  </sc-for>
+
+  <sc-if value="{{none}}" hint-placeholder-val="{{false}}">
+    <div class="card" style="padding:30px;text-align:center">
+      <p style="margin:0;font:600 15px 'Space Grotesk',system-ui,sans-serif;color:var(--ink)">No ports match</p>
+      <p style="margin:7px 0 0;font-size:13px;color:var(--muted)">Clear the search or choose Any listener state.</p>
+    </div>
+  </sc-if>
+
+  <p style="margin:0;font-size:12px;color:var(--muted)">{{shown}}</p>
+
+  <sc-if value="{{confirm}}" hint-placeholder-val="{{true}}">
+    <div style="position:absolute;inset:0;background:rgba(5,9,16,.74);display:flex;align-items:center;justify-content:center;padding:24px;z-index:9">
+      <div class="card" role="dialog" aria-modal="true" aria-label="Confirm release" style="width:460px;max-width:100%;padding:24px">
+        <div style="display:flex;gap:14px;align-items:flex-start">
+          <span style="width:40px;height:40px;flex:none;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;background:var(--dBg);border:1px solid var(--dLine);color:var(--danger)">
+            <svg class="i" viewBox="0 0 16 16" aria-hidden="true" style="width:19px;height:19px"><circle cx="8" cy="8" r="5.6"></circle><path d="M5.4 8h5.2"></path></svg>
+          </span>
+          <div style="min-width:0">
+            <h2 style="margin:0 0 7px;font:600 18px/1.25 'Space Grotesk',system-ui,sans-serif">Release port {{confirm.port}}?</h2>
+            <p style="margin:0;color:var(--muted);font-size:13px">{{confirm.sentence}}</p>
+          </div>
+        </div>
+        <p style="margin:16px 0 0;padding:11px 13px;border-radius:11px;background:var(--c2);border:1px solid var(--line);color:var(--muted);font-size:13px">Whatever is listening on {{confirm.port}} keeps running. troll gives the port back in its registry and never stops a process.</p>
+        <div style="display:flex;gap:9px;justify-content:flex-end;margin-top:20px">
+          <button class="ib" type="button" onClick="{{dismiss}}" style="height:38px;padding:0 16px;font-size:13px">Cancel</button>
+          <button class="ib" type="button" onClick="{{dismiss}}" style="height:38px;padding:0 16px;font-size:13px;background:var(--dFill);border-color:var(--dFill);color:var(--dFillInk)">Release {{confirm.port}}</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":1160}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { filter: 'all', q: '', view: 'cards', theme: 'slate', confirm: null };
+  }
+  renderVals() {
+    // Every palette was checked with the WCAG relative-luminance formula: text
+    // clears 4.5:1, and `control` — the operable boundary on buttons, inputs
+    // and selects — clears 3:1 against both the page and a card.
+    var THEMES = {
+      slate: { bg: '#0a1018', c1: '#19212f', c2: '#131a27', line: '#28334a', hi: '#36435e', ink: '#e9eff8', muted: '#95a4bf', control: '#7c8ba6', accent: '#6fabf8', aSoft: '#15233a', aLine: '#2b5590', ok: '#5fd3a8', okBg: '#122a23', okLine: '#1f5a46', warn: '#f0b24a', danger: '#f08b83', dBg: '#2a1619', dLine: '#4d2d31', dFill: '#bf342e', dFillInk: '#ffffff', press: '#2b3a56', btn: '#1a2231', chipA: '#2d4f80', chipB: '#1d3254', chipLine: '#3c6397', chipInk: '#dceafd', m1: '#86b9fb', m2: '#4f8bdd', m3: '#2b5590' },
+      graphite: { bg: '#0d0f12', c1: '#1a1d22', c2: '#15181c', line: '#2b2f36', hi: '#3b4049', ink: '#eceef1', muted: '#a0a6b0', control: '#878e9a', accent: '#7fb0e8', aSoft: '#1b2531', aLine: '#395173', ok: '#6ccfa8', okBg: '#13231d', okLine: '#255643', warn: '#e8b55c', danger: '#ef8d84', dBg: '#291718', dLine: '#4b2c2e', dFill: '#bd3c35', dFillInk: '#ffffff', press: '#333842', btn: '#1e2127', chipA: '#3a4150', chipB: '#272c36', chipLine: '#4a5365', chipInk: '#e4e8ef', m1: '#a8c8f0', m2: '#7fb0e8', m3: '#4a6c96' },
+      harbor: { bg: '#071315', c1: '#10262a', c2: '#0b1e21', line: '#1d3f45', hi: '#2b575f', ink: '#e4f2f3', muted: '#97b4b8', control: '#7fa1a7', accent: '#5bc8d4', aSoft: '#0d2e34', aLine: '#236a74', ok: '#63d6a6', okBg: '#0c2a22', okLine: '#1e5f48', warn: '#e9b457', danger: '#f0908a', dBg: '#2a1a1c', dLine: '#4e3033', dFill: '#b83b35', dFillInk: '#ffffff', press: '#1d4a51', btn: '#123033', chipA: '#1f5a63', chipB: '#143e45', chipLine: '#2d7681', chipInk: '#d8f0f3', m1: '#8fdde6', m2: '#5bc8d4', m3: '#2d7681' },
+      daylight: { bg: '#f4f6fa', c1: '#ffffff', c2: '#fbfcfe', line: '#d4dbe6', hi: '#ffffff', ink: '#192237', muted: '#505e73', control: '#7d8699', accent: '#294eb0', aSoft: '#e9efff', aLine: '#5c7fd6', ok: '#0f7a57', okBg: '#e3f7ef', okLine: '#8ccfb7', warn: '#8a5a00', danger: '#b3261e', dBg: '#fdeceb', dLine: '#e8a9a4', dFill: '#b3261e', dFillInk: '#ffffff', press: '#dde6f8', btn: '#ffffff', chipA: '#e4ecfb', chipB: '#d4e0f6', chipLine: '#9fb8e0', chipInk: '#1b3a7a', m1: '#6b8fe0', m2: '#294eb0', m3: '#1b3576' },
+      meridian: { bg: '#eef2f7', c1: '#ffffff', c2: '#f8fafc', line: '#ccd6e2', hi: '#ffffff', ink: '#0f1a2b', muted: '#4a5768', control: '#78828f', accent: '#0a5ec4', aSoft: '#e2edfb', aLine: '#4e8bd4', ok: '#09725a', okBg: '#e0f4ef', okLine: '#86c9b6', warn: '#7d5300', danger: '#a81f18', dBg: '#fdeae9', dLine: '#e6a19b', dFill: '#a81f18', dFillInk: '#ffffff', press: '#d8e6f7', btn: '#ffffff', chipA: '#dfeafa', chipB: '#cddff4', chipLine: '#93b4de', chipInk: '#0d3a78', m1: '#5d9ae0', m2: '#0a5ec4', m3: '#073f84' },
+      parchment: { bg: '#f6f2e9', c1: '#fffdf8', c2: '#fbf7ef', line: '#ddd3c2', hi: '#fffdf8', ink: '#241f18', muted: '#5c5243', control: '#8b806d', accent: '#9a4f22', aSoft: '#f7e7da', aLine: '#b07a50', ok: '#166b4a', okBg: '#e4f3ea', okLine: '#9ac9b0', warn: '#85550a', danger: '#ad2b20', dBg: '#fbebe8', dLine: '#e3a79f', dFill: '#ad2b20', dFillInk: '#fffdf8', press: '#ece0cd', btn: '#fffdf8', chipA: '#f0e3d2', chipB: '#e6d5bd', chipLine: '#c4ab88', chipInk: '#4a3a22', m1: '#c9814f', m2: '#9a4f22', m3: '#6b3615' }
+    };
+    var INK = {
+      listening: { label: 'Listening', pill: 'border-color:var(--okLine);background:var(--okBg);color:var(--ok)', dot: 'background:var(--ok)' },
+      silent: { label: 'Silent', pill: 'border-color:var(--line);background:var(--c2);color:var(--muted)', dot: 'background:var(--muted)' },
+      unknown: { label: 'Listener unknown', pill: 'border-color:var(--warn);background:var(--c2);color:var(--warn)', dot: 'background:var(--warn)' }
+    };
+    var GROUPS = [
+      {
+        name: 'Claims', note: 'permanent, released only on purpose',
+        rows: [
+          { port: '7201', svc: 'troll serve', owner: 'troll', state: 'listening', web: true, held: true, note: 'The console and the HTTP interface the agents call.' },
+          { port: '8080', svc: 'harbor-api', owner: 'michel', state: 'listening', web: true, held: true, note: 'Gateway in front of the local services.' },
+          { port: '6432', svc: 'orchard-db', owner: 'orchard', state: 'silent', held: true, note: 'Claimed and not bound right now. The claim holds the number anyway.' },
+          { port: '7391', svc: 'beacon-probe', owner: 'beacon', state: 'unknown', held: true, note: 'A socket row could not be read, so troll will not say whether this is listening.' }
+        ]
+      },
+      {
+        name: 'Leases', note: 'expire on their own if the lane dies',
+        rows: [
+          { port: '5173', svc: 'beacon-web', owner: 'agent lane 3', state: 'listening', web: true, held: true, lease: true, until: '3m 40s', left: 12, note: 'Dev server for lane 3.' },
+          { port: '9310', svc: 'atlas-probe', owner: 'agent lane 1', state: 'listening', held: true, lease: true, until: '4m 12s', left: 14, note: 'A soak test on a raw socket, so there is no page to open.' },
+          { port: '4100', svc: 'orchard-worker', owner: 'orchard', state: 'silent', held: true, lease: true, until: '21m', left: 70, note: 'Queue consumer, idle between batches.' }
+        ]
+      },
+      {
+        name: 'Listening with no claim', note: 'something answers, the registry has no entry',
+        rows: [
+          { port: '3000', svc: 'node (pid 48213)', owner: 'started outside troll', state: 'listening', web: true, loose: true, note: 'Up for two hours. Claiming records the port and touches nothing.' },
+          { port: '4873', svc: 'verdaccio (pid 7761)', owner: 'package registry', state: 'listening', web: true, loose: true, note: 'Serving packages to the lanes with no claim of its own.' }
+        ]
+      }
+    ];
+    var SEGS = [
+      { id: 'all', name: 'All' },
+      { id: 'listening', name: 'Active' },
+      { id: 'silent', name: 'Offline' },
+      { id: 'unknown', name: 'Unknown' }
+    ];
+    var self = this;
+    var f = this.state.filter;
+    var q = (this.state.q || '').trim().toLowerCase();
+    var palette = THEMES[this.state.theme] || THEMES.slate;
+    var vars = '';
+    for (var key in palette) vars += '--' + key + ':' + palette[key] + ';';
+    vars += 'background:var(--bg);color:var(--ink);';
+    var total = 0, kept = 0;
+    var groups = GROUPS.map(function (g) {
+      var rows = g.rows.filter(function (r) {
+        total++;
+        var hit = !q || (r.port + ' ' + r.svc + ' ' + r.owner).toLowerCase().indexOf(q) !== -1;
+        return hit && (f === 'all' || r.state === f);
+      }).map(function (r) {
+        var warm = r.left <= 20;
+        kept++;
+        return Object.assign({}, r, INK[r.state], {
+          url: 'http://127.0.0.1:' + r.port + '/',
+          leaseInk: warm ? 'color:var(--warn)' : 'color:var(--accent)',
+          meter: 'width:' + r.left + '%;background:' + (warm ? 'linear-gradient(90deg,var(--danger),var(--warn))' : 'linear-gradient(90deg,var(--m3),var(--m2))'),
+          release: function () { self.setState({ confirm: r }); }
+        });
+      });
+      return { name: g.name, note: g.note, size: rows.length, rows: rows };
+    }).filter(function (g) { return g.rows.length > 0; });
+    var c = this.state.confirm;
+    return {
+      vars: vars,
+      theme: this.state.theme,
+      setTheme: function (e) { self.setState({ theme: e.target.value }); },
+      scanned: '4 seconds ago',
+      q: this.state.q,
+      setQ: function (e) { self.setState({ q: e.target.value }); },
+      segs: SEGS.map(function (s) {
+        return { name: s.name, on: f === s.id, pick: function () { self.setState({ filter: s.id }); } };
+      }),
+      isCards: this.state.view === 'cards',
+      isList: this.state.view === 'list',
+      showCards: function () { self.setState({ view: 'cards' }); },
+      showList: function () { self.setState({ view: 'list' }); },
+      groups: groups,
+      none: kept === 0,
+      shown: 'Showing ' + kept + ' of ' + total + ' ports. Every action on a card calls the same function the command line and MCP call.',
+      confirm: c ? Object.assign({}, c, {
+        sentence: c.owner + ' holds ' + c.port + ' as a ' + (c.lease ? 'lease' : 'claim') + '. Releasing frees the port for any project to claim.'
+      }) : null,
+      dismiss: function () { self.setState({ confirm: null }); }
+    };
+  }
+}
+</script>
+</body>
+</html>
