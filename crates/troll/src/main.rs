@@ -13,6 +13,7 @@ mod cli;
 mod commands;
 mod error;
 mod help;
+mod json_object;
 mod mcp;
 mod output;
 mod platform;
