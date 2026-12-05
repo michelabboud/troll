@@ -50,3 +50,40 @@ against `main` at 0.0.85. Citations are plain text, repository-relative.
    new pinned range.
 
 The line is not ruled until that re-review holds.
+
+## Re-review of the fixes — 2026-12-05
+
+**Target commit:** `9d62909` (the line after `main` at 0.0.86 was merged in, and
+task R1-F) · **Base:** `d19f3e2`
+
+Ari's account hit its usage limit on 2026-12-05 and resets on 2026-12-11. By
+Michel's word on 2026-12-05, Claude filled both seats. Each ran as its own
+headless process with a fresh context, read-only except for its two output
+files. Neither saw the other's findings.
+
+| Seat | Reviewer | Effort | Reached through | Result |
+|---|---|---|---|---|
+| Deep (Strong tier) | Claude Opus 5.5, substituting for Ari | xhigh | `claude -p` | success · 11,454,781 in / 53,450 out · 676 s |
+| Mechanical | Claude Sonnet 5.5, substituting for Ari | high | `claude -p` | success · 3,183,385 in / 38,128 out · 282 s |
+
+**Verdict of both seats: holds.** Both find every ruled row fixed and correct,
+except H3, which both call partly closed: the text fill is sampled on the
+release confirmation button only. The record's ruling did not name a scope,
+so the coordinator rules H3 met as written and fixes the remaining gap below.
+
+**Batch R1 is ruled, 2026-12-05.** The findings below were validated against
+the source at `9d62909`. None blocks the batch, and all go to task R1-F2 on
+the line.
+
+| # | Seat | Finding | Validation | Ruling |
+|---|---|---|---|---|
+| RH1 | both | Every text sample except the confirmation button still reads `color`, so a transparent text fill elsewhere passes. | Confirmed in `tests/browser/test_palettes.py`. | Fix: the `text` sample reads the text fill as its ink. |
+| RH2 | deep | The m1 fix replaced the palette run's only sample of the success banner's green edge (`live` on `surface`). That pair is still listed as "Success banner indicator" in `docs/design/console-design-system/project/accessibility.md`. | Confirmed: the diff swaps that sample for the error banner's. | Fix: render a success banner with a routed reply and sample its edge. |
+| RH3 | mechanical | The release summary is never asserted visible, while `tests/browser/README.md` says the tests check it. | Confirmed. `to_have_text` and `to_have_accessible_description` accept hidden content. | Fix: assert visibility. |
+| RH4 | mechanical | Except in the stack test, the listed targets and the dialog titles are unasserted. | Confirmed. | Fix: assert each app port in the list, and each dialog's accessible name. |
+| Rm1 | both | The changelog's correction line does not say it corrects the 0.0.79 entry or which path it replaces. | Confirmed. | Fix: reword it as a dated correction to 0.0.79. |
+| Rm2 | deep | `tests/browser/README.md` says the confirmed releases in `RouteControlledConsoleTests` reach the service, but the durability test's `DELETE` is answered by Playwright. The README also omits the forced-colours case. | Confirmed. | Fix the README. |
+| Rm3 | mechanical | `ends_with_url_identifier` (`crates/troll/src/serve/web.rs`) treats the `-` of `<!--` as part of a longer name. CSS treats `<!--` as its own token, so an unquoted `url(` right after it is not rejected. | Confirmed by reading. The shipped stylesheet contains no `<!--`. | Fix: the restricted format rejects `<!--`, and `-->` too. |
+| Rm4 | both | The line's `Unreleased` changelog lacks the user-visible R1-F changes: the release dialogs' accessible description, and the failure banner. | Confirmed. | Entries are written when the line merges into `main`, together with 8.1, 8.4 and 8.5. |
+| Ri1 | both | No browser test drives the release race end to end. The header tests and the server tests cover it between them. | Agreed. | BACKLOG. |
+| Ri2 | both | `#action-result` keeps `role="status"` for failures, where the design system's Banner says `role="alert"`. This predates batch R1. | Confirmed. | BACKLOG, for the accessibility pass. |
