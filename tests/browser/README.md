@@ -43,13 +43,23 @@ the durability-error test with a `500`. The listener filter and endpoint join
 use synthetic API responses. `PaletteTests` measures the shipped palettes,
 answers one release `DELETE` with a synthetic `200` to render the success
 banner, and checks in forced-colours mode that a pressed filter label is
-underlined. `SyntheticViewTests` in `test_views.py` answers every
+underlined. It also measures the current-screen and screen links, the
+**Show in Apps** link and the project headings on the Apps screen.
+`SyntheticViewTests` in `test_views.py` answers every
 read with a synthetic registry and checks the Cards / List switch: node
 identity, focus, stored value and zero requests across a switch, each tier's
 entry and action names, Open links, long values in both layouts, lease meters
 and expiry text, and keyboard focus after a poll, a closed dialog and a removed
-target. `LiveViewTests` releases the seeded claim from List through the live
-service.
+target. On the Apps screen it checks the `/?screen=apps` deep link, fragment
+targets, Back and Forward, keyboard switching without requests, one routing
+call per traversal, project sections with claims and leases, the Release app
+scope and its absence on a lease-only project, the group filter's context and
+match marks, the stack, component, project and zone jumps between screens,
+rows present in only one of the `/ports` and `/apps` reads, density and
+focus, project names such as `rows` against the page's static IDs, filters
+kept when a fragment names a removed entry, and Back under an open dialog. `LiveViewTests` releases the seeded claim from List through the live
+service. `LiveAppsTests` adds a lease to the seeded app, releases the app from
+the Apps screen and reads back that its claims are gone and its lease remains.
 
 `scale_fixture.py` seeds a registry through the CLI in the same isolated
 environment: a `small` case of 15 port entries and a `dense` case of 120. They

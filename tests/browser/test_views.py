@@ -2,12 +2,19 @@
 
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.async_api import expect
 
-from fixture import CLAIM_PORT, LOOPBACK
-from test_console import CLAIM_PATH, PORTS, ConsoleTestCase, mutations_from
+from fixture import CLAIM_PORT, LOOPBACK, RELEASE_APP
+from test_console import (
+    CLAIM_PATH,
+    LISTED_PORTS_EFFECT,
+    PORTS,
+    ConsoleTestCase,
+    expect_release_description,
+    mutations_from,
+)
 
 
 DRIFT = "/api/v1/drift"
@@ -131,7 +138,7 @@ MARK_NODES = """() => {
     window.viewNodes = {
         entries: [...rows.querySelectorAll('.entry')],
         controls: [...rows.querySelectorAll('[data-focus-key]')],
-        listeners: [...document.querySelectorAll('#unregistered-rows .entry')],
+        listeners: [...document.querySelectorAll(':is(#unregistered-rows, #no-claim-rows) .entry')],
     };
     return window.viewNodes.entries.length;
 }"""
@@ -141,7 +148,7 @@ SAME_NODES = """() => {
     const now = {
         entries: [...rows.querySelectorAll('.entry')],
         controls: [...rows.querySelectorAll('[data-focus-key]')],
-        listeners: [...document.querySelectorAll('#unregistered-rows .entry')],
+        listeners: [...document.querySelectorAll(':is(#unregistered-rows, #no-claim-rows) .entry')],
     };
     return Object.fromEntries(Object.entries(now).map(([name, nodes]) => [name,
         nodes.length === window.viewNodes[name].length &&
@@ -185,12 +192,41 @@ def entry(page, entry_id):
     return page.locator(f'[id="{entry_id}"]')
 
 
+APPS_SCREEN = "/?screen=apps"
+
+
+def server_members(responses):
+    """Answer /apps as the service does: every project's permanent entries."""
+    ports = responses[PORTS]
+    projects = {}
+    for row in ports["apps"] + ports["services"]:
+        projects.setdefault(row["project"], []).append(row)
+    responses[APPS] = {"schema": 1, "apps": [
+        {"app": name, "tag": f"app-{name}", "entries": rows} for name, rows in sorted(projects.items())]}
+    return responses
+
+
+def project(page, name):
+    return page.locator("#project-rows").get_by_role("region", name=name, exact=True)
+
+
+# Count calls to the screen router so a doubled listener would show.
+COUNT_ROUTING = """() => {
+    window.routed = 0;
+    const apply = window.applyLocation;
+    window.applyLocation = function() {
+        window.routed += 1;
+        return apply();
+    };
+}"""
+
+
 class SyntheticViewTests(ConsoleTestCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.responses = synthetic_registry()
 
-    async def load(self, page, *, density=None, paused_clock=True):
+    async def load(self, page, *, density=None, paused_clock=True, path=""):
         async def respond(route):
             if route.request.method != "GET":
                 await route.abort()
@@ -206,7 +242,12 @@ class SyntheticViewTests(ConsoleTestCase):
             await page.clock.pause_at(NOW)
         else:
             await page.clock.set_fixed_time(NOW)
-        await self.load_console(page)
+        if path:
+            reply = await page.goto(self.troll.origin + path)
+            self.assertEqual(reply.status, 200)
+            await expect(page.locator("#claim-port")).to_be_enabled()
+        else:
+            await self.load_console(page)
         await expect(page.locator(".entry").first).to_be_visible()
 
     async def poll(self, page):
@@ -563,6 +604,458 @@ class SyntheticViewTests(ConsoleTestCase):
             await expect(renew).to_have_count(0)
             await expect(page.locator("#leases-heading")).to_be_focused()
 
+    async def test_apps_screen_deep_link_back_forward_and_keyboard(self):
+        server_members(self.responses)
+        async with self.console_page() as page:
+            await self.load(page, path=APPS_SCREEN)
+            console_link = page.get_by_role("link", name="Console", exact=True)
+            apps_link = page.get_by_role("link", name="Apps and local ports", exact=True)
+            heading = page.locator("main > h1")
+
+            async def expect_screen(name):
+                apps = name == "apps"
+                await expect(heading).to_have_text("Apps and local ports" if apps else "Port registry")
+                await expect(page).to_have_title("Apps and local ports · Troll console" if apps else "Troll console")
+                current, other = (apps_link, console_link) if apps else (console_link, apps_link)
+                await expect(current).to_have_attribute("aria-current", "page")
+                await expect(other).not_to_have_attribute("aria-current", "page")
+                for selector in ("#apps-screen",) if apps else ("#console-screen", "#sweep"):
+                    await expect(page.locator(selector)).to_be_visible()
+                for selector in ("#console-screen", "#sweep") if apps else ("#apps-screen",):
+                    await expect(page.locator(selector)).to_be_hidden()
+                # Only the active screen holds entries.
+                rendered = "#project-rows, #no-claim-rows" if apps else "#app-groups, #lease-rows, #zone-rows"
+                empty = "#app-groups, #lease-rows, #zone-rows" if apps else "#project-rows, #no-claim-rows"
+                self.assertGreater(await page.locator(f":is({rendered}) .entry").count(), 0)
+                await expect(page.locator(f":is({empty}) > *")).to_have_count(0)
+                self.assertEqual(await page.evaluate(UNIQUE_IDENTIFIERS) | {"controls": 0},
+                                 {"ids": 0, "keys": 0, "controls": 0})
+                self.assertEqual(await page.evaluate(INLINE_ATTRIBUTES), [])
+
+            await expect_screen("apps")
+            self.assertEqual(await apps_link.get_attribute("href"), APPS_SCREEN)
+            self.assertEqual(await console_link.get_attribute("href"), "/")
+            await expect(project(page, "orchard")).to_be_visible()
+            await expect(page.locator("#no-claim").get_by_role("heading", name="No claim")).to_be_visible()
+
+            await page.evaluate(COUNT_ROUTING)
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            # The keyboard switches screens in place, with a history entry, against the snapshot.
+            await console_link.focus()
+            await page.keyboard.press("Enter")
+            await expect_screen("console")
+            self.assertEqual(page.url, self.troll.origin + "/")
+            await expect(console_link).to_be_focused()
+            await page.keyboard.press("Tab")
+            await expect(apps_link).to_be_focused()
+            await page.keyboard.press("Enter")
+            await expect_screen("apps")
+            self.assertEqual(page.url, self.troll.origin + APPS_SCREEN)
+            self.assertEqual(await page.evaluate("() => window.routed"), 2)
+
+            await page.go_back()
+            await expect_screen("console")
+            self.assertEqual(page.url, self.troll.origin + "/")
+            await page.go_back()
+            await expect_screen("apps")
+            self.assertEqual(page.url, self.troll.origin + APPS_SCREEN)
+            await page.go_forward()
+            await expect_screen("console")
+            # One popstate listener: each traversal routes once.
+            self.assertEqual(await page.evaluate("() => window.routed"), 5)
+            self.assertEqual(requests, [])
+
+            # Back or Forward keeps focus on the same control identity when the
+            # other screen has it, and otherwise moves it to the main region.
+            edit = page.get_by_role("button", name="Edit beacon on port 41020", exact=True)
+            await apps_link.click()
+            await expect_screen("apps")
+            await edit.focus()
+            await page.go_back()
+            await expect_screen("console")
+            await expect(edit).to_be_focused()
+            await page.go_forward()
+            await expect_screen("apps")
+            await expect(edit).to_be_focused()
+            await page.get_by_role("button", name="Release app beacon", exact=True).focus()
+            await page.go_back()
+            await expect_screen("console")
+            await expect(page.locator("main")).to_be_focused()
+
+        with self.subTest(deep_link="project fragment"):
+            async with self.console_page() as page:
+                await self.load(page, path=APPS_SCREEN + "#apps-project-beacon")
+                beacon = project(page, "beacon")
+                await expect(beacon.get_by_role("heading", name="beacon", exact=True)).to_be_focused()
+                await expect(beacon.get_by_role("heading", name="beacon", exact=True)).to_be_in_viewport()
+
+        with self.subTest(deep_link="unknown screen"):
+            async with self.console_page() as page:
+                await self.load(page, path="/?screen=other#nothing-here")
+                await expect(page.locator("main > h1")).to_have_text("Port registry")
+                await expect(page.locator("#apps-screen")).to_be_hidden()
+
+    async def test_apps_project_with_claims_and_leases_scopes_release_app(self):
+        server_members(self.responses)
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            await self.load(page, path=APPS_SCREEN)
+            beacon = project(page, "beacon")
+            await expect(beacon.locator(":scope > .group-head .small")).to_have_text("1 claim · 2 leases · 1 listening")
+            claims = beacon.get_by_role("region", name="Claims", exact=True)
+            leases = beacon.get_by_role("region", name="Leases", exact=True)
+            await expect(claims.locator(".entry")).to_have_count(1)
+            await expect(claims.locator('[id="permanent-port-41020-127-0-0-1"]')).to_be_visible()
+            stack = leases.locator(".group").filter(has=page.locator('[id="stack-group-beacon-preview"]'))
+            await expect(stack.get_by_role("heading", level=5)).to_have_text("beacon-preview")
+            await expect(stack.locator(".entry")).to_have_count(2)
+            for name in ("Renew stack beacon-preview", "Release stack beacon-preview"):
+                await expect(stack.get_by_role("button", name=name, exact=True)).to_be_visible()
+            header = beacon.locator(":scope > .group-head")
+            await expect(header.get_by_role("button")).to_have_count(2)
+            release = header.get_by_role("button", name="Release app beacon", exact=True)
+            await expect(release).to_have_class("button icon-action danger")
+            await expect(header.get_by_role("button", name="Add components to beacon", exact=True)).to_be_visible()
+
+            await release.click()
+            dialog = page.get_by_role("dialog")
+            await expect(dialog).to_have_accessible_name("Release app beacon")
+            await expect_release_description(
+                dialog, f"Remove 1 claim for beacon from the registry. {LISTED_PORTS_EFFECT}")
+            listed = dialog.locator("#dialog-scope > ul > li")
+            await expect(listed).to_have_count(1)
+            await expect(listed).to_contain_text("Port 41020 (")
+            await expect(dialog.get_by_label("Type beacon to confirm", exact=True)).to_be_focused()
+            await dialog.get_by_role("button", name="Cancel").click()
+            await expect(release).to_be_focused()
+
+            # A project with only leases has no app-wide action.
+            atlas = project(page, "atlas")
+            await expect(atlas.locator(":scope > .group-head .small")).to_have_text("9 leases · 0 listening")
+            await expect(atlas.get_by_role("region", name="Claims", exact=True)).to_have_count(0)
+            await expect(atlas.locator(":scope > .group-head").get_by_role("button")).to_have_count(0)
+            await expect(atlas.get_by_role("button", name=re.compile(r"^(Release app|Add components)"))).to_have_count(0)
+            solo = entry(page, "lease-port-42012-127-0-0-1-" + instant(-3600))
+            await expect(solo.locator(".entry-name")).to_have_text("One hour")
+            await expect(solo).to_have_accessible_name("One hour lease on port 42012")
+            for verb in ("Edit", "Renew", "Release"):
+                await expect(solo.get_by_role("button", name=f"{verb} lease on port 42012", exact=True)).to_be_visible()
+            await expect(atlas.get_by_role("button", name="Release stack atlas-soak", exact=True)).to_be_visible()
+
+            listener = entry(page, "unregistered-socket-501")
+            await expect(page.locator("#no-claim-rows").locator('[id="unregistered-socket-501"]')).to_be_visible()
+            await expect(listener.get_by_role("button")).to_have_accessible_name(
+                f"Claim unregistered port 43010 on {LOOPBACK}")
+            self.assertEqual(writes, [])
+
+    async def test_apps_group_filter_keeps_context_and_marks_matches(self):
+        server_members(self.responses)
+        async with self.console_page() as page:
+            await self.load(page, path=APPS_SCREEN)
+            listener = page.get_by_label("Listener", exact=True)
+            await listener.select_option("listening")
+            orchard = project(page, "orchard")
+            await expect(orchard.locator(".entry")).to_have_count(3)
+            web = entry(page, "permanent-port-41010-127-0-0-1")
+            await expect(web).to_have_class("entry match")
+            await expect(web.locator(".match-note")).to_have_text("Matches filter")
+            for context in ("permanent-port-41011-127-0-0-1", "permanent-port-41012-__1"):
+                await expect(entry(page, context)).to_have_class("entry")
+                await expect(entry(page, context).locator(".match-note")).to_have_count(0)
+            beacon = project(page, "beacon")
+            await expect(beacon.locator(".entry")).to_have_count(3)
+            await expect(beacon.locator(".entry.match")).to_have_count(1)
+            await expect(project(page, "atlas")).to_have_count(0)
+            await expect(project(page, "lan-only")).to_have_count(1)
+            await expect(project(page, "wildcard")).to_have_count(0)
+
+            await listener.select_option("silent")
+            atlas = project(page, "atlas")
+            await expect(atlas.locator(".entry")).to_have_count(9)
+            await expect(atlas.locator(".entry.match")).to_have_count(9)
+            await expect(beacon.locator(".entry.match")).to_have_count(2)
+            await expect(entry(page, "permanent-port-41020-127-0-0-1")).to_have_class("entry")
+
+            await page.get_by_role("button", name="Zone conflicts").click()
+            await expect(page.locator("#project-rows .panel.empty")).to_have_text("No matching entries.")
+            await listener.select_option("all")
+            await expect(project(page, "beacon").locator(".entry.match")).to_have_count(1)
+            await expect(page.locator("#project-rows section.project")).to_have_count(1)
+
+    async def test_apps_stack_component_and_zone_jumps_reach_their_identity(self):
+        server_members(self.responses)
+        component_conflict = {"label": "legacy-range", "tier": "permanent", "port": 41011, "project": "orchard"}
+        self.responses[ZONES]["conflicts"].append(component_conflict)
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            requests = []
+            await self.load(page)
+            page.on("request", lambda request: requests.append(request.url))
+            with self.subTest(jump="component, zone list on Console"):
+                zone = entry(page, "zone-row-legacy-range")
+                await zone.get_by_role("link", name="Port 41011 · orchard claim").click()
+                await expect(entry(page, "permanent-port-41011-127-0-0-1")).to_be_focused()
+                self.assertEqual(page.url, self.troll.origin + "/")
+
+            with self.subTest(jump="stack, Console to Apps"):
+                link = page.get_by_role("link", name="Show stack beacon-preview in Apps and local ports", exact=True)
+                self.assertEqual(await link.get_attribute("href"), APPS_SCREEN + "#stack-group-beacon-preview")
+                await link.click()
+                await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
+                heading = project(page, "beacon").locator('[id="stack-group-beacon-preview"]')
+                await expect(heading).to_be_focused()
+                self.assertEqual(page.url, self.troll.origin + APPS_SCREEN + "#stack-group-beacon-preview")
+                await page.go_back()
+                await expect(page.locator("main > h1")).to_have_text("Port registry")
+
+            with self.subTest(jump="project, Console to Apps"):
+                await page.get_by_role("link", name="Show orchard in Apps and local ports", exact=True).click()
+                await expect(project(page, "orchard").get_by_role("heading", name="orchard", exact=True)).to_be_focused()
+
+            with self.subTest(jump="zone, Apps to Console, clearing a filter"):
+                # Under "Listener unknown" no conflicting allocation matches, so the
+                # Console hides the zone until the jump clears the filter.
+                await page.get_by_label("Listener", exact=True).select_option("unknown")
+                await expect(project(page, "beacon")).to_have_count(0)
+                link = entry(page, "permanent-port-41011-127-0-0-1").get_by_role("link", name="legacy-range", exact=True)
+                self.assertEqual(await link.get_attribute("href"), "/#zone-row-legacy-range")
+                await link.click()
+                await expect(page.locator("main > h1")).to_have_text("Port registry")
+                await expect(entry(page, "zone-row-legacy-range")).to_be_focused()
+                await expect(page.get_by_label("Listener", exact=True)).to_have_value("all")
+                self.assertEqual(page.url, self.troll.origin + "/#zone-row-legacy-range")
+            # Jumps navigate and focus only: no read and no write.
+            self.assertEqual(requests, [])
+            self.assertEqual(writes, [])
+
+        with self.subTest(jump="component, deep link on Apps"):
+            async with self.console_page() as page:
+                await self.load(page, path=APPS_SCREEN + "#permanent-port-41011-127-0-0-1")
+                component = project(page, "orchard").locator('[id="permanent-port-41011-127-0-0-1"]')
+                await expect(component).to_be_focused()
+                await expect(component.locator(".entry-name")).to_have_text("worker")
+
+    async def test_apps_project_names_cannot_repeat_a_static_id(self):
+        server_members(self.responses)
+        ports = self.responses[PORTS]
+        # "rows" once gave the project heading the ID of the #project-rows container,
+        # and "screen" would give "apps-screen" under a bare "apps-" prefix.
+        for port, name in ((41050, "rows"), (41051, "screen"), (41052, "heading")):
+            ports["apps"].append(claim(port, name, f"Project {name}", component="web"))
+        server_members(self.responses)
+        async with self.console_page() as page:
+            await self.load(page, path=APPS_SCREEN)
+            self.assertEqual(await page.evaluate(UNIQUE_IDENTIFIERS) | {"controls": 0},
+                             {"ids": 0, "keys": 0, "controls": 0})
+            for name in ("rows", "screen", "heading"):
+                with self.subTest(project=name):
+                    region = project(page, name)
+                    await expect(region).to_have_count(1)
+                    await expect(region).to_have_accessible_name(name)
+                    await expect(region.locator(".entry")).to_have_count(1)
+            await expect(page.locator("#project-rows")).to_have_count(1)
+            await expect(page.locator("#apps-screen")).to_have_count(1)
+
+            await page.get_by_role("link", name="Console", exact=True).click()
+            self.assertEqual((await page.evaluate(UNIQUE_IDENTIFIERS))["ids"], 0)
+            link = page.get_by_role("link", name="Show rows in Apps and local ports", exact=True)
+            self.assertEqual(await link.get_attribute("href"), APPS_SCREEN + "#apps-project-rows")
+            await link.click()
+            heading = project(page, "rows").get_by_role("heading", name="rows", exact=True)
+            await expect(heading).to_be_focused()
+
+        async with self.console_page() as page:
+            await self.load(page, path=APPS_SCREEN + "#apps-project-rows")
+            await expect(project(page, "rows").get_by_role("heading", name="rows", exact=True)).to_be_focused()
+
+    async def test_a_fragment_that_names_nothing_keeps_filters_and_focus(self):
+        server_members(self.responses)
+        async with self.console_page() as page:
+            await self.load(page)
+            await page.get_by_role("link", name="Show stack beacon-preview in Apps and local ports", exact=True).click()
+            await expect(project(page, "beacon").locator('[id="stack-group-beacon-preview"]')).to_be_focused()
+            await page.get_by_role("link", name="Console", exact=True).click()
+            await expect(page.locator("main > h1")).to_have_text("Port registry")
+            # The stack is released elsewhere; the history entry still names it.
+            ports = self.responses[PORTS]
+            ports["leases"] = [row for row in ports["leases"] if row.get("group") != "beacon-preview"]
+            await self.poll(page)
+            listener = page.get_by_label("Listener", exact=True)
+            await listener.select_option("silent")
+            edit = page.get_by_role("button", name="Edit lease on port 42012", exact=True)
+            await edit.focus()
+            await page.go_back()
+            await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
+            self.assertTrue(page.url.endswith("#stack-group-beacon-preview"))
+            await expect(page.locator('[id="stack-group-beacon-preview"]')).to_have_count(0)
+            await expect(listener).to_have_value("silent")
+            await expect(edit).to_be_focused()
+            await expect(project(page, "atlas").locator(".entry.match").first).to_be_visible()
+
+            # A fragment naming an element outside the registry leaves the filters.
+            # (Chromium's own fragment navigation then moves focus; troll does not.)
+            await page.evaluate("() => { location.hash = 'drift-filters'; }")
+            await expect(page).to_have_url(re.compile(r"#drift-filters$"))
+            await expect(listener).to_have_value("silent")
+            await expect(project(page, "atlas").locator(".entry.match").first).to_be_visible()
+
+            # A target that exists but is filtered out still clears the filters.
+            await page.evaluate("() => { location.hash = 'permanent-port-41020-127-0-0-1'; }")
+            await expect(entry(page, "permanent-port-41020-127-0-0-1")).to_be_focused()
+            await expect(listener).to_have_value("all")
+
+    async def test_back_under_an_open_dialog_waits_for_it_to_close(self):
+        server_members(self.responses)
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            await self.load(page, path="/#zone-row-legacy-range")
+            zone = entry(page, "zone-row-legacy-range")
+            await expect(zone).to_be_focused()
+            await page.get_by_role("link", name="Apps and local ports", exact=True).click()
+            heading = page.locator("main > h1")
+            await expect(heading).to_have_text("Apps and local ports")
+
+            # Back under an open draft keeps the screen and the draft until close.
+            edit = project(page, "beacon").get_by_role("button", name="Edit beacon on port 41020", exact=True)
+            await edit.click()
+            dialog = page.get_by_role("dialog")
+            await expect(dialog).to_have_accessible_name("Edit claim on port 41020 · Beacon dashboard")
+            service = dialog.get_by_label("Service description", exact=True)
+            await service.fill("Draft kept across Back")
+            await page.go_back()
+            self.assertTrue(page.url.endswith("/#zone-row-legacy-range"))
+            await expect(dialog).to_be_visible()
+            await expect(heading).to_have_text("Apps and local ports")
+            await expect(project(page, "beacon")).to_be_visible()
+            await expect(service).to_have_value("Draft kept across Back")
+            # Cancel applies the address: the Console, and its fragment target takes focus.
+            await dialog.get_by_role("button", name="Cancel").click()
+            await expect(dialog).to_be_hidden()
+            await expect(heading).to_have_text("Port registry")
+            await expect(page.locator("#apps-screen")).to_be_hidden()
+            await expect(zone).to_be_focused()
+            # The target is used once: a later poll leaves focus where the operator put it.
+            other = page.get_by_role("button", name="Edit beacon on port 41020", exact=True)
+            await other.focus()
+            await self.poll(page)
+            await expect(other).to_be_focused()
+
+            # Without a fragment, focus goes to the opener's identity on the new screen.
+            apps_link = page.get_by_role("link", name="Apps and local ports", exact=True)
+            await apps_link.click()
+            await page.get_by_role("link", name="Console", exact=True).click()
+            await apps_link.click()
+            await expect(heading).to_have_text("Apps and local ports")
+            await project(page, "beacon").get_by_role("button", name="Edit beacon on port 41020", exact=True).click()
+            await expect(dialog).to_be_visible()
+            await page.go_back()
+            self.assertEqual(page.url, self.troll.origin + "/")
+            await expect(heading).to_have_text("Apps and local ports")
+            await dialog.get_by_role("button", name="Cancel").click()
+            await expect(heading).to_have_text("Port registry")
+            await expect(other).to_be_focused()
+            # An opener with no counterpart on the new screen hands focus to the main region.
+            await page.go_forward()
+            await expect(heading).to_have_text("Apps and local ports")
+            await project(page, "beacon").get_by_role("button", name="Release app beacon", exact=True).click()
+            await expect(dialog).to_be_visible()
+            await page.go_back()
+            await expect(heading).to_have_text("Apps and local ports")
+            await dialog.get_by_role("button", name="Cancel").click()
+            await expect(heading).to_have_text("Port registry")
+            await expect(page.locator("main")).to_be_focused()
+            self.assertEqual(writes, [])
+
+    async def test_apps_keeps_rows_that_arrive_between_reads(self):
+        server_members(self.responses)
+        ports = self.responses[PORTS]
+        # Claimed after the /apps read: present in /ports only.
+        ports["apps"].append(claim(41013, "orchard", "Orchard cache", component="cache", status="silent"))
+        ports["apps"].append(claim(41040, "fresh", "Fresh app", component="web", status="silent"))
+        # Claimed after the /ports read: present in the /apps member set only.
+        orchard_app, = (app for app in self.responses[APPS]["apps"] if app["app"] == "orchard")
+        orchard_app["entries"] = [*orchard_app["entries"],
+                                  claim(41014, "orchard", "Orchard queue", component="queue", status=None)]
+        async with self.console_page() as page:
+            await self.load(page, path=APPS_SCREEN)
+            orchard = project(page, "orchard")
+            await expect(orchard.locator(".entry")).to_have_count(4)
+            for port in (41010, 41011, 41013):
+                await expect(page.locator(f'[id="permanent-port-{port}-127-0-0-1"]')).to_have_count(1)
+            await expect(page.locator('[id="permanent-port-41014-127-0-0-1"]')).to_have_count(0)
+            self.assertEqual((await page.evaluate(UNIQUE_IDENTIFIERS))["ids"], 0)
+            # Release app confirms the server's member set, which the tag guards.
+            await orchard.get_by_role("button", name="Release app orchard", exact=True).click()
+            dialog = page.get_by_role("dialog")
+            listed = dialog.locator("#dialog-scope > ul > li")
+            await expect(listed).to_have_count(4)
+            for port in (41010, 41011, 41012, 41014):
+                await expect(listed.filter(has_text=f"Port {port} (")).to_have_count(1)
+            await expect(listed.filter(has_text="Port 41013 (")).to_have_count(0)
+            await dialog.get_by_role("button", name="Cancel").click()
+
+            # A project not yet in /apps keeps its row and offers no app release.
+            fresh = project(page, "fresh")
+            await expect(fresh.locator('[id="permanent-port-41040-127-0-0-1"]')).to_be_visible()
+            await expect(fresh.get_by_role("button", name="Add components to fresh", exact=True)).to_be_visible()
+            await expect(fresh.get_by_role("button", name="Release app fresh", exact=True)).to_have_count(0)
+
+            await page.get_by_role("link", name="Console", exact=True).click()
+            group = page.locator("#app-groups").get_by_role("article", name="orchard", exact=True)
+            await expect(group.locator(".entry")).to_have_count(4)
+            await expect(page.locator('[id="permanent-port-41013-127-0-0-1"]')).to_have_count(1)
+            await expect(page.locator('[id="permanent-port-41040-127-0-0-1"]')).to_have_count(1)
+            self.assertEqual((await page.evaluate(UNIQUE_IDENTIFIERS))["ids"], 0)
+
+    async def test_density_and_focus_on_the_apps_screen(self):
+        server_members(self.responses)
+        async with self.console_page() as page:
+            await self.load(page)
+            rows = page.locator("#registry-rows")
+            list_button = page.get_by_role("button", name="List", exact=True)
+            cards = page.get_by_role("button", name="Cards", exact=True)
+            await list_button.click()
+            await page.get_by_role("link", name="Apps and local ports", exact=True).click()
+            await expect(project(page, "orchard")).to_be_visible()
+            await expect(rows).to_have_class("list-view")
+            await expect(list_button).to_have_attribute("aria-pressed", "true")
+
+            await page.evaluate(COUNT_LISTENERS)
+            entries = await page.evaluate(MARK_NODES)
+            self.assertGreaterEqual(entries, 20)
+            self.assertEqual(await page.evaluate("() => window.viewNodes.listeners.length"), 2)
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            edit = project(page, "orchard").get_by_role("button", name="Edit orchard component worker on port 41011", exact=True)
+            await edit.focus()
+            await cards.click()
+            await expect(rows).not_to_have_class("list-view")
+            self.assertEqual(await page.evaluate("key => localStorage.getItem(key)", DENSITY_KEY), "cards")
+            self.assertEqual(await page.evaluate(SAME_NODES), {"entries": True, "controls": True, "listeners": True})
+            self.assertEqual(await page.evaluate("() => window.listenersAdded"), 0)
+            self.assertEqual(requests, [])
+
+            await edit.focus()
+            await page.evaluate("() => { window.focusedBeforePoll = document.activeElement; }")
+            await self.poll(page)
+            await expect(edit).to_be_focused()
+            self.assertFalse(await page.evaluate("() => window.focusedBeforePoll.isConnected"))
+            await page.keyboard.press("Enter")
+            dialog = page.get_by_role("dialog")
+            await expect(dialog).to_have_accessible_name("Edit worker")
+            await page.keyboard.press("Escape")
+            await expect(edit).to_be_focused()
+
+            # A removed project returns focus to the Projects heading.
+            release = project(page, "orchard").get_by_role("button", name="Release app orchard", exact=True)
+            await release.focus()
+            ports = self.responses[PORTS]
+            ports["apps"] = [row for row in ports["apps"] if row["project"] != "orchard"]
+            await self.poll(page)
+            await expect(project(page, "orchard")).to_have_count(0)
+            await expect(page.locator("#projects-heading")).to_be_focused()
+
 
 class LiveViewTests(ConsoleTestCase):
     async def test_list_view_release_keeps_the_live_request_path(self):
@@ -589,3 +1082,65 @@ class LiveViewTests(ConsoleTestCase):
             await expect(page.locator("#single-claims .panel.empty")).to_have_text(
                 "No single claims. Claim a port to register it.")
 
+
+
+class LiveAppsTests(ConsoleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.troll.seed_release_targets()
+        self.troll.cli("lease", "--project", RELEASE_APP, "--purpose", "Browser app lease",
+                       "--for", "1h", "--bind", LOOPBACK)
+
+    def registry(self):
+        status, ports = self.http(PORTS)
+        self.assertEqual(status, 200)
+        return ports
+
+    async def test_release_app_removes_only_the_permanent_members(self):
+        status, app = self.http(f"{APPS}/{RELEASE_APP}")
+        self.assertEqual(status, 200)
+        members = app["entries"]
+        self.assertEqual(len(members), 2)
+        lease, = (row for row in self.registry()["leases"] if row["project"] == RELEASE_APP)
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            reply = await page.goto(self.troll.origin + APPS_SCREEN)
+            self.assertEqual(reply.status, 200)
+            await expect(page.locator("#claim-port")).to_be_enabled()
+            await page.get_by_role("button", name="Pause refresh").click()
+            group = project(page, RELEASE_APP)
+            await expect(group.get_by_role("region", name="Claims", exact=True).locator(".entry")).to_have_count(2)
+            await expect(group.get_by_role("region", name="Leases", exact=True).locator(".entry")).to_have_count(1)
+
+            await group.get_by_role("button", name=f"Release app {RELEASE_APP}", exact=True).click()
+            dialog = page.get_by_role("dialog")
+            await expect_release_description(
+                dialog, f"Remove 2 claims for {RELEASE_APP} from the registry. {LISTED_PORTS_EFFECT}")
+            listed = dialog.locator("#dialog-scope > ul > li")
+            await expect(listed).to_have_count(2)
+            for row in members:
+                await expect(listed.filter(has_text=f"Port {row['port']} (")).to_have_count(1)
+            await expect(listed.filter(has_text=f"Port {lease['port']} (")).to_have_count(0)
+            confirm = dialog.get_by_role("button", name="Release app", exact=True)
+            await expect(confirm).to_be_disabled()
+            await dialog.get_by_label(f"Type {RELEASE_APP} to confirm", exact=True).fill(RELEASE_APP)
+            async with page.expect_response(lambda reply: reply.request.method == "DELETE") as sent:
+                await confirm.click()
+            reply = await sent.value
+            self.assertEqual(reply.status, 200)
+            self.assertEqual(urlsplit(reply.url).path, f"{APPS}/{RELEASE_APP}")
+            self.assertEqual(parse_qs(urlsplit(reply.url).query), {"confirm": [RELEASE_APP]})
+            self.assertEqual(await reply.request.header_value("if-match"), app["tag"])
+            self.assertEqual(writes, [("DELETE", f"{APPS}/{RELEASE_APP}")])
+            await expect(page.locator("#action-result")).to_contain_text(f"Released app {RELEASE_APP}.")
+
+            registry = self.registry()
+            self.assertEqual([row for row in registry["apps"] + registry["services"]
+                              if row["project"] == RELEASE_APP], [])
+            self.assertEqual([(row["port"], row["leased_at"]) for row in registry["leases"]
+                              if row["project"] == RELEASE_APP], [(lease["port"], lease["leased_at"])])
+            # What remains is a project with only a lease: no app-wide action.
+            await expect(group.locator(".entry")).to_have_count(1)
+            await expect(group.get_by_role("region", name="Claims", exact=True)).to_have_count(0)
+            await expect(group.get_by_role("button", name=re.compile(r"^(Release app|Add components)"))).to_have_count(0)
+            await expect(page.locator("main > h1")).to_have_text("Apps and local ports")

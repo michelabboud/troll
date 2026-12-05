@@ -14,9 +14,7 @@ function showActionResult(message, state) {
 
 async function startAction(opener, open, target) {
   if (active || opener.disabled || !canWrite()) return;
-  const returnFocus = captureRowFocus(opener) ?? {
-    node: opener, heading: opener.closest("section")?.getAttribute("aria-labelledby"),
-  };
+  const returnFocus = captureRowFocus(opener) ?? { node: opener, headings: sectionHeadings(opener) };
   try {
     if (stale && !await refresh({ forAction: true })) {
       throw new Error("Could not open this action: the registry could not be refreshed. Retry, then try again.");
@@ -181,6 +179,14 @@ function closeAction() {
   dialog.close();
   renderAccess();
   restoreFocus(opener);
+  if (locationDeferred) {
+    // Back or Forward moved the address while the dialog was open. Show that
+    // screen now: its fragment target takes focus, otherwise the opener's
+    // identity on the new screen, otherwise the main region.
+    locationDeferred = false;
+    applyLocation();
+    if (document.activeElement === document.body) byId("console").focus({ preventScroll: true });
+  }
 }
 
 function formValues(formNode) {
@@ -1211,6 +1217,30 @@ themePicker.value = readTheme();
 themePicker.addEventListener("change", () => {
   themePicker.value = saveTheme(themePicker.value);
 });
+
+// Console and Apps share the page route. A plain click switches the screen
+// in place and adds a history entry; a modified click keeps the browser's
+// default, such as opening the screen in a new tab.
+for (const link of document.querySelectorAll("#screen-nav [data-screen]")) {
+  link.addEventListener("click", event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(link.getAttribute("href"));
+  });
+}
+// Back, Forward and fragment changes all fire popstate. While an action
+// dialog is open the screen under it stays as it is, with the draft, and
+// closeAction applies the address. When the focused control left with the
+// previous screen, focus moves to the main region.
+window.addEventListener("popstate", () => {
+  if (active) {
+    locationDeferred = true;
+    return;
+  }
+  applyLocation();
+  if (!active && document.activeElement === document.body) byId("console").focus({ preventScroll: true });
+});
+applyLocation();
 
 readDensity();
 for (const node of densityButtons) {

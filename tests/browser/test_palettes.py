@@ -336,6 +336,7 @@ class PaletteTests(ConsoleTestCase):
             await expect(page.get_by_role("button", name="Resume refresh")).to_be_visible()
             await self.check_counts(page, checks, positive=True)
             await self.check_matched_row(page, checks)
+            await self.check_apps_screen(page, checks)
             await self.check_dialogs(page, checks)
             await self.check_success_banner(page, claim, checks)
 
@@ -388,6 +389,19 @@ class PaletteTests(ConsoleTestCase):
         await take("Primary text / hover fill", primary, ink="accent-text", ground="accent-hover")
         await take("Hovered primary edge / canvas", primary, "outer edge", ink="accent-text")
         await take("Incomplete-scan warning", page.locator("#scan-warning"), ink="warning", ground="warning-bg")
+        current = page.get_by_role("link", name="Console", exact=True)
+        other = page.get_by_role("link", name="Apps and local ports", exact=True)
+        await expect(current).to_have_attribute("aria-current", "page")
+        await page.mouse.move(0, 0)
+        await take("Current screen text / fill", current, ink="accent-text", ground="accent-fill")
+        await take("Current screen edge / canvas", current, "outer edge", ink="accent-text")
+        await current.hover()
+        await take("Current screen text / hover fill", current, ink="accent-text", ground="accent-hover")
+        await page.mouse.move(0, 0)
+        await take("Screen link text / resting fill", other, ink="text", ground="button")
+        await take("Screen link edge / canvas", other, "outer edge", ink="control")
+        await keyboard_focus(page, other)
+        await take("Screen link focus / canvas", other, "focus")
 
     async def check_counts(self, page, checks, *, positive):
         take = checks.take
@@ -484,6 +498,28 @@ class PaletteTests(ConsoleTestCase):
         await expect(claim_rows.locator(".port")).to_have_text(str(CLAIM_PORT))
         await listener.select_option("all")
         await expect(component).to_have_count(1)
+
+    async def check_apps_screen(self, page, checks):
+        take = checks.take
+        show = page.locator("#app-groups .group-head").get_by_role("link", name=re.compile(r"^Show .* in Apps"))
+        await page.mouse.move(0, 0)
+        await take("Show in Apps text / resting fill", show, ink="text", ground="button")
+        await take("Show in Apps edge / band", show, "outer edge", ink="control")
+        await keyboard_focus(page, show)
+        await take("Show in Apps focus / band", show, "focus")
+        await show.click()
+        await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
+        group = page.locator("#project-rows section.project").filter(has=page.locator(".entry")).first
+        head = group.locator(":scope > .group-head")
+        await page.mouse.move(0, 0)
+        await take("Project name on band", head.locator("h3"), ink="text", ground="band")
+        await take("Project summary on band", head.locator(".small"), ink="muted", ground="band")
+        await take("Project mark text", head.locator(".project-mark"), ink="chip-ink", ground="chip-a")
+        await take("Project part heading on band", group.locator(".project-part > h4").first, ink="muted", ground="band")
+        current = page.get_by_role("link", name="Apps and local ports", exact=True)
+        await take("Current Apps screen text / fill", current, ink="accent-text", ground="accent-fill")
+        await page.get_by_role("link", name="Console", exact=True).click()
+        await expect(page.locator("main > h1")).to_have_text("Port registry")
 
     async def check_dialogs(self, page, checks):
         take = checks.take

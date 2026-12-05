@@ -113,6 +113,45 @@ mod tests {
         }
     }
 
+    // Registry names become element IDs after a fixed prefix. No static ID in
+    // the page may start with one of those prefixes, or a name could
+    // reproduce it.
+    #[test]
+    fn registry_derived_ids_cannot_repeat_a_static_id() {
+        let prefixes = [
+            ("permanent-port-", "`${tier}-port-${"),
+            ("lease-port-", "`${tier}-port-${"),
+            ("unregistered-socket-", "`unregistered-socket-${"),
+            ("zone-row-", "`zone-row-${"),
+            ("app-group-", "`app-group-${"),
+            ("stack-group-", "`stack-group-${"),
+            ("apps-project-", "`apps-project-${"),
+            ("apps-claims-", "`apps-claims-${"),
+            ("apps-leases-", "`apps-leases-${"),
+            ("field-", "`field-${"),
+        ];
+        for (_, source) in prefixes {
+            assert!(
+                SCRIPT.contains(source) || ACTIONS.contains(source),
+                "missing ID builder {source}"
+            );
+        }
+        let ids: Vec<_> = INDEX
+            .split(" id=\"")
+            .skip(1)
+            .map(|rest| rest.split_once('"').expect("unterminated id").0)
+            .collect();
+        assert!(ids.contains(&"project-rows"), "static IDs not found");
+        for id in ids {
+            for (prefix, _) in prefixes {
+                assert!(
+                    !id.starts_with(prefix),
+                    "static ID {id} starts with the dynamic prefix {prefix}"
+                );
+            }
+        }
+    }
+
     // The threat sketch admits only the two display enums to browser storage.
     #[test]
     fn browser_storage_holds_only_display_preferences() {
@@ -351,8 +390,16 @@ mod palettes {
         text("accent", "canvas", "Links on the page"),
         text("accent", "accent-soft", "Links in matched rows"),
         text("accent", "soft", "Hovered Open link"),
-        text("accent-text", "accent-fill", "Primary and pressed layout"),
-        text("accent-text", "accent-hover", "Hovered primary and layout"),
+        text(
+            "accent-text",
+            "accent-fill",
+            "Primary, pressed layout and current screen",
+        ),
+        text(
+            "accent-text",
+            "accent-hover",
+            "Hovered primary, layout and screen",
+        ),
         text("warning", "surface", "Positive expiry counts"),
         text("warning", "band", "Hovered expiry counts"),
         text("warning", "accent-soft", "Pressed expiry counts"),
@@ -362,7 +409,7 @@ mod palettes {
         text("danger", "button", "Release or removal opener"),
         text("danger", "danger-bg", "Release hover, errors and pills"),
         text("dFillInk", "dFill", "Destructive confirmation states"),
-        text("chip-ink", "chip-a", "Port chips"),
+        text("chip-ink", "chip-a", "Port chips and project marks"),
         text("live", "live-bg", "Listening pills"),
         text("quiet", "quiet-bg", "Silent and unknown pills"),
         text("warning", "warning-bg", "Warning pills, banners and insets"),
@@ -377,7 +424,11 @@ mod palettes {
         edge("control", "warning-bg", "Warning banner or inset edge"),
         edge("accent", "band", "Lease meter fill on its track"),
         edge("warning", "band", "Warm lease meter fill on its track"),
-        edge("accent-text", "canvas", "Hovered primary and layout edge"),
+        edge(
+            "accent-text",
+            "canvas",
+            "Hovered primary, layout and screen edge",
+        ),
         edge(
             "accent-text",
             "surface",

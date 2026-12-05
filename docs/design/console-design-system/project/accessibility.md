@@ -39,8 +39,8 @@ its track, which carries a `control` edge.
 | `accent` on `canvas` | Links on the page | 4.5 | 8.05 | 8.48 | 9.58 | 6.90 | 5.48 | 5.35 |
 | `accent` on `accent-soft` | Links in matched rows | 4.5 | 6.64 | 6.84 | 7.31 | 6.49 | 5.20 | 4.95 |
 | `accent` on `soft` | Hovered Open link | 4.5 | 7.35 | 7.87 | 8.72 | 7.28 | 5.88 | 5.59 |
-| `accent-text` on `accent-fill` | Primary and pressed layout | 4.5 | 6.64 | 6.84 | 7.31 | 6.49 | 5.20 | 4.95 |
-| `accent-text` on `accent-hover` | Hovered primary and layout | 4.5 | 4.81 | 5.20 | 4.96 | 5.96 | 4.86 | 4.58 |
+| `accent-text` on `accent-fill` | Primary, pressed layout and current screen | 4.5 | 6.64 | 6.84 | 7.31 | 6.49 | 5.20 | 4.95 |
+| `accent-text` on `accent-hover` | Hovered primary, layout and screen | 4.5 | 4.81 | 5.20 | 4.96 | 5.96 | 4.86 | 4.58 |
 | `warning` on `surface` | Positive expiry counts | 4.5 | 8.59 | 9.01 | 8.35 | 5.93 | 6.75 | 6.26 |
 | `warning` on `band` | Hovered expiry counts | 4.5 | 9.27 | 9.49 | 9.11 | 5.77 | 6.46 | 5.95 |
 | `warning` on `accent-soft` | Pressed expiry counts | 4.5 | 8.38 | 8.26 | 7.64 | 5.15 | 5.71 | 5.27 |
@@ -50,7 +50,7 @@ its track, which carries a `control` edge.
 | `danger` on `button` | Release or removal opener | 4.5 | 6.63 | 6.77 | 6.06 | 6.54 | 7.31 | 6.57 |
 | `danger` on `danger-bg` | Release hover, errors and pills | 4.5 | 7.11 | 7.17 | 7.17 | 5.72 | 6.31 | 5.77 |
 | `dFillInk` on `dFill` | Destructive confirmation states | 4.5 | 5.61 | 5.44 | 5.65 | 6.54 | 7.31 | 6.57 |
-| `chip-ink` on `chip-a` | Port chips | 4.5 | 6.78 | 8.33 | 6.55 | 9.15 | 9.13 | 8.66 |
+| `chip-ink` on `chip-a` | Port chips and project marks | 4.5 | 6.78 | 8.33 | 6.55 | 9.15 | 9.13 | 8.66 |
 | `live` on `live-bg` | Listening pills | 4.5 | 8.23 | 8.65 | 8.54 | 4.77 | 5.15 | 5.66 |
 | `quiet` on `quiet-bg` | Silent and unknown pills | 4.5 | 6.92 | 7.27 | 7.80 | 6.41 | 7.03 | 7.16 |
 | `warning` on `warning-bg` | Warning pills, banners and insets | 4.5 | 9.27 | 9.49 | 9.11 | 5.77 | 6.46 | 5.95 |
@@ -65,7 +65,7 @@ its track, which carries a `control` edge.
 | `control` on `warning-bg` | Warning banner or inset edge | 3.0 | 5.06 | 5.40 | 6.19 | 3.56 | 3.72 | 3.64 |
 | `accent` on `band` | Lease meter fill on its track | 3.0 | 7.35 | 7.87 | 8.72 | 7.28 | 5.88 | 5.59 |
 | `warning` on `band` | Warm lease meter fill on its track | 3.0 | 9.27 | 9.49 | 9.11 | 5.77 | 6.46 | 5.95 |
-| `accent-text` on `canvas` | Hovered primary and layout edge | 3.0 | 8.05 | 8.48 | 9.58 | 6.90 | 5.48 | 5.35 |
+| `accent-text` on `canvas` | Hovered primary, layout and screen edge | 3.0 | 8.05 | 8.48 | 9.58 | 6.90 | 5.48 | 5.35 |
 | `accent-text` on `surface` | Hovered primary edge on a card or dialog | 3.0 | 6.81 | 7.47 | 8.00 | 7.47 | 6.16 | 5.88 |
 | `live` on `surface` | Success banner indicator | 3.0 | 8.75 | 8.95 | 8.78 | 5.33 | 5.89 | 6.38 |
 | `focus` on `canvas` | Focus on the page | 3.0 | 8.05 | 8.48 | 9.58 | 6.90 | 5.48 | 5.35 |
