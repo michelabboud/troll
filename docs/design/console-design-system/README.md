@@ -38,7 +38,7 @@ Design System artifact.
 ### The eleven component cards
 
 Each card folder has a `preview.html`; every folder except `Cover` also has a
-`README.md`. The *Shows* column is the subtitle in the preview's first line.
+`README.md`.
 
 | Card | Group | Shows |
 |---|---|---|
@@ -77,8 +77,7 @@ bridge has no such rule.
 
 To change a colour, edit `crates/troll/web/style.css` and update
 `project/tokens.json` and the table in `project/accessibility.md` to match.
-Nothing generates one from the other today; generating `style.css` from
-`tokens.json` at build time is a backlog item, not something this folder does.
+Nothing generates one from the other today.
 
 ## What is checked, and what is not
 
@@ -93,7 +92,9 @@ files and compare them with the embedded stylesheet:
   colours in `project/tokens.json` differs from the stylesheet's value in any of
   the six palettes, or if `project/components/bundle.css` differs from
   `style.css` from the `box-sizing` rule onward.
-- `tests/browser/test_palettes.py` reads computed colours from the served page.
+
+The browser test `tests/browser/test_palettes.py` reads computed colours from
+the served page.
 
 Nothing checks the type, spacing and radius tokens, the card guidelines, the
 previews or the prose. When a colour, a radius or a component rule changes in

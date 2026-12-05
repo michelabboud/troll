@@ -24,8 +24,9 @@ an icon and a label, built by `writeButton`.
 | Unregistered listener | Claim |
 | Red zone | Edit, Disable or Enable, Remove |
 
-Group headers carry their own: an app group or project has *Show in Apps* (on the
-Console only), *Add components* and *Release app*; a stack has *Show in Apps* (on
+Group headers carry their own: an app group, or a project with a permanent
+claim, has *Show in Apps* (on the Console only), *Add components* and *Release
+app*; a project with only leases has none; a stack has *Show in Apps* (on
 the Console only), *Renew stack* and *Release stack*. *Release app* appears only
 for a project the `/apps` read lists. A listener entry has *Claim* and no release
 control.
@@ -38,10 +39,11 @@ The zones named `.` and `..` have their three buttons disabled and a note,
 Each button's accessible name starts with its visible label and adds its target:
 *Edit orchard on port 41010*, *Renew lease on port 42010*, *Remove component
 orchard component web on port 41010*. When another claim, lease or listener holds
-the same port, the name ends with the bind, as in *Release shared-one on port
-41060 on 127.0.0.1*; the dialog it opens names the bind in its title and in its
-scope sentence. A listener's *Claim* name always includes the bind. The full list
-of shapes is on the **Button** card.
+the same port, the name of an *Open*, *Edit*, *Renew*, *Release* or *Remove*
+control ends with the bind, as in *Release shared-one on port 41060 on
+127.0.0.1*; *Add components* names the project only. A release or removal dialog
+names the bind in its title and in its scope sentence, and an edit dialog in its
+title. A listener's *Claim* name always includes the bind.
 
 ## Cards and List
 
@@ -53,9 +55,10 @@ kept (`test_density_toggle_keeps_nodes_and_makes_no_requests` in `test_views.py`
 
 ## Disabled
 
-Every button on an entry is `[data-write]`. It is disabled until the first read
-has loaded and the page has a token, and again after the server rejects the token
-(`renderAccess`).
+Every button on an entry is `[data-write]`, except on the zones named `.` and
+`..`, whose buttons have the attribute removed and stay disabled. A
+`[data-write]` button is disabled until the first read has loaded and the page
+has a token, and again after the server rejects the token (`renderAccess`).
 
 ## Focus
 

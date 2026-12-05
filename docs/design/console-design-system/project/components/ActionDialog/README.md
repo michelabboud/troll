@@ -44,6 +44,7 @@ signals the process listening on the port.
 | Claim | *Release port N · service* | *Remove the claim for service on port N from the registry.* + single-port sentence | the claim | *Confirm removal* |
 | Shared service | same | *Remove the shared service claim for service on port N from the registry.* + single-port sentence + *Review its dependent projects below.* | the claim, with *Used by* | *Confirm removal* |
 | Component | *Remove component NAME on port N* | *Remove the NAME component of project on port N from the registry.* + single-port sentence | the claim | *Confirm removal* |
+| Component with dependents | same | *Remove the NAME component of project on port N from the registry.* + single-port sentence + *Review its dependent projects below.* | the claim, with *Used by* | *Confirm removal* |
 | Lease | *Release lease on port N* | *Remove the lease for project on port N from the registry.* + single-port sentence | the lease | *Release lease* |
 | Stack | *Release stack GROUP* | *Remove all leases in stack GROUP from the registry.* + listed-ports sentence | every lease | *Release stack* |
 | App | *Release app NAME* | *Remove N claims for NAME from the registry.* + listed-ports sentence | every claim | *Release app*, after typing NAME |
@@ -53,9 +54,11 @@ never stops or signals it.* The listed-ports sentence is *Anything listening on
 any of the listed ports keeps running. Troll never stops or signals it.* A bind
 (*on 127.0.0.1*) follows `port N` only when another claim, lease or listener
 holds the same port. `test_release_dialogs_name_targets_and_cancel_without_writing`
-(`test_console.py`) opens each of the six, compares the title and the sentence
-word for word, counts the list, and checks that Cancel sends no write. The shared
-service case is `test_shared_service_added_dependent_requires_review`.
+(`test_console.py`) opens five kinds (component, shared service, app, lease and
+stack), compares the title and the sentence word for word, counts the list, and
+checks that Cancel sends no write. The plain claim's dialog is checked in
+`test_live_page_guards_and_claim_release`. A dependent added to the shared
+service under an open dialog is `test_shared_service_added_dependent_requires_review`.
 
 The zone and sweep dialogs describe their own scope. A zone says *Remove LABEL ·
 Enabled · Ports …* (or *Enable*, *Disable*) and lists the allocations it
@@ -93,7 +96,7 @@ an app release, and the first editable field for the rest.
 | Scope changed | A poll or a refusal changes what the action would affect: status *The details changed. Review the updated scope before submitting.* (or *Review the current details before confirming again.* after a refused write), the summary is redrawn, and the review button is shown. |
 | Draft against a newer entry | An edit refused with 404 or 412 reloads the entry and shows *Changes since last review* or *Current values*, with *Compare these values with your draft, then review the draft on the current version to resume.* |
 | Outcome unknown | A connection failure after the write was sent reads the registry again and says *The request outcome is uncertain. Current registry data has been reloaded. Review it before trying again.* |
-| Access lost | A 401 shows the server's message in the error inset and the access inset; every `[data-write]` control is disabled. When the dialog closes, the access banner shows the same message. |
+| Access lost | A 401 shows the server's message in the error inset, and shows the access inset with its fixed text; every `[data-write]` control is disabled. When the dialog closes, the access banner shows the server's message. |
 | Saved, not durable | The dialog closes; the result banner says the change was saved but may not be durable yet. |
 
 Tests: `test_failed_submit_preflight_requires_retry_and_another_confirmation`,

@@ -45,7 +45,7 @@ and works while the automatic refresh is paused.
 **Pause refresh** (`#refresh-toggle`) swaps its own label between *Pause
 refresh* and *Resume refresh*. While paused, the five-second timer and a tab
 becoming visible again start no read. Pausing aborts a pending read that the
-timer started; a read from *Refresh now*, *Retry*, the first load or an open
+timer or a tab becoming visible started; a read from *Refresh now*, *Retry*, the first load or an open
 action dialog is not aborted. Resuming starts a read immediately
 (`refreshToggle` handler in `actions.js`).
 

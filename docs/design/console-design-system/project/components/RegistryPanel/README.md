@@ -55,7 +55,7 @@ a permanent claim. `claimLink` builds its URL from the claim's `web` field:
 `http` or `https`, a path matching `WEB_PATH`, and a bind of `127.0.0.1`,
 `0.0.0.0`, `::1` or `::`, mapped to `127.0.0.1` or `[::1]`. The page sets
 `target="_blank"` and `rel="noopener noreferrer"` on it. The preview uses
-`href="#"` and leaves both attributes off so that a click does not open a tab.
+`href="#"` and leaves `target` off so that a click does not open a tab.
 
 **Zones.** A red zone is `.entry.zone-entry`. Its grid puts the title, then
 `code.zone-ranges`, then the facts and actions on separate lines. Its facts are
@@ -148,9 +148,10 @@ entries.*, because none exist and none match are different facts.
 
 ## Rules
 
-- Every registry-supplied string is rendered through
-  `<bdi class="isolated-text" dir="auto">` (`unicode-bidi: isolate`), built
-  with `textContent`. A right-to-left project name does not reorder the text
-  around it.
+- Project, component, service and purpose names, stack IDs, owners and
+  holders, process names, dependent projects, containers, and zone labels and
+  reasons are rendered through `<bdi class="isolated-text" dir="auto">`
+  (`unicode-bidi: isolate`), built with `textContent`. A right-to-left project
+  name does not reorder the text around it.
 - An entry is never recoloured as a whole; the only entry-level tint is
   `.match`.

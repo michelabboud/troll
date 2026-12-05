@@ -106,7 +106,7 @@ visibility changes and when refresh resumes. A refresh reads the ports, drift,
 apps and zones endpoints together into one snapshot and retains the last
 successful snapshot on a fetch error, marked stale. Both screens render from
 that snapshot, and switching screens makes no request. Process names and all
-other registry text are set as text nodes.
+other registry text are set as text or as attribute values, never parsed as HTML.
 
 An entry is one node whatever the layout: **Cards** and **List** differ by a
 class on the container. The theme and layout choices are the only browser
@@ -114,20 +114,21 @@ storage the page uses: two `localStorage` keys that hold an allowlisted name
 and nothing from the registry. [ADR 0015](docs/adr/0015-console-display-preferences.md)
 
 The page makes every registry write the HTTP API offers. It claims ports and
-edits claims (`POST` and `PATCH /api/v1/claims`), reserves apps and adds
+edits claims (`POST /api/v1/claims` and `PATCH /api/v1/claims/{port}`), reserves apps and adds
 components (`POST /api/v1/apps` and `/api/v1/apps/{app}/components`), takes
 leases and stacks, edits one lease, renews a lease or a stack
 (`POST /api/v1/leases/{port}/renew`, `/api/v1/lease-groups/{group}/renew`),
 adds, edits, disables, enables and removes red zones, and previews and runs a sweep (`POST /api/v1/sweep`). It
 releases claims, components, apps, leases and stacks with `DELETE`.
 
-Each write carries what the person reviewed. A claim, component, app, zone or
-single-lease release, removal or disable sends the reviewed entry, app or zone tag in
-`If-Match`; a single-lease release also sends the lease's creation timestamp.
-A stack release sends the reviewed group ID and `group_tag` from the ports
-response, and Troll checks the holder on every group member. An edit sends
-the tag it read and only the fields that differ from it. A single-lease renew
-sends the reviewed creation timestamp. The browser sweep sends the reviewed
+A claim release, a component removal, an app release, a single-lease release
+and a zone's enable, disable or removal send the reviewed entry, app or zone
+tag in `If-Match`; a single-lease release also sends the lease's creation
+timestamp. A stack release sends the reviewed `group_tag` from the ports
+response in `If-Match`, and Troll checks the holder on every group member. An
+edit sends the tag it read in `If-Match` and only the fields that differ from
+it. A single-lease renew sends the reviewed creation timestamp and no tag. A
+stack renew sends no tag. The browser sweep sends the reviewed
 port, bind and creation timestamp for each lease and removes only matches that
 remain reclaimable. Before a confirmation is sent, the page reads the registry
 again and, if the reviewed details changed, asks for a new review. Releasing

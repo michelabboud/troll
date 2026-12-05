@@ -28,12 +28,19 @@ text is whatever `showDialogStatus` was last given; hidden when empty.
 |---|---|
 | Could not read the current registry. Retry the read before submitting. | a read the action needs failed |
 | Registry refreshed. Review the form before submitting. | *Retry read* succeeded |
-| The details changed. Review the updated scope before submitting. | a poll changed the scope |
-| The target is gone. Your draft is still in the form. | a poll found the target removed |
-| Review the current details before confirming again. | a write was refused as stale and the scope was reloaded |
-| Compare these values with your draft, then review the draft on the current version to resume. | an edit was refused as stale |
-| The request outcome is uncertain. Current registry data has been reloaded. Review it before trying again. | the connection failed after the write was sent |
+| The details changed. Review the updated scope before submitting. | a registry read changed the scope of an open confirmation |
+| The target is gone. Your draft is still in the form. | a registry read, or the read after a refused confirmation, found the target removed |
+| Updated details reviewed. Confirm to submit. | *Review updated details* accepted a changed scope |
+| Review the current details before confirming again. | a confirmation was refused and the scope was reloaded |
+| Compare these values with your draft, then review the draft on the current version to resume. | an edit was refused and the entry, still there, was read again, or a reload after an uncertain outcome found a changed tag |
+| Retry the read to compare the current entry with your draft. | reloading the edited entry failed |
+| Current version reviewed. Save to submit the draft. | *Review draft on current version* or *Use current values* was chosen |
+| The request outcome is uncertain. Retry the read before trying the action again. | the connection failed after the write was sent, and the read after it failed |
+| The request outcome is uncertain. Current registry data has been reloaded. Review it before trying again. | the connection failed after the write was sent, and the read after it succeeded |
+| The sweep preview changed. Review the updated leases before running the sweep. | the dry run before a sweep returned a different preview |
+| Updated preview reviewed. Confirm to run the sweep. | *Review updated details* took a new sweep preview |
 | Action completed. Refreshing the registry… | the write succeeded |
+| The change was saved but may not be durable yet. Refreshing the registry… | the service answered `CommittedNotDurable` |
 
 **Current values** — `#dialog-current.inset`: a `<strong>` title and either a
 `.pairs` list or one paragraph. The title is *Current values*, *Changes since last

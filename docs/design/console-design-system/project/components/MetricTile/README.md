@@ -8,8 +8,8 @@ snapshot arrives.
 
 ## Structure
 
-`.summary` is a four-column grid that drops to two columns below 47rem (658px
-at this root size) and to one below 27rem. It sets `perspective: 1600px`, and
+`.summary` is a four-column grid that drops to two columns below 47rem
+and to one below 27rem. It sets `perspective: 1600px`, and
 each `.stat` is turned with `rotateX(2deg)`.
 
 Three tiles are `.stat` cards with a `.stat-label`, a large `.stat-value`

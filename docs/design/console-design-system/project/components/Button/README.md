@@ -48,11 +48,12 @@ review is owed.
 
 ## Icon actions
 
-Every control on an entry or group is built by `writeButton` in `app.js`:
+Every write control on an entry or group is built by `writeButton` in `app.js`:
 `<button class="button icon-action" data-write>` holding a 16×16 `<svg
 class="icon">` (`aria-hidden`, `focusable="false"`, 1rem, `stroke: currentColor`,
 width 1.75) and `<span class="action-label">`. `danger` and `primary` add those
-classes. The glyph geometry is fixed in `ICONS`; registry text never reaches an
+classes. **Open** (`openLink`) and *Show in Apps* (`screenLink`) are links built
+separately. The glyph geometry is fixed in `ICONS`; registry text never reaches an
 SVG attribute.
 
 | Glyph | Label | Where |
@@ -65,9 +66,10 @@ SVG attribute.
 | enable, disable | Enable, Disable | zone |
 | remove | Remove | zone |
 | open | Open | claim with a valid web link |
+| cards, list | Cards, List | the layout switch in the toolbar |
 
 **Accessible name.** The `aria-label` starts with the visible label and adds the
-target, so no two write controls on a page share a name: *Edit orchard on port
+target: *Edit orchard on port
 41010*, *Release lease on port 42010*, *Remove component orchard component web
 on port 41010*, *Add components to orchard*. When another claim, lease or
 listener holds the same port, the name ends with the bind (`bindNote`): *Release
@@ -78,7 +80,8 @@ shared-one on port 41060 on 127.0.0.1*. A listener's name always carries it:
 `test_views.py`.
 
 **Cards and List.** In Cards the icon and its label are both visible. In List
-`.action-label` is `display: none`, each button is at least 2.2rem wide, and
+`.action-label` inside an entry's actions is `display: none` (group headers keep
+their labels), each button is at least 2.2rem wide, and
 `:hover` or `:focus-visible` shows the label in a small panel under the button,
 aligned to its end edge, with `pointer-events: none`.
 

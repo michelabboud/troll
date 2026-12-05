@@ -52,9 +52,9 @@ filters and the Cards / List switch sit above both.
 | Console: **Claims → Services and single claims** | Permanent claims that are not part of an app panel. **Claim port** is on the section header. A single claim also has **Add components**. |
 | Console: **Leases** | A panel for each temporary stack, named by its project with the stack ID, and the leases that belong to no stack in a region labelled **Standalone leases**. **Take lease** and **Take stack** are on the section header. |
 | Console: **Listening with no claim** | Listening sockets that no claim or lease covers, with process name, process kind and a **Claim** action. |
-| Console: **Red zones** | Ports and inclusive ranges that Troll blocks for new allocations. Each zone lists the claims and leases in conflict as links. **Add zone** is on the section header. |
+| Console: **Red zones** | Every zone, enabled or disabled, with its ports and inclusive ranges. An enabled zone blocks new allocations in them; a disabled zone blocks none. Each enabled zone lists the claims and leases in conflict as links. **Add zone** is on the section header. |
 | Console: **Sweep** | **Preview sweep**. This section appears on the Console screen only. |
-| Apps and local ports: **Projects** | One section per project, including a project that holds only leases. It has a **Claims** group and a **Leases** group, with a stack shown under its stack ID. The header shows how many claims and leases the project has and how many entries are listening. **Add components** is offered for a project with a permanent claim, and **Release app** for one the apps read lists; a project's leases are never part of **Release app**. |
+| Apps and local ports: **Projects** | One section per project, including a project that holds only leases. It has a **Claims** group if the project has permanent claims and a **Leases** group if it has leases, with a stack shown under its stack ID. The header shows how many claims and leases the project has and how many entries are listening. **Add components** is offered for a project with a permanent claim, and **Release app** for one the apps read lists; a project's leases are never part of **Release app**. |
 | Apps and local ports: **No claim** | The same listening sockets as **Listening with no claim**. |
 
 An entry shows its port and bind address, a textual state (**Listening**,
@@ -71,14 +71,15 @@ screen.
 |---|---|
 | **Claims held** | Permanent claims in the latest read. Its **Claimed silent** button filters to claims and leases with no listener. |
 | **Leases held** | Leases in the latest read. A line under it reads `No lease expires within five minutes` or, for example, `1 lease expires within five minutes`. Its **Leases expiring within 2 h** button filters to leases the service's drift read reports as expiring within two hours. |
-| **Listening now** | The distinct listening sockets in that read, whether or not a claim or lease covers them. Its **Listening unclaimed** button filters to sockets with no claim. |
+| **Listening now** | The distinct listening sockets in that read, whether or not a claim or lease covers them. Its **Listening unclaimed** button filters to sockets with no claim or lease. |
 | **Zone conflicts** | Claims and leases whose port is inside an enabled zone, as the drift read reports them. The button filters to them. |
 
 Each filter button toggles: select it to filter, select it again to clear
 it, and only one of the four applies at a time. The four button counts come
 from the drift read (`troll list --drift` shows the same lists); the headline
-numbers come from the ports read, which scans separately. The counts for
-**Leases expiring within 2 h** and **Zone conflicts** take a warning colour only above zero.
+numbers come from the ports read, which scans separately. Above zero, the
+**Leases expiring within 2 h** count takes the warning colour and the
+**Zone conflicts** count takes the danger colour.
 
 The terminal views are `troll list`, `troll list --drift`, `troll app list`,
 `troll zone list` and `troll check <port>`.
@@ -128,16 +129,11 @@ Where the preferences live:
 
 - The theme and the layout are two separate values in the browser's local
   storage under the keys `troll.console.theme` and `troll.console.density`.
-  They hold only a theme or layout name. No registry data, search text, draft
-  or token is stored.
-- Local storage is kept per origin, which is scheme, host name and port, and
-  per browser profile. A different browser, profile, host name such as
-  `localhost` instead of `127.0.0.1`, or service port starts from the
-  defaults. See [ADR 0015](../adr/0015-console-display-preferences.md).
+  They hold only a theme or layout name. See
+  [ADR 0015](../adr/0015-console-display-preferences.md).
 - Reset the theme by choosing **System**, which removes its key. Reset the
-  layout by choosing **Cards**, which stores `cards`. Clearing the site's data
-  in the browser resets both. A stored value that is not one of the allowed
-  names is treated as the default.
+  layout by choosing **Cards**, which stores `cards`. A stored value that is
+  not one of the allowed names is treated as the default.
 - When the browser denies access to local storage, both controls still change
   the open page, but nothing is stored, so a reload starts from the defaults.
   The registry still loads.
@@ -151,8 +147,8 @@ minutes`, a meter and the exact expiry in a `time` element.
 |---|---|
 | **Overdue**, **Reclaimable**, **Lease state unknown** | The lease state the service reports. The browser's clock plays no part. |
 | **Expires within 5 minutes** | The browser's clock: more than zero and under five minutes remain, and the lease is not overdue or reclaimable. It also sets the line under **Leases held** and turns the meter warm. |
-| **Expiring soon** | The browser's clock: from five minutes up to two hours remain. A lease with exactly five minutes left gets this pill. |
-| The meter | A labelled meter, `Time remaining on lease on port N`. Its value is the time remaining out of the time between `leased_at` and `expires_at`, kept between zero and the total. It is warm under five minutes. |
+| **Expiring soon** | The browser's clock: from five minutes up to two hours remain, and the lease is not overdue or reclaimable. A lease with exactly five minutes left gets this pill. |
+| The meter | A labelled meter, `Time remaining on lease on port N`. Its value is the time remaining out of the time between `leased_at` and `expires_at`, kept between zero and the total. It is warm under five minutes unless the lease is overdue or reclaimable. |
 | `Time remaining unavailable` | The two times do not give a positive interval. |
 
 The five-minute marker is the page's own and is separate from the two-hour
@@ -171,10 +167,11 @@ port 13000`, `Release metrics on port 47100`, `Renew lease on port 20017`,
 `Claim unregistered port 5173 on 127.0.0.1`. When two entries share a port
 number, the name adds the bind address, as in `on port 8123 on ::1`.
 
-- **Open** is on a permanent claim with valid web fields. It opens `http` or
-  `https` at the claim's port and path in a new tab, and appears only for
-  binds `127.0.0.1`, `0.0.0.0`, `::1` and `::`. A lease, a listening socket
-  with no claim and a claim without web fields have none.
+- **Open** is a link styled as a button, on a permanent claim with valid web
+  fields. It opens `http` or `https` at the claim's port and path in a new
+  tab, and appears only for binds `127.0.0.1`, `0.0.0.0`, `::1` and `::`. A
+  lease, a listening socket with no claim and a claim without web fields have
+  none.
 - **Edit**, **Renew** and **Add components** are neutral buttons. **Claim**
   on a listening socket with no claim has the primary style.
 - **Release**, **Remove** (a component), **Release app**, **Release stack**,
@@ -221,9 +218,12 @@ change. They share the same registry.
 
 | Step | In the console | On the command line |
 |---|---|---|
-| 1. Register the port. | In **Listening with no claim**, find 8123 and click **Claim**, which fills in the observed port and bind. You can also start from **Services and single claims → Claim port** and enter them yourself. Set **Project** to `console-demo-web`, **Service description** to `Demo web`, **Role** to **App**, **Bind address** to `127.0.0.1`, **Web scheme** to **HTTP** and **Web path** to `/index.html`. Submit with **Claim port**. | `troll claim 8123 --project console-demo-web --service 'Demo web' --role app --bind 127.0.0.1 --web /index.html --web-scheme http` |
-| 2. Open the page. | In the new claim's card under **Services and single claims**, click **Open** (named `Open console-demo-web on port 8123 (opens in a new tab)`). The page opens in a new tab. | Run `troll check 8123` and open the printed link in your browser. |
+| 1. Register the port. | In **Listening with no claim**, find 8123 (typing `8123` in **Search** narrows the list) and click **Claim**, which fills in the observed port and bind. You can also start from **Services and single claims → Claim port** and enter them yourself. Set **Project** to `console-demo-web`, **Service description** to `Demo web`, **Role** to **App**, **Bind address** to `127.0.0.1`, **Web scheme** to **HTTP** and **Web path** to `/index.html`. Submit with **Claim port**. The dialog closes and the status reads `Claim registered.` followed by the saved claim's details. | `troll claim 8123 --project console-demo-web --service 'Demo web' --role app --bind 127.0.0.1 --web /index.html --web-scheme http` |
+| 2. Open the page. | The claim is under **Services and single claims**, because its project has one permanent claim and no component label. In its card, follow the **Open** link (named `Open console-demo-web on port 8123 (opens in a new tab)`). The page opens in a new tab. | Run `troll check 8123` and open the printed link in your browser. |
 | 3. Change the description. | In the claim's card, click **Edit**, change **Service description** to `Demo web preview`, and click **Save claim**. | `troll edit 8123 --service 'Demo web preview'` |
+
+`troll list --json` lists a claim with the App role under `apps` and one with
+the Service role under `services`; see [`list`](json-output.md#list).
 
 **Edit, never release and re-claim.** The port stays allocated throughout
 the edit. The original claim date and claimant stay with the entry, along
@@ -378,17 +378,17 @@ The console reads the registry every five seconds while the page is visible,
 and again when the tab becomes visible. **Last refreshed** shows the time of
 the last successful read, and **Refresh now** reads at once. Confirm you are on
 the console tab you want to pause, then use **Pause refresh** to pause its
-automatic polling. The service, other tabs and any open form stay active, and
-**Refresh now** still reads. **Resume refresh** restarts polling in that tab.
+automatic polling. **Refresh now** still reads. **Resume refresh** restarts
+polling in that tab.
 An open form keeps its draft, its original tag and its title while the
 entries update. For a claim, the title names the service description read
-when the form opened.
+when the form opened; for a component, it names the component and port.
 Successful changes refresh the entries even while polling is paused.
 If a read fails, the last successful entries stay visible with dashed outlines,
-and a message reads, for example, `Could not refresh the registry. Showing
-stale data from the last successful refresh.` Use **Retry** to fetch them
-again. While the data is stale, opening an action first tries a fresh read and
-stops with a message if that read fails.
+and a message starts `Could not refresh the registry.`, then gives the error,
+and ends `Showing stale data from the last successful refresh.` Use
+**Retry** to fetch them again. While the data is stale, opening an action
+first tries a fresh read and stops with a message if that read fails.
 
 An edit form sends the tag it read when it opened, and Troll compares it
 with the entry's current tag when you click **Save claim**, **Save lease** or
@@ -403,16 +403,14 @@ resume.` The save button stays disabled until you choose one of two buttons:
 - **Review draft on current version** keeps your draft and takes the entry
   just read, with its tag, as the version the save edits.
 - **Use current values** replaces the draft with the entry's current values.
-  Copy any draft text you need before choosing it. It leaves the saved entry
-  and other forms alone.
+  Copy any draft text you need before choosing it.
 
 Either button shows `Current version reviewed. Save to submit the draft.` and
 enables the save button. If the entry is gone, the dialog says `The entry is
 gone. Your draft is still in the form.` and the save button stays disabled.
-Copy any draft text you need before closing the form. Closing it leaves the
-registry alone. On the command line, re-read a claim or lease with
-`troll check` and pass the fresh tag to `troll edit` or `troll lease-edit`
-with `--tag`.
+Copy any draft text you need before closing the form. On the command line,
+re-read a claim or lease with `troll check` and pass the fresh tag to
+`troll edit` or `troll lease-edit` with `--tag`.
 
 A confirmation for a release, a removal, a zone change or a sweep has no draft
 to keep, and it reads the registry again before it sends anything. If the
