@@ -84,28 +84,55 @@ ten seconds for active requests and any sweep in progress to finish.
 
 ## Web page
 
-`troll serve` embeds the dashboard HTML, JavaScript and CSS from
-`crates/troll/web` at compile time. The page and assets pass through the same
+`troll serve` embeds the page's four files from `crates/troll/web` at compile
+time: `index.html`, `style.css`, `app.js` and `actions.js`
+(`crates/troll/src/serve/web.rs`). The page and assets pass through the same
 `Host` check as the API. The HTML response carries the current session token
 in a meta tag and uses `Cache-Control: no-store`. A Content Security Policy
 restricts scripts, styles and API requests to the same origin, permits local
-and data images, and disallows framing, form submission and a base URL.
+and data images, and disallows framing, form submission and a base URL. The
+page has no inline script, style attribute or event attribute, and builds its
+icons as SVG elements from fixed geometry.
 
-Every five seconds the browser requests an automatic refresh when refresh is not
-paused and the page is visible. It also checks those conditions when visibility
-changes and when refresh resumes. A refresh reads the ports, drift, apps and
-zones endpoints and retains the last successful view on a fetch error. It renders
-process names as text. The console can create and edit claims, apps, leases and
-red zones, release entries, and preview and run a sweep of reclaimable leases.
-A stack can be renewed or released as a group; an edit targets one lease member.
-Claim, component, app and zone actions that release or disable send the reviewed
-entry or app tag. Single-lease release sends the reviewed entry tag and
-creation timestamp. Group release sends the reviewed group ID and
-`group_tag` from the ports response. Troll checks the holder on every
-group member. The browser sweep sends the reviewed port, bind and creation
-timestamp for each lease and removes only matches that remain reclaimable.
-Releasing or sweeping entries leaves processes running. Mutations use the
-session token header and a matching origin. [Service reference](docs/guides/json-output.md#service)
+One route, `/`, serves the page. The query `?screen=apps` selects the second
+screen, **Apps and local ports**, and a fragment names an entry or group to
+focus. The two classic scripts share one top-level scope. `app.js` holds the
+reads, the snapshot and the rendering; `actions.js` holds the dialogs, the
+writes and startup.
+
+Every five seconds the browser requests an automatic refresh when refresh is
+not paused and the page is visible. It also checks those conditions when
+visibility changes and when refresh resumes. A refresh reads the ports, drift,
+apps and zones endpoints together into one snapshot and retains the last
+successful snapshot on a fetch error, marked stale. Both screens render from
+that snapshot, and switching screens makes no request. Process names and all
+other registry text are set as text nodes.
+
+An entry is one node whatever the layout: **Cards** and **List** differ by a
+class on the container. The theme and layout choices are the only browser
+storage the page uses: two `localStorage` keys that hold an allowlisted name
+and nothing from the registry. [ADR 0015](docs/adr/0015-console-display-preferences.md)
+
+The page makes every registry write the HTTP API offers. It claims ports and
+edits claims (`POST` and `PATCH /api/v1/claims`), reserves apps and adds
+components (`POST /api/v1/apps` and `/api/v1/apps/{app}/components`), takes
+leases and stacks, edits one lease, renews a lease or a stack
+(`POST /api/v1/leases/{port}/renew`, `/api/v1/lease-groups/{group}/renew`),
+adds, edits, disables, enables and removes red zones, and previews and runs a sweep (`POST /api/v1/sweep`). It
+releases claims, components, apps, leases and stacks with `DELETE`.
+
+Each write carries what the person reviewed. A claim, component, app, zone or
+single-lease release, removal or disable sends the reviewed entry, app or zone tag in
+`If-Match`; a single-lease release also sends the lease's creation timestamp.
+A stack release sends the reviewed group ID and `group_tag` from the ports
+response, and Troll checks the holder on every group member. An edit sends
+the tag it read and only the fields that differ from it. A single-lease renew
+sends the reviewed creation timestamp. The browser sweep sends the reviewed
+port, bind and creation timestamp for each lease and removes only matches that
+remain reclaimable. Before a confirmation is sent, the page reads the registry
+again and, if the reviewed details changed, asks for a new review. Releasing
+or sweeping entries leaves processes running. Mutations use the session token
+header and a matching origin. [Service reference](docs/guides/json-output.md#service)
 
 ## Invariants
 

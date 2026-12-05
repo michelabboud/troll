@@ -76,27 +76,34 @@ SHA-256 `b6898a7d449d886bfb95eaa50384f726e96c2870fb245a19ad50fcdcc8dd462f`
 ## The console screenshots: `console/console-light.png` and `console/console-dark.png`
 
 - **Used by:** `README.md` (light) and `docs/guides/console.md` (both).
-- **Made:** 2026-12-05, by Playwright's headless Chromium against `troll serve`
-  built at 0.0.82, whose console files are unchanged at 0.0.85. Each image is a
-  full-page capture of a 1280 px wide viewport, one per `prefers-color-scheme`
-  value, 1280×2025, unprocessed.
-- **Data:** a throwaway registry and state directory, seeded under the holder
-  `demo` with these commands:
+- **Shows:** `console-light.png` is the Daylight theme on the **Console** screen in the
+  **Cards** layout. `console-dark.png` is the Slate theme on the **Apps and local ports**
+  screen (`/?screen=apps`) in the **List** layout.
+- **Made:** 2026-12-06, by Playwright's headless Chromium against the page that `troll serve`
+  embeds at 0.0.86, from the redesigned console files at commit `82811e5`.
+  Both images are 1280 px wide: viewport 1280×900, device scale 1, time zone UTC, locale
+  `en-US`, the page clock fixed at 2026-01-01 12:00 UTC so lease times are the same on every
+  run. The light image is a full-page capture clipped to its top 1935 px, which ends after the
+  **Leases** section (1280×1935). The dark image is the whole page (1280×1845). Neither was
+  processed after capture.
+- **Data:** synthetic and held by the holder `demo`; no registry or listener of the
+  machine that took the pictures appears. The images were taken from a throwaway `troll serve
+  --port 0` (the browser tests' `running_troll` fixture, with its own temporary home and
+  registry). The page's four reads (`/api/v1/ports`, `/drift`, `/apps`, `/zones`) were answered
+  by Playwright routes with made-up JSON, every write was aborted, and the theme and layout were
+  set by writing the two display-preference keys before the page loaded. The only address visible
+  is the masthead's `127.0.0.1` with the throwaway service's port. The made-up registry:
 
-  ```sh
-  troll app reserve storefront --components web,api,postgres:service,redis:service --port web=13000 --port api=13001 --port postgres=13002 --port redis=13003
-  troll edit 13000 --web /
-  troll claim 47100 --project grafana --service "metrics dashboards" --role service --used-by storefront --web /
-  troll claim 47110 --project docs-site --service "documentation preview" --web /guide
-  troll claim 47120 --project mailhog --service "local mail catcher" --role service --bind ::1 --web /
-  troll lease --project ci-runner --purpose "integration tests" --for 2h
-  troll lease --project storefront --purpose "review app for a pull request" --for 90m --group web,api
-  troll zone add vendor-range --ports 47110,47500-47599 --reason "reserved for the vendor VPN"
-  ```
+  | Kind | Entries |
+  |---|---|
+  | App `storefront` | `web` 13000 (HTTP, `/`), `api` 13001, `postgres` 13002 (service), `redis` 13003 (service, silent) |
+  | Single claims | `metrics` 47100 (service, used by `storefront`, `/`), `docs-site` 47110 (`/guide`), `mail-catcher` 47120 on `::1` (service, silent, `/`) |
+  | Leases | `ci-runner` 20017, 4 minutes left, `ci-runner` 20020, 1 hour left, and the stack `review-7` for `storefront`: 20018 `web` and 20019 `api`, 90 minutes left |
+  | Listening with no claim | 5173 `dev-server` and 8088 `static-server`, both third-party |
+  | Red zone | `vendor-range`: 47110 and 47500-47599, reason "Reserved for the vendor VPN" |
 
-  `troll serve` and the listeners ran inside a private network namespace
-  (`unshare(1)` with `-rn`), with Python sockets listening on 127.0.0.1 ports
-  13000, 13001, 13002, 47100, 5173, 8088 and the first lease's port.
-- **SHA-256:** light `4b170a5fdf57893da6f82e604e7c0d2a5b83765ca3b632e4c817602aba2c0e8f`,
-  dark `4e2edb41ab5b212f601a2f45060d1b488bf63b7c7af70693f5bb7d6b4a43fa86`.
+  The process names and process IDs are invented, and the drift counts were set to match
+  these rows.
+- **SHA-256:** light `a1bcb25a2bab52ad5f34c054f9a78099910c21cec8bcf63e34eeb23b8dbab1b0`,
+  dark `c84a8fd03868995a3e83bfa2c0a94ae9383d9c08db8dde7008fce0e292c7d6f6`.
 - **Licence:** distributed with this repository under its MIT licence.
