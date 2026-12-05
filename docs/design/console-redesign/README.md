@@ -4,16 +4,30 @@ The maintainer approved the direction of this redesign on 2026-12-04. It is the
 intended look and behaviour of the web console; it has **not** been applied to
 `crates/troll/web/` yet.
 
-The source of truth is a canvas in Claude Design. Its two artboards are copied
-here under `canvas/` so the direction survives in version control and can be
-read without the design tool. The canvas's own address is in the maintainer's
-local notes, not in this repository.
+The source of truth is a canvas in Claude Design. Its artboards are copied here
+so the direction survives in version control and can be read without the
+design tool. The canvas's own address is in the maintainer's local notes, not
+in this repository.
+
+Two snapshots are kept, and both matter: `canvas/` is the copy the maintainer
+**approved** on 2026-12-04 and is preserved unchanged, as task 10.3 of the
+redesign plan requires; `canvas-2026-12-05/` is the **current** canvas and is
+the implementation input for phases 8–10. The design itself did not change
+between them — every difference is the editor's serialisation, listed in that
+folder's own README.
 
 | File | What it is |
 |---|---|
-| `canvas/Main.dc.html` | the console: registry, filters, actions, the release confirmation |
-| `canvas/Apps.dc.html` | apps and local ports, one section per app |
-| `canvas/canvas.json` | the canvas index — frames, titles and the notes on each |
+| `canvas-2026-12-05/Main.dc.html` | current — the console: registry, filters, actions, the release confirmation |
+| `canvas-2026-12-05/Apps.dc.html` | current — apps and local ports, one section per app |
+| `canvas-2026-12-05/canvas.json` | current — the canvas index: frames, titles and the notes on each |
+| `canvas-2026-12-05/README.md` | what that snapshot is, and the two elements in it that do not ship |
+| `canvas/Main.dc.html` | approved 2026-12-04, preserved |
+| `canvas/Apps.dc.html` | approved 2026-12-04, preserved |
+| `canvas/canvas.json` | approved 2026-12-04, preserved |
+
+The 2026-12-05 snapshot was re-read from the live canvas on 2026-12-05 and is
+byte-identical to the committed copy, so it is current rather than stale.
 
 ## What the redesign is
 

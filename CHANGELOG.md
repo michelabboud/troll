@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.0.78 — 2026-12-05
+
+Documentation only. The release gate's verdict, the design canvas, and a
+handoff written for a fresh session.
+
+- **The v0.1.0 release gate (5.2 / G2) returned No**, and its record is
+  `docs/reviews/2026-12-05-gate-G2-release-review.md`: six blocking findings,
+  each validated against source by the coordinator before it reached the
+  maintainer. Two are defects in source rather than documentation — the
+  registry store re-resolving its configured home at every step of one
+  transaction, and three nested MCP fields accepting a positional array where
+  they advertise an object. No `v*` tag exists and none may be created until
+  the gate passes.
+- **The maintainer's design canvas is in the repository.** The current
+  artboards are `docs/design/console-redesign/canvas-2026-12-05/`, brought onto
+  `main` from the redesign line; the approved 2026-12-04 copies stay beside
+  them unchanged. The three files were re-read from the live canvas on
+  2026-12-05 and are byte-identical to the committed copy. The canvas's own
+  address stays in the maintainer's local notes.
+- **A handoff for a fresh session**,
+  `docs/handoffs/2026-12-05-gate-G2-failed-handoff.md`: the exact commit state,
+  all six findings with their file and line, what each fix needs, the five
+  decisions owed by the maintainer, the branch and worktree inventory, and what
+  batch F cost. `HANDOFF.md` is repointed to it and reduced to the pointer and
+  three lines the repository layout asks for; the narrative it had accumulated
+  now lives in the tape.
+- `redesign/r1` is pushed. It had existed only on this machine, which left two
+  task commits and the canvas snapshot reachable from no remote.
+
 ## 0.0.77 — 2026-12-05
 
 **Batch F is ruled.** The maintainer ruled it on 2026-12-05 on his stated bar —
