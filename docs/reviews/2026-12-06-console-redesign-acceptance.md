@@ -34,12 +34,20 @@ each result back with `troll list --json` through the fixture.
 | 1. Find a port in List | "Cards, List and the theme"; "Search and filter" | Chose **List**; searched `47912`, then `shared service`, then a project name; set **Listener** to **Silent** and searched `47912` again | Finished. `1 matched` with only the 47912 row in compact rows with icon-only actions; a two-word term matched within one field; the project name matched only the row whose project it is, not the row that lists it as a dependent |
 | 2. Open an eligible claim and edit it | "Claim a port, open its link and edit the claim", step 3; "Use the action buttons" | Clicked `Edit browser-sample on port 47911`, changed **Service description**, clicked **Save claim** | Finished. Status `Claim updated. …`; the command line showed the new description and a new tag |
 | 3. Recover a stale edit | "Recover a stale edit or refresh" | Typed a draft; changed the claim from the command line; waited past a poll; clicked **Save claim**; clicked **Review draft on current version**; saved. In a second run, clicked **Use current values** instead | Finished. The alert read `entry tag for port 47911 is stale`, **Changes since last review** showed the command-line change, **Save claim** was disabled until a review button was chosen, and the status then read `Current version reviewed. Save to submit the draft.` The command line showed the draft saved with a new tag. **Use current values** replaced the draft with the command-line value |
+| 2b. Open an eligible claim (task R3-F) | "Claim a port, open its link and edit the claim", the pre-checks and steps 1 and 2; "Use the action buttons" | Ran `troll check 8123` and `troll zone list`; found 8123 under **Listening with no claim** and clicked `Claim unregistered port 8123 on 127.0.0.1`; set **Project** `console-demo-web`, **Service description** `Demo web` and **Web path** `/index.html`; submitted **Claim port**; on the new claim's card under **Services and single claims**, followed **Open** | Finished. `Port 8123 is free.` and `No zones.`; **Claim port** opened with port 8123 and bind 127.0.0.1 filled in; the status read `Claim registered. Port 8123 (127.0.0.1) · console-demo-web · Demo web · app · Web http /index.html`; the card showed **Open**, **Add components**, **Edit** and **Release**; **Open**'s name `Open console-demo-web on port 8123 (opens in a new tab)` matched the guide, and it opened `http://127.0.0.1:8123/index.html` in a new tab; `troll list --json` showed the claim with `link` `http://127.0.0.1:8123/index.html`, `web` `{scheme: http, path: /index.html}` and `status` `listening` |
 | 4. Confirm a release | "Use the action buttons"; "Finish the walkthrough" | Clicked `Release browser-sample on port 47911`, read the dialog, clicked **Confirm removal**; repeated on the shared service 47912 | Finished. The dialog text matched the guide's quoted sentence; the command line no longer listed the port. For 47912 the dialog said `Remove the shared service claim … Review its dependent projects below.`, listed `Used by browser-sample`, and **Confirm removal** released it |
 
-The plan's wording for task 2 is "open an eligible claim". The reader's brief
-turned it into opening the claim's edit form, so the walkthrough did not use a
-claim's **Open** link. That action's evidence is the automated tests in the
-trace below.
+The plan's wording for task 2 is "open an eligible claim". The first reader's
+brief turned it into opening the claim's edit form, so task R3-F (batch R3b,
+B1) ran row 2b: a second fresh Claude Sonnet 5.5 session, told to use only the
+guide, registered a claim with web fields through the page and opened it with
+**Open**, on a build of `b03c20c` (`git diff 6367316 b03c20c -- crates/` is
+empty). Its setup was given and not from the guide: the browser tests'
+`running_troll()` service with its startup claim left out, so the registry
+started empty, and the guide's `python3 -m http.server` demo directory served
+on 127.0.0.1:8123 by the driver. Its driver and screenshots
+(`01-console-empty.png` to `06-after-open.png`) are in the worktree's
+git-ignored `target/lane-r3-reader/` and are not part of the tree.
 
 The reader reported that every quoted sentence they tested matched the page:
 the search rules, the `N matched` line, the accessible names for **Edit** and
@@ -63,6 +71,20 @@ lease with `troll check` and pass the fresh tag to `troll edit` or
 `troll lease-edit` with `--tag` (`crates/troll/src/cli.rs`, `EditArgs.tag` and
 `LeaseEdit.tag`; `crates/troll/src/commands/inspect.rs:88` and `:100` print
 the tags).
+
+### The Open-step reader's guide defects and their fixes
+
+None stopped the reader of row 2b; no guide sentence they used was wrong. Each
+fix states what the page does, checked against the source line given.
+
+| # | Defect reported | Fix in `docs/guides/console.md` | Checked against |
+|---|---|---|---|
+| 1 | **Open** is a link, but "Use the action buttons" calls it a button and step 2 says "click **Open**". | "Use the action buttons" now says **Open** is a link styled as a button; step 2 says to follow the **Open** link. | `crates/troll/web/app.js:872–875` (`openLink` builds an `a` with `target="_blank"`) |
+| 2 | Step 1 says to find 8123 in **Listening with no claim** without pointing to **Search**. | Step 1 says typing `8123` in **Search** narrows the list. | `app.js:384–393` (`searchFields`: a listener row's fields are its port and its process names) |
+| 3 | Step 2 does not say why a single claim with the App role is under **Services and single claims**. | Step 2 says the claim is there because its project has one permanent claim and no component label. | `app.js:364–365` (`appGroups` takes projects with more than one claim or a component label; `singles` the rest) |
+| 4 | Step 1 does not say what success looks like. | Step 1 now ends: the dialog closes and the status reads `Claim registered.` followed by the saved claim's details. | `actions.js:233–238` (`closeAction`, then a success result); `actions.js:722` and `:686–689` (`claimResult` with `Claim registered.`) |
+| 5 | The read-back key for an App-role claim in `troll list --json` is not in the guide. | A sentence after the step table says `troll list --json` lists an App-role claim under `apps` and a Service-role claim under `services`, and links the `list` section of the JSON guide. | `crates/troll/src/commands/inspect.rs:180–181` (rows sorted into `services` and `apps` by role); `docs/guides/json-output.md`, section `list` |
+| 6 | A field's accessible name includes its hint text, so "Project" also matches "Dependent projects". | Not a guide defect: product markup, outside this task's files. Recorded in `BACKLOG.md`. | `actions.js:409–430` (`textField` puts the hint inside the field's `label`) |
 
 ## Trace: the eleven design-system cards
 
@@ -125,7 +147,6 @@ Each row is traced requirement by requirement, with its tests, in the
 | Apps: a socket's process name never establishes app membership | Source only: `app.js` `projectMembership` joins `/apps` entries to rows by key and project. |
 | Summary: each drift control fits beside its headline value | No test; an open `BACKLOG.md` row records the layout. |
 | Visual treatment: system sans and monospace stacks | Source only, `style.css:2–3`; the installation test asserts no font request. |
-| The walkthrough's "open an eligible claim" through **Open** | The reader did not use **Open**; the automated link tests cover it. |
 
 ## `BACKLOG.md` reconciliation
 
@@ -135,9 +156,9 @@ Each row is traced requirement by requirement, with its tests, in the
 | 2026-12-04, batch E mechanical review (palette parser) | done 2026-12-06 | `test_palettes.py` measures computed colours in the browser. `crates/troll/src/serve/web.rs` `parse_palettes` walks every rule and `palette_parser_rejects_bad_declarations` asserts refusals of a protected token outside a palette, a duplicate palette and a repeated token. |
 | 2026-12-04, batch E deep review (source-string tests) | done 2026-12-06 | The browser suite checks the behaviours the named source-string tests stand for: drift ink (`test_zero_counts_are_neutral_and_positive_counts_warn`), field hint weight (`test_shipped_palettes`), the listener filter, refresh, theme and layout controls (`SearchTests`, `ThemeTests`, `test_density_toggle_keeps_nodes_and_makes_no_requests`). The source-string tests remain in `web.rs`. |
 | 2026-11-30, task 3.2 re-review (one-`<script>` source check) | done 2026-12-06 | `LiveInstallationTests.test_both_screens_load_once_with_production_headers_and_no_violations` asserts each startup read happens once. |
-| 2026-12-05, batch R1 re-review Ri1 (release race end to end) | done 2026-12-06 | `test_mutations.py` `LiveConcurrencyTests` holds a confirmed release in the browser, changes the target, and asserts `412` and a required review: `test_shared_service_release_refuses_a_dependent_added_after_review`, `test_app_release_refuses_a_changed_member_set`, `test_a_replaced_lease_is_not_released_by_the_reviewed_identity`. |
+| 2026-12-05, batch R1 re-review Ri1 (release race end to end) | done 2026-12-06 | `test_mutations.py` `LiveConcurrencyTests` holds a confirmed release in the browser, changes the target, and asserts `412`. Four tests then assert a required review: `test_shared_service_release_refuses_a_dependent_added_after_review`, `test_app_release_refuses_a_changed_member_set`, and, added by task R3-F, `test_stack_release_refuses_a_membership_changed_after_review` (a member released from the command line) and `test_lease_release_refuses_a_purpose_edited_after_review` (the purpose edited from the command line). `test_a_replaced_lease_is_not_released_by_the_reviewed_identity` asserts the `The target is gone. Your draft is still in the form.` status and a disabled **Release lease** button. |
 | 2026-12-04, batch D focused review (drift join; guide embedding test) | left open, status annotated | The browser half is covered by `test_listener_states_and_unregistered_drift_join`. The guide embedding test half is outside the redesign. |
-| 2026-12-06, task 10.4 (README "Web page" row) | left open | `README.md` is outside this task's files. The row already reads "Claim, edit and release permanent ports and apps, manage leases and stacks, set red zones and run a sweep." |
+| 2026-12-06, task 10.4 (README "Web page" row) | left open; done 2026-12-06 by task R3-F | `README.md` is outside this task's files. The row already reads "Claim, edit and release permanent ports and apps, manage leases and stacks, set red zones and run a sweep." Batch R3a m20 closed the BACKLOG row on that reading. |
 | 2026-12-06, task 10.4 screenshots (summary row polish) | left open | Nothing changed. |
 | 2026-12-05, batch R2b, R2c and R2d informational rows (shared port and bind, Release app dependents preview, two binds on one port, sweep re-review) | left open | Nothing changed. |
 | 2026-12-05, batch F sixth review, console edit walkthroughs not bound to the reader's inspection | left open | The guide fixes did not address it. |
@@ -147,3 +168,4 @@ Each row is traced requirement by requirement, with its tests, in the
 | Check | Result |
 |---|---|
 | Relative Markdown link check over `git ls-files '*.md'`: every relative target exists, and every fragment on a Markdown target matches a heading | `files 119 · relative links checked 246 · broken 0` (118 tracked files and this record) |
+| The same check, rerun by task R3-F over the tracked files and the untracked R3a and R3b review records | `files 121 · relative links checked 250 · broken 0` |

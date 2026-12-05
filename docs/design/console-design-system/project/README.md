@@ -44,7 +44,6 @@ Labels are nouns, buttons are verbs, and neither is cute. *Reserve app*,
 temptation to name things after the joke was resisted everywhere — there is no
 "bridge", no "toll". Sentences in hints and empty states are complete and end
 in a full stop: *No red zones. Add a zone to block allocation in its ranges.*
-An empty state always says what the thing is and how to make one.
 
 Numbers are never softened. A count is a count; "Leases expiring within 2 h"
 says the window rather than "soon".
@@ -131,9 +130,9 @@ exist.
 The mark is the **cube wordmark**: `.cube`, three `<i>` faces filled from
 `mark-top`, `mark-front` and `mark-side`, turned with `rotateX(-22deg)
 rotateY(-34deg)` and `aria-hidden`. The claims rack on the first summary tile
-is eight `<i>` slabs in the same way. Both are CSS, scale with the root font
-size and cost no request. Under `prefers-reduced-motion: reduce` the cube
-shows its front face only and the rack's slabs sit side by side.
+is eight `<i>` slabs in the same way. Both are CSS and cost no request.
+Under `prefers-reduced-motion: reduce` the cube shows its front face only and
+the rack's slabs sit side by side.
 
 The glyphs on buttons are fixed inline SVG paths in the `ICONS` map in
 `app.js`, 16 by 16, drawn with `stroke: currentColor` and built with
@@ -150,8 +149,8 @@ an SVG attribute.
 - A border you can operate is `control`. A border that only divides is `rule`,
   and `rule` is not contrast-checked. Never swap them.
 - A state on a port or a lease is a pill: ink, ground and dot together. No row
-  is tinted by state; the one entry-level tint is `.match`, which means "matches
-  your search".
+  is tinted by state; the one entry-level tint is `.match`, which marks an entry inside a group
+  that matches the active filters.
 - Focus is the `focus` colour, 2px, offset 3px, on every `:focus-visible`
   element, and the stylesheet never sets `outline` to nothing.
 - A destructive action is `danger` ink on a normal button. The dialog's

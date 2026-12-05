@@ -80,7 +80,7 @@ SHA-256 `b6898a7d449d886bfb95eaa50384f726e96c2870fb245a19ad50fcdcc8dd462f`
   **Cards** layout. `console-dark.png` is the Slate theme on the **Apps and local ports**
   screen (`/?screen=apps`) in the **List** layout.
 - **Made:** 2026-12-06, by Playwright's headless Chromium against the page that `troll serve`
-  embeds at 0.0.86, from the redesigned console files at commit `82811e5`.
+  embeds at 0.0.86, from the redesigned console files at commit `b03c20c`.
   Both images are 1280 px wide: viewport 1280×900, device scale 1, time zone UTC, locale
   `en-US`, the page clock fixed at 2026-01-01 12:00 UTC so lease times are the same on every
   run. The light image is a full-page capture clipped to its top 1935 px, which ends after the
@@ -91,8 +91,7 @@ SHA-256 `b6898a7d449d886bfb95eaa50384f726e96c2870fb245a19ad50fcdcc8dd462f`
   --port 0` (the browser tests' `running_troll` fixture, with its own temporary home and
   registry). The page's four reads (`/api/v1/ports`, `/drift`, `/apps`, `/zones`) were answered
   by Playwright routes with made-up JSON, every write was aborted, and the theme and layout were
-  set by writing the two display-preference keys before the page loaded. The only address visible
-  is the masthead's `127.0.0.1` with the throwaway service's port. The made-up registry:
+  set by writing the two display-preference keys before the page loaded. The made-up registry:
 
   | Kind | Entries |
   |---|---|
@@ -102,8 +101,11 @@ SHA-256 `b6898a7d449d886bfb95eaa50384f726e96c2870fb245a19ad50fcdcc8dd462f`
   | Listening with no claim | 5173 `dev-server` and 8088 `static-server`, both third-party |
   | Red zone | `vendor-range`: 47110 and 47500-47599, reason "Reserved for the vendor VPN" |
 
-  The process names and process IDs are invented, and the drift counts were set to match
-  these rows.
-- **SHA-256:** light `a1bcb25a2bab52ad5f34c054f9a78099910c21cec8bcf63e34eeb23b8dbab1b0`,
-  dark `c84a8fd03868995a3e83bfa2c0a94ae9383d9c08db8dde7008fce0e292c7d6f6`.
+  The process names and process IDs are invented. The `/drift` answer was built from these
+  rows as `crates/troll-core/src/drift.rs` builds it: **Claimed silent** lists the four
+  entries with no listener (`redis` 13003, `mail-catcher` 47120 and the leases 20019 and
+  20020), **Leases expiring within 2 h** the four leases, **Listening unclaimed** the two
+  sockets and **Zone conflicts** the claim on 47110; each count is the length of its list.
+- **SHA-256:** light `86e7cd82584018ea46fd5749dff1737ac0ef261145824044724d971d263fbb0f`,
+  dark `c5c14e0aadb55b0c0ab6a598f79da7e41ec2e4b9f230d47f25fafcf55e209759`.
 - **Licence:** distributed with this repository under its MIT licence.

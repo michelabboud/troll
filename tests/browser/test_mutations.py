@@ -554,6 +554,88 @@ class LiveConcurrencyTests(LiveMutationCase):
             await self.expect_success(page, dialog, f"Released app {RELEASE_APP}.")
             self.assertIsNone(self.app(RELEASE_APP))
 
+    async def test_stack_release_refuses_a_membership_changed_after_review(self):
+        created = self.cli_json("lease", "--project", "mutation-stack-race", "--purpose", "Race stack",
+                                "--group", "web,api", "--for", "1h", "--bind", LOOPBACK)
+        group = created["group"]
+        web, = (row for row in created["leases"] if row["component"] == "web")
+        api, = (row for row in created["leases"] if row["component"] == "api")
+        reviewed_tag, = {row["group_tag"] for row in self.leases() if row.get("group") == group}
+        path = f"/api/v1/lease-groups/{group}"
+        async with self.console_page() as page:
+            await self.open_paused(page)
+            dialog = await self.open_dialog(page, f"Release stack {group}")
+            members = dialog.locator("#dialog-scope > ul > li")
+            await expect(members).to_have_count(2)
+            async with HeldWrite(page, self.troll.origin, path, "DELETE") as held:
+                await dialog.get_by_role("button", name="Release stack", exact=True).click()
+                route = await held.route()
+                first = await self.describe(route.request)
+                # A member leaves the stack after the preflight read and before the write.
+                self.troll.cli("release", str(web["port"]), "--leased-at", web["leased_at"])
+                changed = self.troll.registry_bytes()
+                async with page.expect_response(lambda reply: reply.request.method == "DELETE") as answer:
+                    await route.continue_()
+                refused = await answer.value
+            self.assert_write(first, "DELETE", path, if_match=reviewed_tag)
+            self.assertEqual(refused.status, 412)
+            self.assertEqual(self.troll.registry_bytes(), changed)
+            await expect(dialog.locator("#dialog-status")).to_have_text(REVIEW_AGAIN)
+            await expect(members).to_have_count(1)
+            await expect(members).to_contain_text(f"Port {api['port']} ")
+            confirm = dialog.get_by_role("button", name="Release stack", exact=True)
+            await expect(confirm).to_be_disabled()
+
+            await dialog.get_by_role("button", name="Review updated details", exact=True).click()
+            remaining, = (row for row in self.leases() if row.get("group") == group)
+            self.assertNotEqual(remaining["group_tag"], reviewed_tag)
+            sent, status, reply = await self.submit(page, dialog, "Release stack", "DELETE")
+            self.assertEqual(status, 200)
+            self.assert_write(sent, "DELETE", path, if_match=remaining["group_tag"])
+            self.assertEqual([row["port"] for row in reply["leases"]], [api["port"]])
+            await self.expect_success(page, dialog, f"Stack {group} released.")
+            self.assertEqual([row for row in self.leases() if row.get("group") == group], [])
+
+    async def test_lease_release_refuses_a_purpose_edited_after_review(self):
+        reply = self.cli_json("lease", "--project", "mutation-edited", "--purpose", "Reviewed purpose",
+                              "--for", "1h", "--bind", LOOPBACK)
+        port, leased_at = reply["port"], reply["leased_at"]
+        reviewed_tag = self.lease(port)["tag"]
+        path = f"/api/v1/leases/{port}"
+        async with self.console_page() as page:
+            await self.open_paused(page)
+            dialog = await self.open_dialog(page, f"Release lease on port {port}")
+            scope = dialog.locator("#dialog-scope > ul")
+            await expect(scope).to_contain_text("Reviewed purpose")
+            async with HeldWrite(page, self.troll.origin, path + "*", "DELETE") as held:
+                await dialog.get_by_role("button", name="Release lease", exact=True).click()
+                route = await held.route()
+                first = await self.describe(route.request)
+                # The purpose changes after the preflight read and before the write.
+                self.troll.cli("lease-edit", str(port), "--purpose", "Edited purpose")
+                changed = self.troll.registry_bytes()
+                async with page.expect_response(lambda reply: reply.request.method == "DELETE") as answer:
+                    await route.continue_()
+                refused = await answer.value
+            self.assert_write(first, "DELETE", path, if_match=reviewed_tag, query={"leased_at": [leased_at]})
+            self.assertEqual(refused.status, 412)
+            self.assertEqual(self.troll.registry_bytes(), changed)
+            await expect(dialog.locator("#dialog-status")).to_have_text(REVIEW_AGAIN)
+            await expect(scope).to_contain_text("Edited purpose")
+            await expect(dialog.locator(".previous-scope")).to_contain_text("Reviewed purpose")
+            confirm = dialog.get_by_role("button", name="Release lease", exact=True)
+            await expect(confirm).to_be_disabled()
+
+            await dialog.get_by_role("button", name="Review updated details", exact=True).click()
+            current = self.lease(port)
+            self.assertEqual((current["purpose"], current["leased_at"]), ("Edited purpose", leased_at))
+            self.assertNotEqual(current["tag"], reviewed_tag)
+            sent, status, _ = await self.submit(page, dialog, "Release lease", "DELETE")
+            self.assertEqual(status, 200)
+            self.assert_write(sent, "DELETE", path, if_match=current["tag"], query={"leased_at": [leased_at]})
+            await self.expect_success(page, dialog, "Lease released.")
+            self.assertIsNone(self.lease(port))
+
     def replace_lease(self, port, first_start):
         """Release the lease at `port` and lease the port again: a new start time and tag."""
         self.troll.cli("release", str(port), "--leased-at", first_start)

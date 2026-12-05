@@ -1,6 +1,6 @@
 A pill saying what a port or a lease is doing right now, and, for a lease,
 the expiry block that sits beside it. The pills are the fastest thing to scan
-on the page and the only place the stylesheet spends colour on meaning.
+on the page.
 
 The preview shows each label the page can produce, and seven lease cases with
 their meter, relative text and exact time, read at 12:00:00 UTC.
@@ -37,7 +37,8 @@ pills. It holds, in order:
    - *Expiring soon* (`warning`) when it is not overdue or reclaimable and
      has more than zero and at most 7,200 seconds left, and the five-minute
      pill is not shown.
-   A lease more than two hours out has no lease pill.
+   A lease more than two hours out shows only the pills from the core's
+   `state`.
 2. `.relative-expiry`: the remaining or elapsed time through
    `Intl.RelativeTimeFormat` with `numeric: "always"`, for example *in 4
    minutes* or *1 minute ago*, in the largest unit that fits.
@@ -46,8 +47,10 @@ pills. It holds, in order:
 4. `<time class="row-note">` with the exact `expires_at` as both its text and
    its `datetime`.
 
-The pills and the meter are recalculated from the clock on each render and
-after a renew (`test_lease_expiry_and_meter_edges`).
+The pills and the meter are recalculated from the clock on each render
+(`test_lease_expiry_and_meter_edges`) and after a renew
+(`test_lease_take_edit_renew_and_release_use_the_created_identity` in
+`tests/browser/test_mutations.py`).
 
 ### The lease meter
 

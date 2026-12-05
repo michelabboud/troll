@@ -74,7 +74,8 @@ Hints are the shipped text. A field with no entry here has no hint.
 
 ## Validation
 
-`submitAction` calls `form.reportValidity()` first, so the browser's own message
-covers `required` and `pattern`. A value the script rejects (for example *Port
+`submitAction` calls `form.reportValidity()` after the preflight read and its
+checks, before it builds the request; the browser's own message covers
+`required` and `pattern`. A value the script rejects (for example *Port
 must be a whole number from 1 through 65535.*) goes to the dialog's error
 **Inset**, not under the field, and the form keeps everything typed.

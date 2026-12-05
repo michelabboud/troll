@@ -124,7 +124,7 @@ file's bytes.
 | Visible focus | `PresentationTests.test_every_tab_stop_shows_focus`; the narrow and zoom test (`:focus-visible` and a 2 px outline on the returned control) | Controlled |
 | Reduced motion | `PresentationTests.test_reduced_motion_is_flat_and_stationary`; the narrow and zoom test (no running animation, both screens) | Controlled |
 | Forced colours | `PresentationTests.test_forced_colours_keep_controls_legible`; `PaletteTests.test_pressed_filter_label_is_underlined_in_forced_colours`; the narrow and zoom test (layout checks repeated on both screens) | Controlled |
-| No clipped action, hidden duplicate focus target or page-wide horizontal scroll | the narrow and zoom test (both screens, both layouts; the registry's controls and the page's own: search, process kind, listener, Cards, List, theme, Refresh now, Pause refresh, the four drift filters, and **Preview sweep** on the Console); `PresentationTests.test_list_rows_are_compact_and_aligned` (overflow at three widths, and the edges of every List row's actions inside its actions column) | Controlled |
+| No clipped action, hidden duplicate focus target or page-wide horizontal scroll | the narrow and zoom test (both screens, both layouts; the registry's controls and the page's own: search, process kind, listener, Cards, List, theme, Refresh now, Pause refresh, the four drift filters, and **Preview sweep** on the Console); `PresentationTests.test_list_rows_are_compact_and_aligned` (overflow at three widths, and the edges of every List row's actions on the Console inside its actions column) | Controlled |
 | Isolation at scale (R2a ruling, row m4) | **new** `DenseTests.test_bidirectional_text_stays_isolated_at_scale`: every bidirectional text the dense fixture puts in a field the page renders (service or purpose, claim owner, lease holder, and the process owner of a registered or an unclaimed socket), with its own isolates and override, equals the text of a `bdi dir="auto"` in its entry on both screens, and each bidirectional zone reason equals one in its zone entry on the Console | Controlled listener view |
 
 ### Both dense layouts
@@ -218,3 +218,9 @@ in `test_views.py`.
 ## Product failures
 
 None of the matrix requirements above failed in the runs this record reports: task R2cd-F's, for the dense layouts, and task R2-F2's, for the palette table and the results.
+
+Task R2-F2 also ran the List actions check once against a narrowed column, as
+the batch R2c ruling asked: with the List actions column narrowed,
+`PresentationTests.test_list_rows_are_compact_and_aligned` failed with
+`AssertionError: Lists differ`, naming entries whose actions lay outside their
+column; with the column restored, it passed.

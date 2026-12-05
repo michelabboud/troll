@@ -55,6 +55,12 @@
   current version** and **Use current values** each do, that the save button
   stays disabled until one is chosen, and that an open claim edit keeps the
   title it opened with until a refused save reads the entry again.
+- The console guide's claim walkthrough says **Open** is a link, that
+  **Search** narrows **Listening with no claim** to the port, what the status
+  reads after **Claim port**, why the claim is listed under **Services and
+  single claims**, and under which key `troll list --json` lists it; the red
+  zone, summary tile and lease timing rows state which zones block and which
+  leases get **Expiring soon** and the warm meter.
 
 ## 0.0.86 — 2026-12-05
 
