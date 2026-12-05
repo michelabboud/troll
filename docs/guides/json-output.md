@@ -285,7 +285,7 @@ and identifies the entry fields. A service with dependents requires
 Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
 to release only that lease. It has the same format and refusal behavior as
 [`renew`](#renew). To release a permanent claim you manage, verify it with
-`troll check` and pass its tag as `--if-tag TAG`. Review any dependents before
+`troll check PORT --json` and pass its tag as `--if-tag TAG`. Review any dependents before
 using `--force-shared`. A mismatch returns `Stale` (exit 3).
 
 Registries written by troll 0.0.16 or earlier can hold the same port on
@@ -1013,7 +1013,11 @@ line's `--json` output. The result also carries that object as JSON text in
 [CLI error envelope](#errors-and-exit-codes) in both forms, including the CLI's
 exit code for the error. Invalid arguments to a known tool also use this
 envelope with `InvalidRequest` and exit code 2. An unknown tool or malformed
-call envelope returns JSON-RPC invalid params (`-32602`).
+call envelope returns JSON-RPC invalid params (`-32602`). The rmcp SDK decodes
+explicit `arguments: null` and inline `requestState: null` or
+`inputResponses: null` as omission, so such a spec-invalid call envelope
+reaches the tool instead; for example, `troll_list` answers and `troll_check`
+returns an `InvalidRequest` tool error.
 
 ## Errors and exit codes
 

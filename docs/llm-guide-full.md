@@ -31,10 +31,10 @@ Set `--component NAME` to include the port in `troll env PROJECT`. Set `--web PA
 
 `troll edit <port> [--tag TAG] [--service S] [--role app|service] [--bind ADDRESS] [--used-by P,... | --clear-used-by] [--container C | --clear-container] [--web PATH | --no-web] [--web-scheme http|https] [--component NAME | --no-component]` edits the entry in place. Edit, never release and re-claim.
 
-The port stays allocated throughout an edit. The original claim date, claimant and `used_by` list stay with the entry unless you edit the list. Use the tag from `troll check` to guard an edit based on an earlier read. Without `--tag`, troll reads the current tag before attempting the edit. A mismatch exits 3 and names the port. Read again and retry only if the change still makes sense. The resulting tag reflects the saved contents. Before changing a service you manage to `app`, review its claim and dependent projects with `troll check`. Once those projects no longer use the service, clear its dependents with the reviewed tag. The claim stays allocated and its process keeps running. Changing just the web path or scheme keeps the other field when the entry has a web link.
+The port stays allocated throughout an edit. The original claim date, claimant and `used_by` list stay with the entry unless you edit the list. Use the tag from `troll check` to guard an edit based on an earlier read. Without `--tag`, troll reads the current tag before attempting the edit. A mismatch exits 3 and names the port. Read again and retry only if the change still makes sense. The resulting tag reflects the saved contents. Before changing a service you manage to `app`, review its claim and dependent projects with `troll check PORT --json`. Once those projects no longer use the service, clear its dependents with the reviewed tag. The claim stays allocated and its process keeps running. Changing just the web path or scheme keeps the other field when the entry has a web link.
 
 Before clearing a container, web link or component label, confirm the claim you manage
-and the field to clear with `troll check`, then supply its reviewed tag.
+and the field to clear with `troll check PORT --json`, then supply its reviewed tag.
 
 ## lease
 
@@ -56,7 +56,7 @@ With `--group`, troll acquires one port per component in one update. Human outpu
 
 `troll release <port> [--force-shared] [--leased-at <RFC 3339> | --if-tag TAG] [--json]` removes a claim or lease and leaves any process on the port running. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
 
-For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease. CLI release searches both tiers by default. To release a permanent claim you manage, first confirm the claim with `troll check` and pass its current tag with `--if-tag`. Review any dependent projects before adding `--force-shared`. Any process on the port keeps running.
+For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease. CLI release searches both tiers by default. To release a permanent claim you manage, first confirm the claim and its dependents with `troll check PORT --json` and pass its current tag with `--if-tag`. Review any dependent projects before adding `--force-shared`. Any process on the port keeps running.
 
 Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` with the ID from your stack's lease reply to act on the whole group under the original holder. Compare the group's current members in `troll list --json` with your own stack before acting. Group release leaves every process running. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
 
@@ -274,7 +274,7 @@ claims and processes in place.
 
 Invalid arguments to a known tool return `isError: true` with the CLI error
 envelope, kind `InvalidRequest` and exit code 2, in both structured and text
-content. Unknown tools and malformed call envelopes return JSON-RPC `-32602`.
+content. Unknown tools and malformed call envelopes return JSON-RPC `-32602`. The rmcp SDK decodes explicit `arguments: null` and inline `requestState: null` or `inputResponses: null` as omission, so such a spec-invalid call envelope reaches the tool instead; for example, `troll_list` answers and `troll_check` returns an `InvalidRequest` tool error.
 
 [Tool arguments and JSON replies](guides/json-output.md#mcp)
 
@@ -296,7 +296,7 @@ The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CON
 
 If `app_range` is omitted and the default overlaps `lease_range`, troll uses the largest free span of at least 1,000 ports from port 1024 upward, outside the lease range and any known operating-system ephemeral range. Ties go to the lowest span. It reports the selected range on standard error and in `troll doctor`. If no span qualifies, set a disjoint `app_range` explicitly. An explicit range can include ports below 1024 if it passes the overlap checks. An explicit overlapping `app_range` is a startup error. Interactive `troll init` lets you repair the configuration.
 
-Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry writes use a lock and retain a backup. The lock timeout is 10 seconds. On Linux, `lease`, `with`, and app allocation commands fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check.
+Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `registry_home` and `project_roots` paths resolve against config home. Empty classifier arrays disable those rules. Registry changes use a lock; the first write creates no backup, and later changes write the previous registry to the backup. The lock timeout is 10 seconds. On Linux, `lease`, `with`, and app allocation commands fail with `EphemeralRange` before accessing the registry if the kernel's ephemeral port range cannot be read or parsed. `doctor` reports a failed range check.
 
 ## Lease states and listener kinds
 

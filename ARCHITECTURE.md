@@ -16,7 +16,8 @@
 - **`crates/troll-core`** implements the registry model, validation, claims,
   leases, the sweep, and platform-free drift comparisons. It allocates, renews, releases, and reclaims entries
   through the locked store, which validates `registry.toml` and saves changes
-  with an atomic replacement and a backup of the previous file. The core
+  using a hard link for the first write and a backup and rename for later changes.
+  See `link(2)` and `rename(2)`. The core
   takes listener checks, process checks, and a clock through traits. It
   computes lease states on demand and sweeps only reclaimable leases.
 - **`crates/troll-probe`** implements `ListenerProbe` on Linux by reading
@@ -87,11 +88,14 @@ in a meta tag and uses `Cache-Control: no-store`. A Content Security Policy
 restricts scripts, styles and API requests to the same origin, permits local
 and data images, and disallows framing, form submission and a base URL.
 
-The browser reads the existing ports and drift endpoints every five seconds
-and retains the last successful view on a fetch error. It renders process
-names as text. The console can create and edit claims, apps, leases, stacks and red zones,
-release entries, and preview and run a sweep of reclaimable leases. Claim,
-component, app and zone actions that release or disable send the reviewed
+Every five seconds the browser requests an automatic refresh when refresh is not
+paused and the page is visible. It also checks those conditions when visibility
+changes and when refresh resumes. A refresh reads the ports, drift, apps and
+zones endpoints and retains the last successful view on a fetch error. It renders
+process names as text. The console can create and edit claims, apps, leases and
+red zones, release entries, and preview and run a sweep of reclaimable leases.
+A stack can be renewed or released as a group; an edit targets one lease member.
+Claim, component, app and zone actions that release or disable send the reviewed
 entry or app tag. Single-lease release sends the confirmed creation timestamp.
 Group release sends the confirmed group ID and checks the holder. The browser
 sweep sends the reviewed port, bind and creation timestamp for each lease and
@@ -104,8 +108,10 @@ matching origin. [Service reference](docs/guides/json-output.md#service)
 1. **The registry file under a lock is the source of truth.** The command line
    and the MCP server call the core directly. Stopping the HTTP service takes
    down the HTTP API, the web page and the automatic sweep.
-2. **Every write is lock, temporary file, fsync, rename**, and keeps the
-   previous file as a backup.
+2. **Registry changes use a lock and a synced temporary file.** The first
+   write publishes by hard link and creates no backup. Later changes write the
+   previous registry to the backup and rename the new registry into place; see
+   `link(2)` and `rename(2)`.
 3. **troll never stops, kills or signals a process.** An expired lease whose
    port still listens is shown as overdue, never reclaimed. **One strict
    exception ([ADR 0004](docs/adr/0004-one-signal-exception-for-troll-with.md)):**
