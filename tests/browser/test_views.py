@@ -42,6 +42,9 @@ LONG_SERVICE = "Archive " + "replication " * 9 + "שלום"
 LONG_DEPENDENTS = [f"dependent-project-{index}" for index in range(8)]
 LONG_CONTAINER = "long-values-container-" + "x" * 60
 LONG_RANGES = [f"{start}-{start + 9}" for start in range(45000, 45120, 10)]
+LONG_BIND = "fd12:3456:789a:bcde:f012:3456:789a:bcde"
+# Just above the 47rem breakpoint: the narrowest width with one-line List rows.
+NARROWEST_LIST_WIDTH = 760
 
 
 def instant(offset):
@@ -492,9 +495,14 @@ class SyntheticViewTests(SyntheticPage):
             "label": "long-ranges", "enabled": False, "ports": LONG_RANGES, "reason": "Many ranges",
             "tag": "zone-tag-long",
         })
+        self.responses[PORTS]["apps"].append(
+            claim(41026, "long-bind", "Long IPv6 bind", bind=LONG_BIND, status="silent"))
         async with self.console_page() as page:
             await self.load(page)
             claimed = entry(page, "permanent-port-41021-0-0-0-0")
+            bound = entry(page, "permanent-port-41026-" + LONG_BIND.replace(":", "_"))
+            bind = bound.locator(".bind")
+            await expect(bind).to_have_text(LONG_BIND)
             shared = entry(page, "permanent-port-41031-127-0-0-1")
             zone = entry(page, "zone-row-long-ranges")
             notes = claimed.locator(".entry-notes")
@@ -507,8 +515,15 @@ class SyntheticViewTests(SyntheticPage):
             await expect(facts).to_contain_text(f"Container {LONG_CONTAINER}")
             await expect(ranges).to_have_text(", ".join(LONG_RANGES))
             clipped = "node => node.scrollWidth > node.clientWidth + 1"
-            for node in (notes, facts, ranges):
+            for node in (notes, facts, ranges, bind):
                 self.assertFalse(await node.evaluate(clipped))
+            # A long bind wraps inside the port column, and the name keeps the wider column.
+            self.assertTrue(await bind.evaluate("""node => {
+                const port = node.closest('.entry-port'), title = node.closest('.entry').querySelector('.entry-title');
+                const own = node.getBoundingClientRect(), column = port.getBoundingClientRect();
+                return node.offsetHeight > 1.5 * parseFloat(getComputedStyle(node).lineHeight) &&
+                    own.right <= column.right + 1 && title.offsetWidth > port.offsetWidth;
+            }"""))
             # A long range list does not narrow the zone's name: the name keeps
             # the card's full content width and one line.
             name = zone.locator(".entry-name")
@@ -526,6 +541,7 @@ class SyntheticViewTests(SyntheticPage):
                 (notes, claimed, "Edit long-values on port 41021"),
                 (facts, shared, "Edit long-dependents on port 41031"),
                 (ranges, zone, "Edit zone long-ranges"),
+                (bind, bound, "Edit long-bind on port 41026"),
             ):
                 with self.subTest(value=await owner.get_attribute("id")):
                     await page.mouse.move(0, 0)
@@ -599,23 +615,30 @@ class SyntheticViewTests(SyntheticPage):
                                "reason": "Crowded", "tag": "zone-tag-crowded"})
         for label in ("legacy-range", "crowded-zone-with-a-long-label"):
             zones["conflicts"].append({"label": label, "tier": "lease", "port": 42019, "project": "atlas"})
-        async with self.console_page() as page:
-            await self.load(page)
-            await page.get_by_role("button", name="List", exact=True).click()
-            await page.mouse.move(0, 0)
-            node = entry(page, f"lease-port-42019-127-0-0-1-{crowded['leased_at']}")
-            facts = node.locator(".entry-facts")
-            await expect(facts.locator("a.row-note")).to_have_count(2)
-            urgency = facts.locator(".expiry .state")
-            await expect(urgency).to_have_text("Expires within 5 minutes")
-            await expect(urgency).to_be_visible()
-            # The facts line is clipped, and the urgency pill ends inside it.
-            self.assertTrue(await facts.evaluate("node => node.scrollWidth > node.clientWidth + 1"))
-            self.assertTrue(await urgency.evaluate("""node => {
-                const box = node.closest('.entry-facts').getBoundingClientRect();
-                const own = node.getBoundingClientRect();
-                return own.width > 0 && own.left >= box.left && own.right <= box.right;
-            }"""))
+        for width in (1280, NARROWEST_LIST_WIDTH):
+            with self.subTest(width=width):
+                async with self.console_page() as page:
+                    await page.set_viewport_size({"width": width, "height": 900})
+                    await self.load(page)
+                    await page.get_by_role("button", name="List", exact=True).click()
+                    await page.mouse.move(0, 0)
+                    node = entry(page, f"lease-port-42019-127-0-0-1-{crowded['leased_at']}")
+                    # The row is still one line: the narrow-screen layout has not started.
+                    await expect(node).to_have_css("grid-template-areas", '"port title facts actions"')
+                    facts = node.locator(".entry-facts")
+                    await expect(facts.locator("a.row-note")).to_have_count(2)
+                    await expect(facts.locator(":scope > .state-line .state")).to_have_text(
+                        ["Listening", "Zone conflict"])
+                    urgency = facts.locator(".expiry .state")
+                    await expect(urgency).to_have_text("Expires within 5 minutes")
+                    await expect(urgency).to_be_visible()
+                    # The facts line is clipped, and the urgency pill ends inside it.
+                    self.assertTrue(await facts.evaluate("node => node.scrollWidth > node.clientWidth + 1"))
+                    self.assertTrue(await urgency.evaluate("""node => {
+                        const box = node.closest('.entry-facts').getBoundingClientRect();
+                        const own = node.getBoundingClientRect();
+                        return own.width > 0 && own.left >= box.left && own.right <= box.right;
+                    }"""))
 
     async def test_lease_expiry_and_meter_edges(self):
         self.responses[PORTS]["leases"] += [
@@ -849,8 +872,10 @@ class SyntheticViewTests(SyntheticPage):
             await self.load(page, path=APPS_SCREEN)
             beacon = project(page, "beacon")
             await expect(beacon.locator(":scope > .group-head .small")).to_have_text("1 claim · 2 leases · 1 listening")
-            claims = beacon.get_by_role("region", name="Claims", exact=True)
-            leases = beacon.get_by_role("region", name="Leases", exact=True)
+            claims = beacon.get_by_role("group", name="Claims", exact=True)
+            leases = beacon.get_by_role("group", name="Leases", exact=True)
+            # A project's parts are groups, not landmarks: only the project is a region.
+            await expect(beacon.get_by_role("region")).to_have_count(0)
             await expect(claims.locator(".entry")).to_have_count(1)
             await expect(claims.locator('[id="permanent-port-41020-127-0-0-1"]')).to_be_visible()
             stack = leases.locator(".group").filter(has=page.locator('[id="stack-group-beacon-preview"]'))
@@ -879,7 +904,7 @@ class SyntheticViewTests(SyntheticPage):
             # A project with only leases has no app-wide action.
             atlas = project(page, "atlas")
             await expect(atlas.locator(":scope > .group-head .small")).to_have_text("9 leases · 0 listening")
-            await expect(atlas.get_by_role("region", name="Claims", exact=True)).to_have_count(0)
+            await expect(atlas.get_by_role("group", name="Claims", exact=True)).to_have_count(0)
             await expect(atlas.locator(":scope > .group-head").get_by_role("button")).to_have_count(0)
             await expect(atlas.get_by_role("button", name=re.compile(r"^(Release app|Add components)"))).to_have_count(0)
             solo = entry(page, "lease-port-42012-127-0-0-1-" + instant(-3600))
@@ -945,7 +970,7 @@ class SyntheticViewTests(SyntheticPage):
                 self.assertEqual(page.url, self.troll.origin + "/")
 
             with self.subTest(jump="stack, Console to Apps"):
-                link = page.get_by_role("link", name="Show stack beacon-preview in Apps and local ports", exact=True)
+                link = page.get_by_role("link", name="Show in Apps: stack beacon-preview", exact=True)
                 self.assertEqual(await link.get_attribute("href"), APPS_SCREEN + "#stack-group-beacon-preview")
                 await link.click()
                 await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
@@ -956,7 +981,7 @@ class SyntheticViewTests(SyntheticPage):
                 await expect(page.locator("main > h1")).to_have_text("Port registry")
 
             with self.subTest(jump="project, Console to Apps"):
-                await page.get_by_role("link", name="Show orchard in Apps and local ports", exact=True).click()
+                await page.get_by_role("link", name="Show in Apps: orchard", exact=True).click()
                 await expect(project(page, "orchard").get_by_role("heading", name="orchard", exact=True)).to_be_focused()
 
             with self.subTest(jump="zone, Apps to Console, clearing a filter"):
@@ -1005,7 +1030,7 @@ class SyntheticViewTests(SyntheticPage):
 
             await page.get_by_role("link", name="Console", exact=True).click()
             self.assertEqual((await page.evaluate(UNIQUE_IDENTIFIERS))["ids"], 0)
-            link = page.get_by_role("link", name="Show rows in Apps and local ports", exact=True)
+            link = page.get_by_role("link", name="Show in Apps: rows", exact=True)
             self.assertEqual(await link.get_attribute("href"), APPS_SCREEN + "#apps-project-rows")
             await link.click()
             heading = project(page, "rows").get_by_role("heading", name="rows", exact=True)
@@ -1019,7 +1044,7 @@ class SyntheticViewTests(SyntheticPage):
         server_members(self.responses)
         async with self.console_page() as page:
             await self.load(page)
-            await page.get_by_role("link", name="Show stack beacon-preview in Apps and local ports", exact=True).click()
+            await page.get_by_role("link", name="Show in Apps: stack beacon-preview", exact=True).click()
             await expect(project(page, "beacon").locator('[id="stack-group-beacon-preview"]')).to_be_focused()
             await page.get_by_role("link", name="Console", exact=True).click()
             await expect(page.locator("main > h1")).to_have_text("Port registry")
@@ -1050,6 +1075,67 @@ class SyntheticViewTests(SyntheticPage):
             await page.evaluate("() => { location.hash = 'permanent-port-41020-127-0-0-1'; }")
             await expect(entry(page, "permanent-port-41020-127-0-0-1")).to_be_focused()
             await expect(listener).to_have_value("all")
+
+    async def test_group_headings_keep_focus_across_a_poll(self):
+        server_members(self.responses)
+        remember = "() => { window.focusedBeforePoll = document.activeElement; }"
+        replaced = "() => !window.focusedBeforePoll.isConnected"
+        async with self.console_page() as page:
+            await self.load(page)
+            await page.get_by_role("link", name="Show in Apps: stack beacon-preview", exact=True).click()
+            heading = project(page, "beacon").locator('[id="stack-group-beacon-preview"]')
+            await expect(heading).to_be_focused()
+            await page.evaluate(remember)
+            await self.poll(page)
+            await expect(heading).to_be_focused()
+            self.assertTrue(await page.evaluate(replaced))
+
+        async with self.console_page() as page:
+            await self.load(page, path="/#app-group-orchard")
+            heading = page.locator("#app-groups").locator('[id="app-group-orchard"]')
+            await expect(heading).to_be_focused()
+            await page.evaluate(remember)
+            await self.poll(page)
+            await expect(heading).to_be_focused()
+            self.assertTrue(await page.evaluate(replaced))
+
+    async def test_back_and_forward_from_a_hidden_static_control_focus_the_main_region(self):
+        server_members(self.responses)
+        async with self.console_page() as page:
+            await self.load(page)
+            heading = page.locator("main > h1")
+            apps_link = page.get_by_role("link", name="Apps and local ports", exact=True)
+            await apps_link.click()
+            await expect(heading).to_have_text("Apps and local ports")
+            # Preview sweep is outside the registry rows; Reserve app is a static control inside them.
+            for name in ("Preview sweep", "Reserve app"):
+                with self.subTest(control=name):
+                    await page.go_back()
+                    await expect(heading).to_have_text("Port registry")
+                    control = page.get_by_role("button", name=name, exact=True)
+                    await control.focus()
+                    await expect(control).to_be_focused()
+                    await page.go_forward()
+                    await expect(heading).to_have_text("Apps and local ports")
+                    await expect(page.locator("main")).to_be_focused()
+
+    async def test_app_wide_actions_keep_focus_across_back_and_forward(self):
+        server_members(self.responses)
+        for name in ("Release app orchard", "Add components to orchard", "Add components to beacon"):
+            with self.subTest(action=name):
+                async with self.console_page() as page:
+                    await self.load(page)
+                    heading = page.locator("main > h1")
+                    await page.get_by_role("link", name="Apps and local ports", exact=True).click()
+                    await expect(heading).to_have_text("Apps and local ports")
+                    action = page.get_by_role("button", name=name, exact=True)
+                    await action.focus()
+                    await page.go_back()
+                    await expect(heading).to_have_text("Port registry")
+                    await expect(action).to_be_focused()
+                    await page.go_forward()
+                    await expect(heading).to_have_text("Apps and local ports")
+                    await expect(action).to_be_focused()
 
     async def test_back_under_an_open_dialog_waits_for_it_to_close(self):
         server_members(self.responses)
@@ -1263,8 +1349,8 @@ class LiveAppsTests(ConsoleTestCase):
             await expect(page.locator("#claim-port")).to_be_enabled()
             await page.get_by_role("button", name="Pause refresh").click()
             group = project(page, RELEASE_APP)
-            await expect(group.get_by_role("region", name="Claims", exact=True).locator(".entry")).to_have_count(2)
-            await expect(group.get_by_role("region", name="Leases", exact=True).locator(".entry")).to_have_count(1)
+            await expect(group.get_by_role("group", name="Claims", exact=True).locator(".entry")).to_have_count(2)
+            await expect(group.get_by_role("group", name="Leases", exact=True).locator(".entry")).to_have_count(1)
 
             await group.get_by_role("button", name=f"Release app {RELEASE_APP}", exact=True).click()
             dialog = page.get_by_role("dialog")
@@ -1295,7 +1381,7 @@ class LiveAppsTests(ConsoleTestCase):
                               if row["project"] == RELEASE_APP], [(lease["port"], lease["leased_at"])])
             # What remains is a project with only a lease: no app-wide action.
             await expect(group.locator(".entry")).to_have_count(1)
-            await expect(group.get_by_role("region", name="Claims", exact=True)).to_have_count(0)
+            await expect(group.get_by_role("group", name="Claims", exact=True)).to_have_count(0)
             await expect(group.get_by_role("button", name=re.compile(r"^(Release app|Add components)"))).to_have_count(0)
             await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
 
@@ -1599,6 +1685,9 @@ class SearchTests(SyntheticPage):
             await search_box(page).fill("orchard")
             await expect(page.locator("#app-groups .panel.empty")).to_have_text("No matching entries.")
             await expect(page.locator("#match-summary")).to_have_text("0 matched")
+            await search_box(page).fill("")
+            await page.get_by_role("link", name="Apps and local ports", exact=True).click()
+            await expect(page.locator("#project-rows .panel.empty")).to_have_text("No projects.")
 
 
 class SummaryTests(SyntheticPage):

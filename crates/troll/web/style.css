@@ -459,7 +459,7 @@ button, select, summary { cursor: pointer; }
 .project-part { padding: 0 .7rem .7rem; }
 .project-part > h4 { margin-block-end: .45rem; color: var(--muted); font-size: 12px; font-weight: 690; letter-spacing: .04em; text-transform: uppercase; }
 .port { white-space: nowrap; font-weight: 700; }
-.bind { display: block; color: var(--muted); font: 12px/1.35 var(--mono); }
+.bind { display: block; color: var(--muted); font: 12px/1.35 var(--mono); overflow-wrap: anywhere; }
 .row-note { display: block; font-size: 12px; color: var(--muted); }
 .isolated-text { unicode-bidi: isolate; }
 .state {
@@ -492,7 +492,8 @@ button, select, summary { cursor: pointer; }
 }
 .entry {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  /* The port column is at most 9rem wide; a longer bind wraps inside it. */
+  grid-template-columns: fit-content(9rem) minmax(0, 1fr);
   grid-template-areas: "port title" "facts facts" "actions actions";
   align-content: start;
   gap: .65rem .75rem;
@@ -689,7 +690,7 @@ input[type="checkbox"] { inline-size: 1.12rem; block-size: 1.12rem; margin: 0; a
 @media (max-width: 47rem) {
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .search-box { flex-basis: 100%; }
-  .list-view .entry { block-size: auto; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "port title" "facts facts" "actions actions"; }
+  .list-view .entry { block-size: auto; grid-template-columns: fit-content(9rem) minmax(0, 1fr); grid-template-areas: "port title" "facts facts" "actions actions"; }
   /* Narrow List rows show their whole values, so focus has nothing to disclose. */
   .list-view :is(.entry-name, .entry-notes, .entry-facts, .bind, .zone-ranges) { white-space: normal; overflow: visible; }
   .list-view .entry:focus-within::before { content: none; }

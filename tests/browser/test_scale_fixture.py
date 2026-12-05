@@ -41,7 +41,7 @@ READ_ROWS = """containers => Object.fromEntries(Object.entries(containers).map((
     focusKey: entry.dataset.focusKey,
     port: entry.querySelector(".entry-port .port")?.textContent ?? null,
     bind: entry.querySelector(".entry-port .bind")?.textContent ?? null,
-    state: entry.querySelector(".entry-facts .state-line .state")?.textContent ?? null,
+    state: entry.querySelector(".entry-facts > .state-line .state")?.textContent ?? null,
     text: entry.textContent,
     zoneLinks: [...entry.querySelectorAll("a.row-note")].map(link => link.textContent),
     conflictItems: entry.querySelectorAll(".zone-conflicts li").length,

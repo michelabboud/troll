@@ -61,4 +61,4 @@ Heights are CSS pixels. Fit counts are whole entries in the 600 px area.
 | Unregistered listeners | 28 | 10 | 11 | 11 | 51.8 / 52.3 / 52.3 | 2.6 | 1527 |
 | Red zones | 4 | 0 | 1 | 1 | 120.0 / 529.4 / 830.0 | 26.1 | 1781 |
 
-The computed line height is 20.3 px. A red zone row lists a link for each allocation in conflict (`zoneRow` in `crates/troll/web/app.js`); the first zone row is taller than the area.
+The computed line height is 20.3 px. A red zone row lists a link for each allocation in conflict; the first zone row is taller than the area.

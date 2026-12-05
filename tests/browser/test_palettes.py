@@ -514,7 +514,7 @@ class PaletteTests(ConsoleTestCase):
 
     async def check_apps_screen(self, page, checks):
         take = checks.take
-        show = page.locator("#app-groups .group-head").get_by_role("link", name=re.compile(r"^Show .* in Apps"))
+        show = page.locator("#app-groups .group-head").get_by_role("link", name=re.compile(r"^Show in Apps: "))
         await page.mouse.move(0, 0)
         await take("Show in Apps text / resting fill", show, ink="text", ground="button")
         await take("Show in Apps edge / band", show, "outer edge", ink="control")
