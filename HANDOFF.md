@@ -1,24 +1,16 @@
 # HANDOFF.md
 
-Current tape: `docs/handoffs/2026-12-05-gate-G2-failed-handoff.md` (2026-12-05).
+Current tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Version 0.0.79 on `main`, pushed, gate green** — 26 suites, 541 passed,
-  0 failed. Batches A–F are all ruled; batch F closed on 2026-12-05 after
-  twelve focused rounds, on the maintainer's bar of source contradictions.
-- **The v0.1.0 release gate (5.2 / G2) ran and returned No.** Six blocking
-  findings, two of them defects in source: the registry store re-resolves its
-  configured home at every step of a transaction, so a symlink repointed
-  mid-write publishes one home's bytes over another home's primary and backup;
-  and three nested MCP fields accept a positional array where they advertise an
-  object, including the force flag on permanent release. Nothing is fixed yet
-  and no `v*` tag exists. Record:
-  `docs/reviews/2026-12-05-gate-G2-release-review.md`.
-- **Console tasks 8.2 and 8.3 were then merged into the candidate** at the
-  maintainer's instruction, against the coordinator's recommendation (ADR
-  0018). That opens **batch R1, unruled**, with both tasks in it and no review
-  having read either, and it makes the two published console screenshots stale.
-- **Next:** the maintainer's decision on how to fix the registry defect, then
-  the five remaining findings, the plan revisions for D4, D6, D8, D12, D14, D15
-  and D17, batch R1's owed reviews, a fresh gate, and only then `v0.1.0`. The
-  earlier console-phase tape is
-  `docs/handoffs/2026-12-01-console-phase-start.md`.
+- **Work on this repository is paused at the maintainer's word, 2026-12-05.**
+  Version 0.0.79 on `main`; last green gate 541 passed, 0 failed. Nothing is
+  left running.
+- **Gate G2's registry defect has a decided fix and an implementation, not yet
+  validated.** ADR 0019 (resolve the home once per store operation) is on
+  `main`. The code is on the pushed branch `lane/g2-1-registry-home` at
+  `04594ad`: no session has read it against source, and the full gate has not
+  run on it. It is not on `main` and must not be merged before both happen.
+- **Next, when work resumes:** validate and gate that branch, amend three
+  runbook sentences, close the task as 0.0.80, then G2 findings 2–6 and a fresh
+  gate before `v0.1.0`. The six findings in full are in
+  `docs/handoffs/2026-12-05-gate-G2-failed-handoff.md`.
