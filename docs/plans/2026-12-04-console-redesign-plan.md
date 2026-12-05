@@ -69,6 +69,28 @@ In the task tables, **W** means `crates/troll/web/`, **Web tests** means `crates
 
 **Evidence for every task.** The coordinator measures host load, available memory and disk before a build, runs the repository's `just ci` on the integrated candidate, records the SHA, commands, results and fixture/browser versions, then checkpoints and pushes the verified task. Give each worker an isolated checkout and separate build output. Start with at most two independent writers and one heavy gate on the host. For browser checks use a disposable XDG config/state/registry, synthetic records and a loopback service listening on port 0. Use live reads/writes against that fixture for action evidence. Route-controlled responses are appropriate for scan gaps, timing and repeated refresh supersession. Keep those results distinguishable. A missing browser run stays unverified until the coordinator runs it on a capable host.
 
+## Coordinator's ledger — batch R1
+
+| Field | Value |
+|---|---|
+| Batch | **R1** (tasks 8.1–8.5), admitted **2026-12-05**, state **open** |
+| Line | `redesign/r1`, cut from `main` at `307bcfa` (VERSION 0.0.64) |
+| Unruled batches on this line | **two** — batch F, inherited at the cut, and R1. The ceiling is three. |
+| Design input | `docs/design/console-redesign/canvas-2026-12-05/`, committed at `3d4b274`. The 2026-12-04 approved copies are preserved; the design is unchanged between them. |
+| Release order | v0.1.0 first (ADR 0017). This line is **not merged into the v0.1.0 candidate**, and rebases onto the release plus any gate G2 fixes. |
+| Started out of plan order | The plan's second release order says to start R1 from the released code. The maintainer instructed on 2026-12-05 to start now, so R1 builds on pre-release code and owes that rebase. |
+
+| Task | Owner | Worktree | Dispatched | State |
+|---|---|---|---|---|
+| 8.2 release consequences | `ari-sol-deep` | `troll_lanes/r1-8.2-release-copy` (`lane/r1-8.2`) | 2026-12-05 | running |
+| 8.3 six palettes and their guard | `ari-sol-deep` | `troll_lanes/r1-8.3-palettes` (`lane/r1-8.3`) | 2026-12-05 | running |
+| 8.1 browser characterisation | unassigned | — | — | blocked: its test dependency needs rule 1.5 vetting, which needs web access a lane does not have |
+| 8.4 theme picker | unassigned | — | — | waits on 8.1–8.3 |
+| 8.5 effective-colour check | unassigned | — | — | waits on 8.1, 8.3, 8.4 |
+
+**Batch E is ruled** at `ce09eec`, which was this phase's entry condition for
+touching `actions.js`.
+
 ### Phase 8 · Protect the existing console and introduce the palettes
 
 **Batch R1 = 8.1–8.5** (five tasks). Start 8.1 and 8.2 independently. 8.3 is a third disjoint line when capacity permits. The coordinator integrates and tests the combined result before 8.4.
