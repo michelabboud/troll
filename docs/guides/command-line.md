@@ -13,16 +13,17 @@ later in the guide acts on that registry. Your usual configuration and state
 remain in their existing directories.
 
 ```sh
-guide_home=$(mktemp -d) &&
+guide_home=$(mktemp -d /tmp/troll-guide.XXXXXXXXXX) &&
 export XDG_CONFIG_HOME="$guide_home/config" XDG_STATE_HOME="$guide_home/state" &&
 troll init --yes
 ```
 
-Set `CLAIM_PORT` to 8200 to start. Check that it is free and outside every
-enabled zone's inclusive ranges. `troll check` reports registrations and
-listeners. `troll zone list` reports the allocation policy, including the
-default `well-known` zone covering 0–1023. If either check rules out 8200,
-set `CLAIM_PORT` to another number and repeat both checks.
+Set `CLAIM_PORT` to 8200 to start. Use `troll check` to confirm that it has
+no claim, lease or live listener, and `troll zone list` to rule out enabled
+zones, including the default `well-known` zone covering 0–1023. Check it is
+outside the configured lease range and operating system's ephemeral range
+using the [fixed-port check](../../RUNBOOK.md#check-a-fixed-port). If any
+check rules out 8200, set `CLAIM_PORT` to another number and repeat them.
 
 ```sh
 CLAIM_PORT=8200
@@ -30,7 +31,7 @@ troll check "$CLAIM_PORT"
 troll zone list
 ```
 
-Once both checks pass, register the port under `myapp`. Continue only after
+Once the checks pass, register the port under `myapp`. Continue only after
 the claim succeeds, and keep `CLAIM_PORT` set for the rest of the guide.
 
 ```sh
@@ -75,13 +76,18 @@ troll with --project myapp --purpose preview -- sh -c 'printf "Port %s\n" "$PORT
 ```
 
 Troll sets `PORT` and `TROLL_PORT`, runs the child with inherited standard
-streams and attempts to release its lease after the child exits. Replace the
-example with your application's command. For a temporary stack, use
+streams and attempts to release the lease it acquired after the child exits.
+Other allocations and unrelated processes stay in place. Use your own
+application's command for a real launch. For a temporary stack, use
 `--group frontend,backend`; the child receives `PORT_FRONTEND` and
 `PORT_BACKEND`. Troll never signals arbitrary processes. Its one exception
 is passing a received stop signal to its own child without escalation.
 
 ## See drift and sweep
+
+Confirm this shell still selects the walkthrough's private registry. The dry
+run previews its leases and preserves the registry entries, backup and all
+processes.
 
 ```sh
 troll list --drift
@@ -94,7 +100,7 @@ ports remain overdue. A lease is reclaimable when its port is silent and
 either the lease has expired or its recorded holder process has exited.
 Unknown probe states are kept. In the private registry created for this
 guide, review the preview and confirm that only your own exercises use the
-registry before running the sweep. The CLI reevaluates every lease at
+selected registry before running the sweep. The CLI reevaluates every lease at
 execution time and can remove a lease that became reclaimable after the
 preview. Permanent claims and all processes are left alone. For a shared
 registry, use the [console sweep](console.md#sweep-reclaimable-leases) to
@@ -136,13 +142,15 @@ troll app show "$APP"
 troll env "$APP"
 ```
 
-Name a supporting service by suffixing its component with `:service`. Pin a
-component to a particular port with a repeatable `--port web=8300`. Before
-choosing that port, check current allocations with `troll check 8300` and
-enabled zones with `troll zone list`. The app reservation checks enabled
-zones and existing allocations again under the registry write lock. Set the
-bind address with `--bind`. `troll env "$APP"` prints the component
-ports as environment assignments, ready for a shell to evaluate.
+Name a supporting service by suffixing its component with `:service`. Before
+pinning a port, use `troll check <port>` for allocations and live listeners
+and `troll zone list` for enabled zones. Choose a free port outside enabled
+zones, the configured lease range and the operating system's ephemeral range.
+See the [fixed-port check](../../RUNBOOK.md#check-a-fixed-port). Use the
+repeatable flag `--port web=8300` to pin the checked port to a component. The
+app reservation checks enabled zones and existing allocations again under the
+registry write lock. Set the bind address with `--bind`. `troll env "$APP"`
+prints the component ports as environment assignments.
 
 To change a reservation after the fact:
 

@@ -2,14 +2,23 @@
 
 ## Open the console
 
-Use a dedicated terminal and a private registry for the walkthrough. The
-automatic sweep will check that registry and leave your usual registry and
-all processes alone. The operating system picks the console's listening port.
+Use a dedicated terminal and a private registry for the walkthrough. Create
+an absolute scratch directory and initialize it first.
 
 ```sh
-console_home=$(mktemp -d) &&
+console_home=$(mktemp -d /tmp/troll-console.XXXXXXXXXX) &&
 export XDG_CONFIG_HOME="$console_home/config" XDG_STATE_HOME="$console_home/state" &&
-troll init --yes &&
+troll init --yes
+```
+
+Complete the [startup preflight](../../RUNBOOK.md#startup-preflight). Confirm
+the configuration selects the private registry under `"$console_home/config/troll"`
+and the service will use `"$console_home/state/troll"`. The automatic sweep
+evaluates that whole registry and preserves permanent claims, active, overdue
+and unknown leases, and all processes. Your usual registry stays in place.
+The operating system picks the console's listening port.
+
+```sh
 troll serve --port 0
 ```
 
@@ -17,9 +26,9 @@ Leave it running and open the printed loopback address with `http://` in
 front. To use the terminal examples, export the same two absolute directory
 paths in a second terminal before running them.
 
-For a regular installation, see the [runbook](../../RUNBOOK.md#start-and-stop)
-for starting Troll as a Linux user service and checking the registry an
-already-running service uses. Only one instance can run per state directory.
+For a regular installation, use the [runbook](../../RUNBOOK.md#start-and-stop)
+to start Troll or [verify a running service](../../RUNBOOK.md#verify-the-running-service)
+before using its console. Only one instance can run per state directory.
 
 ![Light Troll console showing the port summary, registered projects, leases, listeners and red zones](../assets/console/console-light.png)
 
@@ -45,15 +54,18 @@ terminal views are `troll list`, `troll list --drift`, `troll app list`,
 ## Claim a port, open its link and edit the claim
 
 Pick a port for a local web server you control. The example uses 8123.
-If it is registered, listening, or covered by an enabled zone, choose
-another number, repeat both checks, and substitute it throughout this guide.
+Verify it has no claim, lease or live listener and is outside every enabled
+zone, the configured lease range and the operating system's ephemeral range.
+Use the [fixed-port check](../../RUNBOOK.md#check-a-fixed-port) for the ranges.
+If a check rules out 8123, choose another number, repeat the checks and
+substitute it throughout this guide.
 
 ```sh
 troll check 8123
 troll zone list
 ```
 
-Once the port passes both checks, create and serve the demo directory in a
+Once the port passes the checks, create and serve the demo directory in a
 separate terminal. The example binds only to loopback.
 
 ```sh
@@ -113,6 +125,12 @@ the `db` row's tag. For whole-app release, set `APP_TAG` to the header tag
 from a fresh `app show` after any component removal. Component removal leaves
 the other members registered. Both actions leave all processes running.
 
+Before using **Pinned port** or `--port COMPONENT=PORT` for any component,
+use `troll check <port>` to confirm it has no claim, lease or live listener.
+Use `troll zone list` to check enabled zones. Choose a free port outside those
+zones, the lease range and the operating system's ephemeral range. See the
+[fixed-port check](../../RUNBOOK.md#check-a-fixed-port).
+
 | Step | In the console | On the command line |
 |---|---|---|
 | 1. Reserve the app. | In **Apps**, click **Reserve app** and enter `console-demo-app`. Add rows for `frontend` and `backend`, then submit **Reserve app**. A component such as `db:service` gets the service role. A **Pinned port** requests a specific port for that component. | `troll app reserve console-demo-app --components frontend,backend`. To pin a component, add `--port COMPONENT=PORT`. |
@@ -153,7 +171,8 @@ To tie a temporary stack to a child process, run
 `troll with --group frontend,backend -- your-dev-stack`, replacing
 `your-dev-stack` with the command that starts your stack. The child gets
 `PORT_FRONTEND` and `PORT_BACKEND`. Troll attempts to release the leases it
-acquired for the command when the child exits.
+acquired for the command when the child exits. Other allocations and
+unrelated processes stay in place.
 
 ## Block a port or range with a red zone
 
@@ -201,15 +220,16 @@ The Python server and other processes keep running after release.
 
 If you started the Python demo server, confirm it is the foreground job in
 the separate terminal where you started it, then press Ctrl+C there. The
-Troll console and its registry stay available. To stop the console itself,
-follow the [foreground stop instructions](../../RUNBOOK.md#start-and-stop)
-in its own terminal.
+Troll console, its registry and unrelated processes stay available. To stop
+the console itself, follow the [foreground stop instructions](../../RUNBOOK.md#start-or-stop-in-a-dedicated-terminal)
+in its own terminal. The private registry stays available to the CLI.
 
 ## Recover a stale edit or refresh
 
 The console refreshes its tables every five seconds while the page is
-visible. Use **Pause refresh** on this page to stop its automatic polling.
-The service and any open form stay active. **Resume refresh** restarts polling.
+visible. Confirm you are on the console tab you want to pause, then use
+**Pause refresh** to pause its automatic polling. The service, other tabs
+and any open form stay active. **Resume refresh** restarts polling in that tab.
 An open form keeps its draft and original tag while the tables update.
 Successful changes refresh the tables even while polling is paused.
 If a refresh fails, the last successful rows stay visible and marked
@@ -219,17 +239,22 @@ If you see a message such as `entry tag for port 8123 is stale`, someone
 changed the entry after you opened the form. Troll refused the save and
 the console reloads the entry alongside your draft. Compare the values,
 choose **Review draft on current version**, then save if your edit still
-makes sense. Choose **Use current values** to replace the draft where that
-option is available. If the entry is gone, copy any draft text you need and
-close the form. On the command line, re-read the entry with `troll check`
-and use the fresh tag for the next edit.
+makes sense. Where **Use current values** is available, confirm the entry and
+compare its current values with your draft. Copy any draft text you need
+before choosing that option. It replaces the open draft and leaves the saved
+entry and other forms alone. If the entry is gone, copy any draft text you
+need before closing the form. Closing it leaves the registry alone. On the
+command line, re-read the entry with `troll check` and use the fresh tag for
+the next edit.
 
 ## Safety
 
 The console itself listens only on `127.0.0.1`. The server embeds a session
 token in the page for changes. Keep it private, including when sharing page
 source or request headers. If the console asks for a reload after rejecting
-the token, reload the page to get the current one. Claim links open in a new
+the token, confirm you are on the intended console and copy any draft you
+need before reloading that tab. The reload fetches the current token and
+leaves the registry and running services alone. Claim links open in a new
 tab only on `127.0.0.1` or `[::1]`, even for wildcard binds. The console
 renders registry text as plain text. See the [HTTP reference](json-output.md#service)
 for the request rules.

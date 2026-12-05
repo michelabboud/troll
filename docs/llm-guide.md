@@ -10,27 +10,30 @@ For a new project that needs several permanent ports, choose an unused app name 
 
 If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 
-Use `troll with -- your-dev-server` to lease a port and set the child's `PORT` and `TROLL_PORT`. Troll attempts to release the lease it took after the child exits. The child owns standard output. With `--json`, troll writes its diagnostics to standard error. Never hand-write a registry or claim file. Mark shared backend services with `--role service` and record their users with `--used-by`. Ordinary apps use the default `app` role.
+Use `troll with -- your-dev-server` to lease a port and set the child's `PORT` and `TROLL_PORT`. After the child exits, Troll attempts to release the lease or stack that invocation acquired, preserving other allocations and unrelated processes. The child owns standard output. With `--json`, troll writes its diagnostics to standard error. Never hand-write a registry or claim file. Mark shared backend services with `--role service` and record their users with `--used-by`. Ordinary apps use the default `app` role.
 
 For manual leases, keep the `port` and `leased_at` from your own `troll lease --json` or MCP lease reply. Pass both when renewing or releasing. A port lookup can show someone else's replacement lease. If you no longer have your lease's timestamp, let it expire without renewing or releasing it. Release leaves any process on the port running.
 
-Edit, never release and re-claim. Editing keeps the port allocated and preserves dependents and the original claim or lease history. Read the content tag with `troll check` and pass it as `--tag` to `troll edit` or `troll lease-edit` to guard against ordinary concurrent edits. If the tag is stale, read again and retry only if the edit still makes sense. Clear a container with `--clear-container` or `container: null` in MCP edit changes.
+Edit, never release and re-claim. Editing keeps the port allocated and preserves the original claim or lease history and omitted fields. Read the content tag with `troll check` and pass it as `--tag` to `troll edit` or `troll lease-edit` to guard against ordinary concurrent edits. If the tag is stale, read again and retry only if the edit still makes sense. To clear a container, first verify your claim and its current container with `troll check` or `troll_check`. Send the reviewed tag with `--clear-container` or `container: null` in Model Context Protocol (MCP) edit changes. The claim stays allocated and its process keeps running.
 
 Set `--web /path` and optionally `--web-scheme http|https` on a permanent claim. Troll builds the local URL shown by `check` and `list` from the scheme, path, port and bind. The registry stores the web scheme and path.
 
 Run `troll zone list` to see excluded ports and ranges. Enabled red zones block new claims, app allocations and leases. Existing conflicts stay allocated and appear in the report.
 
-Model Context Protocol (MCP) tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to reserve and manage app components, `troll_zone` to manage red zones, and the `group` array on `troll_lease` for a temporary stack. Keep the returned group ID and review its members with `troll_list` before using it as `group` with `troll_renew` or `troll_release`, or as `--group` on the command line. Group actions use the holder that originally took the stack. Group release leaves every process running.
+MCP tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to reserve and manage app components, `troll_zone` to manage red zones, and the `group` array on `troll_lease` for a temporary stack. Keep the returned group ID and review its members with `troll_list` before using it as `group` with `troll_renew` or `troll_release`, or as `--group` on the command line. Group actions use the holder that originally took the stack. Group release leaves every process running.
 
 Before releasing a permanent claim you manage, confirm it with `troll check` or `troll_check`. Pass its tag with `--if-tag` to `troll release` or send `claim: {port, tag}` to `troll_release`. Review any dependent projects before using `--force-shared` or `claim.force_shared`. Release leaves any process on the port running.
 
 For app release and component removal, run `troll_app` with `action: "show"` or `troll app show`. Confirm the component you manage, or every permanent claim under the project for whole-app release. Always send the component tag for removal or the app tag for release (`tag` in MCP, `--if-tag` in the CLI). Repeat the exact app name in `confirm` for app release. These releases leave all processes running.
 
-Before changing a zone, confirm its label, ranges and state with `troll_zone` and `action: "list"`, or `troll zone list --json`. For a zone you manage, pass the current tag for edit or removal. To disable by label in MCP or CLI, use a registry where you control changes to that label. The console can disable with a tag. Existing allocations and processes stay in place.
+Before changing a zone you manage, confirm its label, ranges and state with `troll_zone` and `action: "list"`, or `troll zone list --json`. Pass the current tag for MCP edits and for CLI or MCP removal. For a CLI edit or a CLI or MCP disable by label, use a registry where you control changes to that label. The console supports tagged edits and disable. Existing allocations and processes stay in place.
 
 Use `--json` for machine-readable results. For the fixed-port example, run
-`troll check 8123` and `troll zone list` first. Substitute a free port outside
-every enabled zone if needed. Use a port and project you manage.
+`troll check 8123` and `troll zone list` first. Use a port and project you
+manage. Choose a port free of claims, leases and live listeners and outside
+every enabled zone, the configured lease range and the operating system's
+ephemeral range. The [runbook port check](../RUNBOOK.md#check-a-fixed-port)
+explains how to check the ranges.
 
 ```sh
 troll claim 8123 --project demo --service web --json
@@ -52,8 +55,11 @@ troll sweep --dry-run --json
 
 The dry run leaves the registry entries and processes in place. For a real
 sweep, use the console or send the reviewed lease identities through the
-HTTP API. Approve only leases you manage. A bare CLI sweep reevaluates the
-whole registry. It leaves claims and processes in place in either case.
+HTTP API. Approve only leases you manage. Use a bare `troll sweep` only after
+confirming you administer the entire selected registry and reviewing the dry
+run. The CLI reevaluates every lease in that registry at execution. Both
+forms preserve permanent claims, active, overdue and unknown leases, and all
+processes.
 
 Registry command exit codes are 0 for success, 1 for failure, 2 for usage errors, 3 for refusal, and 4 for a registry lock timeout. After spawning, `troll with` normally returns the child's code. Run `troll --llm-guide --full` for the manual and see `docs/guides/json-output.md` in the troll repository for every response field.
 

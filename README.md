@@ -63,8 +63,10 @@ flowchart TD
 *In which a ticket earns a most satisfying stamp.*
 
 Install and configure troll with the [quick start](#quick-start-linux) first.
-Check the example port and the zone list. If 8123 is registered, listening
-or in an enabled zone, choose another port, repeat both checks, and set
+Check the example port and the zone list. Use a port with no claim, lease or
+live listener, outside every enabled zone, the configured lease range and the
+operating system's ephemeral range. See the [fixed-port check](RUNBOOK.md#check-a-fixed-port).
+If any check rules out 8123, choose another port, repeat the checks and set
 `CLAIM_PORT` to that number.
 
 ```sh
@@ -83,6 +85,8 @@ troll lease --project demo --purpose preview --json
 
 Releasing that lease leaves any process on its port running. The sweep
 example previews which leases are reclaimable and leaves them registered.
+The `with` example attempts to release only the lease it acquires when its
+child exits. Other allocations and unrelated processes stay in place.
 
 ```sh
 troll with --project demo -- sh -c 'printf "Leased port %s\n" "$PORT"'
@@ -105,15 +109,18 @@ Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
 
 Run `troll init` to configure a lease range and claim the dashboard's service
-port, starting with 7201 when it is free and outside every enabled zone. The
-suggestion skips a port an enabled zone covers, and a port you enter yourself
-that a zone covers is refused. Use `troll init --yes` to initialise
-a fresh installation with defaults. If a configuration file already exists,
-`--yes` keeps it byte for byte and makes no service-port claim. If that file
-lacks `service_port`, run interactive `troll init` to configure one or pass
-`--port` to `troll serve`. See the [runbook](RUNBOOK.md#start-and-stop) to
-start the console for the registry you administer. The service's automatic
-sweep leaves permanent claims and all processes in place.
+port. On a fresh registry the search starts at 7201. Init checks allocations
+and live listeners, and excludes enabled red zones, the configured lease
+range and the operating system's known ephemeral range for both suggested and
+manually entered service ports. Use `troll init --yes` to initialise a fresh
+installation with defaults. If a configuration file already exists, `--yes`
+keeps it byte for byte and makes no service-port claim. If that file lacks
+`service_port`, see the [runbook remedies](RUNBOOK.md#failure-modes).
+
+Decline activation in the wizard and follow the [startup preflight](RUNBOOK.md#startup-preflight)
+before starting the console. The automatic sweep evaluates the whole registry
+the process actually opens. Permanent claims, active, overdue and unknown
+leases, and all processes stay in place.
 
 Register `troll mcp` as a standard-input/output server in your agent's Model
 Context Protocol client. The [agent guide](docs/llm-guide-full.md#mcp) has a
@@ -201,7 +208,10 @@ root of a fresh checkout, rustup selects the pinned Rust 1.98.1 toolchain.
 fetch the registry index and crates unless its cache already contains the
 required index entries and locked crates.
 
-Install the binary.
+Install the binary. If Cargo's install destination already contains `troll`,
+verify that it is the binary you intend to update and preserve the old file if
+you need it. This command installs the executable. Troll's configuration,
+registry and running services stay in place.
 
 ```sh
 cargo install --path crates/troll --locked
@@ -210,11 +220,13 @@ cargo install --path crates/troll --locked
 On a fresh installation, run `troll init`. If you already configured troll,
 use that configuration for the lease example below.
 
-Answer yes at the registry location prompt. Accept the proposed ranges,
-service port and well-known ports zone. Decline the optional systemd
-user service and answer yes at the summary to apply the settings. On a
-fresh installation, init claims a service port in the registry, starting
-at 7201 when it is free and no enabled zone covers it.
+Confirm that the wizard shows the configuration, registry and state paths you
+intend to use. Review the proposed ranges, service port and well-known ports
+zone before applying the summary. Decline the optional systemd unit in this
+walkthrough. On a fresh installation, init looks for an unclaimed, silent
+service port starting at 7201. Its suggestions and manual choices exclude
+enabled zones, the configured lease range and the operating system's known
+ephemeral range.
 Now take a lease.
 
 ```sh
@@ -262,4 +274,10 @@ MIT. Copyright (c) 2026 Michel Abboud. See [LICENSE](LICENSE).
 
 ## Agents
 
-Run `troll setup claude` or `troll setup codex` to prepare the corresponding plugin marketplace, then run the printed installation commands. The bundled skill teaches agents when to use claims, leases, and port 0.
+Run `troll setup claude` or `troll setup codex` to prepare the corresponding
+plugin marketplace. Verify the host, account and staged `troll-local`
+marketplace and `troll@troll-local` plugin before using the printed host
+commands. For an existing marketplace or plugin, follow the
+[setup review steps](docs/guides/json-output.md#setup-claude-and-setup-codex)
+before changing it. Troll's CLI setup leaves its registry and running service
+in place. The bundled skill teaches agents when to use claims, leases and port 0.
