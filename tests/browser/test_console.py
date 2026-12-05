@@ -6,7 +6,7 @@ import re
 import unittest
 from contextlib import ExitStack, asynccontextmanager, closing
 from http.client import HTTPConnection
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.async_api import Route, async_playwright, expect
 
@@ -14,7 +14,14 @@ from fixture import (
     CLAIM_PORT,
     CLAIM_PROJECT,
     CLAIM_SERVICE,
+    LEASE_PROJECT,
     LOOPBACK,
+    RELEASE_APP,
+    RELEASE_COMPONENT,
+    SHARED_PORT,
+    SHARED_PROJECT,
+    SHARED_SERVICE,
+    STACK_PROJECT,
     WAIT_SECONDS,
     running_troll,
 )
@@ -23,6 +30,9 @@ from fixture import (
 PORTS = "/api/v1/ports"
 CLAIMS = "/api/v1/claims"
 CLAIM_PATH = f"{CLAIMS}/{CLAIM_PORT}"
+APPS = "/api/v1/apps"
+SINGLE_PORT_EFFECT = "Anything listening on this port keeps running. Troll never stops or signals it."
+LISTED_PORTS_EFFECT = "Anything listening on any of the listed ports keeps running. Troll never stops or signals it."
 POLL_INTERVAL_MS = 5_000
 READ_FAILURE = "Fixture registry read failed."
 OPEN_FAILURE = "Could not open this action: the registry could not be refreshed. Retry, then try again."
@@ -68,6 +78,11 @@ def mutations_from(page):
 
     page.on("request", record)
     return mutations
+
+
+async def expect_release_description(dialog, description):
+    await expect(dialog.locator("#dialog-scope > p")).to_have_text(description)
+    await expect(dialog).to_have_accessible_description(description)
 
 
 class ConsoleTestCase(unittest.IsolatedAsyncioTestCase):
@@ -150,19 +165,193 @@ class LiveConsoleTests(ConsoleTestCase):
             page_token = await page.locator('meta[name="troll-token"]').get_attribute("content")
             self.assertTrue(page_token == token, "page token differs from the fixture service token")
 
+            before = self.troll.registry_bytes()
             writes = mutations_from(page)
             dialog = await self.open_release(page)
+            await expect_release_description(
+                dialog, f"Remove the claim for {CLAIM_SERVICE} on port {CLAIM_PORT} from the registry. "
+                f"{SINGLE_PORT_EFFECT}",
+            )
             await dialog.get_by_role("button", name="Cancel").click()
             await expect(dialog).to_be_hidden()
             self.assertEqual(writes, [])
-            self.assertEqual(self.registered_services(), [CLAIM_SERVICE])
+            self.assertEqual(self.troll.registry_bytes(), before)
 
             dialog = await self.open_release(page)
             await dialog.get_by_role("button", name="Confirm removal").click()
             await expect(dialog).to_be_hidden()
-            await expect(page.locator("#action-result")).to_contain_text("Claim released.")
+            result = page.locator("#action-result")
+            await expect(result).to_contain_text("Claim released.")
+            await expect(result).to_have_class("banner success")
             self.assertEqual(writes, [("DELETE", CLAIM_PATH)])
             self.assertEqual(self.registered_services(), [])
+
+
+class LiveReleaseTests(ConsoleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.troll.seed_release_targets()
+
+    def app_entries(self):
+        status, app = self.http(f"{APPS}/{RELEASE_APP}")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(app["entries"]), 2)
+        return app["entries"]
+
+    def registered_leases(self):
+        status, ports = self.http(PORTS)
+        self.assertEqual(status, 200)
+        return ports["leases"]
+
+    async def load_paused_console(self, page):
+        await self.load_console(page)
+        await page.get_by_role("button", name="Pause refresh").click()
+
+    async def open_target_release(self, page, opener, *, menu=None):
+        if menu:
+            await page.get_by_label(f"Actions for {menu}", exact=True).click()
+        await page.get_by_role("button", name=opener, exact=True).click()
+        return page.get_by_role("dialog")
+
+    async def confirm_release(self, page, dialog, label, path):
+        async with page.expect_response(lambda reply: reply.request.method == "DELETE") as sent:
+            await dialog.get_by_role("button", name=label, exact=True).click()
+        reply = await sent.value
+        self.assertEqual(urlsplit(reply.url).path, path)
+        self.assertEqual(reply.status, 200)
+        await expect(dialog).to_be_hidden()
+        return reply.request
+
+    async def test_release_dialogs_name_targets_and_cancel_without_writing(self):
+        entries = self.app_entries()
+        component, = (row for row in entries if row["component"] == RELEASE_COMPONENT)
+        port = component["port"]
+        component_target = f"{RELEASE_APP} component {RELEASE_COMPONENT} on port {port}"
+        leases = self.registered_leases()
+        solo, = (row for row in leases if row["project"] == LEASE_PROJECT)
+        lease_target = f"lease on port {solo['port']}"
+        group, = {row["group"] for row in leases if row["project"] == STACK_PROJECT}
+        before = self.troll.registry_bytes()
+
+        for kind, opener, menu, description in (
+            ("component", f"Remove component {component_target}", component_target,
+             f"Remove the {RELEASE_COMPONENT} component of {RELEASE_APP} on port {port} "
+             f"from the registry. {SINGLE_PORT_EFFECT}"),
+            ("shared service", f"Release {SHARED_PROJECT} on port {SHARED_PORT}", None,
+             f"Remove the shared service claim for {SHARED_SERVICE} on port {SHARED_PORT} "
+             f"from the registry. {SINGLE_PORT_EFFECT} Review its dependent projects below."),
+            ("app", f"Release app {RELEASE_APP}", None,
+             f"Remove {len(entries)} claims for {RELEASE_APP} from the registry. {LISTED_PORTS_EFFECT}"),
+            ("lease", f"Release {lease_target}", lease_target,
+             f"Remove the lease for {LEASE_PROJECT} on port {solo['port']} "
+             f"from the registry. {SINGLE_PORT_EFFECT}"),
+            ("stack", f"Release stack {group}", None,
+             f"Remove all leases in stack {group} from the registry. {LISTED_PORTS_EFFECT}"),
+        ):
+            with self.subTest(release=kind):
+                async with self.console_page() as page:
+                    writes = mutations_from(page)
+                    await self.load_paused_console(page)
+                    dialog = await self.open_target_release(page, opener, menu=menu)
+                    await expect_release_description(dialog, description)
+                    await dialog.get_by_role("button", name="Cancel").click()
+                    await expect(dialog).to_be_hidden()
+                    self.assertEqual(writes, [])
+                    self.assertEqual(self.troll.registry_bytes(), before)
+
+    async def test_lease_release_sends_reviewed_tag(self):
+        leases = self.registered_leases()
+        solo, = (row for row in leases if row["project"] == LEASE_PROJECT)
+        port = solo["port"]
+        target = f"lease on port {port}"
+        async with self.console_page() as page:
+            await self.load_paused_console(page)
+            dialog = await self.open_target_release(page, f"Release {target}", menu=target)
+            request = await self.confirm_release(page, dialog, "Release lease", f"/api/v1/leases/{port}")
+            self.assertEqual(await request.header_value("if-match"), solo["tag"])
+            self.assertEqual(parse_qs(urlsplit(request.url).query), {"leased_at": [solo["leased_at"]]})
+            await expect(page.locator("#action-result")).to_contain_text("Lease released.")
+            self.assertCountEqual(
+                [row["port"] for row in self.registered_leases()],
+                [row["port"] for row in leases if row["port"] != port],
+            )
+
+    async def test_stack_release_sends_reviewed_group_tag(self):
+        leases = self.registered_leases()
+        stack = [row for row in leases if row["project"] == STACK_PROJECT]
+        self.assertEqual(len(stack), 2)
+        group, = {row["group"] for row in stack}
+        tag, = {row["group_tag"] for row in stack}
+        async with self.console_page() as page:
+            await self.load_paused_console(page)
+            dialog = await self.open_target_release(page, f"Release stack {group}")
+            scope = dialog.locator("#dialog-scope > ul > li")
+            await expect(scope).to_have_count(len(stack))
+            for row in stack:
+                await expect(scope.filter(has_text=f"Port {row['port']} (")).to_be_visible()
+            request = await self.confirm_release(page, dialog, "Release stack", f"/api/v1/lease-groups/{group}")
+            self.assertEqual(await request.header_value("if-match"), tag)
+            await expect(page.locator("#action-result")).to_contain_text(f"Stack {group} released.")
+            self.assertCountEqual(
+                [row["port"] for row in self.registered_leases()],
+                [row["port"] for row in leases if row.get("group") != group],
+            )
+
+    async def test_app_release_requires_exact_name_and_confirmation(self):
+        entries = self.app_entries()
+        before = self.troll.registry_bytes()
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            await self.load_paused_console(page)
+            dialog = await self.open_target_release(page, f"Release app {RELEASE_APP}")
+            name = dialog.get_by_label(f"Type {RELEASE_APP} to confirm", exact=True)
+            confirm = dialog.get_by_role("button", name="Release app", exact=True)
+            await name.fill(f"{RELEASE_APP}-wrong")
+            await expect(confirm).to_be_disabled()
+            await name.press("Enter")
+            await expect(dialog).to_be_visible()
+            self.assertEqual(writes, [])
+            self.assertEqual(self.troll.registry_bytes(), before)
+
+            await name.fill(RELEASE_APP)
+            await expect(confirm).to_be_enabled()
+            self.assertEqual(writes, [])
+            self.assertEqual(self.troll.registry_bytes(), before)
+            path = f"{APPS}/{RELEASE_APP}"
+            request = await self.confirm_release(page, dialog, "Release app", path)
+            self.assertEqual(parse_qs(urlsplit(request.url).query), {"confirm": [RELEASE_APP]})
+            self.assertEqual(writes, [("DELETE", path)])
+            await expect(page.locator("#action-result")).to_contain_text(f"Released app {RELEASE_APP}.")
+            for row in entries:
+                self.assertEqual(self.registered_services(row["port"]), [])
+
+    async def test_shared_service_added_dependent_requires_review(self):
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            await self.load_paused_console(page)
+            dialog = await self.open_target_release(page, f"Release {SHARED_PROJECT} on port {SHARED_PORT}")
+            scope = dialog.locator("#dialog-scope > ul")
+            await expect(scope).to_contain_text(f"Used by {CLAIM_PROJECT}")
+            await expect(scope).not_to_contain_text(RELEASE_APP)
+
+            self.troll.cli("edit", str(SHARED_PORT), "--used-by", f"{CLAIM_PROJECT},{RELEASE_APP}")
+            updated = self.troll.registry_bytes()
+            confirm = dialog.get_by_role("button", name="Confirm removal")
+            await confirm.click()
+            await expect(dialog.locator("#dialog-status")).to_have_text(
+                "The details changed. Review the updated scope before submitting."
+            )
+            await expect(scope).to_contain_text(CLAIM_PROJECT)
+            await expect(scope).to_contain_text(RELEASE_APP)
+            await expect(confirm).to_be_disabled()
+            self.assertEqual(writes, [])
+
+            await dialog.get_by_role("button", name="Review updated details").click()
+            await expect(confirm).to_be_enabled()
+            await dialog.get_by_role("button", name="Cancel").click()
+            await expect(dialog).to_be_hidden()
+            self.assertEqual(writes, [])
+            self.assertEqual(self.troll.registry_bytes(), updated)
 
 
 class RouteControlledConsoleTests(ConsoleTestCase):
@@ -216,6 +405,7 @@ class RouteControlledConsoleTests(ConsoleTestCase):
         if fail:
             await fail_read(poll)
             await expect(result).to_have_text(OPEN_FAILURE)
+            await expect(result).to_have_class("banner error")
             await expect(banner).to_contain_text(READ_FAILURE)
             await expect(dialog).to_be_hidden()
             self.assertEqual(reads.count, before_poll + 1)
@@ -230,9 +420,29 @@ class RouteControlledConsoleTests(ConsoleTestCase):
 
         await expect(dialog).to_be_visible()
         await expect(result).to_be_empty()
+        await expect(result).to_have_class("banner")
         self.assertEqual(reads.count, before_poll + (2 if fail else 1))
         await dialog.get_by_role("button", name="Cancel").click()
         self.assertEqual(writes, [])
+
+    async def test_durability_error_uses_error_banner(self):
+        async with self.console_page() as page:
+            await self.load_console(page)
+            dialog = await self.open_release(page)
+
+            async def report_error(route):
+                await route.fulfill(status=500, json={"error": {
+                    "kind": "CommittedNotDurable", "message": "Fixture durability error.",
+                }})
+
+            # Simulate the durability error response without changing the fixture registry.
+            await page.route(self.troll.origin + CLAIM_PATH, report_error)
+            await dialog.get_by_role("button", name="Confirm removal").click()
+            await expect(dialog).to_be_hidden()
+            result = page.locator("#action-result")
+            await expect(result).to_contain_text("Fixture durability error.")
+            await expect(result).to_contain_text("The change was saved but may not be durable yet.")
+            await expect(result).to_have_class("banner error")
 
     async def hold_release_preflight(self, page):
         reads = await self.start_timed_console(page)
@@ -425,6 +635,6 @@ def listener_responses():
                 "leases_expiring": 0, "zone_conflicts": 0,
             },
         },
-        "/api/v1/apps": {"schema": 1, "apps": []},
+        APPS: {"schema": 1, "apps": []},
         "/api/v1/zones": {"schema": 1, "zones": [], "conflicts": []},
     }

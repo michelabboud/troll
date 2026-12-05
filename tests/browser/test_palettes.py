@@ -77,6 +77,9 @@ READ_PAINT = r"""(node, {kind, pseudo, tokens}) => {
         case 'text':
             ink = style.color;
             break;
+        case 'text fill':
+            ink = style.getPropertyValue('-webkit-text-fill-color');
+            break;
         case 'dot':
             ink = style.backgroundColor;
             painted = style.content !== 'none' && style.content !== 'normal' &&
@@ -165,7 +168,7 @@ class Measurements:
             foreground = composite(paint["ink"], effective_background(paint["under"]))
         else:
             self.failures.append(f"{pair}: {kind} was not painted in the requested state")
-        minimum = TEXT_MINIMUM if kind == "text" else NON_TEXT_MINIMUM
+        minimum = TEXT_MINIMUM if kind in ("text", "text fill") else NON_TEXT_MINIMUM
         result = Result(self.palette, pair, contrast(foreground, background), minimum)
         self.rows.append(result)
         self.colours.append((pair, foreground, background))
@@ -471,13 +474,16 @@ class PaletteTests(ConsoleTestCase):
         await expect(confirm).to_be_enabled()
         await page.mouse.move(0, 0)
         await take("Release confirmation text / resting fill", confirm, ink="dFillInk", ground="dFill")
+        await take("Release confirmation text fill / resting fill", confirm, "text fill", ink="dFillInk", ground="dFill")
         await take("Release confirmation edge / dialog surface", confirm, "outer edge")
         await confirm.hover()
         await expect(confirm).to_have_css("text-decoration-line", "underline")
         await take("Release confirmation text / hover fill", confirm, ink="dFillInk", ground="dFill")
+        await take("Release confirmation text fill / hover fill", confirm, "text fill", ink="dFillInk", ground="dFill")
         await page.mouse.move(0, 0)
         await keyboard_focus(page, confirm, last=True)
         await take("Release confirmation text / keyboard focus", confirm, ink="dFillInk", ground="dFill")
+        await take("Release confirmation text fill / keyboard focus", confirm, "text fill", ink="dFillInk", ground="dFill")
         await take("Release confirmation focus / dialog surface", confirm, "focus")
         await dialog.get_by_role("button", name="Cancel").click()
         await expect(dialog).to_be_hidden()
@@ -498,7 +504,8 @@ class PaletteTests(ConsoleTestCase):
         await page.locator("#claim-port").click()
         feedback = page.locator("#action-result")
         await expect(feedback).to_contain_text("Could not open this action")
-        await take("Action feedback indicator / its fill", feedback, "inner edge", ink="live", ground="surface")
+        await expect(feedback).to_have_class("banner error")
+        await take("Action error banner text", feedback, ink="danger", ground="danger-bg")
 
     async def check_read_only(self, page, checks):
         # The served page has a read-only state when the meta token is empty.
@@ -521,6 +528,20 @@ class PaletteTests(ConsoleTestCase):
         primary = page.get_by_role("button", name="Reserve app")
         await expect(primary).to_be_disabled()
         await checks.take("Disabled button text / fill", primary, ink="muted", ground="soft")
+
+    async def test_pressed_filter_label_is_underlined_in_forced_colours(self):
+        async with self.console_page() as page:
+            await page.emulate_media(forced_colors="active")
+            await self.load_console(page)
+            filter_button = page.locator('[data-drift="listening_unclaimed"]')
+            label = filter_button.locator(".metric-label")
+            await expect(filter_button).to_have_attribute("aria-pressed", "false")
+            await expect(label).to_have_css("text-decoration-line", "none")
+
+            await filter_button.click()
+            await page.mouse.move(0, 0)
+            await expect(filter_button).to_have_attribute("aria-pressed", "true")
+            await expect(label).to_have_css("text-decoration-line", "underline")
 
     async def test_wrong_component_token_fails_rendered_measurement(self):
         async with self.console_page() as page:
