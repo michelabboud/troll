@@ -72,3 +72,5 @@ and its durability is uncertain.
 ## Status
 
 accepted 2026-11-29 (plan approval)
+
+Partly superseded 2026-12-05 by [ADR 0019](0019-resolve-the-registry-home-once-per-transaction.md): "The core accepts that directory as a path" is replaced by resolving the home once on entry to a store operation and using the resolved path for every later step of it. Everything else above stands.
