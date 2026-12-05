@@ -16,7 +16,7 @@
   <header class="masthead">
     <div class="wrap masthead-inner">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="cube" aria-hidden="true"><i class="top"></i><i class="front"></i><i class="side"></i></span>
         <strong>troll</strong>
         <span id="listening-address" class="address small">127.0.0.1:{{TROLL_PORT}}</span>
       </div>
@@ -44,26 +44,50 @@
       <a class="button" href="/?screen=apps" data-screen="apps">Apps and local ports</a>
     </nav>
     <h1 id="screen-title">Port registry</h1>
-    <div id="drift-filters" class="summary" role="group" aria-label="Filter by registry summary">
-      <button class="metric" type="button" data-drift="listening_unclaimed" aria-pressed="false" disabled>
-        <span class="metric-label" id="unclaimed-label">Listening unclaimed</span>
-        <strong class="count" data-count>—</strong>
-      </button>
-      <button class="metric" type="button" data-drift="claimed_silent" aria-pressed="false" disabled>
-        <span class="metric-label" id="silent-label">Claimed silent</span>
-        <strong class="count" data-count>—</strong>
-      </button>
-      <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
-        <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
-        <strong class="count" data-count>—</strong>
-      </button>
-      <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false" disabled>
-        <span class="metric-label" id="conflicts-label">Zone conflicts</span>
-        <strong class="count" data-count>—</strong>
-      </button>
+    <div id="drift-filters" class="summary" role="group" aria-label="Registry summary and filters">
+      <div class="stat">
+        <p class="stat-label">Claims held</p>
+        <p class="stat-value"><strong id="claims-held" class="count">—</strong></p>
+        <div class="rack-frame" aria-hidden="true">
+          <span class="rack"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        </div>
+        <button class="metric" type="button" data-drift="claimed_silent" aria-pressed="false" disabled>
+          <span class="metric-label" id="silent-label">Claimed silent</span>
+          <strong class="count" data-count>—</strong>
+        </button>
+      </div>
+      <div class="stat">
+        <p class="stat-label">Leases held</p>
+        <p class="stat-value"><strong id="leases-held" class="count">—</strong></p>
+        <p id="leases-urgent" class="stat-note"></p>
+        <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
+          <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
+          <strong class="count" data-count>—</strong>
+        </button>
+      </div>
+      <div class="stat">
+        <p class="stat-label">Listening now</p>
+        <p class="stat-value"><strong id="listening-now" class="count">—</strong></p>
+        <p id="listening-note" class="stat-note"></p>
+        <button class="metric" type="button" data-drift="listening_unclaimed" aria-pressed="false" disabled>
+          <span class="metric-label" id="unclaimed-label">Listening unclaimed</span>
+          <strong class="count" data-count>—</strong>
+        </button>
+      </div>
+      <div class="stat stat-drift">
+        <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false" disabled>
+          <span class="metric-label" id="conflicts-label">Zone conflicts</span>
+          <strong class="count" data-count>—</strong>
+        </button>
+      </div>
     </div>
 
     <div class="toolbar">
+      <div class="search-box">
+        <label for="search-filter">Search</label>
+        <input id="search-filter" type="search" maxlength="120" autocomplete="off" spellcheck="false"
+          placeholder="Port, service or owner" aria-describedby="search-hint">
+      </div>
       <label for="kind-filter">Process kind</label>
       <select id="kind-filter">
         <option value="all">All kinds</option>
@@ -85,6 +109,8 @@
       </div>
     </div>
 
+    <p id="search-hint" class="small muted">Search matches port, service or purpose, project, component, stack, owner and process name.</p>
+    <p id="match-summary" class="small" role="status"></p>
     <p id="loading-status" class="banner" role="status">Loading registry…</p>
     <noscript><p class="banner warning">JavaScript is required to load the port registry.</p></noscript>
     <div id="fetch-error" class="banner error" hidden>

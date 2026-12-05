@@ -19,6 +19,17 @@
   before its owners and zone links; in Cards a red zone's ranges have their own
   line; a failed refresh no longer outlines the Cards grid; and an entry's
   accessible name includes its bind when another entry has the same port.
+- Console search and summaries: a search box matches port, service or purpose,
+  project, component, stack, owner and process name together with every
+  filter, and the page shows how many rows matched apart from the context rows
+  kept for their groups; the summary tiles show claims, leases and sockets, a
+  lease's under-five-minutes marker is counted apart from the two-hour
+  expiring count, and a zero count is not shown as a warning. The page gains
+  the cube wordmark, an isometric rack, a shadow-only card lift (a card no
+  longer moves under the pointer), aligned List rows, reduced-motion and
+  forced-colour rules, a labelled **Standalone leases** region, the bind in
+  action and dialog names on a shared port, and **Release app** only for a
+  project the apps read lists.
 - Correction to 0.0.79 (2026-12-05): the palette test checks the table in
   [`docs/design/console-design-system/project/accessibility.md`](docs/design/console-design-system/project/accessibility.md),
   not `docs/design/console-redesign/README.md`.

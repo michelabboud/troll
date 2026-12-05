@@ -730,8 +730,8 @@ function openClaimEdit(opener, target) {
   let original = entry;
   openAction(opener, {
     title: row => row.component ? ["Edit ", isolatedText(row.component)] :
-      [`Edit claim on port ${row.port} · `, isolatedText(row.service)],
-    description: [isolatedText(entry.project), ` · Port ${entry.port}`], submit: "Save claim", base: entry,
+      [`Edit claim on ${portLabel(row)} · `, isolatedText(row.service)],
+    description: [isolatedText(entry.project), ` · Port ${entry.port}${bindNote(entry)}`], submit: "Save claim", base: entry,
     renderFields: row => claimForm(row, true),
     resetDraft: current => { original = current; },
     reload: () => reloadPort("permanent", entry), currentValues: currentClaimValues, changesBetween: claimChanges,
@@ -753,7 +753,7 @@ function claimScope(row) {
 function openClaimRelease(opener, entry) {
   openAction(opener, {
     title: row => row.component ? ["Remove component ", isolatedText(row.component)] :
-      [`Release port ${row.port} · `, isolatedText(row.service)],
+      [`Release ${portLabel(row)} · `, isolatedText(row.service)],
     submit: "Confirm removal", danger: true, tagRequired: true,
     scope: () => claimScope(selectedClaim(entry)),
     scopeChanges: claimChanges,
@@ -764,7 +764,7 @@ function openClaimRelease(opener, entry) {
         [shared ? "shared service claim for " : "claim for ", isolatedText(row.service)];
       return {
         text: [
-          "Remove the ", ...target, " on port ", isolatedText(row.port), " from the registry.",
+          "Remove the ", ...target, " on port ", isolatedText(row.port), bindNote(row), " from the registry.",
           SINGLE_PORT_RELEASE_EFFECT, shared ? " Review its dependent projects below." : "",
         ],
         items: [claimSummary(row)],
@@ -927,7 +927,7 @@ function openLeaseEdit(opener, target) {
   if (!entry) throw new Error("This lease is gone. Open a current row to edit a lease.");
   let original = entry;
   openAction(opener, {
-    title: `Edit lease on port ${entry.port}`, description: leaseWithExpiry(entry), submit: "Save lease", base: entry,
+    title: `Edit lease on ${portLabel(entry)}`, description: leaseWithExpiry(entry), submit: "Save lease", base: entry,
     renderFields: row => [formGrid(
       textField("purpose", "Purpose", { value: row.purpose, required: true, wide: true }),
       durationField("Expires in", "Optional. A duration resets expiry from now. Leave blank to keep the current expiry."),
@@ -953,7 +953,7 @@ function leaseScope(row) {
 
 function openLeaseRenew(opener, entry) {
   openAction(opener, {
-    title: `Renew lease on port ${entry.port}`, submit: "Renew lease",
+    title: `Renew lease on ${portLabel(entry)}`, submit: "Renew lease",
     scope: () => leaseScope(selectedLease(entry)),
     describeScope: row => ({ text: leaseWithExpiry(row) }),
     renderFields: () => [durationField()],
@@ -967,12 +967,12 @@ function openLeaseRenew(opener, entry) {
 
 function openLeaseRelease(opener, entry) {
   openAction(opener, {
-    title: `Release lease on port ${entry.port}`, submit: "Release lease", danger: true,
+    title: `Release lease on ${portLabel(entry)}`, submit: "Release lease", danger: true,
     tagRequired: true,
     scope: () => leaseScope(selectedLease(entry)),
     describeScope: row => ({
       text: [
-        "Remove the lease for ", isolatedText(row.project), " on port ", isolatedText(row.port),
+        "Remove the lease for ", isolatedText(row.project), " on port ", isolatedText(row.port), bindNote(row),
         " from the registry.", SINGLE_PORT_RELEASE_EFFECT,
       ],
       items: [leaseSummary(row)],
@@ -1254,6 +1254,9 @@ for (const node of driftButtons) {
     renderRegistry();
   });
 }
+// Search, process kind and listener state each re-render from the snapshot, so
+// any order of the four filters reaches the same rows.
+searchInput.addEventListener("input", () => renderRegistry());
 kindSelect.addEventListener("change", () => renderRegistry());
 listenerSelect.addEventListener("change", () => renderRegistry());
 
