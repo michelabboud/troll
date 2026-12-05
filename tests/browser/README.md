@@ -62,7 +62,12 @@ fixture's controlled listener view (including unknown status and the
 unregistered sockets) through route-controlled `/api/v1/ports` and
 `/api/v1/drift` reads; the registry rows themselves come from the service.
 `test_scale_fixture.py` checks the expectations against the API and the served
-page. `python tests/browser/scale_fixture.py` prints the table-layout density
-measurement recorded in the [density baseline](../../docs/reviews/2026-12-05-console-density-baseline.md).
+page: it counts the `article.entry` nodes in each section, reads each entry's
+port, bind and listener state, checks the zone entries and the app and stack
+`article.group` panels, and counts whole entries in the density measurement
+of the default Cards view. `python tests/browser/scale_fixture.py` prints that
+density measurement for the dense case as JSON. The
+[density baseline](../../docs/reviews/2026-12-05-console-density-baseline.md)
+records the same measurement taken on the earlier table layout.
 
 [Dependency vetting](../../docs/reports/console-browser-test-tooling.md) · [Batch E ruling](../../docs/reviews/2026-12-04-batch-E-review.md#the-ruling--batch-e-is-ruled-2026-12-05)

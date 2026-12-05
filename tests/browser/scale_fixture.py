@@ -35,7 +35,7 @@ reports them. Lease ports are chosen by troll's allocator and are read back
 from its reply; every other port is pinned by the fixture.
 
 Run `python tests/browser/scale_fixture.py` from the repository root to print
-the table-layout density measurement as JSON.
+the density measurement of the console's default (Cards) view as JSON.
 """
 
 import asyncio
@@ -449,15 +449,18 @@ async def open_scale_console(page, troll, expected: dict, *, pause: bool = True)
 
 
 # Density measurement. The viewport and the area are fixed so that numbers from
-# the table layout and from a later layout are comparable.
+# one layout and from another are comparable. An entry is an `article.entry`;
+# Cards and List are two layouts of the same nodes (one class on `#registry-rows`),
+# and the measurement runs on whichever layout the page is showing.
 DENSITY_VIEWPORT = {"width": 1280, "height": 900}
 DENSITY_AREA_PX = 600
-TABLE_LAYOUT = {  # section key -> (section element, entry row), for the shipped table layout
-    "apps": ("#apps", "tbody tr"),
-    "services_and_singles": ("#single-claims", "tbody tr"),
-    "leases": ("#leases", "tbody tr"),
-    "unclaimed": ("#unregistered", "tbody tr"),
-    "zones": ("#zones", "tbody tr"),
+ENTRY = ".entry"
+ENTRY_LAYOUT = {  # section key -> (section element, entry selector)
+    "apps": ("#apps", ENTRY),
+    "services_and_singles": ("#single-claims", ENTRY),
+    "leases": ("#leases", ENTRY),
+    "unclaimed": ("#unregistered", ENTRY),
+    "zones": ("#zones", ENTRY),
 }
 
 _DENSITY_SCRIPT = """({section, rows, area}) => {
@@ -466,13 +469,26 @@ _DENSITY_SCRIPT = """({section, rows, area}) => {
   const top = root.getBoundingClientRect().top + window.scrollY;
   const heights = nodes.map(node => node.getBoundingClientRect().height);
   const sorted = [...heights].sort((a, b) => a - b);
+  // Entries that share a top edge sit side by side in a Cards grid: they form
+  // one visual row, as high as its tallest entry. In List every row has one entry.
+  const lines = [];
+  nodes.forEach((node, index) => {
+    const edge = node.getBoundingClientRect().top;
+    const last = lines.at(-1);
+    if (last && Math.abs(edge - last.edge) < 1) {
+      last.count += 1;
+      last.height = Math.max(last.height, heights[index]);
+    } else {
+      lines.push({ edge, count: 1, height: heights[index] });
+    }
+  });
   let used = 0, stacked = 0;
-  for (const height of heights) {
-    if (used + height > area) break;
-    used += height;
-    stacked += 1;
+  for (const line of lines) {
+    if (used + line.height > area) break;
+    used += line.height;
+    stacked += line.count;
   }
-  const lead = nodes[0]?.querySelector("th, td") ?? root;
+  const lead = nodes[0]?.querySelector(".entry-name") ?? root;
   const style = getComputedStyle(lead);
   const line = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.2;
   const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
@@ -493,18 +509,21 @@ async def measure_density(page, section: str, rows: str, area: int = DENSITY_ARE
     """Count the entries that fit fully in `area` CSS pixels of one section.
 
     `fit_from_section_top` counts the entries whose bottom edge is within
-    `area` pixels below the top of the section element, so headings, group
-    headers and table headings use their real share of the area.
-    `fit_rows_only` stacks the entries' own heights and ignores everything
-    between them. Both start at the first entry in document order.
+    `area` pixels below the top of the section element, so headings and group
+    headers use their real share of the area.
+    `fit_rows_only` stacks the heights of the visual rows the entries form
+    (entries that share a top edge, as in the Cards grid, are one row as high
+    as the tallest of them) and ignores everything between rows. Both start at
+    the first entry in document order.
     `fit_at_median_height` divides the area by the median entry height, so a
-    few tall entries (long text, many conflicts) do not decide the figure.
+    few tall entries (long text, many conflicts) do not decide the figure; it
+    counts one entry per row, so in a multi-column Cards grid it undercounts.
     """
     return await page.evaluate(_DENSITY_SCRIPT, {"section": section, "rows": rows, "area": area})
 
 
-async def measure_table_density(page) -> dict:
-    return {name: await measure_density(page, *selectors) for name, selectors in TABLE_LAYOUT.items()}
+async def measure_entry_density(page) -> dict:
+    return {name: await measure_density(page, *selectors) for name, selectors in ENTRY_LAYOUT.items()}
 
 
 async def _baseline() -> dict:
@@ -521,7 +540,7 @@ async def _baseline() -> dict:
                 return {
                     "viewport": DENSITY_VIEWPORT, "area_px": DENSITY_AREA_PX, "root_font_size": root_font,
                     "browser": browser.version, "case": expected["case"],
-                    "port_entries": expected["port_entries"], "sections": await measure_table_density(page),
+                    "port_entries": expected["port_entries"], "sections": await measure_entry_density(page),
                 }
             finally:
                 await browser.close()

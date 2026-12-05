@@ -16,7 +16,7 @@ from scale_fixture import (
     SMALL,
     STATE_LABELS,
     ZONES,
-    measure_table_density,
+    measure_entry_density,
     open_scale_console,
     running_scale_troll,
     seed_scale_case,
@@ -24,7 +24,7 @@ from scale_fixture import (
 from test_console import ConsoleTestCase
 
 
-# The shipped table layout: where each section's entries are rendered.
+# Where each section's entries are rendered: `article.entry` nodes inside these containers.
 ROW_CONTAINERS = {
     "apps": "#app-groups",
     "services_and_singles": "#single-claim-rows",
@@ -33,14 +33,15 @@ ROW_CONTAINERS = {
     "zones": "#zone-rows",
 }
 READ_ROWS = """containers => Object.fromEntries(Object.entries(containers).map(([name, selector]) => [
-  name, [...document.querySelectorAll(`${selector} tbody tr`)].map(row => ({
-    id: row.id,
-    port: row.querySelector(".port")?.textContent ?? null,
-    bind: row.querySelector(".bind")?.textContent ?? null,
-    state: row.querySelector(".state")?.textContent ?? null,
-    text: row.textContent,
-    zoneLinks: [...row.querySelectorAll("a.row-note")].map(link => link.textContent),
-    conflictItems: row.querySelectorAll(".zone-conflicts li").length,
+  name, [...document.querySelectorAll(`${selector} .entry`)].map(entry => ({
+    id: entry.id,
+    focusKey: entry.dataset.focusKey,
+    port: entry.querySelector(".entry-port .port")?.textContent ?? null,
+    bind: entry.querySelector(".entry-port .bind")?.textContent ?? null,
+    state: entry.querySelector(".entry-facts .state-line .state")?.textContent ?? null,
+    text: entry.textContent,
+    zoneLinks: [...entry.querySelectorAll("a.row-note")].map(link => link.textContent),
+    conflictItems: entry.querySelectorAll(".zone-conflicts li").length,
   }))]))"""
 # Bidirectional isolate characters are removed from both sides of a text comparison, so that
 # the check does not depend on whether the renderer or the fixture carries them.
@@ -99,16 +100,16 @@ class ScaleChecks:
             for section in SECTIONS:
                 self.assertEqual(len(shown[section]), expected["sections"][section]["entries"], section)
             for section in ("apps", "services_and_singles", "leases", "unclaimed"):
-                want = {(str(e["port"]), e["bind"], STATE_LABELS.get(e["state"]) if section != "unclaimed" else None)
+                want = {(str(e["port"]), e["bind"], STATE_LABELS[e["state"]])
                         for e in expected["entries"].values() if e["section"] == section}
                 got = {(row["port"], row["bind"], row["state"]) for row in shown[section]}
                 self.assertEqual(got, want, section)
             unknown = [row for section in ("apps", "services_and_singles", "leases") for row in shown[section]
                        if row["state"] == STATE_LABELS["unknown"]]
             self.assertEqual(len(unknown), len(expected["named"]["unknown_status"]))
-            self.assertEqual(await page.locator("#app-groups article.panel").count(),
+            self.assertEqual(await page.locator("#app-groups article.group").count(),
                              expected["sections"]["apps"]["groups"])
-            self.assertEqual(await page.locator("#lease-rows article.panel").count(),
+            self.assertEqual(await page.locator("#lease-rows article.group").count(),
                              expected["sections"]["leases"]["stacks"])
             for name, count in expected["drift"].items():
                 await expect(page.locator(f'[data-drift="{name}"] [data-count]')).to_have_text(str(count))
@@ -151,7 +152,7 @@ class ScaleChecks:
         async with self.console_page() as page:
             await page.set_viewport_size(DENSITY_VIEWPORT)
             await open_scale_console(page, self.troll, expected)
-            density = await measure_table_density(page)
+            density = await measure_entry_density(page)
             for section, figures in density.items():
                 self.assertEqual(figures["entries"], expected["sections"][section]["entries"], section)
                 self.assertGreater(figures["row_height_median"], 0, section)
