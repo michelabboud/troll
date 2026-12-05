@@ -110,6 +110,17 @@ approve specific leases you manage.
 troll sweep
 ```
 
+## Preview a legacy import
+
+`troll import-legacy <dir>` previews the import report. **Live listeners in
+the lease range** lists legacy claims whose port is inside the configured
+lease range and has a TCP listener. **Unknown listener state in the lease
+range** lists in-range claims whose listener check returned an error, with
+the error text. Both sections show the claim's source, port and project. The
+same claim can also appear in its import category.
+
+The [JSON reference](json-output.md#import-legacy) shows the report fields.
+
 ## Edit an entry
 
 ```sh

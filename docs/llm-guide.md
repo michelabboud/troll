@@ -63,6 +63,11 @@ processes.
 
 Registry command exit codes are 0 for success, 1 for failure, 2 for usage errors, 3 for refusal, and 4 for a registry lock timeout. After spawning, `troll with` normally returns the child's code. Run `troll --llm-guide --full` for the manual and see `docs/guides/json-output.md` in the troll repository for every response field.
 
+`troll import-legacy <dir> --json` lists legacy claims with a TCP listener in
+the configured lease range under `live_lease_range_claims`. It lists in-range
+claims whose listener check failed under `unknown_lease_range_claims` with
+`listener_check_error`.
+
 If `troll init` or `troll init --yes` finds a service with an unknown startup registry at a candidate port, it exits 3 (`ServiceIdentityUnknown`). The registry can be unknown for a service of any version, not only an older one: the status file omits `registry_home` whenever troll could not resolve or represent that path. It may create an empty registry lock file. Report the port and PID to the operator and leave the service running. The diagnostic verifies a listener. The operator must establish ownership and the startup registry from the original launch details before following the service recovery procedure in `RUNBOOK.md`. `init --yes` keeps an existing configuration. Init refuses the listening port when the service reports a different registry.
 
 On Unix, a SIGINT, SIGTERM or SIGHUP observed at the final startup check cancels `troll with` before spawn. It attempts to release any lease it acquired and exits with 128 plus the signal number. If release fails, use the port and `leased_at` reported for your own `troll with` invocation in `troll release <port> --leased-at <leased_at>`, or let the lease expire. The guarded release leaves any process on the port running.

@@ -2,9 +2,10 @@ use std::{fs, path::Path};
 
 use time::{Date, Month, OffsetDateTime, SignedDuration};
 use troll_core::{
-    ClaimRequest, DEFAULT_BIND, Lease, OperationError, Permanent, ProbeError, ProcessCheck,
-    Refused, Registry, Role, SystemClock, UpdateError, claim, claim_batch,
-    legacy::{Candidate, Input, Record},
+    ClaimRequest, DEFAULT_BIND, DEFAULT_LEASE_RANGE, Lease, LeaseRequest, ListenerCheck,
+    OperationError, Permanent, Policy, ProbeError, ProcessCheck, Refused, Registry, Role,
+    SystemClock, UpdateError, claim, claim_batch, lease,
+    legacy::{Candidate, Input, Record, Report},
 };
 
 mod common;
@@ -26,6 +27,93 @@ impl ProcessCheck for ScriptedProcesses {
     }
 }
 
+struct SilentListeners;
+
+impl ListenerCheck for SilentListeners {
+    fn is_listening(&self, _port: u16) -> Result<bool, ProbeError> {
+        Ok(false)
+    }
+}
+
+struct LeaseRangeListeners;
+
+impl ListenerCheck for LeaseRangeListeners {
+    fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
+        match port {
+            21001 | 21004 => Ok(true),
+            21002 => Err(ProbeError::new("listener scan incomplete")),
+            21003 => Ok(false),
+            _ => panic!("unexpected listener probe for {port}"),
+        }
+    }
+}
+
+#[test]
+fn reports_lease_range_listeners_and_unknowns_without_changing_allocation() {
+    let policy = Policy {
+        lease_range: 21001..=21003,
+        ..Policy::default()
+    };
+    let mut input = Input::default();
+    for (file, port) in [
+        ("listening.toml", 21001),
+        ("unknown.toml", 21002),
+        ("silent.toml", 21003),
+        ("outside.toml", 21004),
+    ] {
+        input.parse_toml(
+            file,
+            &format!("port = {port}\nproject = 'preview'\nservice = 'Preview'\npid = 123"),
+        );
+    }
+    let registry = Registry::default();
+    let report = input.classify(
+        &registry,
+        &policy.lease_range,
+        &LeaseRangeListeners,
+        &ScriptedProcesses,
+        start_ticks,
+    );
+
+    let [live] = report.live_lease_range_claims.as_slice() else {
+        panic!("expected one live claim inside the lease range, got {report:?}");
+    };
+    assert_eq!(live.port, 21001);
+    assert_eq!(live.source.file, "listening.toml");
+    let [unknown] = report.unknown_lease_range_claims.as_slice() else {
+        panic!("expected one unknown claim inside the lease range, got {report:?}");
+    };
+    assert_eq!(unknown.claim.port, 21002);
+    assert_eq!(unknown.claim.source.file, "unknown.toml");
+    assert_eq!(unknown.listener_check_error, "listener scan incomplete");
+    assert_eq!(
+        report
+            .permanent_candidates
+            .iter()
+            .map(|claim| claim.port)
+            .collect::<Vec<_>>(),
+        [21001, 21002, 21003, 21004]
+    );
+
+    let home = common::TestHome::new();
+    let allocated = lease(
+        &home.store(),
+        &policy,
+        &LeaseRangeListeners,
+        &SystemClock,
+        LeaseRequest {
+            project: "new-preview".into(),
+            purpose: "Preview".into(),
+            holder: "test-holder".into(),
+            holder_pid: None,
+            duration: None,
+            bind: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(allocated.port, 21003);
+}
+
 fn start_ticks(pid: u32) -> Result<Option<u64>, ProbeError> {
     match pid {
         123 => Ok(Some(501)),
@@ -33,6 +121,16 @@ fn start_ticks(pid: u32) -> Result<Option<u64>, ProbeError> {
         901 => Ok(None),
         _ => panic!("unexpected process identity probe for {pid}"),
     }
+}
+
+fn classify<'a>(input: Input, registry: &'a Registry) -> Report<'a> {
+    input.classify(
+        registry,
+        &DEFAULT_LEASE_RANGE,
+        &SilentListeners,
+        &ScriptedProcesses,
+        start_ticks,
+    )
 }
 
 fn input() -> Input {
@@ -122,7 +220,7 @@ fn classifies_anonymised_legacy_shapes_and_preserves_locations() {
         }],
         ..Registry::default()
     };
-    let report = input().classify(&registry, &ScriptedProcesses, start_ticks);
+    let report = classify(input(), &registry);
 
     let rows = &report.permanent_candidates;
     assert_eq!(
@@ -311,7 +409,7 @@ fn table_valued_process_fields_are_invalid_in_a_flat_claim() {
         );
         input.parse_toml("valid.toml", "port = 8123\nservice = 'Example UI'");
         let registry = Registry::default();
-        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+        let report = classify(input, &registry);
         assert!(report.permanent_candidates.is_empty(), "{report:?}");
         assert!(report.skipped.is_empty(), "{report:?}");
         let [conflict] = report.conflicts.as_slice() else {
@@ -331,7 +429,7 @@ fn assert_mixed_toml(text: &str, sections: [Option<&str>; 2]) {
     let mut input = Input::default();
     input.parse_toml("mixed.toml", text);
     let registry = Registry::default();
-    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    let report = classify(input, &registry);
     assert!(report.unparseable.is_empty());
     assert!(report.skipped.is_empty());
     assert_eq!(
@@ -368,7 +466,7 @@ fn markdown_without_fence_markers_only_imports_column_zero_claims() {
     );
 
     let registry = Registry::default();
-    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    let report = classify(input, &registry);
     assert_eq!(
         report
             .permanent_candidates
@@ -387,7 +485,7 @@ fn markdown_with_fence_markers_and_no_readable_port_gets_one_file_diagnostic() {
         input.parse_markdown("example.md", &format!("{marker}\n- **mistyped**\n"));
 
         let registry = Registry::default();
-        let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+        let report = classify(input, &registry);
         assert!(report.permanent_candidates.is_empty());
         let [diagnostic] = report.unparseable.as_slice() else {
             panic!("expected one file diagnostic for {marker:?}, got {report:?}");
@@ -431,7 +529,7 @@ fn fenced_markdown_disputes_every_readable_permanent_port() {
     );
 
     let registry = Registry::default();
-    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    let report = classify(input, &registry);
     assert_eq!(
         report
             .permanent_candidates
@@ -490,7 +588,7 @@ fn toml_release_status_requires_a_word_boundary() {
     );
 
     let registry = Registry::default();
-    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    let report = classify(input, &registry);
     let [candidate] = report.permanent_candidates.as_slice() else {
         panic!("expected exactly one permanent candidate");
     };
@@ -508,7 +606,7 @@ fn malformed_markdown_with_a_readable_port_disputes_it() {
     input.parse_markdown("example.md", "- **8123** — Missing a service name.");
     input.parse_toml("example.toml", "port = 8123\nservice = 'Example UI'");
     let registry = Registry::default();
-    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    let report = classify(input, &registry);
     assert!(report.permanent_candidates.is_empty());
     assert_eq!(report.conflicts[0].port, 8123);
     assert_eq!(
@@ -550,9 +648,13 @@ fn malformed_process_fields_leave_claims_classifiable() {
         "#,
     );
     let registry = Registry::default();
-    let report = input.classify(&registry, &ScriptedProcesses, |_| {
-        panic!("no row has both a readable PID and readable start ticks")
-    });
+    let report = input.classify(
+        &registry,
+        &DEFAULT_LEASE_RANGE,
+        &SilentListeners,
+        &ScriptedProcesses,
+        |_| panic!("no row has both a readable PID and readable start ticks"),
+    );
 
     assert!(report.unparseable.is_empty(), "{report:?}");
     let [released, ephemeral, stopped] = report.dead_claims.as_slice() else {
@@ -620,7 +722,7 @@ fn checks_start_ticks_and_release_state_before_importing_records() {
         "#,
     );
     let registry = Registry::default();
-    let report = input.classify(&registry, &ScriptedProcesses, start_ticks);
+    let report = classify(input, &registry);
 
     assert!(report.permanent_candidates.is_empty());
     assert_eq!(

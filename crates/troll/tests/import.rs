@@ -174,7 +174,9 @@ fn default_and_explicit_dry_run_report_without_writes() {
     assert_eq!(
         report["summary"],
         json!({
-            "permanent_candidates": 9, "dead_claims": 3, "unparseable": 3, "conflicts": 2,
+            "permanent_candidates": 9, "dead_claims": 3,
+            "live_lease_range_claims": 0, "unknown_lease_range_claims": 0,
+            "unparseable": 3, "conflicts": 2,
             "already_registered": 1, "skipped": 1,
         }),
     );
@@ -209,6 +211,93 @@ fn default_and_explicit_dry_run_report_without_writes() {
     assert_eq!(report["skipped"][0]["source"]["file"], "README.md");
     assert_eq!(bytes_in(&fixture.legacy), legacy);
     assert_eq!(bytes_in(&fixture.registry), registry);
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn reports_listeners_and_unknowns_in_the_configured_lease_range() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(&fixture.registry).unwrap();
+    fs::write(
+        fixture.registry.join("config.toml"),
+        "lease_range = [21001, 21002]\n",
+    )
+    .unwrap();
+    for (file, port) in [
+        ("listening.toml", 21001),
+        ("silent.toml", 21002),
+        ("outside.toml", 21003),
+    ] {
+        fs::write(
+            fixture.legacy.join(file),
+            format!("port = {port}\nproject = 'preview'\nservice = 'Preview'\n"),
+        )
+        .unwrap();
+    }
+
+    let root = fixture.root.path().join("proc");
+    let range = root.join("sys/net/ipv4/ip_local_port_range");
+    fs::create_dir_all(range.parent().unwrap()).unwrap();
+    fs::write(range, "32768\t60999\n").unwrap();
+    fs::create_dir(root.join("net")).unwrap();
+    let table = root.join("net/tcp");
+    let sockets = concat!(
+        "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n",
+        "   0: 00000000:5209 00000000:0000 0A 0:0 0:0 0 1000 0 1\n",
+        "   1: 00000000:520B 00000000:0000 0A 0:0 0:0 0 1000 0 2\n",
+    );
+    fs::write(&table, sockets).unwrap();
+    let run = |args: &[&str]| {
+        let out = fixture
+            .command()
+            .args(args)
+            .env("TROLL_TEST_PROC_ROOT", &root)
+            .output()
+            .unwrap();
+        assert_status(&out, 0);
+        out
+    };
+
+    let out = run(&["--json"]);
+    assert!(out.stderr.is_empty());
+    let report = json_reply(&out.stdout);
+    let live = json!([{
+        "source": {"file": "listening.toml", "entry": 1},
+        "port": 21001,
+        "project": "preview",
+    }]);
+    assert_eq!(report["live_lease_range_claims"], live);
+    assert_eq!(report["unknown_lease_range_claims"], json!([]));
+    assert_eq!(report["summary"]["live_lease_range_claims"], 1);
+    assert_eq!(report["summary"]["unknown_lease_range_claims"], 0);
+
+    fs::write(&table, format!("{sockets}unreadable row\n")).unwrap();
+    let out = run(&["--apply", "--json"]);
+    let report = json_reply(&out.stdout);
+    assert_eq!(report["live_lease_range_claims"], live);
+    assert_eq!(
+        report["unknown_lease_range_claims"],
+        json!([{
+            "source": {"file": "silent.toml", "entry": 1},
+            "port": 21002,
+            "project": "preview",
+            "listener_check_error": "listener scan was incomplete (1 unreadable rows)",
+        }]),
+    );
+    assert_eq!(report["summary"]["unknown_lease_range_claims"], 1);
+    assert_eq!(
+        ports(&json_reply(&out.stderr)["written"]),
+        [21001, 21002, 21003]
+    );
+
+    let out = run(&[]);
+    let human = String::from_utf8(out.stdout).unwrap();
+    assert!(human.contains(
+        "Live listeners in the lease range (1)\n  \"listening.toml\" entry 1 · port 21001 for \"preview\""
+    ));
+    assert!(human.contains(
+        "Unknown listener state in the lease range (1)\n  \"silent.toml\" entry 1 · port 21002 for \"preview\" · \"listener scan was incomplete (1 unreadable rows)\""
+    ));
 }
 
 #[test]
