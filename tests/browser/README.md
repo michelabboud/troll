@@ -40,4 +40,18 @@ advances the page clock through polling ticks. Successful preflight reads and
 the confirmed release in these timing tests reach the fixture service. The
 listener filter and endpoint join use synthetic API responses.
 
+`scale_fixture.py` seeds a registry through the CLI in the same isolated
+environment: a `small` case of 15 port entries and a `dense` case of 120. They
+hold app components, single claims, services (one shared by 12 projects),
+leases, stacks of one and several members, overlapping red zones, and
+synthetic hostile, long and bidirectional text. `with running_scale_troll(DENSE)
+as (troll, expected)` yields the fixture and a plain dict of expected counts,
+entries and states. `open_scale_console(page, troll, expected)` serves the
+fixture's controlled listener view (including unknown status and the
+unregistered sockets) through route-controlled `/api/v1/ports` and
+`/api/v1/drift` reads; the registry rows themselves come from the service.
+`test_scale_fixture.py` checks the expectations against the API and the served
+page. `python tests/browser/scale_fixture.py` prints the table-layout density
+measurement recorded in the [density baseline](../../docs/reviews/2026-12-05-console-density-baseline.md).
+
 [Dependency vetting](../../docs/reports/console-browser-test-tooling.md) · [Batch E ruling](../../docs/reviews/2026-12-04-batch-E-review.md#the-ruling--batch-e-is-ruled-2026-12-05)
