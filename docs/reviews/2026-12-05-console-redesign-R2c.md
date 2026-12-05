@@ -73,3 +73,37 @@ files. Both seats then re-review the fixes.
   8080).
 - The Masthead and MetricTile previews still use the old markup; task 10.2
   owns them.
+
+## Re-review of the fixes — 2026-12-05
+
+**Target commit:** `41c608b` (task R2cd-F, merged into `redesign/r1-2` as
+`3644280` with no other change) · **Base:** `be7ee05`
+
+One re-review covered the fixes for both batches R2c and R2d. Claude filled
+both seats, by Michel's word on 2026-12-05, each in its own headless process
+with a fresh context, read-only except for its two output files. Neither saw
+the other's findings.
+
+| Seat | Reviewer | Effort | Reached through | Result |
+|---|---|---|---|---|
+| Deep (Strong tier) | Claude Opus 5.5, substituting for Ari | xhigh | `claude -p` | success · 12,100,356 cached + 243,150 in / 60,719 out · 675 s |
+| Mechanical | Claude Sonnet 5.5, substituting for Ari | high | `claude -p` | success · 4,683,863 cached + 472,873 in / 53,065 out · 469 s |
+
+Host evidence at `41c608b` (the developer): `just ci` 26 suites, 562 passed,
+0 failed; browser suite 107 tests OK.
+
+**Verdict of both seats: holds.** Every blocking row is closed, and each
+strengthened test fails on the regression its row describes. Both seats
+accept the developer's calls.
+The deep seat finds every R2c row closed. The mechanical seat finds m5
+partly closed (row RH1 below).
+
+**Batch R2c is ruled, 2026-12-05.** The findings below were validated against
+the source at `41c608b`. None blocks, and all go to task R2-F2 on the line.
+
+| # | Seat | Finding | Ruling |
+|---|---|---|---|
+| RH1 | mech | The List actions check (`scrollWidth <= clientWidth`) cannot see buttons spilling past the column's start edge: the row is end-aligned and does not wrap, and overflow past the start edge does not add to `scrollWidth`. Reasoned, not run. | Fix: assert each button's edges lie within its actions column; confirm by narrowing the column once. |
+| Rm1 | mech | Deleting the Listening now note removed the only measurement of the ordinary (not urgent) summary note's colour. | Fix: measure the leases note in its non-urgent state; update the record's palette counts. |
+| Rm2 | mech | No test holds the bind in a component dialog title on a shared port. | Fix: two component claims on two binds of one port; assert both titles. |
+| Rm3 | both | Test text that overstates: the standalone-leases test name still says a region on both screens; the search comment says `atlas` only matches by project, but one expected row also matches by purpose and stack; a shared-port comment says two claims would collide without the bind. | Rename the test; correct or delete the comments. |

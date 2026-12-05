@@ -79,3 +79,41 @@ R2c's rows, then both seats re-review the fixes.
   plan's "two-line entries"; the count rule holds, and the record reports it.
 - The sweep row's valid guard request carries no leases, so for that row only
   the status code proves the guard.
+
+## Re-review of the fixes — 2026-12-05
+
+**Target commit:** `41c608b` (task R2cd-F, merged into `redesign/r1-2` as
+`3644280` with no other change) · **Base:** `be7ee05`
+
+One re-review covered the fixes for both batches R2c and R2d. Claude filled
+both seats, by Michel's word on 2026-12-05, each in its own headless process
+with a fresh context, read-only except for its two output files. Neither saw
+the other's findings.
+
+| Seat | Reviewer | Effort | Reached through | Result |
+|---|---|---|---|---|
+| Deep (Strong tier) | Claude Opus 5.5, substituting for Ari | xhigh | `claude -p` | success · 12,100,356 cached + 243,150 in / 60,719 out · 675 s |
+| Mechanical | Claude Sonnet 5.5, substituting for Ari | high | `claude -p` | success · 4,683,863 cached + 472,873 in / 53,065 out · 469 s |
+
+Host evidence at `41c608b` (the developer): `just ci` 26 suites, 562 passed,
+0 failed; browser suite 107 tests OK.
+
+**Verdict of both seats: holds.** Every blocking row is closed, and each
+strengthened test fails on the regression its row describes. Both seats
+accept the developer's calls.
+The deep seat finds every R2d row closed. The mechanical seat finds m2
+partly closed (row Rm1 below).
+
+**Batch R2d is ruled, 2026-12-05.** The findings below were validated against
+the source at `41c608b`. None blocks, and all go to task R2-F2 on the line.
+
+| # | Seat | Finding | Ruling |
+|---|---|---|---|
+| Rm1 | mech | The browser check record's Row 2 preface says every page-driven write test compares the full request and reads back with `troll list --json`; several listed tests compare less or read back over HTTP. | Scope the sentence to the tests that use `assert_write`, or delete it. |
+| Rm2 | deep | The keyboard test operates the last lease, not the last unregistered socket, whose Claim form is prefilled with its port and bind. | Add the last unregistered socket as a third keyboard target, asserting the prefilled fields and focus return. |
+| Rm3 | both | The record's "Product failures" sentence names `bb2c427`; the header reports the R2cd-F run. | Name the run the record reports. |
+| Rm4 | both | The record describes the task 9.5 run's untracked log (the merged line). | Delete the clause. |
+
+Informational: the startup-read check waits a fixed 0.5 s after running the
+clock, so a late extra read on a slow host would make it pass, not flake;
+the listener recorder sees only node and window targets.
