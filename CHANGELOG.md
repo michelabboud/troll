@@ -49,6 +49,12 @@
 - Correction to 0.0.79 (2026-12-05): the palette test checks the table in
   [`docs/design/console-design-system/project/accessibility.md`](docs/design/console-design-system/project/accessibility.md),
   not `docs/design/console-redesign/README.md`.
+- The console guide states what a shared-service release from the console
+  sends (`force_shared=true`, after the confirmation lists the dependent
+  projects), when the stale-edit refusal appears, what **Review draft on
+  current version** and **Use current values** each do, that the save button
+  stays disabled until one is chosen, and that an open claim edit keeps the
+  title it opened with until a refused save reads the entry again.
 
 ## 0.0.86 — 2026-12-05
 

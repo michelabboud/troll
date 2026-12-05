@@ -185,6 +185,10 @@ dialogs for a single claim, a component and a single lease say: `Anything
 listening on this port keeps running. Troll never stops or signals it.` The
 dialogs for an app and a stack list the ports and say: `Anything listening on
 any of the listed ports keeps running. Troll never stops or signals it.`
+When a claim or component lists dependent projects, its confirmation shows
+them after `Used by` and adds `Review its dependent projects below.`
+**Confirm removal** then sends the release with `force_shared=true`, the
+console's form of the command line's `--force-shared`.
 **Release app** also asks you to type the app name. If the target changes
 while a confirmation is open, the dialog says so, shows the changes and keeps
 its confirm button disabled until you choose **Review updated details**.
@@ -277,8 +281,10 @@ zones, the lease range and the operating system's ephemeral range. See the
 | 3. Use the assigned ports. | Read the component names and ports on the app's entries. Use a component's **Edit** action to add its web scheme and path if it serves a page. | `troll env console-demo-app` prints assignments such as `PORT_FRONTEND=10000` for your shell or `.env` file. Set a link with `troll app edit console-demo-app frontend --web /`. |
 | 4. Remove the `db` component, then release the app. | Choose **Remove** on the `db` entry (its name is `Remove component console-demo-app component db on port N`), review its port, project and description in the dialog, then choose **Confirm removal**. Use **Release app**, review the remaining members and type `console-demo-app` to confirm. | `troll app remove console-demo-app db --if-tag "$COMPONENT_TAG"` removes that component. `troll app release console-demo-app --confirm console-demo-app --if-tag "$APP_TAG"` releases the remaining members. |
 
-If you manage a shared service with dependents, review the service and those
-projects before adding `--force-shared` to a single release. For a standalone
+On the command line, a single release of a shared service with dependents
+needs `--force-shared`; review the service and those projects before adding
+it. The console's release of such a claim is described under
+[Use the action buttons](#use-the-action-buttons). For a standalone
 claim, confirm it with `troll check <port>` and use
 `troll release <port> --if-tag <tag> --force-shared` with that claim's tag.
 For a labeled component, add `--force-shared` to its guarded `troll app remove`
@@ -374,7 +380,9 @@ the last successful read, and **Refresh now** reads at once. Confirm you are on
 the console tab you want to pause, then use **Pause refresh** to pause its
 automatic polling. The service, other tabs and any open form stay active, and
 **Refresh now** still reads. **Resume refresh** restarts polling in that tab.
-An open form keeps its draft and original tag while the entries update.
+An open form keeps its draft, its original tag and its title while the
+entries update. For a claim, the title names the service description read
+when the form opened.
 Successful changes refresh the entries even while polling is paused.
 If a read fails, the last successful entries stay visible with dashed outlines,
 and a message reads, for example, `Could not refresh the registry. Showing
@@ -382,17 +390,29 @@ stale data from the last successful refresh.` Use **Retry** to fetch them
 again. While the data is stale, opening an action first tries a fresh read and
 stops with a message if that read fails.
 
-If you see a message such as `entry tag for port 8123 is stale`, someone
-changed the entry after you opened the form. Troll refused the save and
-the console reloads the entry alongside your draft. Compare the values,
-choose **Review draft on current version**, then save if your edit still
-makes sense. Where **Use current values** is available, confirm the entry and
-compare its current values with your draft. Copy any draft text you need
-before choosing that option. It replaces the open draft and leaves the saved
-entry and other forms alone. If the entry is gone, copy any draft text you
-need before closing the form. Closing it leaves the registry alone. On the
-command line, re-read the entry with `troll check` and use the fresh tag for
-the next edit.
+An edit form sends the tag it read when it opened, and Troll compares it
+with the entry's current tag when you click **Save claim**, **Save lease** or
+**Save zone**. If they differ, Troll refuses the save with a message such as
+`entry tag for port 8123 is stale`. The console then reads the entry again.
+If the entry is still there, the console updates the dialog title from it and
+shows the changed fields of a claim under **Changes since last review**, or
+the entry's **Current values** otherwise. The status reads `Compare these
+values with your draft, then review the draft on the current version to
+resume.` The save button stays disabled until you choose one of two buttons:
+
+- **Review draft on current version** keeps your draft and takes the entry
+  just read, with its tag, as the version the save edits.
+- **Use current values** replaces the draft with the entry's current values.
+  Copy any draft text you need before choosing it. It leaves the saved entry
+  and other forms alone.
+
+Either button shows `Current version reviewed. Save to submit the draft.` and
+enables the save button. If the entry is gone, the dialog says `The entry is
+gone. Your draft is still in the form.` and the save button stays disabled.
+Copy any draft text you need before closing the form. Closing it leaves the
+registry alone. On the command line, re-read a claim or lease with
+`troll check` and pass the fresh tag to `troll edit` or `troll lease-edit`
+with `--tag`.
 
 A confirmation for a release, a removal, a zone change or a sweep has no draft
 to keep, and it reads the registry again before it sends anything. If the
