@@ -113,6 +113,45 @@ mod tests {
         }
     }
 
+    // Registry names become element IDs after a fixed prefix. No static ID in
+    // the page may start with one of those prefixes, or a name could
+    // reproduce it.
+    #[test]
+    fn registry_derived_ids_cannot_repeat_a_static_id() {
+        let prefixes = [
+            ("permanent-port-", "`${tier}-port-${"),
+            ("lease-port-", "`${tier}-port-${"),
+            ("unregistered-socket-", "`unregistered-socket-${"),
+            ("zone-row-", "`zone-row-${"),
+            ("app-group-", "`app-group-${"),
+            ("stack-group-", "`stack-group-${"),
+            ("apps-project-", "`apps-project-${"),
+            ("apps-claims-", "`apps-claims-${"),
+            ("apps-leases-", "`apps-leases-${"),
+            ("field-", "`field-${"),
+        ];
+        for (_, source) in prefixes {
+            assert!(
+                SCRIPT.contains(source) || ACTIONS.contains(source),
+                "missing ID builder {source}"
+            );
+        }
+        let ids: Vec<_> = INDEX
+            .split(" id=\"")
+            .skip(1)
+            .map(|rest| rest.split_once('"').expect("unterminated id").0)
+            .collect();
+        assert!(ids.contains(&"project-rows"), "static IDs not found");
+        for id in ids {
+            for (prefix, _) in prefixes {
+                assert!(
+                    !id.starts_with(prefix),
+                    "static ID {id} starts with the dynamic prefix {prefix}"
+                );
+            }
+        }
+    }
+
     // The threat sketch admits only the two display enums to browser storage.
     #[test]
     fn browser_storage_holds_only_display_preferences() {

@@ -77,6 +77,8 @@ let active = null;
 // names an entry or group to focus once it is rendered.
 let screen = "console";
 let pendingTarget = null;
+// A popstate that arrives while an action dialog is open waits for it to close.
+let locationDeferred = false;
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -502,8 +504,10 @@ function renderApps(match) {
     "No unregistered listeners.");
 }
 
+// Registry-derived IDs start with a prefix that no static ID in index.html
+// starts with, so a project, label or group name cannot reproduce one.
 function projectId(project) {
-  return `project-${project}`;
+  return `apps-project-${project}`;
 }
 
 function counted(count, singular, plural) {
@@ -544,7 +548,7 @@ function projectSection(project, permanent, leases, match) {
   header.append(identity, controls);
   section.append(header);
   if (permanent.length) {
-    section.append(projectPart(`claims-of-${id}`, "Claims",
+    section.append(projectPart(`apps-claims-${project}`, "Claims",
       [entryList(permanent.map(row => permanentEntry(row, true, match)))]));
   }
   if (leases.length) {
@@ -552,7 +556,7 @@ function projectSection(project, permanent, leases, match) {
       .map(rows => stackPanel(rows, match, true));
     const solo = leases.filter(row => !row.group).map(row => leaseEntry(row, true, match));
     if (solo.length) parts.push(entryList(solo));
-    section.append(projectPart(`leases-of-${id}`, "Leases", parts));
+    section.append(projectPart(`apps-leases-${project}`, "Leases", parts));
   }
   return section;
 }
@@ -943,24 +947,32 @@ function navigate(href) {
   applyLocation();
 }
 
+// The target is used at most once: it never fires on a later render.
 function revealPendingTarget() {
-  if (!pendingTarget || active) return;
+  if (!pendingTarget) return;
   const id = pendingTarget;
   pendingTarget = null;
-  revealTarget(id);
+  if (!active) revealTarget(id);
 }
 
-// Focus a rendered entry or group heading, clearing filters that hide it.
+// Focus a rendered entry or group heading. Filters are cleared only when the
+// target exists on this screen and they hide it; a target that names nothing
+// on this screen leaves the filters and focus as they were.
 function revealTarget(id) {
   const shown = node => registryRows.contains(node) && !node.closest("[hidden]");
   if (!shown(byId(id))) {
+    const filters = [driftFilter, kindSelect.value, listenerSelect.value];
     driftFilter = null;
     kindSelect.value = "all";
     listenerSelect.value = "all";
     renderRegistry();
+    if (!shown(byId(id))) {
+      [driftFilter, kindSelect.value, listenerSelect.value] = filters;
+      renderRegistry();
+      return;
+    }
   }
   const target = byId(id);
-  if (!shown(target)) return;
   target.scrollIntoView({ block: "nearest" });
   target.focus({ preventScroll: true });
 }

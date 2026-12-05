@@ -8,8 +8,10 @@
   and its leases, with stacks grouped by their ID, and a **No claim** section
   for unregistered listeners. **Release app** appears only on a project in the
   `/api/v1/apps` member set and confirms that set; a project with only leases
-  has no app-wide action. Back and Forward switch screens, and a URL fragment
-  names an entry or group heading to focus. Console app and stack groups have
+  has no app-wide action. Back and Forward switch screens; while an action
+  dialog is open, the switch waits until the dialog closes. A URL fragment
+  names an entry or group heading to focus, and a fragment that names no
+  rendered entry leaves the filters unchanged. Console app and stack groups have
   a **Show in Apps** link to the same group.
 - Correction to 0.0.79 (2026-12-05): the palette test checks the table in
   [`docs/design/console-design-system/project/accessibility.md`](docs/design/console-design-system/project/accessibility.md),

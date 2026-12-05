@@ -179,6 +179,14 @@ function closeAction() {
   dialog.close();
   renderAccess();
   restoreFocus(opener);
+  if (locationDeferred) {
+    // Back or Forward moved the address while the dialog was open. Show that
+    // screen now: its fragment target takes focus, otherwise the opener's
+    // identity on the new screen, otherwise the main region.
+    locationDeferred = false;
+    applyLocation();
+    if (document.activeElement === document.body) byId("console").focus({ preventScroll: true });
+  }
 }
 
 function formValues(formNode) {
@@ -1220,9 +1228,15 @@ for (const link of document.querySelectorAll("#screen-nav [data-screen]")) {
     navigate(link.getAttribute("href"));
   });
 }
-// Back, Forward and fragment changes all fire popstate. When the focused
-// control left with the previous screen, focus moves to the main region.
+// Back, Forward and fragment changes all fire popstate. While an action
+// dialog is open the screen under it stays as it is, with the draft, and
+// closeAction applies the address. When the focused control left with the
+// previous screen, focus moves to the main region.
 window.addEventListener("popstate", () => {
+  if (active) {
+    locationDeferred = true;
+    return;
+  }
   applyLocation();
   if (!active && document.activeElement === document.body) byId("console").focus({ preventScroll: true });
 });

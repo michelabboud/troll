@@ -55,8 +55,9 @@ targets, Back and Forward, keyboard switching without requests, one routing
 call per traversal, project sections with claims and leases, the Release app
 scope and its absence on a lease-only project, the group filter's context and
 match marks, the stack, component, project and zone jumps between screens,
-rows present in only one of the `/ports` and `/apps` reads, and density and
-focus. `LiveViewTests` releases the seeded claim from List through the live
+rows present in only one of the `/ports` and `/apps` reads, density and
+focus, project names such as `rows` against the page's static IDs, filters
+kept when a fragment names a removed entry, and Back under an open dialog. `LiveViewTests` releases the seeded claim from List through the live
 service. `LiveAppsTests` adds a lease to the seeded app, releases the app from
 the Apps screen and reads back that its claims are gone and its lease remains.
 
