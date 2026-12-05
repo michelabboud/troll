@@ -133,6 +133,11 @@ class LiveMutationCase(ConsoleTestCase):
         zones = [zone for zone in self.cli_json("zone", "list")["zones"] if zone["label"] == label]
         return zones[0] if zones else None
 
+    def record_writes(self, page):
+        writes = []
+        page.on("request", lambda request: request.method in WRITE_METHODS and writes.append(request))
+        return writes
+
     async def open_paused(self, page, path=""):
         reply = await page.goto(self.troll.origin + path)
         self.assertEqual(reply.status, 200)
@@ -188,8 +193,7 @@ class LiveWriteTests(LiveMutationCase):
     async def test_claim_create_edit_and_release(self):
         port, project = CLAIM_PORT + 20, "mutation-claim"
         async with self.console_page() as page:
-            writes = []
-            page.on("request", lambda request: request.method in WRITE_METHODS and writes.append(request))
+            writes = self.record_writes(page)
             await self.open_paused(page)
             dialog = await self.open_dialog(page, "Claim port", "Claim port")
             await field(dialog, "port").fill(str(port))
@@ -237,6 +241,7 @@ class LiveWriteTests(LiveMutationCase):
         name = "mutation-app"
         path = f"/api/v1/apps/{name}"
         async with self.console_page() as page:
+            writes = self.record_writes(page)
             await self.open_paused(page)
             dialog = await self.open_dialog(page, "Reserve app", "Reserve app")
             await field(dialog, "app").fill(name)
@@ -279,10 +284,12 @@ class LiveWriteTests(LiveMutationCase):
             await self.expect_success(page, dialog, f"Released app {name}.")
             self.assertIsNone(self.app(name))
             self.assertEqual([row for row in self.claims() if row["project"] == name], [])
+            self.assertEqual(len(writes), 4)
 
     async def test_lease_take_edit_renew_and_release_use_the_created_identity(self):
         project, holder_pid = "mutation-lease", os.getpid()
         async with self.console_page() as page:
+            writes = self.record_writes(page)
             await self.open_paused(page)
             dialog = await self.open_dialog(page, "Take lease", "Take lease")
             await field(dialog, "project").fill(project)
@@ -341,10 +348,12 @@ class LiveWriteTests(LiveMutationCase):
                               query={"leased_at": [leased_at]})
             await self.expect_success(page, dialog, "Lease released.")
             self.assertIsNone(self.lease(port))
+            self.assertEqual(len(writes), 4)
 
     async def test_stack_take_renew_and_release(self):
         project = "mutation-stack"
         async with self.console_page() as page:
+            writes = self.record_writes(page)
             await self.open_paused(page)
             dialog = await self.open_dialog(page, "Take stack", "Take stack")
             await field(dialog, "project").fill(project)
@@ -377,11 +386,13 @@ class LiveWriteTests(LiveMutationCase):
             self.assert_write(sent, "DELETE", f"/api/v1/lease-groups/{group}", if_match=tag)
             await self.expect_success(page, dialog, f"Stack {group} released.")
             self.assertEqual([row for row in self.leases() if row.get("group") == group], [])
+            self.assertEqual(len(writes), 3)
 
     async def test_zone_add_edit_disable_enable_and_remove(self):
         label = "mutation-zone"
         path = f"/api/v1/zones/{label}"
         async with self.console_page() as page:
+            writes = self.record_writes(page)
             await self.open_paused(page)
             dialog = await self.open_dialog(page, "Add zone", "Add red zone")
             await field(dialog, "label").fill(label)
@@ -432,6 +443,7 @@ class LiveWriteTests(LiveMutationCase):
             self.assert_write(sent, "DELETE", path, if_match=previous["tag"])
             await self.expect_success(page, dialog, f"Removed zone {label}")
             self.assertIsNone(self.zone(label))
+            self.assertEqual(len(writes), 5)
 
     async def test_claim_from_a_listener_keeps_it_listening(self):
         listener = net.socket()
@@ -440,6 +452,7 @@ class LiveWriteTests(LiveMutationCase):
         listener.listen()
         port = listener.getsockname()[1]
         async with self.console_page() as page:
+            writes = self.record_writes(page)
             await self.open_paused(page)
             dialog = await self.open_dialog(page, f"Claim unregistered port {port} on {LOOPBACK}", "Claim port")
             await expect(field(dialog, "port")).to_have_value(str(port))
@@ -460,6 +473,7 @@ class LiveWriteTests(LiveMutationCase):
             await expect(entry.get_by_role("button", name=f"Release mutation-listener on port {port}")).to_be_visible()
             await expect(page.locator("#unregistered-rows").get_by_role(
                 "button", name=f"Claim unregistered port {port} on {LOOPBACK}")).to_have_count(0)
+            self.assertEqual(len(writes), 1)
         # The listening socket is still open and accepts a connection.
         with net.create_connection((LOOPBACK, port), timeout=WAIT_SECONDS):
             accepted, _ = listener.accept()
@@ -540,10 +554,20 @@ class LiveConcurrencyTests(LiveMutationCase):
             await self.expect_success(page, dialog, f"Released app {RELEASE_APP}.")
             self.assertIsNone(self.app(RELEASE_APP))
 
+    def replace_lease(self, port, first_start):
+        """Release the lease at `port` and lease the port again: a new start time and tag."""
+        self.troll.cli("release", str(port), "--leased-at", first_start)
+        again = self.cli_json("lease", "--project", "mutation-replaced", "--purpose", "Second lease",
+                              "--for", "1h", "--bind", LOOPBACK)
+        self.assertEqual(again["port"], port, "the allocator did not reuse the released port")
+        self.assertNotEqual(again["leased_at"], first_start)
+        return again
+
     async def test_a_replaced_lease_is_not_released_by_the_reviewed_identity(self):
         reply = self.cli_json("lease", "--project", "mutation-replaced", "--purpose", "First lease",
                               "--for", "1h", "--bind", LOOPBACK)
         port, first_start = reply["port"], reply["leased_at"]
+        reviewed_tag = self.lease(port)["tag"]
         path = f"/api/v1/leases/{port}"
         async with self.console_page() as page:
             await self.open_paused(page)
@@ -552,17 +576,14 @@ class LiveConcurrencyTests(LiveMutationCase):
                 await dialog.get_by_role("button", name="Release lease", exact=True).click()
                 route = await held.route()
                 first = await self.describe(route.request)
-                # The same port is released and leased again: a new start time and tag.
-                self.troll.cli("release", str(port), "--leased-at", first_start)
-                again = self.cli_json("lease", "--project", "mutation-replaced", "--purpose", "Second lease",
-                                      "--for", "1h", "--bind", LOOPBACK)
-                self.assertEqual(again["port"], port, "the allocator did not reuse the released port")
-                self.assertNotEqual(again["leased_at"], first_start)
+                again = self.replace_lease(port, first_start)
                 replaced = self.troll.registry_bytes()
                 async with page.expect_response(lambda reply: reply.request.method == "DELETE") as answer:
                     await route.continue_()
                 refused = await answer.value
-            self.assertEqual(first["query"], {"leased_at": [first_start]})
+            # The held release carries the reviewed tag and start time; the tag check refuses it.
+            self.assert_write(first, "DELETE", path, if_match=reviewed_tag, query={"leased_at": [first_start]})
+            self.assertNotEqual(self.lease(port)["tag"], reviewed_tag)
             self.assertEqual(refused.status, 412)
             self.assertEqual(self.troll.registry_bytes(), replaced)
             await expect(dialog.locator("#dialog-status")).to_have_text(
@@ -571,6 +592,41 @@ class LiveConcurrencyTests(LiveMutationCase):
             await dialog.get_by_role("button", name="Cancel", exact=True).click()
             current = self.lease(port)
             self.assertEqual((current["purpose"], current["leased_at"]), ("Second lease", again["leased_at"]))
+
+    async def test_a_replaced_lease_is_not_renewed_by_the_reviewed_start_time(self):
+        reply = self.cli_json("lease", "--project", "mutation-replaced", "--purpose", "First lease",
+                              "--for", "1h", "--bind", LOOPBACK)
+        port, first_start = reply["port"], reply["leased_at"]
+        path = f"/api/v1/leases/{port}/renew"
+        async with self.console_page() as page:
+            writes = self.record_writes(page)
+            await self.open_paused(page)
+            dialog = await self.open_dialog(page, f"Renew lease on port {port}")
+            await field(dialog, "duration").fill("3h")
+            async with HeldWrite(page, self.troll.origin, path, "POST") as held:
+                await dialog.get_by_role("button", name="Renew lease", exact=True).click()
+                route = await held.route()
+                first = await self.describe(route.request)
+                again = self.replace_lease(port, first_start)
+                replaced = self.troll.registry_bytes()
+                async with page.expect_response(lambda reply: reply.request.method == "POST") as answer:
+                    await route.continue_()
+                refused = await answer.value
+            # Renew sends no tag: the reviewed start time identifies the lease, and the
+            # service refuses it with 409 because the lease on the port has a new one.
+            self.assert_write(first, "POST", path, body={"leased_at": first_start, "duration": "3h"})
+            self.assertEqual(refused.status, 409)
+            self.assertEqual((await refused.json())["error"]["message"], f"the lease on port {port} has changed")
+            self.assertEqual(self.troll.registry_bytes(), replaced)
+            await expect(dialog.locator("#dialog-error")).to_have_text(f"the lease on port {port} has changed")
+            await expect(dialog.locator("#dialog-status")).to_have_text(
+                "The target is gone. Your draft is still in the form.")
+            await expect(dialog.get_by_role("button", name="Renew lease", exact=True)).to_be_disabled()
+            await dialog.get_by_role("button", name="Cancel", exact=True).click()
+            self.assertEqual(len(writes), 1)
+            current = self.lease(port)
+            self.assertEqual((current["purpose"], current["leased_at"], current["expires_at"]),
+                             ("Second lease", again["leased_at"], again["expires_at"]))
 
 
 class LiveSweepTests(LiveMutationCase):
@@ -814,7 +870,8 @@ class LiveGuardTests(LiveMutationCase):
             refused = await answer.value
             self.assertEqual(refused.status, 401)
             headers = await refused.request.all_headers()
-            self.assertEqual(headers.get("x-troll-token"), WRONG_TOKEN)
+            # Compared as a boolean: a failure message must not print the header's value.
+            self.assertTrue(headers.get("x-troll-token") == WRONG_TOKEN, "the page did not send its own token")
             await expect(dialog.locator("#dialog-error")).to_have_text(TOKEN_REQUIRED)
             await expect(dialog.locator("#dialog-access")).to_be_visible()
             await expect(dialog.get_by_role("button", name="Confirm removal", exact=True)).to_be_disabled()

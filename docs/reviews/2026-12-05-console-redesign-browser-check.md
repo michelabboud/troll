@@ -1,7 +1,10 @@
 # Console redesign — browser check of the integrated binary (task 9.5)
 
 **Date:** 2026-12-05 · **Ran on:** `bb2c427` (tasks 9.1–9.4 merged) plus this
-task's tests, in the commit that adds this record · **Dev mode:** mvp ·
+task's tests, in the commit that adds this record; run again by task R2cd-F
+(the batch R2c and R2d review fixes) on `be7ee05` with that task's changes,
+and the palette table, the dense layouts and the results below are from that
+run · **Dev mode:** mvp ·
 **Plan:** the [console redesign plan](../plans/2026-12-04-console-redesign-plan.md),
 row 9.5 and the table "Acceptance evidence on the integrated binary".
 
@@ -41,17 +44,20 @@ New tests from this task are marked **new**.
 | Host guard | `LiveConsoleTests.test_live_page_guards_and_claim_release` (`403` for an unlisted Host); `api.rs` `host_is_exact_and_required_on_all_requests` | Live; Rust |
 | Asset-safety tests | `web.rs` `embedded_page_uses_only_local_assets_and_safe_dom_apis` | Rust |
 | No CSP violation, remote request or font request | **new** installation test: a `securitypolicyviolation` listener installed before the page's scripts, every request on the service's origin, no request of resource type `font`, no console error | Live |
-| No duplicate listener registration | **new** installation test (every registration on a static element, the window and the document); `test_views.py` `PresentationTests.test_new_controls_work_after_two_polls_and_register_once` | Live; Controlled |
-| No duplicate startup refresh | **new** installation test: with the poll clock paused, each of `/api/v1/ports`, `/drift`, `/apps` and `/zones` is read once | Live |
+| No duplicate listener registration | **new** installation test (every registration on a DOM node or the window, keyed by node identity, so the eight static controls without an `id` are counted: no node has one event type registered twice); `test_views.py` `PresentationTests.test_new_controls_work_after_two_polls_and_register_once` (the same check, and the registrations on the page's own markup unchanged after two polls) | Live; Controlled |
+| No duplicate startup refresh | **new** installation test: with the poll clock paused, and again after the clock runs to one millisecond before the first poll, each of `/api/v1/ports`, `/drift`, `/apps` and `/zones` has been read once; at the poll each is read a second time | Live |
 | Hostile fixture text literal and direction-isolated | **new** installation test (a claim with markup, one with Arabic text, an override and an isolate: each in a `bdi dir="auto"` with no child elements, no `img`, `script`, `iframe`, `object` or `embed` in the registry, no browser dialog, on both screens); `test_scale_fixture.py` `DenseCaseTests.test_zones_overlap_and_text_renders_as_text`; **new** `test_views.py` `DenseTests.test_bidirectional_text_stays_isolated_at_scale` | Live; Controlled |
 | Runtime DOM without inline style or event attributes | **new** installation test (every element of the document, with the release dialog open and closed, both screens); `SyntheticViewTests.test_density_toggle_keeps_nodes_and_makes_no_requests` and `test_apps_screen_deep_link_back_forward_and_keyboard` (the registry rows) | Live; Controlled |
 
 ## Row 2 — Mutations and concurrency
 
-Every write test below compares the request Chromium sent (method, path,
-query, `If-Match`, token, Origin, `Content-Type` and JSON body) with the
-handler in `crates/troll/src/serve/api.rs` and reads the result back with
-`troll list --json`, `troll app list --json` or `troll zone list --json`.
+Every write test below that drives the page compares the request Chromium
+sent (method, path, query, `If-Match`, token, Origin, `Content-Type` and JSON
+body) with the handler in `crates/troll/src/serve/api.rs` and reads the
+result back with `troll list --json`, `troll app list --json` or
+`troll zone list --json`; each `LiveWriteTests` test also counts the writes
+the page sent. The `LiveGuardTests` HTTP test sends its requests from Python
+and checks each status, error message and the registry file's bytes.
 
 | Requirement | Test | Reads |
 |---|---|---|
@@ -66,12 +72,12 @@ handler in `crates/troll/src/serve/api.rs` and reads the result back with
 | Missing or rejected token | **new** `LiveGuardTests` HTTP test (`401` on all 19 write requests); **new** `LiveGuardTests.test_a_rejected_page_token_sends_one_refused_write` (page served with a wrong token: one `DELETE`, `401`, registry unchanged); `LiveConsoleTests.test_live_page_guards_and_claim_release` | Live |
 | Absent or foreign Origin | **new** `LiveGuardTests` HTTP test (`403` on all 19); `LiveConsoleTests.test_live_page_guards_and_claim_release` | Live |
 | Missing `If-Match` (428) | **new** `LiveGuardTests` HTTP test on the four `PATCH` requests (claim, lease, zone edit, zone toggle) | Live |
-| Stale `If-Match` (412) | **new** `LiveGuardTests` HTTP test on the eleven requests that carry a tag | Live |
+| Stale `If-Match` (412) | **new** `LiveGuardTests` HTTP test on the ten requests that carry a tag | Live |
 | Rejected writes leave the fixture unchanged | **new** `LiveGuardTests` HTTP test (registry file bytes before and after each refusal); `LiveConcurrencyTests` (bytes after a refused held write equal the bytes the command line left) | Live |
 | Shared-service dependents | `test_console.py` `LiveReleaseTests.test_shared_service_added_dependent_requires_review`; **new** `LiveConcurrencyTests.test_shared_service_release_refuses_a_dependent_added_after_review` (held `DELETE …?force_shared=true` gets `412`, review, release with the current tag) | Live |
 | Typed app confirmation | `LiveReleaseTests.test_app_release_requires_exact_name_and_confirmation`; **new** `LiveWriteTests.test_app_reserve_add_remove_and_release` | Live |
 | Changed member-set tag | **new** `LiveConcurrencyTests.test_app_release_refuses_a_changed_member_set` (a component added under a held release: `412`, three members shown, release with the new tag removes three) | Live |
-| Lease creation identity | **new** `LiveWriteTests.test_lease_take_edit_renew_and_release_use_the_created_identity`; **new** `LiveConcurrencyTests.test_a_replaced_lease_is_not_released_by_the_reviewed_identity` (the port released and leased again under a held release: `412`, the new lease kept) | Live |
+| Lease creation identity | **new** `LiveWriteTests.test_lease_take_edit_renew_and_release_use_the_created_identity`; **new** `LiveConcurrencyTests.test_a_replaced_lease_is_not_released_by_the_reviewed_identity` (the port released and leased again under a held release, which carries the reviewed tag and start time: `412`, the new lease kept); **new** (task R2cd-F) `LiveConcurrencyTests.test_a_replaced_lease_is_not_renewed_by_the_reviewed_start_time` (the same under a held renew, which carries the reviewed start time and no tag: `409` with "the lease on port N has changed", the dialog shows that error and "The target is gone. Your draft is still in the form.", **Renew lease** disabled, one write sent, the new lease and its expiry kept) | Live |
 | Changed sweep preview | **new** `LiveSweepTests.test_a_changed_preview_requires_review_before_the_sweep` (a change found by the registry read, then one found by the second dry run; **Run sweep** disabled until review each time) | Live |
 | Preview, cancel, confirm | **new** `LiveSweepTests.test_preview_cancel_confirm_removes_only_the_reviewed_identities` (cancel sends one dry run and leaves the file unchanged) | Live |
 | Only reviewed lease identities removed | same test: the sweep is held after it is sent, one reviewed lease is released and a new reclaimable lease is added; the reply removes the one reviewed lease still present, reports the other in `kept`, and the new lease stays | Live |
@@ -94,12 +100,12 @@ handler in `crates/troll/src/serve/api.rs` and reads the result back with
 
 | Requirement | Test | Reads |
 |---|---|---|
-| IPv4/IPv6 loopback and wildcard claims: scheme, path, port | `SyntheticViewTests.test_entries_cover_tiers_details_and_links`; **new** `test_console.py` `LiveLinkTests.test_rendering_both_screens_and_layouts_contacts_no_displayed_port` (`http://127.0.0.1:{port}/ui` and `http://[::1]:{port}/ui` for claims of real sockets) | Controlled; Live |
+| IPv4/IPv6 loopback and wildcard claims: scheme, path, port | `SyntheticViewTests.test_entries_cover_tiers_details_and_links`; **new** `test_console.py` `LiveLinkTests.test_rendering_both_screens_and_layouts_contacts_no_displayed_port` (`http://127.0.0.1:{port}/ui` and `http://[::1]:{port}/ui` for claims of real sockets; when `::1` cannot be bound the IPv6 case is reported as a skipped subtest, and in the task R2cd-F run it ran: the suite reported no skipped test) | Controlled; Live |
 | New tab and opener isolation | `test_entries_cover_tiers_details_and_links` (`target="_blank"`, `rel="noopener noreferrer"`) | Controlled |
 | A path beginning with two slashes stays on the constructed origin | `test_entries_cover_tiers_details_and_links` (port 41025) | Controlled |
 | Absent or malformed fields, other binds, a lease, an unregistered socket | `test_entries_cover_tiers_details_and_links` (no Open link) | Controlled |
 | A listener can be claimed without releasing it | **new** `test_mutations.py` `LiveWriteTests.test_claim_from_a_listener_keeps_it_listening` (form prefilled with port and bind, `POST`, the socket accepts a connection afterwards) | Live |
-| Rendering either screen never contacts a displayed port | **new** `LiveLinkTests.test_rendering_both_screens_and_layouts_contacts_no_displayed_port` (two claimed sockets with a web path and one unclaimed socket; both screens, both layouts, polls; non-blocking `accept()` on each socket finds no connection; no request leaves the service's origin) | Live |
+| Rendering either screen never contacts a displayed port | **new** `LiveLinkTests.test_rendering_both_screens_and_layouts_contacts_no_displayed_port` (two claimed sockets with a web path and one unclaimed socket; both screens, both layouts, a poll after each layout that changes the refresh time; non-blocking `accept()` on each socket finds no connection; no request leaves the service's origin) | Live |
 
 ## Row 5 — Density and access
 
@@ -107,18 +113,18 @@ handler in `crates/troll/src/serve/api.rs` and reads the result back with
 |---|---|---|
 | Same fixture, font size and viewport; List at least the table's full entries within one row | **new** `test_views.py` `DenseTests.test_list_fits_the_table_baseline_in_the_same_area` | Controlled listener view over the live registry |
 | All entries and actions reachable | **new** `DenseTests.test_narrow_and_zoomed_layouts_keep_every_action_reachable`; `DenseCaseTests.test_console_renders_expected_sections_states_and_drift` | Controlled listener view |
-| Search for and operate the last entry and a middle stack by keyboard | **new** `DenseTests.test_keyboard_operates_the_last_entry_and_a_middle_stack` (the last lease's release and the middle stack's renew: Tab from the search box, Enter, Escape, focus back on the control) | Controlled listener view |
-| Scroll and focus survive a refresh | **new** `DenseTests.test_scroll_and_focus_survive_a_refresh` (Cards and List); `SyntheticViewTests.test_entry_focus_survives_a_poll` | Controlled |
+| Search for and operate the last entry and a middle stack by keyboard | **new** `DenseTests.test_keyboard_operates_the_last_entry_and_a_middle_stack`, at 1280 × 900, at 360 × 780 and at 640 × 450 with device scale 2: the last lease's release and the middle stack's renew, each found by its accessible name before the search; Tab from the search box, Enter, a dialog named with the lease's port or the stack, Escape, focus back on the control. The last lease stands in for the page's last entry: the entries after it are unregistered sockets, whose one action opens the **Claim port** form, and red zones, which the search does not match | Controlled listener view |
+| Scroll and focus survive a refresh | **new** `DenseTests.test_scroll_and_focus_survive_a_refresh` (Cards and List at the same three sizes; the focused control's focus key is present before the refresh and equal after it); `SyntheticViewTests.test_entry_focus_survives_a_poll` | Controlled |
 | Narrow viewport and 200% zoom | **new** `DenseTests.test_narrow_and_zoomed_layouts_keep_every_action_reachable` (360 × 780; 640 × 450 at device scale 2) | Controlled listener view |
-| Narrow-screen List rule (R2b row RH4) | same test, List on both screens: rows in a list do not overlap, name, notes, facts, bind and zone ranges are not cut or ellipsized, rows differ in height, a focused row draws no focus panel | Controlled listener view |
-| Keyboard-only dialog open, cancel and return | same test at both sizes; `SyntheticViewTests.test_keyboard_focus_after_poll_modal_close_and_target_removal` | Controlled |
-| Skip link | same test at both sizes (reached by Shift+Tab, moves focus to the main region); `PresentationTests.test_every_tab_stop_shows_focus` | Controlled |
-| Accessible names | same test (every registry control named); `DenseTests.test_no_two_write_buttons_share_a_name_on_the_dense_registry`; `test_entries_cover_tiers_details_and_links` | Controlled |
+| Narrow-screen List rule (R2b row RH4) | same test, List on both screens: rows in a list do not overlap, no row's `scrollHeight` exceeds its `clientHeight` by more than 1 px, name, notes, facts, bind and zone ranges are not cut or ellipsized, rows differ in height, a focused row draws no focus panel | Controlled listener view |
+| Keyboard-only dialog open, cancel and return | same test at both sizes on both screens; `SyntheticViewTests.test_keyboard_focus_after_poll_modal_close_and_target_removal` | Controlled |
+| Skip link | same test at both sizes on both screens (reached by Shift+Tab, moves focus to the main region); `PresentationTests.test_every_tab_stop_shows_focus` | Controlled |
+| Accessible names | same test (every control named, the registry's and the page's own); `DenseTests.test_no_two_write_buttons_share_a_name_on_the_dense_registry`; `test_entries_cover_tiers_details_and_links` | Controlled |
 | Visible focus | `PresentationTests.test_every_tab_stop_shows_focus`; the narrow and zoom test (`:focus-visible` and a 2 px outline on the returned control) | Controlled |
-| Reduced motion | `PresentationTests.test_reduced_motion_is_flat_and_stationary`; the narrow and zoom test (no running animation) | Controlled |
-| Forced colours | `PresentationTests.test_forced_colours_keep_controls_legible`; `PaletteTests.test_pressed_filter_label_is_underlined_in_forced_colours`; the narrow and zoom test (layout checks repeated) | Controlled |
-| No clipped action, hidden duplicate focus target or page-wide horizontal scroll | the narrow and zoom test (both screens, both layouts); `PresentationTests.test_list_rows_are_compact_and_aligned` (overflow at three widths) | Controlled |
-| Isolation at scale (R2a ruling, row m4) | **new** `DenseTests.test_bidirectional_text_stays_isolated_at_scale`: every bidirectional service, purpose and process-owner text in the dense fixture, with its own isolates and override, equals the text of a `bdi dir="auto"` in its entry on both screens | Controlled listener view |
+| Reduced motion | `PresentationTests.test_reduced_motion_is_flat_and_stationary`; the narrow and zoom test (no running animation, both screens) | Controlled |
+| Forced colours | `PresentationTests.test_forced_colours_keep_controls_legible`; `PaletteTests.test_pressed_filter_label_is_underlined_in_forced_colours`; the narrow and zoom test (layout checks repeated on both screens) | Controlled |
+| No clipped action, hidden duplicate focus target or page-wide horizontal scroll | the narrow and zoom test (both screens, both layouts; the registry's controls and the page's own: search, process kind, listener, Cards, List, theme, Refresh now, Pause refresh, the four drift filters, and **Preview sweep** on the Console); `PresentationTests.test_list_rows_are_compact_and_aligned` (overflow at three widths, and every List row's actions inside its actions column) | Controlled |
+| Isolation at scale (R2a ruling, row m4) | **new** `DenseTests.test_bidirectional_text_stays_isolated_at_scale`: every bidirectional text the dense fixture puts in a field the page renders (service or purpose, claim owner, lease holder, and the process owner of a registered or an unclaimed socket), with its own isolates and override, equals the text of a `bdi dir="auto"` in its entry on both screens, and each bidirectional zone reason equals one in its zone entry on the Console | Controlled listener view |
 
 ### Both dense layouts
 
@@ -150,8 +156,8 @@ The table baseline rows are copied from the density baseline record. `scale_fixt
 
 The table baseline is the earlier one-table-per-section layout. In List,
 each section fits at least as many whole entries as that table, except
-unregistered listeners, where `fit_rows_only` is 10 against the table's 11,
-one entry fewer, which the plan's rule allows.
+unregistered listeners, where `fit_rows_only` and `fit_at_median_height` are
+each 10 against the table's 11, one entry fewer, which the plan's rule allows.
 
 ## Row 6 — Themes, motion and meter
 
@@ -172,14 +178,22 @@ Text pairs use the 4.5:1 threshold, boundary and focus pairs 3:1.
 
 | Palette | Pairs measured | Text pairs | Lowest text ratio | Boundary and focus pairs | Lowest boundary ratio | Failures |
 |---|---|---|---|---|---|---|
-| Slate | 134 | 83 | 4.81 (Pressed layout text / hover fill) | 51 | 4.58 (Primary edge / resting fill) | 0 |
-| Graphite | 134 | 83 | 5.20 (Pressed layout text / hover fill) | 51 | 4.70 (Primary edge / resting fill) | 0 |
-| Harbor | 134 | 83 | 4.96 (Pressed layout text / hover fill) | 51 | 5.05 (Refresh edge / resting fill) | 0 |
-| Daylight | 134 | 83 | 4.77 (Listening pill) | 51 | 3.18 (Primary edge / resting fill) | 0 |
-| Meridian | 134 | 83 | 4.86 (Pressed layout text / hover fill) | 51 | 3.29 (Primary edge / resting fill) | 0 |
-| Parchment | 134 | 83 | 4.58 (Pressed layout text / hover fill) | 51 | 3.22 (Primary edge / resting fill) | 0 |
-| System light | 134 | 83 | 4.77 (Listening pill) | 51 | 3.18 (Primary edge / resting fill) | 0 |
-| System dark | 133 | 83 | 4.81 (Pressed layout text / hover fill) | 50 | 4.58 (Primary edge / resting fill) | 0 |
+| Slate | 133 | 82 | 4.81 (Pressed layout text / hover fill) | 51 | 4.58 (Primary edge / resting fill) | 0 |
+| Graphite | 133 | 82 | 5.20 (Pressed layout text / hover fill) | 51 | 4.70 (Primary edge / resting fill) | 0 |
+| Harbor | 133 | 82 | 4.96 (Pressed layout text / hover fill) | 51 | 5.05 (Refresh edge / resting fill) | 0 |
+| Daylight | 133 | 82 | 4.77 (Listening pill) | 51 | 3.18 (Primary edge / resting fill) | 0 |
+| Meridian | 133 | 82 | 4.86 (Pressed layout text / hover fill) | 51 | 3.29 (Primary edge / resting fill) | 0 |
+| Parchment | 133 | 82 | 4.58 (Pressed layout text / hover fill) | 51 | 3.22 (Primary edge / resting fill) | 0 |
+| System light | 133 | 82 | 4.77 (Listening pill) | 51 | 3.18 (Primary edge / resting fill) | 0 |
+| System dark | 133 | 82 | 4.81 (Pressed layout text / hover fill) | 51 | 4.58 (Primary edge / resting fill) | 0 |
+
+The test measures the same pairs for every palette and asserts that System
+light's measured colours equal Daylight's and System dark's equal Slate's,
+pair for pair. The task 9.5 version of this table gave System dark 133 pairs
+and 50 boundary pairs; that run's log holds 134 and 51 System dark rows, one
+of them with other output of the run written onto the end of its line.
+Task R2cd-F removed one text pair, the **Listening now** tile's note, with the
+note itself.
 
 The test also prints a wrong-token regression pair (Daylight page heading with
 the wrong canvas ink, 1.00:1, FAIL), which the test expects to fail; it is not
@@ -191,9 +205,14 @@ in the table above.
 |---|---|
 | `CARGO_NET_OFFLINE=true just ci` | exit 0; `test result` lines summed: 26 suites, 562 passed, 0 failed |
 | `cargo build -p troll` | exit 0, the dev profile finished |
-| full browser suite, as given under "How it ran" | `Ran 102 tests in 223.239s`, `OK` (79 tests before this task, 23 new) |
+| full browser suite, as given under "How it ran" | `Ran 107 tests in 216.712s`, `OK` (79 tests before task 9.5, 23 added by task 9.5, 3 by task R2b-F and 2 by task R2cd-F) |
 
-New tests by file: `test_mutations.py` 13, `test_console.py` 5, `test_views.py` 5.
+New tests from task 9.5 by file: `test_mutations.py` 13, `test_console.py` 5,
+`test_views.py` 5. Task R2cd-F added
+`LiveConcurrencyTests.test_a_replaced_lease_is_not_renewed_by_the_reviewed_start_time`
+in `test_mutations.py` and
+`PresentationTests.test_zone_conflict_links_name_the_bind_on_a_shared_port`
+in `test_views.py`.
 
 ## Product failures
 

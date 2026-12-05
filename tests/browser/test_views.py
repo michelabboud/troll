@@ -25,6 +25,8 @@ from test_console import (
     CLAIM_PATH,
     LISTED_PORTS_EFFECT,
     PORTS,
+    RECORD_LISTENERS,
+    UNNAMED_STATIC_CONTROLS,
     ConsoleTestCase,
     expect_release_description,
     mutations_from,
@@ -1283,7 +1285,7 @@ class SyntheticViewTests(SyntheticPage):
             self.assertFalse(await page.evaluate("() => window.focusedBeforePoll.isConnected"))
             await page.keyboard.press("Enter")
             dialog = page.get_by_role("dialog")
-            await expect(dialog).to_have_accessible_name("Edit worker")
+            await expect(dialog).to_have_accessible_name("Edit worker on port 41011")
             await page.keyboard.press("Escape")
             await expect(edit).to_be_focused()
 
@@ -1404,16 +1406,6 @@ READ_ROWS = """() => {
     };
 }"""
 
-# Every addEventListener call, keyed by the static element it was made on.
-RECORD_LISTENERS = """() => {
-    window.registrations = [];
-    const add = EventTarget.prototype.addEventListener;
-    EventTarget.prototype.addEventListener = function(type, ...rest) {
-        const owner = this === window ? 'window' : this === document ? 'document' : this.id;
-        if (owner) window.registrations.push(`${owner}:${type}`);
-        return add.call(this, type, ...rest);
-    };
-}"""
 
 COLOUR = "node => getComputedStyle(node).color"
 SEARCH_LABEL = "Search"
@@ -1445,8 +1437,12 @@ async def read_rows(page):
 
 class SearchTests(SyntheticPage):
     async def test_search_matches_port_service_owner_project_component_and_process(self):
+        # A component name that no other field of any row holds.
+        self.responses[PORTS]["apps"].append(claim(41014, "kiln", "Kiln scheduler", component="cron"))
         server_members(self.responses)
         stack_row = next(row for row in self.responses[PORTS]["leases"] if row["port"] == 42030)
+        atlas_leases = [lease_id(row) for row in self.responses[PORTS]["leases"] if row["project"] == "atlas"]
+        frontend = next(row for row in self.responses[PORTS]["leases"] if row.get("component") == "frontend")
         async with self.console_page() as page:
             requests = []
             await self.load(page)
@@ -1459,6 +1455,11 @@ class SearchTests(SyntheticPage):
                 ("service, any case", "ARCHIVE REPLICATION", ["permanent-port-41021-0-0-0-0"]),
                 ("claim owner and project", "beacon fixture-user", ["permanent-port-41020-127-0-0-1"]),
                 ("component", "worker", ["permanent-port-41011-127-0-0-1"]),
+                # Queries that only the project field, or only the component field, can satisfy.
+                ("claim project only", "lan-only", ["permanent-port-41022-192-0-2-10"]),
+                ("lease project only", "atlas", atlas_leases),
+                ("claim component only", "cron", ["permanent-port-41014-127-0-0-1"]),
+                ("lease component only", "frontend", [lease_id(frontend)]),
                 ("process name", "orchard-web", ["permanent-port-41010-127-0-0-1"]),
                 ("process name of an unregistered socket", "node", ["unregistered-socket-501"]),
                 ("lease purpose", "soak", [lease_id(stack_row)]),
@@ -1521,15 +1522,29 @@ class SearchTests(SyntheticPage):
             await expect(page.locator("#registry-rows .panel.empty")).to_have_count(0)
 
     async def test_search_composes_with_drift_kind_and_listener_in_either_order(self):
+        # System listeners: one under a lease and one that nobody has claimed.
+        ports = self.responses[PORTS]
+        hour = next(row for row in ports["leases"] if row["port"] == 42012)
+        hour.update(status="listening", listeners=[socket(42012, "s42012", kind="system")])
+        ports["unregistered"].append(socket(43012, "503", kind="system"))
+        self.responses[DRIFT]["counts"]["listening_unclaimed"] = len(self.responses[DRIFT]["listening_unclaimed"])
         with_drift(self.responses)
         values = {
             "search": ["beacon", "fixture-lane"],
             "drift": ["listening_unclaimed", "claimed_silent", "leases_expiring", "zone_conflicts"],
-            "kind": ["ours", "third-party", "unknown"],
+            "kind": ["ours", "system", "third-party", "unknown"],
             "listener": ["listening", "silent", "unknown"],
         }
         async with self.console_page() as page:
             await self.load(page)
+            unfiltered = await read_rows(page)
+            self.assertEqual(unfiltered["summary"], "")
+
+            def summary_count(rows):
+                """The number the match summary states, as in "4 matched · 2 context rows shown"."""
+                found = re.fullmatch(r"(\d+) matched(?: · \d+ context rows? shown)?", rows["summary"])
+                self.assertIsNotNone(found, rows["summary"])
+                return int(found.group(1))
 
             async def apply(control, value):
                 if control == "search":
@@ -1556,8 +1571,12 @@ class SearchTests(SyntheticPage):
                     await apply(control, value)
                     singles[control, value] = await read_rows(page)
                     self.assertTrue(singles[control, value]["matched"], (control, value))
+                    self.assertEqual(summary_count(singles[control, value]),
+                                     len(singles[control, value]["matched"]), (control, value))
+            # The system kind keeps exactly the two system listeners' rows.
+            self.assertEqual(singles["kind", "system"]["matched"], sorted([lease_id(hour), "unregistered-socket-503"]))
             await reset()
-            self.assertEqual(await read_rows(page), await read_rows(page))
+            self.assertEqual(await read_rows(page), unfiltered)
 
             controls = list(values)
             pairs = nonempty = narrowed = 0
@@ -1580,9 +1599,11 @@ class SearchTests(SyntheticPage):
                             one, two = singles[first, first_value], singles[second, second_value]
                             both = sorted(set(one["matched"]) & set(two["matched"]))
                             self.assertEqual(results[0]["matched"], both, label)
+                            # ... and the summary counts that intersection.
+                            self.assertEqual(summary_count(results[0]), len(both), label)
                             nonempty += bool(both)
                             narrowed += bool(both) and len(both) < min(len(one["matched"]), len(two["matched"]))
-            self.assertEqual(pairs, 53)
+            self.assertEqual(pairs, 62)
             # The comparison is not vacuous: many pairs keep rows and many narrow them.
             self.assertGreaterEqual(nonempty, 20)
             self.assertGreaterEqual(narrowed, 4)
@@ -1652,8 +1673,8 @@ class SearchTests(SyntheticPage):
             await expect(page.locator("#loading-status")).to_be_hidden()
             await expect(search_box(page)).to_have_value("orchard")
             await expect(page.locator("#match-summary")).to_have_text("3 matched")
-            self.assertTrue(all("orchard" in node or "41010" in node or "4101" in node
-                                for node in (await read_rows(page))["shown"] if node.startswith("permanent")))
+            orchard_rows = ["permanent-port-41010-127-0-0-1", "permanent-port-41011-127-0-0-1", "permanent-port-41012-__1"]
+            self.assertEqual((await read_rows(page))["shown"], orchard_rows)
 
             # Incomplete scan: the warning stays, and the search still narrows.
             self.responses[DRIFT]["complete"] = False
@@ -1695,8 +1716,7 @@ class SummaryTests(SyntheticPage):
         ports = self.responses[PORTS]
         sockets = {listener["id"] for row in ports["apps"] + ports["services"] + ports["leases"]
                    for listener in row["listeners"]} | {row["id"] for row in ports["unregistered"]}
-        return (len(ports["apps"]) + len(ports["services"]), len(ports["leases"]), len(sockets),
-                len(ports["unregistered"]))
+        return len(ports["apps"]) + len(ports["services"]), len(ports["leases"]), len(sockets)
 
     async def test_headline_counts_come_from_the_one_ports_read(self):
         ports = self.responses[PORTS]
@@ -1704,15 +1724,29 @@ class SummaryTests(SyntheticPage):
         shared = ports["apps"][0]["listeners"][0]
         next(row for row in ports["leases"] if row["port"] == 42012)["listeners"] = [dict(shared)]
         next(row for row in ports["leases"] if row["port"] == 42012)["status"] = "listening"
-        claims, leases, sockets, unclaimed = self.expected_counts()
+        claims, leases, sockets = self.expected_counts()
         async with self.console_page() as page:
             await self.load(page)
             tiles = page.locator("#drift-filters")
             await expect(tiles.locator("#claims-held")).to_have_text(str(claims))
             await expect(tiles.locator("#leases-held")).to_have_text(str(leases))
             await expect(tiles.locator("#listening-now")).to_have_text(str(sockets))
-            await expect(tiles.locator("#listening-note")).to_have_text(f"{unclaimed} of them hold no claim")
+            # The tile carries no note counted from /ports beside the /drift count of unclaimed sockets.
+            listening = tiles.locator(".stat").filter(has=page.locator("#listening-now"))
+            await expect(listening.locator(".stat-note")).to_have_count(0)
+            await expect(listening.locator(".metric")).to_have_accessible_name("Listening unclaimed 2")
             self.assertEqual(sockets, 7)
+            # The Zone conflicts tile is as tall as the tiles beside it in its row.
+            for width in (1280, 600):
+                with self.subTest(width=width):
+                    await page.set_viewport_size({"width": width, "height": 900})
+                    boxes = await page.evaluate("""() => [...document.querySelectorAll('#drift-filters > .stat')]
+                        .map(tile => { const box = (tile.matches('.stat-drift') ? tile.querySelector('.metric') : tile)
+                            .getBoundingClientRect(); return [box.top, box.bottom].map(Math.round); })""")
+                    zone = boxes[3]
+                    neighbours = [box for box in boxes[:3] if box[0] == zone[0]]
+                    self.assertTrue(neighbours, boxes)
+                    self.assertEqual({tuple(box) for box in neighbours}, {tuple(zone)}, boxes)
             # The decorative cube and rack are hidden from assistive technology.
             for selector in (".cube", ".rack-frame"):
                 await expect(page.locator(selector).first).to_have_attribute("aria-hidden", "true")
@@ -1753,7 +1787,6 @@ class SummaryTests(SyntheticPage):
             await expect(node("Ninety minutes").locator(".expiry .state")).to_have_text("Expiring soon")
             await expect(node("Ninety minutes").get_by_role("meter")).to_have_class("lease-meter")
             await expect(node("Three hours").locator(".expiry .state")).to_have_count(0)
-            # The clock moves the lease out of the urgent window with no new read of the rows.
             await self.advance(page, 300)
             await expect(page.locator("#leases-urgent")).to_have_text("No lease expires within five minutes")
             await expect(page.locator("#leases-urgent")).to_have_class("stat-note")
@@ -1923,7 +1956,8 @@ FOCUS_STOP = """() => {
     const repeat = visited.has(node);
     visited.add(node);
     return {
-        repeat, tag: node.localName, id: node.id, name: node.getAttribute('aria-label') || node.textContent.trim().slice(0, 40),
+        repeat, tag: node.localName, id: node.id, drift: node.dataset.drift ?? null,
+        name: node.getAttribute('aria-label') || node.textContent.trim().slice(0, 40),
         visible: node.matches(':focus-visible'), outline: style.outlineStyle,
         width: parseFloat(style.outlineWidth), shown: node.getBoundingClientRect().width > 0,
     };
@@ -1939,7 +1973,9 @@ def share_a_port(responses):
         claim(SHARED, "shared-one", "Shared service one", bind=LOOPBACK),
         claim(SHARED, "shared-two", "Shared service two", bind="::1", status="silent"),
     ]
-    ports["leases"] += [lease(SHARED, "shared-three", "Shared lease", leased=-600, expires=3000, bind="192.0.2.10")]
+    # Two leases of one project and two claims: without the bind their names would be the same.
+    ports["leases"] += [lease(SHARED, "shared-three", "Shared lease", leased=-600, expires=3000, bind="192.0.2.10"),
+                        lease(SHARED, "shared-three", "Shared lease", leased=-600, expires=3000, bind="::1")]
     ports["unregistered"] += [socket(SHARED, "504", bind="0.0.0.0", kind="third-party", owners=[(900, "proxy")])]
     return responses
 
@@ -2009,7 +2045,7 @@ class PresentationTests(SyntheticPage):
             await self.load(page)
             self.assertTrue(await page.evaluate("() => matchMedia('(forced-colors: active)').matches"))
             controls = page.locator(
-                "button, select, input, a.button, .metric, .stat, .entry, .brand .cube i, .stat .rack i")
+                "button, select, input, a.button, .brand .cube i, .stat .rack i")
             self.assertGreater(await controls.count(), 60)
             for index in range(await controls.count()):
                 node = controls.nth(index)
@@ -2069,8 +2105,8 @@ class PresentationTests(SyntheticPage):
                     self.assertEqual([stop for stop in stops if not stop["visible"]], [])
                     self.assertEqual([stop for stop in stops if stop["outline"] != "solid" or stop["width"] < 2], [])
                     self.assertIn("search-filter", [stop["id"] for stop in stops])
-                    self.assertIn("claimed_silent", await page.locator("[data-drift]").evaluate_all(
-                        "nodes => nodes.map(node => node.dataset.drift)"))
+                    # The walk reached the Claimed silent filter as a Tab stop.
+                    self.assertIn("claimed_silent", [stop["drift"] for stop in stops])
 
     async def test_list_rows_are_compact_and_aligned(self):
         async with self.console_page() as page:
@@ -2105,23 +2141,32 @@ class PresentationTests(SyntheticPage):
                         overflow = await page.evaluate(
                             "() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
                         self.assertLessEqual(overflow, 0, (width, layout))
+                        if layout == "List":
+                            # Every action fits inside the List row's actions column.
+                            columns = await page.evaluate("""() => [...document.querySelectorAll('.entry-actions')]
+                                .filter(node => node.getClientRects().length)
+                                .map(node => [node.closest('.entry').id, node.scrollWidth, node.clientWidth])""")
+                            self.assertGreater(len(columns), 20)
+                            self.assertEqual([column for column in columns if column[1] > column[2]], [], width)
 
     async def test_new_controls_work_after_two_polls_and_register_once(self):
         with_drift(self.responses)
         async with self.console_page() as page:
             await page.add_init_script(f"({RECORD_LISTENERS})()")
             await self.load(page)
-            first = await page.evaluate("() => window.registrations")
+            first = await page.evaluate("() => window.listenerRegistrations()")
+            self.assertTrue(first["ready"])
             await self.poll(page)
             await self.poll(page)
             await expect(page.locator("#last-refresh")).not_to_have_text("Never")
-            after = await page.evaluate("() => window.registrations")
+            after = await page.evaluate("() => window.listenerRegistrations()")
             # Polling registers nothing on the page's own elements ...
-            self.assertEqual(after, first)
-            # ... and no element has the same listener twice.
-            duplicates = sorted(key for key in set(first) if first.count(key) > 1)
-            self.assertEqual(duplicates, [])
-            self.assertEqual(first.count("search-filter:input"), 1)
+            self.assertEqual(after["static"], first["static"])
+            # ... and no node, with or without an id, static or rebuilt by the polls, has a listener twice.
+            self.assertEqual(after["duplicates"], [])
+            self.assertEqual(first["static"].count("#search-filter:input"), 1)
+            for key in UNNAMED_STATIC_CONTROLS:
+                self.assertEqual(first["static"].count(key), 1, key)
             # The controls added by this task work after the polls.
             await search_box(page).fill("orchard")
             await expect(page.locator("#match-summary")).to_have_text("3 matched")
@@ -2133,7 +2178,8 @@ class PresentationTests(SyntheticPage):
             await search_box(page).fill("")
             await page.locator('[data-drift="claimed_silent"]').click()
             await expect(page.locator("#match-summary")).to_have_text("")
-            self.assertEqual(await page.evaluate("() => window.registrations"), first)
+            final = await page.evaluate("() => window.listenerRegistrations()")
+            self.assertEqual((final["static"], final["duplicates"]), (first["static"], []))
 
     async def test_search_works_in_a_paused_tab(self):
         async with self.console_page() as page:
@@ -2157,6 +2203,14 @@ class PresentationTests(SyntheticPage):
             await expect(page.get_by_label("Process kind", exact=True)).to_have_value("ours")
 
     async def test_standalone_leases_have_a_labelled_region_on_both_screens(self):
+        # Two projects with leases outside a stack.
+        self.responses[PORTS]["leases"].append(lease(42040, "beacon", "Beacon solo", leased=-600, expires=3000))
+        server_members(self.responses)
+        solo = {}
+        for row in self.responses[PORTS]["leases"]:
+            if not row.get("group"):
+                solo.setdefault(row["project"], []).append(lease_id(row))
+        self.assertEqual(sorted(solo), ["atlas", "beacon"])
         async with self.console_page() as page:
             await self.load(page)
             region = page.get_by_role("region", name="Standalone leases", exact=True)
@@ -2172,6 +2226,21 @@ class PresentationTests(SyntheticPage):
             await expect(region.locator(".entry")).to_have_count(1)
             await search_box(page).fill("atlas-soak")
             await expect(page.get_by_role("region", name="Standalone leases")).to_have_count(0)
+            await search_box(page).fill("")
+
+            # Apps: in each project's Leases group the standalone leases are a group, not a landmark.
+            await page.get_by_role("link", name="Apps and local ports", exact=True).click()
+            await expect(page.locator("#project-rows")).to_be_visible()
+            await expect(page.get_by_role("region", name="Standalone leases")).to_have_count(0)
+            await expect(page.get_by_role("group", name="Standalone leases", exact=True)).to_have_count(2)
+            for name, expected in solo.items():
+                with self.subTest(project=name):
+                    leases_part = project(page, name).get_by_role("group", name="Leases", exact=True)
+                    part = leases_part.get_by_role("group", name="Standalone leases", exact=True)
+                    await expect(part).to_have_count(1)
+                    ids = await part.locator(".entry").evaluate_all("nodes => nodes.map(node => node.id)")
+                    self.assertEqual(sorted(ids), sorted(expected))
+                    self.assertEqual(await part.locator(".group").count(), 0)
 
     async def test_actions_and_dialogs_name_the_bind_on_a_shared_port(self):
         share_a_port(self.responses)
@@ -2207,9 +2276,35 @@ class PresentationTests(SyntheticPage):
                     await expect(dialog).to_have_accessible_name(title)
                     await dialog.get_by_role("button", name="Cancel").click()
                     await expect(dialog).to_be_hidden()
-            # The dialog text names the bind too.
-            await page.get_by_role("button", name=f"Release lease on port {SHARED} on 192.0.2.10", exact=True).click()
-            await expect(page.get_by_role("dialog")).to_contain_text(f"on port {SHARED} on 192.0.2.10")
+            # The scope sentences and the edit description name the bind too, apart from the title.
+            for button, sentence, text in (
+                (f"Release lease on port {SHARED} on 192.0.2.10", "#dialog-scope-summary",
+                 f"Remove the lease for shared-three on port {SHARED} on 192.0.2.10 from the registry."),
+                (f"Release shared-one on port {SHARED} on {LOOPBACK}", "#dialog-scope-summary",
+                 f"Remove the claim for Shared service one on port {SHARED} on {LOOPBACK} from the registry."),
+                (f"Edit shared-two on port {SHARED} on ::1", "#dialog-description", f"shared-two · Port {SHARED} on ::1"),
+            ):
+                with self.subTest(sentence=button):
+                    await page.get_by_role("button", name=button, exact=True).click()
+                    dialog = page.get_by_role("dialog")
+                    await expect(dialog.locator(sentence)).to_contain_text(text)
+                    await dialog.get_by_role("button", name="Cancel").click()
+                    await expect(dialog).to_be_hidden()
+
+    async def test_zone_conflict_links_name_the_bind_on_a_shared_port(self):
+        # One project holds two binds of a port inside the red zone's range.
+        ports, zones = self.responses[PORTS], self.responses[ZONES]
+        ports["apps"] += [claim(42005, "twin", "Twin web", bind=LOOPBACK),
+                          claim(42005, "twin", "Twin web", bind="::1", status="silent")]
+        zones["conflicts"].append({"label": "legacy-range", "tier": "permanent", "port": 42005, "project": "twin"})
+        async with self.console_page() as page:
+            await self.load(page)
+            links = entry(page, "zone-row-legacy-range").locator(".zone-conflicts a")
+            await expect(links).to_have_text(
+                ["Port 41020 · beacon claim", "Port 42005 on ::1 · twin claim", f"Port 42005 on {LOOPBACK} · twin claim"])
+            # Each link jumps to the entry of its own bind.
+            await links.nth(1).click()
+            await expect(entry(page, "permanent-port-42005-__1")).to_be_focused()
 
     async def test_release_app_needs_the_project_to_be_in_apps(self):
         # Orchard is a project the apps read lists; fresh is one it does not yet list.
@@ -2246,16 +2341,28 @@ TABLE_BASELINE = {
 NARROW_VIEWPORT = {"width": 360, "height": 780}
 # 200% zoom of the desktop viewport: half the CSS pixels at twice the device scale.
 ZOOMED_VIEWPORT = {"width": DENSITY_VIEWPORT["width"] // 2, "height": DENSITY_VIEWPORT["height"] // 2}
+SMALL_VIEWS = (("narrow", NARROW_VIEWPORT, 1), ("200% zoom", ZOOMED_VIEWPORT, 2))
+ALL_VIEWS = (("desktop", DENSITY_VIEWPORT, 1), *SMALL_VIEWS)
+SCREENS = ("Console", "Apps and local ports")
+# Bidirectional classes: right-to-left letters and the explicit embeddings, overrides and isolates.
+BIDI_CLASSES = {"R", "AL", "RLE", "LRE", "RLO", "LRO", "PDF", "RLI", "LRI", "FSI", "PDI"}
 
-# Every control on the visible screen: whether it fits inside the viewport and
-# inside every ancestor that clips it, whether a focusable element is invisible,
-# and whether it has an accessible name; plus the page-wide horizontal overflow.
+
+def bidirectional(text):
+    return any(unicodedata.bidirectional(char) in BIDI_CLASSES for char in text)
+
+# Every control on the visible screen, the registry's and the page's own (search,
+# filters, selects, layout, theme, refresh and sweep): whether it fits inside the
+# viewport and inside every ancestor that clips it, whether a focusable element is
+# invisible, and whether it has an accessible name; plus the page-wide horizontal
+# overflow. The skip link waits off screen until it is focused.
 REACHABILITY = """() => {
     const shown = node => node.getClientRects().length > 0;
     const tabbable = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
         .filter(node => !node.disabled && node.tabIndex >= 0 && !node.closest('[hidden], dialog:not([open]), [inert]'));
-    const controls = [...document.querySelectorAll('#registry-rows :is(a[href], button)')]
-        .filter(node => !node.closest('[hidden]'));
+    const controls = [...document.querySelectorAll('a[href], button, input, select')]
+        .filter(node => !node.matches('.skip') && !node.closest('[hidden], dialog'));
+    const registry = controls.filter(node => node.closest('#registry-rows'));
     const width = document.documentElement.clientWidth;
     const clipped = controls.filter(node => {
         const box = node.getBoundingClientRect();
@@ -2274,11 +2381,16 @@ REACHABILITY = """() => {
         const style = getComputedStyle(node);
         return !shown(node) || style.visibility !== 'visible' || Number(style.opacity) === 0;
     }).map(node => node.id || node.getAttribute('aria-label') || node.textContent.trim());
-    const unnamed = controls.filter(node => !(node.getAttribute('aria-label') || node.textContent.trim()))
-        .map(node => node.outerHTML.slice(0, 80));
-    return {controls: controls.length, clipped, hiddenFocus, unnamed,
-            overflow: document.documentElement.scrollWidth - width};
+    const unnamed = controls.filter(node => !(node.getAttribute('aria-label') || node.labels?.length ||
+        node.textContent.trim())).map(node => node.outerHTML.slice(0, 80));
+    const page = ['#search-filter', '#kind-filter', '#listener-filter', '#theme-picker', '#refresh-now',
+        '#refresh-toggle', '#sweep-button', '[data-density="cards"]', '[data-density="list"]',
+        ...['claimed_silent', 'leases_expiring', 'listening_unclaimed', 'zone_conflicts'].map(key => `[data-drift="${key}"]`)];
+    return {controls: registry.length, pageControls: page.filter(selector => controls.includes(document.querySelector(selector))),
+            clipped, hiddenFocus, unnamed, overflow: document.documentElement.scrollWidth - width};
 }"""
+# The sweep section is on the Console only.
+PAGE_CONTROLS = {"Console": 13, "Apps and local ports": 12}
 
 # Visible List rows on a narrow screen: rows in one list that overlap the next,
 # and value fields that clip or ellipsize their text.
@@ -2292,6 +2404,7 @@ NARROW_LIST_ROWS = """() => {
             heights.push(box.height);
             const next = rows[index + 1]?.getBoundingClientRect();
             if (next && box.bottom > next.top + 0.5) overlaps.push(`${row.id} over ${rows[index + 1].id}`);
+            if (row.scrollHeight > row.clientHeight + 1) cut.push(`${row.id} overflows its row`);
             for (const field of row.querySelectorAll('.entry-name, .entry-notes, .entry-facts, .bind, .zone-ranges')) {
                 const style = getComputedStyle(field);
                 if (field.scrollWidth > field.clientWidth + 1 || style.textOverflow === 'ellipsis' && style.overflow !== 'visible'
@@ -2302,13 +2415,15 @@ NARROW_LIST_ROWS = """() => {
     return {rows: heights.length, overlaps, cut, tallest: Math.max(...heights), shortest: Math.min(...heights)};
 }"""
 
-# Each visible entry's isolated text, keyed by its port and bind.
+# Each visible entry's isolated text, keyed by its port and bind, or by its label
+# for a red zone.
 ISOLATED_ENTRY_TEXT = """() => {
     const found = {};
     for (const entry of document.querySelectorAll('#registry-rows .entry')) {
         if (!entry.getClientRects().length) continue;
-        const port = entry.querySelector('.entry-port .port')?.textContent;
-        const bind = entry.querySelector('.entry-port .bind')?.textContent;
+        const port = entry.matches('.zone-entry') ? 'zone' : entry.querySelector('.entry-port .port')?.textContent;
+        const bind = entry.matches('.zone-entry') ? entry.id.replace(/^zone-row-/, '')
+            : entry.querySelector('.entry-port .bind')?.textContent;
         const texts = [...entry.querySelectorAll('bdi')]
             .filter(node => node.dir === 'auto' && node.childElementCount === 0)
             .map(node => node.textContent);
@@ -2329,7 +2444,9 @@ class DenseTests(ConsoleTestCase):
             ports = (await page.evaluate("async () => (await fetch('/api/v1/ports')).json()"))
             rows = ports["apps"] + ports["services"] + ports["leases"] + ports["unregistered"]
             ports_seen = [row["port"] for row in rows]
-            # The dense registry has ports shared across binds, or the check proves nothing.
+            # The dense registry shares ports only between unclaimed sockets, whose Claim names
+            # always carry the bind. Allocations that share a port are checked on the synthetic
+            # registry by PresentationTests.test_actions_and_dialogs_name_the_bind_on_a_shared_port.
             self.assertTrue([port for port in set(ports_seen) if ports_seen.count(port) > 1])
             for screen in (None, "Apps and local ports"):
                 with self.subTest(screen=screen or "Console"):
@@ -2371,33 +2488,40 @@ class DenseTests(ConsoleTestCase):
                     self.assertGreaterEqual(listed[figure], table - 1, figure)
 
     async def test_narrow_and_zoomed_layouts_keep_every_action_reachable(self):
-        for label, viewport, scale in (("narrow", NARROW_VIEWPORT, 1), ("200% zoom", ZOOMED_VIEWPORT, 2)):
+        for label, viewport, scale in SMALL_VIEWS:
             page = await self.dense_page(viewport, scale)
-            for screen in ("Console", "Apps and local ports"):
-                await page.get_by_role("link", name=screen, exact=True).click()
-                await expect(page.locator("main > h1")).to_have_text(
-                    "Port registry" if screen == "Console" else "Apps and local ports")
+            for screen in SCREENS:
+                await self.show_screen(page, screen)
                 for layout in ("Cards", "List"):
                     with self.subTest(view=label, screen=screen, layout=layout):
                         await page.get_by_role("button", name=layout, exact=True).click()
                         found = await page.evaluate(REACHABILITY)
                         self.assertGreater(found["controls"], 100)
+                        self.assertEqual(len(found["pageControls"]), PAGE_CONTROLS[screen])
                         self.assertLessEqual(found["overflow"], 0)
                         self.assertEqual(found["clipped"], [])
                         self.assertEqual(found["hiddenFocus"], [])
                         self.assertEqual(found["unnamed"], [])
                         if layout == "List":
                             await self.check_narrow_list_rows(page)
-            with self.subTest(view=label, check="keyboard"):
-                await self.check_keyboard_dialog_and_skip_link(page)
-            with self.subTest(view=label, check="reduced motion and forced colours"):
-                await page.emulate_media(reduced_motion="reduce", forced_colors="active")
+            for screen in SCREENS:
+                with self.subTest(view=label, screen=screen, check="keyboard"):
+                    await self.check_keyboard_dialog_and_skip_link(page, screen)
+            await page.emulate_media(reduced_motion="reduce", forced_colors="active")
+            for screen in SCREENS:
+                await self.show_screen(page, screen)
                 for layout in ("Cards", "List"):
-                    await page.get_by_role("button", name=layout, exact=True).click()
-                    found = await page.evaluate(REACHABILITY)
-                    self.assertLessEqual(found["overflow"], 0)
-                    self.assertEqual((found["clipped"], found["hiddenFocus"]), ([], []))
-                    self.assertEqual(await page.evaluate("() => document.getAnimations().length"), 0)
+                    with self.subTest(view=label, screen=screen, layout=layout, check="reduced motion and forced colours"):
+                        await page.get_by_role("button", name=layout, exact=True).click()
+                        found = await page.evaluate(REACHABILITY)
+                        self.assertGreater(found["controls"], 100)
+                        self.assertLessEqual(found["overflow"], 0)
+                        self.assertEqual((found["clipped"], found["hiddenFocus"]), ([], []))
+                        self.assertEqual(await page.evaluate("() => document.getAnimations().length"), 0)
+
+    async def show_screen(self, page, screen):
+        await page.get_by_role("link", name=screen, exact=True).click()
+        await expect(page.locator("main > h1")).to_have_text("Port registry" if screen == "Console" else screen)
 
     async def check_narrow_list_rows(self, page):
         """The narrow-screen List rule: rows grow to show whole values and do not overlap."""
@@ -2411,8 +2535,8 @@ class DenseTests(ConsoleTestCase):
         await entry.get_by_role("button").first.focus()
         self.assertEqual(await entry.evaluate("node => getComputedStyle(node, '::before').content"), "none")
 
-    async def check_keyboard_dialog_and_skip_link(self, page):
-        await page.get_by_role("link", name="Console", exact=True).click()
+    async def check_keyboard_dialog_and_skip_link(self, page, screen):
+        await self.show_screen(page, screen)
         await page.get_by_role("button", name="List", exact=True).click()
         # The first control after the skip link, then one step back by keyboard.
         await page.locator("#theme-picker").focus()
@@ -2422,7 +2546,8 @@ class DenseTests(ConsoleTestCase):
         await expect(skip).to_be_in_viewport()
         await page.keyboard.press("Enter")
         await expect(page.locator("#console")).to_be_focused()
-        opener = page.locator("#lease-rows .entry").last.get_by_role("button", name=re.compile(r"^Release "))
+        rows = "#lease-rows" if screen == "Console" else "#project-rows"
+        opener = page.locator(f"{rows} .entry").last.get_by_role("button", name=re.compile(r"^(Release|Remove) "))
         await opener.focus()
         await page.keyboard.press("Enter")
         dialog = page.get_by_role("dialog")
@@ -2436,23 +2561,32 @@ class DenseTests(ConsoleTestCase):
         self.assertGreaterEqual(float(await opener.evaluate("node => parseFloat(getComputedStyle(node).outlineWidth)")), 2)
 
     async def test_keyboard_operates_the_last_entry_and_a_middle_stack(self):
-        page = await self.dense_page(DENSITY_VIEWPORT)
+        for label, viewport, scale in ALL_VIEWS:
+            with self.subTest(view=label):
+                await self.keyboard_operates_the_last_entry_and_a_middle_stack(await self.dense_page(viewport, scale))
+
+    async def keyboard_operates_the_last_entry_and_a_middle_stack(self, page):
+        # The last lease stands in for the page's last entry: the entries after it are
+        # unregistered sockets, whose one action opens the Claim form, and red zones,
+        # which the search does not match.
         last = page.locator("#lease-rows .entry").last
         port = await last.locator(".entry-port .port").inner_text()
+        release = await last.get_by_role("button", name=re.compile(r"^Release lease ")).get_attribute("aria-label")
         stacks = page.locator("#lease-rows article.group")
         count = await stacks.count()
         self.assertGreaterEqual(count, 3)
         renew = stacks.nth(count // 2).get_by_role("button", name=re.compile(r"^Renew stack "))
         group = (await renew.get_attribute("aria-label")).removeprefix("Renew stack ")
-        for term, target in ((port, last.get_by_role("button", name=re.compile(r"^Release lease "))),
-                             (group, page.get_by_role("button", name=f"Renew stack {group}", exact=True))):
+        # Both targets are pinned by name before the search changes the rows.
+        for term, name, title in ((port, release, re.compile(rf"^Release lease on port {port}( on \S+)?$")),
+                                  (group, f"Renew stack {group}", f"Renew stack {group}")):
             with self.subTest(search=term):
+                target = page.get_by_role("button", name=name, exact=True)
                 box = search_box(page)
                 await box.focus()
                 await page.keyboard.press("Control+A")
                 await page.keyboard.type(term)
                 await expect(target).to_be_visible()
-                name = await target.get_attribute("aria-label")
                 for _ in range(200):
                     await page.keyboard.press("Tab")
                     if await page.evaluate("() => document.activeElement.getAttribute('aria-label')") == name:
@@ -2461,45 +2595,69 @@ class DenseTests(ConsoleTestCase):
                 await page.keyboard.press("Enter")
                 dialog = page.get_by_role("dialog")
                 await expect(dialog).to_be_visible()
+                await expect(dialog).to_have_accessible_name(title)
                 await page.keyboard.press("Escape")
                 await expect(dialog).to_be_hidden()
                 await expect(target).to_be_focused()
         await search_box(page).fill("")
 
     async def test_scroll_and_focus_survive_a_refresh(self):
-        page = await self.dense_page(DENSITY_VIEWPORT)
-        for layout in ("Cards", "List"):
-            with self.subTest(layout=layout):
-                await page.get_by_role("button", name=layout, exact=True).click()
-                target = page.locator("#lease-rows .entry").nth(10).get_by_role("button", name=re.compile(r"^Edit "))
-                await target.focus()
-                await target.evaluate("node => node.scrollIntoView({block: 'center'})")
-                key = await target.get_attribute("data-focus-key")
-                before = await page.evaluate("() => window.scrollY")
-                self.assertGreater(before, 0)
-                stamp = await page.locator("#last-refresh").get_attribute("datetime")
-                await page.evaluate("() => refresh({fresh: true})")
-                await expect(page.locator("#last-refresh")).not_to_have_attribute("datetime", stamp)
-                self.assertEqual(await page.evaluate("() => document.activeElement.dataset.focusKey"), key)
-                self.assertLessEqual(abs(await page.evaluate("() => window.scrollY") - before), 1)
+        for label, viewport, scale in ALL_VIEWS:
+            page = await self.dense_page(viewport, scale)
+            for layout in ("Cards", "List"):
+                with self.subTest(view=label, layout=layout):
+                    await page.get_by_role("button", name=layout, exact=True).click()
+                    target = page.locator("#lease-rows .entry").nth(10).get_by_role("button", name=re.compile(r"^Edit "))
+                    await target.focus()
+                    await target.evaluate("node => node.scrollIntoView({block: 'center'})")
+                    key = await target.get_attribute("data-focus-key")
+                    self.assertTrue(key)
+                    before = await page.evaluate("() => window.scrollY")
+                    self.assertGreater(before, 0)
+                    stamp = await page.locator("#last-refresh").get_attribute("datetime")
+                    await page.evaluate("() => refresh({fresh: true})")
+                    await expect(page.locator("#last-refresh")).not_to_have_attribute("datetime", stamp)
+                    self.assertEqual(await page.evaluate("() => document.activeElement.dataset.focusKey"), key)
+                    self.assertLessEqual(abs(await page.evaluate("() => window.scrollY") - before), 1)
 
     async def test_bidirectional_text_stays_isolated_at_scale(self):
         page = await self.dense_page(DENSITY_VIEWPORT)
-        texts = {}
+        texts, kinds = {}, set()
+
+        def expect_text(where, text, kind):
+            if text and bidirectional(text):
+                texts.setdefault(where, set()).add(text)
+                kinds.add(kind)
+
+        listeners = self.expected["listener_view"]["registered"]
         for entry in self.expected["entries"].values():
-            if entry["text_kind"] == "bidirectional" and entry["section"] != "apps":
-                texts.setdefault((str(entry["port"]), entry["bind"]), set()).add(entry["text"])
+            where = (str(entry["port"]), entry["bind"])
+            if entry["section"] != "apps":
+                expect_text(where, entry["text"], "service or purpose")
+            expect_text(where, entry.get("claimed_by"), "claim owner")
+            expect_text(where, entry.get("holder"), "lease holder")
             for owner in entry.get("owners") or []:
-                if any(unicodedata.bidirectional(char) in ("R", "AL") for char in owner["name"]):
-                    texts.setdefault((str(entry["port"]), entry["bind"]), set()).add(owner["name"])
+                expect_text(where, owner["name"], "unclaimed process owner")
+            for listener in listeners.get(f"{entry['port']}/{entry['bind']}", {}).get("listeners", []):
+                for owner in listener["owners"]:
+                    expect_text(where, owner["name"], "registered process owner")
+        zone_texts = {}
+        for label, zone in self.expected["zones"].items():
+            if bidirectional(zone["reason"]):
+                zone_texts[("zone", label)] = {zone["reason"]}
+        self.assertEqual(kinds, {"service or purpose", "claim owner", "lease holder", "unclaimed process owner",
+                                 "registered process owner"})
+        self.assertTrue(zone_texts)
         # The texts carry their own isolates and overrides: the comparison keeps them.
         self.assertTrue(any("\u2067" in text for found in texts.values() for text in found))
         self.assertTrue(any("\u202e" in text for found in texts.values() for text in found))
-        for screen in ("Console", "Apps and local ports"):
+        for screen in SCREENS:
             with self.subTest(screen=screen):
-                await page.get_by_role("link", name=screen, exact=True).click()
+                await self.show_screen(page, screen)
                 shown = await page.evaluate(ISOLATED_ENTRY_TEXT)
+                # Red zones are listed on the Console only.
+                expected = texts | zone_texts if screen == "Console" else texts
                 missing = {where: sorted(found - set(shown.get(f"{where[0]}/{where[1]}", [])))
-                           for where, found in texts.items()}
+                           for where, found in expected.items()}
                 self.assertEqual({where: left for where, left in missing.items() if left}, {})
                 self.assertGreaterEqual(len(texts), 10)

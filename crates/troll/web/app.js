@@ -517,7 +517,6 @@ function renderSummary(now) {
     ...snapshot.permanent.flatMap(row => row.listeners), ...snapshot.ports.leases.flatMap(row => row.listeners),
     ...snapshot.ports.unregistered,
   ].map(socket => socket.id)).size : null;
-  const unclaimed = snapshot ? new Set(snapshot.ports.unregistered.map(socket => socket.id)).size : null;
   setText(byId("claims-held"), snapshot ? String(snapshot.permanent.length) : "—");
   setText(byId("leases-held"), snapshot ? String(snapshot.ports.leases.length) : "—");
   setText(byId("listening-now"), snapshot ? String(sockets) : "—");
@@ -526,8 +525,6 @@ function renderSummary(now) {
   setText(urgency, snapshot ? (urgent ? `${counted(urgent, "lease expires", "leases expire")} within five minutes` :
     "No lease expires within five minutes") : "");
   urgency.classList.toggle("urgent", urgent > 0);
-  setText(byId("listening-note"), snapshot ? (sockets ? `${unclaimed} of them ${unclaimed === 1 ? "holds" : "hold"} no claim` :
-    "No listening sockets in this scan") : "");
 }
 
 // Rows that match every filter, apart from the group and zone rows shown only
@@ -646,7 +643,7 @@ function projectSection(project, permanent, leases, match) {
     const parts = [...groupBy(leases.filter(row => row.group), "group").values()]
       .map(rows => stackPanel(rows, match, true));
     const solo = leases.filter(row => !row.group).map(row => leaseEntry(row, true, match));
-    if (solo.length) parts.push(standaloneLeases(solo));
+    if (solo.length) parts.push(standaloneLeases(solo, true));
     section.append(projectPart(`apps-leases-${project}`, "Leases", parts));
   }
   return section;
@@ -676,11 +673,14 @@ function entryList(entries) {
   return element("div", entries, "entries");
 }
 
-// Leases outside a stack share one labelled region, as the old table did.
-function standaloneLeases(entries) {
-  const region = element("section", [entryList(entries)]);
-  region.ariaLabel = "Standalone leases";
-  return region;
+// Leases outside a stack share one labelled region on the Console, as the old
+// table did. In a project section on the Apps screen they are a group, not a
+// landmark: every project with such leases would repeat the region's name.
+function standaloneLeases(entries, grouped = false) {
+  const part = element(grouped ? "div" : "section", [entryList(entries)]);
+  if (grouped) part.setAttribute("role", "group");
+  part.ariaLabel = "Standalone leases";
+  return part;
 }
 
 function entry(id, { label, port, name, notes, facts, actions, matched = false, kind }) {
@@ -1117,7 +1117,7 @@ function zoneEntry(zone) {
     for (const { tier, row: allocation } of conflicts) {
       const type = tier === "permanent" ? "claim" : "lease";
       const item = element("li");
-      const label = [`Port ${allocation.port} · `, isolatedText(allocation.project), ` ${type}`];
+      const label = [`Port ${allocation.port}${bindNote(allocation)} · `, isolatedText(allocation.project), ` ${type}`];
       item.append(jumpLink(label, rowId(tier, allocation), id, undefined, "console"));
       list.append(item);
     }

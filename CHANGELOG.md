@@ -40,6 +40,12 @@
   link's accessible name starts with "Show in Apps"; a project's Claims and
   Leases on the Apps screen are groups, not regions; and the Apps empty state
   reads "No projects."
+- Console fixes from the batch R2c and R2d reviews: the **Listening now** tile
+  no longer shows a "hold no claim" note; component Edit and Remove dialog
+  titles name the port, with its bind on a shared port; the **Zone conflicts**
+  tile is as tall as the tiles in its row; a zone conflict link names the bind
+  on a shared port; and on the Apps screen a project's standalone leases are a
+  group, not a region.
 - Correction to 0.0.79 (2026-12-05): the palette test checks the table in
   [`docs/design/console-design-system/project/accessibility.md`](docs/design/console-design-system/project/accessibility.md),
   not `docs/design/console-redesign/README.md`.
