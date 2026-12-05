@@ -185,7 +185,7 @@ function closeAction() {
     // identity on the new screen, otherwise the main region.
     locationDeferred = false;
     applyLocation();
-    if (document.activeElement === document.body) byId("console").focus({ preventScroll: true });
+    if (focusLeftScreen()) byId("console").focus({ preventScroll: true });
   }
 }
 
@@ -1238,7 +1238,7 @@ window.addEventListener("popstate", () => {
     return;
   }
   applyLocation();
-  if (!active && document.activeElement === document.body) byId("console").focus({ preventScroll: true });
+  if (!active && focusLeftScreen()) byId("console").focus({ preventScroll: true });
 });
 applyLocation();
 

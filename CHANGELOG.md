@@ -10,9 +10,10 @@
   `/api/v1/apps` member set and confirms that set; a project with only leases
   has no app-wide action. Back and Forward switch screens; while an action
   dialog is open, the switch waits until the dialog closes. A URL fragment
-  names an entry or group heading to focus, and a fragment that names no
-  rendered entry leaves the filters unchanged. Console app and stack groups have
-  a **Show in Apps** link to the same group.
+  names an entry or group heading to focus. When a filter hides that entry,
+  the filters are cleared; a fragment that names nothing on the screen leaves
+  them unchanged. Console app and stack groups have a **Show in Apps** link to
+  the same group.
 - Console layout fixes from the batch R2a review: in List, a focused row shows
   its full values on a panel over the rows below and keeps its height, and on
   narrow screens List rows show their full values; a lease's expiry pills come
@@ -30,6 +31,15 @@
   forced-colour rules, a labelled **Standalone leases** region, the bind in
   action and dialog names on a shared port, and **Release app** only for a
   project the apps read lists.
+- Console fixes from the batch R2b review: a focused stack or app group
+  heading keeps focus across a refresh; Back or Forward from a control on the
+  screen being hidden moves focus to the main region; **Release app** and
+  **Add components** keep focus on the same project across Back and Forward;
+  `.bind` wraps anywhere, and the Cards port column is at most 9rem wide; a
+  lease's expiry block comes before its listener state; the **Show in Apps**
+  link's accessible name starts with "Show in Apps"; a project's Claims and
+  Leases on the Apps screen are groups, not regions; and the Apps empty state
+  reads "No projects."
 - Correction to 0.0.79 (2026-12-05): the palette test checks the table in
   [`docs/design/console-design-system/project/accessibility.md`](docs/design/console-design-system/project/accessibility.md),
   not `docs/design/console-redesign/README.md`.

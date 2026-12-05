@@ -441,11 +441,15 @@ function listenerKinds(listeners) {
   return listeners.length ? [...new Set(listeners.map(listener => listener.kind))] : ["unknown"];
 }
 
-// The headings of the sections around a node, nearest first.
+// A labelled section or group: its heading takes focus when a focused node in
+// it is gone.
+const LABELLED_PART = 'section[aria-labelledby], [role="group"][aria-labelledby]';
+
+// The headings of the sections and groups around a node, nearest first.
 function sectionHeadings(node) {
   const headings = [];
-  for (let section = node.closest("section[aria-labelledby]"); section;
-    section = section.parentElement?.closest("section[aria-labelledby]")) {
+  for (let section = node.closest(LABELLED_PART); section;
+    section = section.parentElement?.closest(LABELLED_PART)) {
     headings.push(section.getAttribute("aria-labelledby"));
   }
   return headings;
@@ -456,16 +460,27 @@ function captureRowFocus(node) {
   return { node, key: node.dataset.focusKey, headings: sectionHeadings(node) };
 }
 
+// A node inside a hidden screen counts as gone.
+function isShown(node) {
+  return node.isConnected && !node.closest("[hidden]");
+}
+
+// True when focus is on the body or on a node that is no longer shown.
+function focusLeftScreen() {
+  const node = document.activeElement;
+  return !node || node === document.body || !isShown(node);
+}
+
 function restoreFocus(target) {
   if (!target) return;
   const replacement = target.key && [...registryRows.querySelectorAll("[data-focus-key]")]
-    .find(node => node.dataset.focusKey === target.key);
-  const next = target.node.isConnected ? target.node : replacement;
+    .find(node => node.dataset.focusKey === target.key && isShown(node));
+  const next = isShown(target.node) ? target.node : replacement;
   if (next && !next.disabled) {
     next.focus({ preventScroll: true });
     return;
   }
-  const heading = target.headings.map(byId).find(node => node?.isConnected && !node.closest("[hidden]"));
+  const heading = target.headings.map(byId).find(node => node && isShown(node));
   heading?.focus({ preventScroll: true });
 }
 
@@ -568,7 +583,7 @@ function renderApps(match) {
   const names = [...new Set([...projects.keys(), ...leases.keys()])].sort();
   const sections = names.map(project =>
     projectSection(project, projects.get(project) ?? [], leases.get(project) ?? [], match)).filter(Boolean);
-  panels("project-rows", sections, match, "No projects. Claim a port, reserve an app or take a lease to add one.");
+  panels("project-rows", sections, match, "No projects.");
   const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerEntry);
   panels("no-claim-rows", unregistered.length ? [entryList(unregistered)] : [], match,
     "No unregistered listeners.");
@@ -578,6 +593,11 @@ function renderApps(match) {
 // starts with, so a project, label or group name cannot reproduce one.
 function projectId(project) {
   return `apps-project-${project}`;
+}
+
+// One focus key per project for an app-wide action, the same on both screens.
+function appActionKey(action, project) {
+  return JSON.stringify(["app", action, project]);
 }
 
 function counted(count, singular, plural) {
@@ -593,6 +613,7 @@ function projectSection(project, permanent, leases, match) {
   section.setAttribute("aria-labelledby", id);
   const heading = element("h3", [isolatedText(project)]);
   heading.id = id;
+  heading.dataset.focusKey = id;
   heading.tabIndex = -1;
   const mark = element("span", [...project][0]?.toUpperCase() ?? "", "chip project-mark");
   mark.ariaHidden = "true";
@@ -605,12 +626,12 @@ function projectSection(project, permanent, leases, match) {
   identity.append(mark, heading, element("span", details.join(" · "), "small"));
   const controls = element("div", undefined, "actions");
   if (permanent.length) {
-    controls.append(writeButton("Add components", `Add components to ${project}`, `add-${id}`,
+    controls.append(writeButton("Add components", `Add components to ${project}`, appActionKey("add", project),
       openAppAllocation, project, { icon: "add" }));
     // Release app removes the server's member set. A project with only leases
     // has none, and its leases are never part of it.
     if (snapshot.appDetails.has(project)) {
-      controls.append(writeButton("Release app", `Release app ${project}`, `release-${id}`,
+      controls.append(writeButton("Release app", `Release app ${project}`, appActionKey("release", project),
         openAppRelease, project, { icon: "release", danger: true }));
     }
   }
@@ -631,8 +652,11 @@ function projectSection(project, permanent, leases, match) {
   return section;
 }
 
+// A project's Claims and Leases are groups, not landmarks: every project has
+// the same two names.
 function projectPart(id, label, children) {
-  const part = element("section", undefined, "project-part");
+  const part = element("div", undefined, "project-part");
+  part.setAttribute("role", "group");
   part.setAttribute("aria-labelledby", id);
   const heading = element("h4", label);
   heading.id = id;
@@ -681,6 +705,7 @@ function groupPanel(title, details, actions, entries, id, level) {
   const header = element("header", undefined, "group-head");
   const heading = element(level, [isolatedText(title)]);
   heading.id = id;
+  heading.dataset.focusKey = id;
   heading.tabIndex = -1;
   panel.ariaLabel = title;
   const identity = element("div", undefined, "group-title");
@@ -699,14 +724,14 @@ function appPanel(rows, match) {
   const count = rows.length === 1 ? "1 port" : `${rows.length} ports`;
   const actions = [
     screenLink(project, "apps", projectId(project), id),
-    writeButton("Add components", `Add components to ${project}`, `add-${id}`, openAppAllocation, project,
-      { icon: "add" }),
+    writeButton("Add components", `Add components to ${project}`, appActionKey("add", project), openAppAllocation,
+      project, { icon: "add" }),
   ];
   // Release app removes the server's member set: a project that /apps does not
   // list yet has none, as on the Apps screen.
   if (snapshot.appDetails.has(project)) {
-    actions.push(writeButton("Release app", `Release app ${project}`, `release-${id}`, openAppRelease, project,
-      { icon: "release", danger: true }));
+    actions.push(writeButton("Release app", `Release app ${project}`, appActionKey("release", project),
+      openAppRelease, project, { icon: "release", danger: true }));
   }
   return groupPanel(project, `${count} · ${listening} listening`, actions,
     rows.map(row => permanentEntry(row, true, match)), id, "h4");
@@ -729,7 +754,8 @@ function stackPanel(rows, match, inProject = false) {
 // A link from a Console group to the same identity on the Apps screen.
 function screenLink(name, target, id, originId) {
   const link = jumpLink("Show in Apps", id, originId, "button", target);
-  link.ariaLabel = `Show ${name} in Apps and local ports`;
+  // The name starts with the visible words.
+  link.ariaLabel = `Show in Apps: ${name}`;
   return link;
 }
 
@@ -802,8 +828,8 @@ function pill(label, style) {
   return element("span", label, `state ${style}`);
 }
 
-// A lease's expiry block follows the listener state, ahead of owners and zone
-// links, so List's one-line ellipsis cannot clip its urgency text.
+// A lease's expiry block comes first, ahead of the listener state, owners and
+// zone links, so its urgency pill starts List's one clipped line.
 function listenerFacts(tier, row, expiry) {
   const status = element("div", undefined, "state-line");
   if (row.status === "listening") status.append(pill("Listening", "live"));
@@ -813,7 +839,7 @@ function listenerFacts(tier, row, expiry) {
   const zones = snapshot.zonesByRow.get(rowKey(tier, row)) ?? [];
   if (zones.length) status.append(pill("Zone conflict", "conflict"));
   return [
-    status, ...(expiry ? [expiry] : []), ...ownerNotes(row.listeners),
+    ...(expiry ? [expiry] : []), status, ...ownerNotes(row.listeners),
     // Red zones are listed on the Console only.
     ...zones.map(zone => jumpLink([isolatedText(zone.label)], zoneId(zone), rowId(tier, row), "row-note", "console")),
   ];
@@ -879,7 +905,7 @@ function permanentEntry(row, grouped, match) {
   const href = claimLink(row);
   const actions = href ? [openLink(row, href)] : [];
   if (!grouped) {
-    actions.push(writeButton("Add components", `Add components to ${row.project}`, `add-${id}`,
+    actions.push(writeButton("Add components", `Add components to ${row.project}`, appActionKey("add", row.project),
       openAppAllocation, row.project, { icon: "add" }));
   }
   actions.push(
