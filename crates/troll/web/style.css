@@ -1,55 +1,296 @@
 :root {
-  color-scheme: light dark;
   font: 14px/1.45 system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  --canvas: #f5f6f9;
-  --surface: #fff;
-  --soft: #f0f2f7;
-  --band: #f8f9fc;
+}
+
+/* Colour values come from Main.dc.html. Keep the palette guard and design
+ * system in step when changing a palette or introducing a new colour use. */
+:root, :root[data-theme="daylight"] {
+  color-scheme: light;
+  --canvas: #f4f6fa;
+  --surface: #ffffff;
+  --band: #fbfcfe;
+  --soft: #fbfcfe;
+  --highlight: #ffffff;
   --text: #192237;
   --muted: #505e73;
-  --rule: #d9dfe9;
-  --control: #7a8699;
+  --rule: #d4dbe6;
+  --control: #7d8699;
+  --button: #ffffff;
+  --press: #dde6f8;
   --accent: #294eb0;
-  --accent-fill: #294eb0;
-  --accent-text: #fff;
-  --accent-hover: #214193;
+  --accent-line: #5c7fd6;
+  --accent-fill: #e9efff;
+  --accent-text: #294eb0;
+  --accent-hover: #dde6f8;
   --accent-soft: #e9efff;
-  --live: #185843;
-  --live-bg: #e5f4ec;
-  --quiet: #4c586c;
-  --quiet-bg: #edf0f5;
-  --warning: #805017;
-  --warning-bg: #fbefdb;
-  --danger: #a12c48;
-  --danger-bg: #fcebf0;
-  --focus: #335fd3;
+  --live: #0f7a57;
+  --live-bg: #e3f7ef;
+  --live-line: #8ccfb7;
+  --quiet: #505e73;
+  --quiet-bg: #fbfcfe;
+  --warning: #8a5a00;
+  --warning-bg: #fbfcfe;
+  --danger: #b3261e;
+  --danger-bg: #fdeceb;
+  --danger-line: #e8a9a4;
+  --dFill: #b3261e;
+  --dFillInk: #ffffff;
+  --focus: #294eb0;
+  --chip-a: #e4ecfb;
+  --chip-b: #d4e0f6;
+  --chip-line: #9fb8e0;
+  --chip-ink: #1b3a7a;
+  --mark-top: #6b8fe0;
+  --mark-front: #294eb0;
+  --mark-side: #1b3576;
+}
+
+:root[data-theme="slate"] {
+  color-scheme: dark;
+  --canvas: #0a1018;
+  --surface: #19212f;
+  --band: #131a27;
+  --soft: #131a27;
+  --highlight: #36435e;
+  --text: #e9eff8;
+  --muted: #95a4bf;
+  --rule: #28334a;
+  --control: #7c8ba6;
+  --button: #1a2231;
+  --press: #2b3a56;
+  --accent: #6fabf8;
+  --accent-line: #2b5590;
+  --accent-fill: #15233a;
+  --accent-text: #6fabf8;
+  --accent-hover: #2b3a56;
+  --accent-soft: #15233a;
+  --live: #5fd3a8;
+  --live-bg: #122a23;
+  --live-line: #1f5a46;
+  --quiet: #95a4bf;
+  --quiet-bg: #131a27;
+  --warning: #f0b24a;
+  --warning-bg: #131a27;
+  --danger: #f08b83;
+  --danger-bg: #2a1619;
+  --danger-line: #4d2d31;
+  --dFill: #bf342e;
+  --dFillInk: #ffffff;
+  --focus: #6fabf8;
+  --chip-a: #2d4f80;
+  --chip-b: #1d3254;
+  --chip-line: #3c6397;
+  --chip-ink: #dceafd;
+  --mark-top: #86b9fb;
+  --mark-front: #4f8bdd;
+  --mark-side: #2b5590;
+}
+
+:root[data-theme="graphite"] {
+  color-scheme: dark;
+  --canvas: #0d0f12;
+  --surface: #1a1d22;
+  --band: #15181c;
+  --soft: #15181c;
+  --highlight: #3b4049;
+  --text: #eceef1;
+  --muted: #a0a6b0;
+  --rule: #2b2f36;
+  --control: #878e9a;
+  --button: #1e2127;
+  --press: #333842;
+  --accent: #7fb0e8;
+  --accent-line: #395173;
+  --accent-fill: #1b2531;
+  --accent-text: #7fb0e8;
+  --accent-hover: #333842;
+  --accent-soft: #1b2531;
+  --live: #6ccfa8;
+  --live-bg: #13231d;
+  --live-line: #255643;
+  --quiet: #a0a6b0;
+  --quiet-bg: #15181c;
+  --warning: #e8b55c;
+  --warning-bg: #15181c;
+  --danger: #ef8d84;
+  --danger-bg: #291718;
+  --danger-line: #4b2c2e;
+  --dFill: #bd3c35;
+  --dFillInk: #ffffff;
+  --focus: #7fb0e8;
+  --chip-a: #3a4150;
+  --chip-b: #272c36;
+  --chip-line: #4a5365;
+  --chip-ink: #e4e8ef;
+  --mark-top: #a8c8f0;
+  --mark-front: #7fb0e8;
+  --mark-side: #4a6c96;
+}
+
+:root[data-theme="harbor"] {
+  color-scheme: dark;
+  --canvas: #071315;
+  --surface: #10262a;
+  --band: #0b1e21;
+  --soft: #0b1e21;
+  --highlight: #2b575f;
+  --text: #e4f2f3;
+  --muted: #97b4b8;
+  --rule: #1d3f45;
+  --control: #7fa1a7;
+  --button: #123033;
+  --press: #1d4a51;
+  --accent: #5bc8d4;
+  --accent-line: #236a74;
+  --accent-fill: #0d2e34;
+  --accent-text: #5bc8d4;
+  --accent-hover: #1d4a51;
+  --accent-soft: #0d2e34;
+  --live: #63d6a6;
+  --live-bg: #0c2a22;
+  --live-line: #1e5f48;
+  --quiet: #97b4b8;
+  --quiet-bg: #0b1e21;
+  --warning: #e9b457;
+  --warning-bg: #0b1e21;
+  --danger: #f0908a;
+  --danger-bg: #2a1a1c;
+  --danger-line: #4e3033;
+  --dFill: #b83b35;
+  --dFillInk: #ffffff;
+  --focus: #5bc8d4;
+  --chip-a: #1f5a63;
+  --chip-b: #143e45;
+  --chip-line: #2d7681;
+  --chip-ink: #d8f0f3;
+  --mark-top: #8fdde6;
+  --mark-front: #5bc8d4;
+  --mark-side: #2d7681;
+}
+
+:root[data-theme="meridian"] {
+  color-scheme: light;
+  --canvas: #eef2f7;
+  --surface: #ffffff;
+  --band: #f8fafc;
+  --soft: #f8fafc;
+  --highlight: #ffffff;
+  --text: #0f1a2b;
+  --muted: #4a5768;
+  --rule: #ccd6e2;
+  --control: #78828f;
+  --button: #ffffff;
+  --press: #d8e6f7;
+  --accent: #0a5ec4;
+  --accent-line: #4e8bd4;
+  --accent-fill: #e2edfb;
+  --accent-text: #0a5ec4;
+  --accent-hover: #d8e6f7;
+  --accent-soft: #e2edfb;
+  --live: #09725a;
+  --live-bg: #e0f4ef;
+  --live-line: #86c9b6;
+  --quiet: #4a5768;
+  --quiet-bg: #f8fafc;
+  --warning: #7d5300;
+  --warning-bg: #f8fafc;
+  --danger: #a81f18;
+  --danger-bg: #fdeae9;
+  --danger-line: #e6a19b;
+  --dFill: #a81f18;
+  --dFillInk: #ffffff;
+  --focus: #0a5ec4;
+  --chip-a: #dfeafa;
+  --chip-b: #cddff4;
+  --chip-line: #93b4de;
+  --chip-ink: #0d3a78;
+  --mark-top: #5d9ae0;
+  --mark-front: #0a5ec4;
+  --mark-side: #073f84;
+}
+
+:root[data-theme="parchment"] {
+  color-scheme: light;
+  --canvas: #f6f2e9;
+  --surface: #fffdf8;
+  --band: #fbf7ef;
+  --soft: #fbf7ef;
+  --highlight: #fffdf8;
+  --text: #241f18;
+  --muted: #5c5243;
+  --rule: #ddd3c2;
+  --control: #8b806d;
+  --button: #fffdf8;
+  --press: #ece0cd;
+  --accent: #9a4f22;
+  --accent-line: #b07a50;
+  --accent-fill: #f7e7da;
+  --accent-text: #9a4f22;
+  --accent-hover: #ece0cd;
+  --accent-soft: #f7e7da;
+  --live: #166b4a;
+  --live-bg: #e4f3ea;
+  --live-line: #9ac9b0;
+  --quiet: #5c5243;
+  --quiet-bg: #fbf7ef;
+  --warning: #85550a;
+  --warning-bg: #fbf7ef;
+  --danger: #ad2b20;
+  --danger-bg: #fbebe8;
+  --danger-line: #e3a79f;
+  --dFill: #ad2b20;
+  --dFillInk: #fffdf8;
+  --focus: #9a4f22;
+  --chip-a: #f0e3d2;
+  --chip-b: #e6d5bd;
+  --chip-line: #c4ab88;
+  --chip-ink: #4a3a22;
+  --mark-top: #c9814f;
+  --mark-front: #9a4f22;
+  --mark-side: #6b3615;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --canvas: #11151d;
-    --surface: #1a202d;
-    --soft: #242c3b;
-    --band: #1d2534;
-    --text: #edf1f8;
-    --muted: #a8b5c9;
-    --rule: #374155;
-    --control: #7d8ba4;
-    --accent: #adc2ff;
-    --accent-fill: #adc2ff;
-    --accent-text: #18254b;
-    --accent-hover: #c2d0ff;
-    --accent-soft: #283759;
-    --live: #9ddab9;
-    --live-bg: #223d35;
-    --quiet: #c1cada;
-    --quiet-bg: #30394a;
-    --warning: #f9cc88;
-    --warning-bg: #423322;
-    --danger: #ffb6c7;
-    --danger-bg: #452937;
-    --focus: #adc2ff;
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --canvas: #0a1018;
+    --surface: #19212f;
+    --band: #131a27;
+    --soft: #131a27;
+    --highlight: #36435e;
+    --text: #e9eff8;
+    --muted: #95a4bf;
+    --rule: #28334a;
+    --control: #7c8ba6;
+    --button: #1a2231;
+    --press: #2b3a56;
+    --accent: #6fabf8;
+    --accent-line: #2b5590;
+    --accent-fill: #15233a;
+    --accent-text: #6fabf8;
+    --accent-hover: #2b3a56;
+    --accent-soft: #15233a;
+    --live: #5fd3a8;
+    --live-bg: #122a23;
+    --live-line: #1f5a46;
+    --quiet: #95a4bf;
+    --quiet-bg: #131a27;
+    --warning: #f0b24a;
+    --warning-bg: #131a27;
+    --danger: #f08b83;
+    --danger-bg: #2a1619;
+    --danger-line: #4d2d31;
+    --dFill: #bf342e;
+    --dFillInk: #ffffff;
+    --focus: #6fabf8;
+    --chip-a: #2d4f80;
+    --chip-b: #1d3254;
+    --chip-line: #3c6397;
+    --chip-ink: #dceafd;
+    --mark-top: #86b9fb;
+    --mark-front: #4f8bdd;
+    --mark-side: #2b5590;
   }
 }
 
@@ -96,7 +337,7 @@ main > h1 { margin-block-end: 1rem; }
   text-align: start;
   padding: .7rem .9rem;
   background: var(--surface);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--control);
   border-radius: .45rem;
   color: var(--text);
   font: inherit;
@@ -120,7 +361,7 @@ button, select, summary { cursor: pointer; }
   padding: .25rem .62rem;
   border: 1px solid var(--control);
   border-radius: .36rem;
-  background: var(--surface);
+  background: var(--button);
   color: var(--text);
   font-size: 14px;
   font-weight: 650;
@@ -128,9 +369,10 @@ button, select, summary { cursor: pointer; }
   white-space: nowrap;
 }
 .button:hover:not(:disabled), .menu summary:hover { background: var(--soft); }
-.button.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-text); }
-.button.primary:hover:not(:disabled) { background: var(--accent-hover); }
-.button.danger { color: var(--danger); }
+.button.primary:not(:disabled) { background: var(--accent-fill); color: var(--accent-text); }
+.button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-text); }
+.button.danger:not(:disabled) { color: var(--danger); }
+.button.danger:hover:not(:disabled) { background: var(--danger-bg); }
 .button:disabled { background: var(--soft); color: var(--muted); border-color: var(--rule); cursor: default; }
 .actions, .form-actions { gap: .42rem; }
 .actions { justify-content: end; }
@@ -230,7 +472,7 @@ input[type="checkbox"] { inline-size: 1.12rem; block-size: 1.12rem; margin: 0; a
 noscript + .banner { margin-block-start: .65rem; }
 h1, h2, h3, td, th, dd, .banner, dialog { overflow-wrap: anywhere; }
 .metric[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
-.metric:disabled { cursor: default; }
+.metric:disabled { border-color: var(--rule); cursor: default; }
 .banner {
   margin-block-start: .65rem;
   padding: .65rem .8rem;
@@ -274,11 +516,18 @@ dialog::backdrop { background: rgb(12 19 34 / 55%); }
 .field input[readonly] { background: var(--soft); }
 .field small { font-size: 12px; }
 .form-actions .button { min-height: 2.45rem; }
-#dialog-submit.danger { color: var(--danger); border-color: var(--danger); }
-#dialog-submit.danger:disabled { color: var(--muted); border-color: var(--rule); }
+#dialog-submit.danger:not(:disabled) { background: var(--dFill); color: var(--dFillInk); }
+#dialog-submit.danger:hover:not(:disabled) { text-decoration: underline; }
 
 #action-result { white-space: pre-line; }
 #action-result:empty { display: block; margin: 0; padding: 0; border: 0; }
 .previous-scope { margin-block-start: .6rem; color: var(--muted); }
 .previous-scope summary { color: var(--accent); }
 #dialog-current p { white-space: pre-line; }
+
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+  .metric[aria-pressed="true"], .menu[open] summary { border-color: Highlight; }
+  .metric[aria-pressed="true"] .metric-label { text-decoration: underline; }
+  .state::before { border: 2px solid currentColor; }
+}

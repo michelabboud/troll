@@ -1,27 +1,13 @@
-/* Troll console — the shipped stylesheet.
- *
- * Taken from crates/troll/web/style.css at v0.0.53, verbatim from its first
- * component rule onward. The :root blocks that opened that file are gone:
- * tokens.css owns every value now, and publishes the same custom property
- * names, so not one declaration below had to change.
- *
- * Three lines did have to be carried across, because those :root blocks held
- * more than tokens. They are the only additions in this file. */
-
-/* 1. The stylesheet reads --mono; tokens.css publishes a family as --font-<key>. */
-/* 2. The root font-size is 14px, not 16px. Every rem below is 14px-based. */
+/* Component rules from crates/troll/web/style.css. The design system
+ * generates the palette properties from tokens.json for its previews. */
 :root { --mono: var(--font-mono); font: 14px/1.45 var(--font-sans); }
 
-/* 3. The shipped page declares `color-scheme: light dark` once and switches on
- *    prefers-color-scheme. This system switches on data-theme, so each theme
- *    names its own scheme — otherwise native controls and scrollbars follow the
- *    operating system and ignore the theme you are looking at. */
-:root, [data-theme="light"] { color-scheme: light; }
-[data-theme="dark"] { color-scheme: dark; }
-
-/* ------------------------------------------------------------------ */
-/* Everything below is style.css as shipped.                           */
-/* ------------------------------------------------------------------ */
+:root, [data-theme="daylight"], [data-theme="meridian"], [data-theme="parchment"] {
+  color-scheme: light;
+}
+[data-theme="slate"], [data-theme="graphite"], [data-theme="harbor"] {
+  color-scheme: dark;
+}
 
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--canvas); color: var(--text); }
@@ -66,7 +52,7 @@ main > h1 { margin-block-end: 1rem; }
   text-align: start;
   padding: .7rem .9rem;
   background: var(--surface);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--control);
   border-radius: .45rem;
   color: var(--text);
   font: inherit;
@@ -90,7 +76,7 @@ button, select, summary { cursor: pointer; }
   padding: .25rem .62rem;
   border: 1px solid var(--control);
   border-radius: .36rem;
-  background: var(--surface);
+  background: var(--button);
   color: var(--text);
   font-size: 14px;
   font-weight: 650;
@@ -98,9 +84,10 @@ button, select, summary { cursor: pointer; }
   white-space: nowrap;
 }
 .button:hover:not(:disabled), .menu summary:hover { background: var(--soft); }
-.button.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-text); }
-.button.primary:hover:not(:disabled) { background: var(--accent-hover); }
-.button.danger { color: var(--danger); }
+.button.primary:not(:disabled) { background: var(--accent-fill); color: var(--accent-text); }
+.button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-text); }
+.button.danger:not(:disabled) { color: var(--danger); }
+.button.danger:hover:not(:disabled) { background: var(--danger-bg); }
 .button:disabled { background: var(--soft); color: var(--muted); border-color: var(--rule); cursor: default; }
 .actions, .form-actions { gap: .42rem; }
 .actions { justify-content: end; }
@@ -200,7 +187,7 @@ input[type="checkbox"] { inline-size: 1.12rem; block-size: 1.12rem; margin: 0; a
 noscript + .banner { margin-block-start: .65rem; }
 h1, h2, h3, td, th, dd, .banner, dialog { overflow-wrap: anywhere; }
 .metric[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
-.metric:disabled { cursor: default; }
+.metric:disabled { border-color: var(--rule); cursor: default; }
 .banner {
   margin-block-start: .65rem;
   padding: .65rem .8rem;
@@ -244,11 +231,18 @@ dialog::backdrop { background: rgb(12 19 34 / 55%); }
 .field input[readonly] { background: var(--soft); }
 .field small { font-size: 12px; }
 .form-actions .button { min-height: 2.45rem; }
-#dialog-submit.danger { color: var(--danger); border-color: var(--danger); }
-#dialog-submit.danger:disabled { color: var(--muted); border-color: var(--rule); }
+#dialog-submit.danger:not(:disabled) { background: var(--dFill); color: var(--dFillInk); }
+#dialog-submit.danger:hover:not(:disabled) { text-decoration: underline; }
 
 #action-result { white-space: pre-line; }
 #action-result:empty { display: block; margin: 0; padding: 0; border: 0; }
 .previous-scope { margin-block-start: .6rem; color: var(--muted); }
 .previous-scope summary { color: var(--accent); }
 #dialog-current p { white-space: pre-line; }
+
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+  .metric[aria-pressed="true"], .menu[open] summary { border-color: Highlight; }
+  .metric[aria-pressed="true"] .metric-label { text-decoration: underline; }
+  .state::before { border: 2px solid currentColor; }
+}
