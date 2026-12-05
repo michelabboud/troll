@@ -98,10 +98,76 @@ documentation was already correct; the coordinator's receipt overstated what its
 own request had isolated. Recorded here because a review record is worth less if
 it only corrects other people.
 
-**Batch F is not ruled.** Six blocking findings are dispatched for fixing, three
-are held for the maintainer because they are disclosure decisions about his own
-information, and the fixes then owe a focused re-review at the depth that found
-them before the v0.1.0 release gate can start.
+**Batch F was not ruled at the time of this record.** Six blocking findings were
+dispatched for fixing, three were held for the maintainer because they are
+disclosure decisions about his own information, and the fixes then owed a
+focused re-review at the depth that found them before the v0.1.0 release gate
+could start. The ruling that followed is the next section; it is dated and does
+not change a word above.
+
+## The ruling — batch F is ruled, 2026-12-05
+
+**Ruled, by the maintainer's word of 2026-12-05.** Every finding above has a
+disposition, every blocker is fixed, the three disclosure findings he held are
+closed, and twelve focused re-reviews have run on the deep seat — the depth that
+found the defects — each one validated against source by the coordinator before
+anything reached him. The line is no longer stopped; the v0.1.0 release gate may
+start.
+
+- **Pinned target:** `025ec36` (0.0.60) · **base:** `367c22a` — unchanged, as
+  pinned.
+- **Fix commits, in order:** `719f0f6` (0.0.61) · `1cc1963` (0.0.62) ·
+  `f1c885a` (0.0.63) · `307bcfa` (0.0.64) · `4c93351` · `eb1ff8a` · `32039d1`
+  (0.0.65, merged at `51af56a`) · `113b08c` · `8111239` (0.0.66) · `2b64994`
+  (0.0.67) · `032f0cd` (0.0.68) · `d61504d` · `67aa886` (0.0.69) · `7381e50`
+  (0.0.70) · `b938c61` (0.0.71) · `419d03b` (0.0.72) · `b125f64` (0.0.73) ·
+  `ed347f8` (0.0.74) · `bc3f3e5` (0.0.75) · `ba1b02a` (0.0.76).
+- **Ruling applies to:** `main`, the only line in this batch; every fix is
+  reachable from its tip. The redesign line `redesign/r1` was cut at `307bcfa`,
+  inside this batch — it inherits batch F as it stood at that cut, and this
+  ruling does not reach it (rule 3.5, worked cases 7 and 9; verified — the
+  merge base of `main` and `redesign/r1` is `307bcfa`). That is recorded in
+  `BACKLOG.md` as a decision owed on the release order.
+- **Reviews owed and settled:** deep (`gpt-6.2-sol` at xhigh) · mechanical
+  (`gpt-6-luna` at max) · twelve focused re-reviews on the deep seat, records
+  `2026-12-05-batch-F-review-6.md` through `-12.md` and the earlier rounds
+  inside this file. One instrument failure, recorded with the eleventh review
+  and not counted as a review.
+- **The bar this ruling is made on.** The maintainer ruled on 2026-12-05 that
+  batch F rules on **source contradictions**, after the sixth review argued the
+  instruction-shape class cannot be closed by enumeration — a wizard answer, a
+  browser button, an HTTP method, an MCP action value or an instruction to an
+  orchestrator all produce the effect a command pattern would, and matching
+  none of them. Instruction-shape findings are recorded in `BACKLOG.md` instead
+  of fixed; this batch contributed nine such rows, eight instruction-shape and
+  one a source follow-up.
+- **Two further decisions of his inside this batch,** both now conventions in
+  the project's `CLAUDE.md`: troll's documentation states troll's own behaviour
+  and **cites** the systemd, git and path-resolution manuals rather than
+  restating them (0.0.71), and a sentence class five rounds had found wrong —
+  inferring what the reader should therefore conclude — is **deleted** rather
+  than reworded (0.0.74), because a deletion cannot introduce a new false claim
+  and a rewrite can.
+- **Open, and deliberately not blocking:** the instruction-shape rows above;
+  the two contradictions in the 2026-11-29 plan's threat sketch and decisions
+  D8/D17, which are due at the release gate's high deep review because that
+  review re-reads the plan against reality; the console screenshots keeping the
+  capture host's unclaimed-listener count, which needs a fresh capture against
+  a fixture registry; the ADR 0017 release-order question on `redesign/r1`; and
+  the earlier recorded test and tooling gaps. Every one has a `BACKLOG.md` row.
+
+**What this batch cost, and what is worth keeping from it.** One task's
+documentation took twelve focused re-reviews and sixteen version bumps. The
+cause was the same every round until the ninth: a fix round's own prose carried
+a new false claim, usually a sentence *about* someone else's software — what
+`systemctl` would do with a unit, what `git` would do with a branch, what the
+kernel would do with a rename. Two of the maintainer's decisions ended that
+class structurally rather than instance by instance, and the numbers show it:
+newly-introduced defects per round ran 8, 8, 3, 4 across the last four rounds,
+against a steady 7 to 8 before them. The lesson that generalises is the one now
+in the project's `CLAUDE.md` — a documentation round's safest edit is a deletion
+— and its corollary, learned at 0.0.75: a subtractive round needs a review that
+is explicitly asked what it removed that someone needed.
 
 ---
 

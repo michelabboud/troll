@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.77 — 2026-12-05
+
+**Batch F is ruled.** The maintainer ruled it on 2026-12-05 on his stated bar —
+source contradictions — after twelve focused re-reviews on the deep seat, every
+finding validated against source first. Documentation only; this entry and the
+records are the whole of it.
+
+- The ruling is written into `docs/reviews/2026-12-05-batch-F-review.md` as a
+  dated section that changes nothing above it: the pinned target `025ec36`, its
+  base `367c22a`, the twenty fix commits in order, the reviews owed and
+  settled, and what stays open with a `BACKLOG.md` row for each.
+- **The ruling reaches `main` only.** The console redesign line `redesign/r1`
+  was cut at `307bcfa`, inside this batch, so it inherits batch F as it stood at
+  that cut and carries it until the fixes are reachable from it. The merge base
+  confirms the cut point.
+- Two of the maintainer's decisions from this batch are already conventions in
+  the project's `CLAUDE.md`: troll's docs state troll's own behaviour and cite
+  the systemd, git and path-resolution manuals rather than restating them, and
+  a sentence that infers what the reader should conclude is deleted rather than
+  reworded.
+- The release gate (5.2 / G2) may now start. It owes a high deep review that
+  re-reads the plan against reality, which is where the two recorded
+  contradictions in the 2026-11-29 plan are due.
+
 ## 0.0.76 — 2026-12-05
 
 Documentation only. The twelfth batch F review's findings, each validated
