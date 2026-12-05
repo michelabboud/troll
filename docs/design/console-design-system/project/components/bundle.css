@@ -1,5 +1,26 @@
-/* Component rules from crates/troll/web/style.css. The design system
- * generates the palette properties from tokens.json for its previews. */
+/* Preview bundle for the component cards. It is two parts.
+ *
+ * From the universal-selector box-sizing rule below to the end of the file,
+ * this is the component rules of crates/troll/web/style.css at revision
+ * f4261ae, byte for byte. Edit style.css and copy the change here; the
+ * published_palette_record_matches_stylesheet test in
+ * crates/troll/src/serve/web.rs fails when the two differ.
+ *
+ * Everything above that rule is the preview bridge, and only the bridge may
+ * differ from style.css. style.css opens with its palette blocks (the :root
+ * rules, one per named palette, and the dark prefers-color-scheme block); this
+ * file does not carry them. A preview expects its host to define the palette
+ * custom properties from tokens.json, keyed on the data-theme attribute, and
+ * to define --font-sans and --font-mono from the font families in tokens.json.
+ * The bridge adds three things style.css states in its palette blocks and its
+ * first :root rule:
+ *   - the root font shorthand and --mono (style.css sets both from literal
+ *     values; here they read the host's font variables);
+ *   - color-scheme light on the default root and on the three light palettes;
+ *   - color-scheme dark on the three dark palettes.
+ * The stylesheet's rule that follows the system colour scheme when no
+ * data-theme attribute is set is not part of the bridge.
+ */
 :root { --mono: var(--font-mono); font: 14px/1.45 var(--font-sans); }
 
 :root, [data-theme="daylight"], [data-theme="meridian"], [data-theme="parchment"] {
