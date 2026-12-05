@@ -16,6 +16,13 @@ have two troll instances open, and `127.0.0.1:7201` is how they know which
 machine's registry they are reading. It is monospace, muted, and separated from
 the wordmark by a 1px `rule` divider rather than by space alone.
 
+**The theme picker** is a labelled native select offering System, Slate, Graphite,
+Harbor, Daylight, Meridian and Parchment. System follows the operating system:
+Daylight in light mode and Slate in dark mode. Selecting a palette applies it
+until System is selected. The console stores an explicit selection in browser
+localStorage; System removes the stored choice. If storage is unavailable, the
+selection works for the open page.
+
 **The pause control** is a plain secondary button that toggles its own label
 between *Pause refresh* and *Resume refresh*. It ships `disabled` and is enabled
 at startup before the first refresh, so the automatic cycle can be paused before

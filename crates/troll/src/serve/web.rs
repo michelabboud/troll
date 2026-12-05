@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn console_controls_are_wired_to_scripts() {
-        for id in ["listener-filter", "refresh-now"] {
+        for id in ["listener-filter", "refresh-now", "theme-picker"] {
             assert!(
                 INDEX.contains(&format!("id=\"{id}\"")),
                 "missing {id} markup"
