@@ -11,8 +11,8 @@ use time::{OffsetDateTime, SignedDuration, UtcOffset, format_description::well_k
 use troll_core::{
     ClaimRequest, Clock, DEFAULT_BIND, DEFAULT_LEASE_RANGE, LeaseRequest, ListenerCheck,
     OperationError, ParseDurationError, Policy, PolicyError, ProbeError, Refused, Released, Role,
-    Store, StoreError, UpdateError, claim, duplicate_ports, lease, parse_duration, release,
-    release_claim, release_lease, renew,
+    Store, StoreError, UpdateError, claim, duplicate_ports, edit_lease, lease, parse_duration,
+    release, release_claim, release_lease, renew,
 };
 
 use common::TestHome;
@@ -803,7 +803,7 @@ fn release_lease_checks_holder_and_removes_the_lease() {
     )
     .unwrap();
     assert_refusal(
-        release_lease(&store, PORT, Some("other-holder"), None),
+        release_lease(&store, PORT, Some("other-holder"), None, None),
         Refused::NotHolder {
             port: PORT,
             holder: "other-holder".into(),
@@ -814,8 +814,66 @@ fn release_lease_checks_holder_and_removes_the_lease() {
         std::slice::from_ref(&entry)
     );
     assert_eq!(
-        release_lease(&store, PORT, Some(&entry.holder), None).unwrap(),
+        release_lease(&store, PORT, Some(&entry.holder), None, None).unwrap(),
         entry
+    );
+    assert!(store.load().unwrap().lease.is_empty());
+}
+
+#[test]
+fn release_lease_checks_the_reviewed_tag_and_start_time() {
+    let home = TestHome::new();
+    let store = home.store();
+    let policy = policy_for(PORT..=PORT);
+    let clock = clock();
+    let reviewed = lease(
+        &store,
+        &policy,
+        &Listeners::default(),
+        &clock,
+        lease_request(),
+    )
+    .unwrap();
+    let edited = edit_lease(
+        &store,
+        &policy,
+        &clock,
+        PORT,
+        &reviewed.entry_tag(),
+        Some("new purpose".into()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(reviewed.leased_at, edited.leased_at);
+
+    let current = edited.entry_tag();
+    let registry = store.load().unwrap();
+    assert_refusal(
+        release_lease(
+            &store,
+            PORT,
+            None,
+            Some(reviewed.leased_at),
+            Some(&reviewed.entry_tag()),
+        ),
+        Refused::Stale { port: PORT },
+    );
+    assert_eq!(store.load().unwrap().lease, registry.lease);
+    assert_refusal(
+        release_lease(
+            &store,
+            PORT,
+            None,
+            Some(reviewed.leased_at - SignedDuration::seconds(1)),
+            Some(&current),
+        ),
+        Refused::Changed { port: PORT },
+    );
+    assert_eq!(store.load().unwrap().lease, registry.lease);
+
+    assert_eq!(
+        release_lease(&store, PORT, None, Some(edited.leased_at), Some(&current)).unwrap(),
+        edited
     );
     assert!(store.load().unwrap().lease.is_empty());
 }
@@ -826,7 +884,7 @@ fn release_lease_refuses_a_port_held_only_by_a_permanent_claim() {
     let store = home.store();
     let entry = claim(&store, &clock(), claim_request(PORT)).unwrap();
     assert_refusal(
-        release_lease(&store, PORT, None, None),
+        release_lease(&store, PORT, None, None, None),
         Refused::NotFound { port: PORT },
     );
     assert_eq!(store.load().unwrap().permanent, [entry]);
@@ -839,7 +897,10 @@ fn guarded_lease_mutations_refuse_a_replacement_until_given_its_start_time() {
     let policy = policy_for(PORT..=PORT);
     let listeners = Listeners::default();
     let original = lease(&store, &policy, &listeners, &clock(), lease_request()).unwrap();
-    assert_eq!(release_lease(&store, PORT, None, None).unwrap(), original);
+    assert_eq!(
+        release_lease(&store, PORT, None, None, None).unwrap(),
+        original
+    );
     let later = FixedClock(original.leased_at + SignedDuration::hours(1));
     let replacement = lease(&store, &policy, &listeners, &later, lease_request()).unwrap();
 
@@ -856,7 +917,7 @@ fn guarded_lease_mutations_refuse_a_replacement_until_given_its_start_time() {
         Refused::Changed { port: PORT },
     );
     assert_refusal(
-        release_lease(&store, PORT, None, Some(original.leased_at)),
+        release_lease(&store, PORT, None, Some(original.leased_at), None),
         Refused::Changed { port: PORT },
     );
     assert_eq!(
@@ -877,7 +938,7 @@ fn guarded_lease_mutations_refuse_a_replacement_until_given_its_start_time() {
     assert_eq!(renewed.leased_at, replacement.leased_at);
     assert_eq!(renewed.expires_at, later.now() + SignedDuration::hours(2));
     assert_eq!(
-        release_lease(&store, PORT, None, Some(replacement.leased_at)).unwrap(),
+        release_lease(&store, PORT, None, Some(replacement.leased_at), None).unwrap(),
         renewed
     );
     assert!(store.load().unwrap().lease.is_empty());
@@ -974,7 +1035,7 @@ expires_at = "2026-11-29T22:15:00Z"
         Refused::Ambiguous { port: PORT },
     );
     assert_refusal(
-        release_lease(&store, PORT, holder, None),
+        release_lease(&store, PORT, holder, None, None),
         Refused::Ambiguous { port: PORT },
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
@@ -998,7 +1059,7 @@ expires_at = "2026-11-29T22:15:00Z"
     )
     .unwrap();
     assert_eq!(
-        release_lease(&store, mixed_port, holder, None).unwrap(),
+        release_lease(&store, mixed_port, holder, None, None).unwrap(),
         renewed
     );
     let remaining = store.load().unwrap();

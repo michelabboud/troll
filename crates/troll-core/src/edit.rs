@@ -124,15 +124,27 @@ pub(crate) fn check_tag(port: u16, expected: &str, current: &str) -> Result<(), 
 impl Registry {
     /// Compute an app tag from its member tags, independent of registry order.
     pub fn app_tag<T: AsRef<str> + Ord>(member_tags: impl Iterator<Item = T>) -> String {
-        let mut member_tags: Vec<_> = member_tags.collect();
-        member_tags.sort_unstable();
-        let mut tag = Tag::new(b"app");
-        tag.length(member_tags.len());
-        for member in member_tags {
-            tag.text(member.as_ref());
-        }
-        tag.finish()
+        member_set_tag(b"app", member_tags)
     }
+
+    /// Compute a lease group tag from all its member tags, independent of order.
+    pub fn group_tag<T: AsRef<str> + Ord>(member_tags: impl Iterator<Item = T>) -> String {
+        member_set_tag(b"lease-group", member_tags)
+    }
+}
+
+fn member_set_tag<T: AsRef<str> + Ord>(
+    domain: &[u8],
+    member_tags: impl Iterator<Item = T>,
+) -> String {
+    let mut member_tags: Vec<_> = member_tags.collect();
+    member_tags.sort_unstable();
+    let mut tag = Tag::new(domain);
+    tag.length(member_tags.len());
+    for member in member_tags {
+        tag.text(member.as_ref());
+    }
+    tag.finish()
 }
 
 impl Permanent {

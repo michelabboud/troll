@@ -7,7 +7,7 @@ use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::{
     Clock, DEFAULT_BIND, Entry, Lease, OperationError, Permanent, Refused, Registry, Role, Store,
-    Tier, UpdateError, Web, validate::validate_permanent_fields,
+    Tier, UpdateError, Web, edit::check_tag, validate::validate_permanent_fields,
 };
 
 #[derive(Clone, Debug)]
@@ -139,7 +139,7 @@ pub(crate) fn check_claim_release(
     expected_tag: Option<&str>,
 ) -> Result<(), Refused> {
     if let Some(expected) = expected_tag {
-        crate::edit::check_tag(permanent.port, expected, &permanent.entry_tag())?;
+        check_tag(permanent.port, expected, &permanent.entry_tag())?;
     }
     if !force_shared
         && permanent.role == Role::Service
@@ -231,13 +231,14 @@ pub fn release_claim(
     })
 }
 
-/// Release the sole lease on a port after checking any supplied holder and start time.
+/// Release the sole lease on a port after checking any supplied tag, holder and start time.
 /// Permanent claims are excluded from the match.
 pub fn release_lease(
     store: &Store,
     port: u16,
     holder: Option<&str>,
     expected_leased_at: Option<OffsetDateTime>,
+    expected_tag: Option<&str>,
 ) -> Result<Lease, UpdateError<OperationError>> {
     store.update(|registry| {
         let index = only_match(
@@ -249,8 +250,12 @@ pub fn release_lease(
                 .filter(|(_, lease)| lease.port == port)
                 .map(|(index, _)| index),
         )?;
-        check_lease_identity(&registry.lease[index], expected_leased_at)?;
-        check_holder(&registry.lease[index], holder)?;
+        let lease = &registry.lease[index];
+        if let Some(expected_tag) = expected_tag {
+            check_tag(port, expected_tag, &lease.entry_tag())?;
+        }
+        check_lease_identity(lease, expected_leased_at)?;
+        check_holder(lease, holder)?;
         Ok(registry.lease.remove(index))
     })
 }
