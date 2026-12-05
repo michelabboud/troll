@@ -2458,6 +2458,53 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
+    async fn filtered_port_listing_keeps_full_stack_group_tag() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        let created = console
+            .call(
+                Method::POST,
+                "/leases",
+                Some(json!({"project": "demo", "purpose": "Stack preview", "group": ["web", "api"], "duration": "5m"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        let port = created["leases"][0]["port"].as_u64().unwrap();
+        std::fs::write(
+            fixture.path().join("proc/net/tcp"),
+            format!(
+                "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 12345\n"
+            ),
+        )
+        .unwrap();
+        let all = console
+            .call(Method::GET, "/ports", None, None, StatusCode::OK)
+            .await;
+        let all_leases = all["leases"].as_array().unwrap();
+        assert_eq!(all_leases.len(), 2);
+        let visible = all_leases
+            .iter()
+            .find(|lease| lease["port"] == port)
+            .unwrap();
+        let filtered = console
+            .call(
+                Method::GET,
+                "/ports?kind=system",
+                None,
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        let filtered_leases = filtered["leases"].as_array().unwrap();
+        assert_eq!(filtered_leases.len(), 1);
+        assert_eq!(filtered_leases[0]["port"], port);
+        assert!(visible["group_tag"].is_string());
+        assert_eq!(filtered_leases[0]["group_tag"], visible["group_tag"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     async fn stack_leases_edit_one_member_and_renew_and_release_as_a_group() {
         let fixture = crate::test_support::TempDir::new();
         let console = Console::new(&fixture);

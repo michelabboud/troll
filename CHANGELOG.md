@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.88 — 2026-12-05
+
+Follow-ups from the task deep review of 0.0.86.
+
+### Changed
+
+- **`docs/guides/json-output.md`** states that a tagged single-lease deletion
+  whose lease is gone returns `404 NotFound` before any tag comparison, and
+  that a tagged stack deletion whose members are all gone compares the
+  supplied tag with the empty set's tag and returns `412 Stale` when they
+  differ. Two sentences were deleted: one saying when the group tag changes,
+  one listing what a deletion leaves in place.
+
+### Tests
+
+- `filtered_port_listing_keeps_full_stack_group_tag`: a listing filtered down
+  to one member of a two-member stack returns the same `group_tag` as the
+  unfiltered listing.
+
 ## 0.0.87 — 2026-12-05
 
 ### Changed
