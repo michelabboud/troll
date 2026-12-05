@@ -5,8 +5,7 @@ Every image here records how it was made, so it can be regenerated or replaced.
 ## `troll-hero.png`
 
 - **Used by:** the top of `README.md`.
-- **Made:** 2026-11-29, AI-generated with the `genie` image tool on its Codex route
-  (model `gpt-6-luna`), one of four variants; chosen by the maintainer.
+- **Made:** 2026-11-29, AI-generated with model `gpt-6-luna`, one of four variants; chosen by the maintainer.
 - **Processing:** resized from 1774×887 to 1200×600, metadata stripped, reduced to a
   256-colour palette (ImageMagick `convert -resize 1200x -strip -colors 256`), 444 KB.
 - **SHA-256:** `ebbb1a539fd10f08d60d0588eedc06b9e2cb6859debb8466689967460f776489`
@@ -28,8 +27,7 @@ Every image here records how it was made, so it can be regenerated or replaced.
 
 - **Used by:** `README.md`. The earlier plain README, kept at
   `docs/archive/2026-11-29-README-plain.md`, still uses `troll-hero.png`.
-- **Made:** 2026-11-29, AI-generated with the `genie` image tool on its Codex route
-  (model `gpt-6-luna`), one image per prompt; the maintainer asked for a cute, funny,
+- **Made:** 2026-11-29, AI-generated with model `gpt-6-luna`, one image per prompt; the maintainer asked for a cute, funny,
   anime-flavoured mascot.
 - **Processing:** WebP, quality 82, method 6, metadata stripped (`cwebp -q 82 -m 6
   -resize W 0 -metadata none`); the hero at 1200 px wide, the others at 520 px.

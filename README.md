@@ -56,7 +56,7 @@ flowchart TD
     Known -- "No" --> Ephemeral["Bind port 0"]
 ```
 
-> A shared service, such as a database or cache, is claimed once with the projects that use it. Any local user of the account can release the claim. To release a service you manage, confirm its claim and dependents with `troll check`, then pass its tag with `--if-tag`. A service listing dependents also requires `--force-shared`. Processes on the port keep running.
+> A shared service, such as a database or cache, is claimed once with the projects that use it. Any local user of the account can release the claim. To release a service you manage, confirm its claim and dependents with `troll check PORT --json`, then pass its tag with `--if-tag`. A service listing dependents also requires `--force-shared`. Processes on the port keep running.
 
 ## Chapter 3 · The troll's spellbook
 
@@ -221,7 +221,7 @@ The console shows **Apps**, **Services and single claims**, **Leases and tempora
 These are troll's promises:
 
 - **Never swing the club.** Troll never kills, stops or signals arbitrary processes. A sweep removes only a reclaimable lease from the registry; it never signals the listener. The documented exception is `troll with`, which forwards a stop signal it received unchanged to its own child, without escalation.
-- **Never lose the ledger.** Each registry write uses a lock, a temporary file, fsync and rename, keeping the previous file as a backup.
+- **Never lose the ledger.** Registry changes use a lock and a synced temporary file. Troll publishes the first registry by hard link without creating a backup; for later changes, it writes the previous registry to the backup and renames the new registry into place. See `link(2)` and `rename(2)`.
 - **Open the door only at home.** The service binds to `127.0.0.1`, checks every request's `Host` against an allowlist to guard against DNS rebinding, and requires a token for every change.
 - **Keep secrets.** The token is never logged, and process arguments are never shown.
 

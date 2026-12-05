@@ -286,6 +286,3 @@ Instructions for the orchestrator:
   `git worktree remove ../troll_lanes/4.6-core` (add nothing like `--force`
   without the maintainer), `git branch -D lane/4.6-core` only if its work is
   discarded on purpose.
-- troll's own service on the maintainer's machine (user unit
-  `troll.service`); see the local notes. Stop with
-  `systemctl --user stop troll.service`.
