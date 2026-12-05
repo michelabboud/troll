@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.87 — 2026-12-05
+
+### Changed
+
+- **`docs/plans/2026-11-29-troll-plan.md`**, a patch from the planner applied
+  as written, replacing the earlier stale-rows patch: row 1.3's store wording
+  (the first write publishes by hard link with no backup, later writes keep
+  `.bak` and rename), row 3.2's section order (Apps, then "Services and single
+  claims"), the section 8 rmcp note (built on 3.9.0, troll pins `=3.12.0`),
+  and the HTTP API inventory's optional `If-Match` on `DELETE
+  /api/v1/leases/{port}` and `DELETE /api/v1/lease-groups/{group}` (0.0.86).
+
 ## 0.0.86 — 2026-12-05
 
 The three blocking findings of the console redesign's batch R1 deep review

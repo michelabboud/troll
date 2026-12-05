@@ -2,7 +2,7 @@
 
 Current tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Work resumed at the maintainer's word, 2026-12-05.** Version 0.0.86 on
+- **Work resumed at the maintainer's word, 2026-12-05.** Version 0.0.87 on
   `main`; last host gate 26 suites, 558 passed, 0 failed. Findings 1, 2, 5
   (confirmed items) and 6 fixed (0.0.80–0.0.82). The
   tape's "paused" status and its G2-1 steps are done: the fix is validated,
