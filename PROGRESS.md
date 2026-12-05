@@ -42,3 +42,4 @@
 | 5 release | plan revision after gate G2 (planner patch) | done 2026-12-05 | `checkpoint/0.0.83` |
 | 5 release | G2-3 importer reports live claims in the lease range (gate G2 finding 3) | done 2026-12-05; fixed, not ruled until the gate re-runs | `checkpoint/0.0.84` |
 | 5 release | console screenshots recaptured with synthetic data (gate G2 finding 5, screenshot part) | done 2026-12-05; not ruled until the gate re-runs | `checkpoint/0.0.85` |
+| 5 release | R1-B12 lease and stack release bound to the reviewed scope; R1-B3 palette guard rejects unquoted `url()` (batch R1 blocking findings present on main) | done 2026-12-05; task deep review holds | `checkpoint/0.0.86` |

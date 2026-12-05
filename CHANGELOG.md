@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.0.86 — 2026-12-05
+
+The three blocking findings of the console redesign's batch R1 deep review
+that were also present on `main` are fixed here (record:
+`docs/reviews/2026-12-05-console-redesign-R1.md` on the redesign line). The
+lease and stack fix had its own deep review, which held.
 
 ### Fixed
 
