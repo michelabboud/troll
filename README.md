@@ -116,7 +116,9 @@ manually entered service ports.
 
 On an installation that is already configured, interactive init can replace
 `config.toml` and can write or upgrade the systemd user unit, so establish
-both targets first. The
+both targets first. The [runbook's init notes](RUNBOOK.md#start-and-stop) say
+how a replacement is published and why a running service keeps the settings it
+started with. The
 [startup preflight](RUNBOOK.md#startup-preflight) resolves which
 `config.toml` init will read and write, and the
 [unit file review](docs/guides/json-output.md#setup-service) resolves the unit

@@ -20,9 +20,10 @@ Instructions for the orchestrator:
 - Read `CLAUDE.md`, `CLAUDE.local.md`, the private companion file named
   above, and the plan (`docs/plans/2026-11-29-troll-plan.md`: decisions
   D14–D17 and phase 4W) before dispatching anything.
-- You coordinate; Ari lanes build and review. One task per lane, each in its
-  own worktree under `../troll_lanes/<name>`, locked with owner, task, date
-  and state. Every brief names every file the change forces (see Gotchas)
+- You coordinate; separate lanes build and review. One task per lane, each in
+  its own worktree under `../troll_lanes/<name>`, locked with owner, task,
+  date and state. Which lanes those are is in the maintainer's private
+  companion file. Every brief names every file the change forces (see Gotchas)
   and ends with the lane's gate commands.
 - Do **not** start at "Next steps" step 1 below: steps 1 to 3 are historical,
   as the note on that section says, and step 4 is the only live one. Read
@@ -188,8 +189,10 @@ Instructions for the orchestrator:
 > Then take an inventory of that directory before cleaning anything, because
 > `cargo clean --target-dir` removes the whole directory and makes no
 > distinction between what the toolchain can rebuild and what someone left
-> inside it. **Inventory the directory itself**, with `find <the verified
-> directory> -maxdepth 2` or an equivalent listing: a `git status` run is not
+> inside it. **Inventory the directory itself, recursively** — `find <the
+> verified directory> -type f` or an equivalent full listing, not a depth-
+> limited one, because anything left inside it can sit at any depth: a
+> `git status` run is not
 > an inventory — it reports what differs plus untracked and ignored entries,
 > never a clean tracked file, and it says nothing at all about a directory
 > outside the checkout. Use git only to classify what the listing found, and

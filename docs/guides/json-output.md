@@ -82,8 +82,9 @@ from that preflight. **A conflict found in preflight is the case that cannot
 leave the package half-updated** — nothing has been written yet. `--force`
 suppresses only that refusal: a read or metadata check can still fail there
 with `SetupIo`, and publication afterwards can still fail, including with
-`PluginExists` for a path that appeared between the check and the write, by
-which point earlier entries have been written.
+`PluginExists` for a path that appeared between the check and the write, which
+can happen at the first destination or after earlier ones were written or
+skipped.
 
 Each entry's own preflight result decides how it is published: an entry whose
 contents already match is skipped and not published at all, an entry that did

@@ -11,7 +11,14 @@ On Linux, run `troll init` for first-time setup. Review the configuration,
 registry, state directory and proposed changes before applying them. If init
 offers to replace an existing `config.toml`, verify its path and registry,
 review the proposed changes, and preserve the existing file or symlink before
-confirming. The replacement retains other supported settings.
+confirming. Init reads the existing file through any symlink and publishes the
+replacement at the `config.toml` entry in the configuration home, by rename;
+`path_resolution(7)` and `rename(2)` cover what that does to a link at that
+path. The replacement retains other supported settings. A service already
+running keeps the settings it loaded at launch, so a configuration change
+reaches it only on its next start — the exception is the registry path, which
+every access resolves again (see the
+[sweep note](#activate-a-systemd-user-service)).
 The wizard's unit question is **Background service — write a systemd user unit
 for troll serve?**, and it reads the same whether or not a unit is already
 installed, so work through the
@@ -417,9 +424,9 @@ The first automatic sweep waits one full interval (one hour by default).
    any old primary symlink target, lock file and other registries remain in
    place. Read the restored registry with `troll list --json` before resuming
    writers. Apply the [startup preflight](#startup-preflight) if resuming the
-   automatic sweep requires starting a stopped service. The sweep evaluates
-   the verified registry and preserves permanent claims, active, overdue and
-   unknown leases, and all processes.
+   automatic sweep requires starting a stopped service. Which registry each
+   sweep evaluates is the per-access rule in the
+   [sweep note](#activate-a-systemd-user-service).
 
 ## Teardown
 

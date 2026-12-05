@@ -1,11 +1,69 @@
 # Changelog
 
+## 0.0.75 — 2026-12-05
+
+Documentation only. The nine blocking findings of the eleventh batch F review,
+each validated against source first. **Three are facts the subtractive round
+removed that operators and agents needed at the point of action** — the risk
+that round carried, found by the review that was asked to look for it.
+
+- **Restored: how a configuration replacement is published, and what a running
+  service keeps.** Init reads an existing `config.toml` through any symlink and
+  publishes the replacement at that entry by rename, and a service already
+  running keeps the settings it loaded at launch — with the registry path as
+  the exception, since every access resolves it again. The runbook had been
+  left telling operators to preserve the file without saying either. The README
+  now links there.
+- **Restored: the omitted-field contract for MCP edits.** Every field of
+  `troll_edit`'s `changes` object is optional, so an agent sends only what it
+  is changing and the rest of the claim is left alone. The full guide's entry
+  had lost that sentence; `troll_app` edits refer back to it.
+- **Corrected: setup does not "write only five files".** It publishes to at
+  most five package destinations, and it also creates a staging file beside
+  each destination it writes and creates missing parent directories. Both
+  guides also said a publication failure means earlier entries were already
+  written; it can happen at the first destination.
+- The recovery runbook and the acceptance plan each summarised which registry
+  a sweep evaluates, both differently and both now superseded by the per-access
+  rule they now point at. The short agent guide presented
+  `ServiceIdentityUnknown` as an older-service case; the registry can be
+  unknown for any version, since the status file omits `registry_home`
+  whenever troll cannot resolve or represent that path.
+- **The plan's threat sketch had two wrong claims, one of them a security
+  claim.** It said a non-loopback bind is refused "unless a token is
+  configured": `validate_bind` refuses any address but IPv4 loopback,
+  unconditionally and before a token exists. It also said the API exposes
+  process paths; listener replies carry the process ID and name.
+- **The 0.0.74 entry overstated its own round**, in the way that round was
+  meant to stop. Its "troll never signals or stops a process" is absolute and
+  contradicts ADR 0004, the one exception: `troll with` forwards a stop signal
+  it received to its own child. Its "once per document" claim about the sweep
+  contract was wrong — two places in the runbook, three in each guide — and
+  those repetitions are now described rather than claimed away, on the same
+  reasoning that keeps the release contract at each point of use. The 40-line
+  reduction is the documentation; counting the entry itself it is one line.
+- The cleanup note's inventory was depth-limited, so anything left deeper in a
+  Cargo output directory was absent from it. It is recursive now.
+- The console handoff named the maintainer's local build and review routing,
+  and the browser report named that lane's sandbox; both now say what they are
+  without naming the setup.
+- The redesign plan pointed at `PLAN.md` for the rollout letters, which
+  `PROGRESS.md` actually tracks, and the plan index's row carried a stale
+  update date.
+
+**Recorded, not fixed:** both tracked console screenshots keep the capture
+host's **Listening unclaimed** count. A correct fix is a fresh capture against
+a fixture registry with synthetic listener data, which needs the service
+running and a rebuild — a task rather than a documentation edit, so it is a
+`BACKLOG.md` row.
+
 ## 0.0.74 — 2026-12-05
 
 Documentation only, and **subtractive**: the maintainer's call after ten review
 rounds, five of which found an error in a sentence the round before had
 written. Rather than restate those sentences more carefully again, this round
-removes the class they belong to. Net 40 lines fewer.
+removes the class they belong to: 40 lines fewer across the documentation, or
+one line fewer counting this entry.
 
 **What went.** Thirty-six sentences that enumerated what a command leaves
 untouched — "the registry, configuration and running services stay in place",
@@ -21,12 +79,16 @@ story attached to token replacement, whose code fact is enough.
 
 **What stayed, deliberately.** "Release leaves any process on the port
 running", everywhere it appears. That is not reassurance: it is troll's
-defining contract — troll never signals or stops a process — it is backed by
-the absence of any such call and by a test, and an agent needs it at the point
-of use. The narrow scope statements that follow directly from what the code
-touches stayed too: a dry run leaves the registry unchanged, importing legacy
-files leaves the sources untouched, releasing a lease leaves permanent claims
-intact. The sweep's remove-and-keep contract stayed once per document.
+defining contract — no registry operation signals or stops a process; the one
+place troll signals anything is `troll with` forwarding a stop signal it
+received to its own child (ADR 0004) — it is backed by a test, and an agent
+needs it at the point of use. The narrow scope statements that follow directly
+from what the code touches stayed too: a dry run leaves the registry
+unchanged, importing legacy files leaves the sources untouched, releasing a
+lease leaves permanent claims intact. The sweep's remove-and-keep contract
+stayed at each point of use — two places in the runbook and three in each
+guide — on the same reasoning as the release contract: an operator or agent
+reads one section.
 
 **The method, now a line in the project's `CLAUDE.md`:** state what troll
 writes, refuses, skips or replaces; do not add what the reader should conclude
