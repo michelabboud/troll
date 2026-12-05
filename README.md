@@ -224,7 +224,7 @@ These are troll's promises:
 - **Never lose the ledger.** Registry changes use a lock and a synced temporary file. Troll publishes the first registry by hard link without creating a backup; for later changes, it writes the previous registry to the backup and renames the new registry into place. See `link(2)` and `rename(2)`.
   Troll is tested at 1,000 registry entries with a timed load and a timed locked update that adds a lease ([scale.rs](crates/troll-core/tests/scale.rs)).
 - **Open the door only at home.** The service binds to `127.0.0.1`, checks every request's `Host` against an allowlist to guard against DNS rebinding, and requires a token for every change.
-- **Keep secrets.** The token is never logged, and process arguments are never shown.
+- **Keep secrets.** Process arguments are never shown.
 
 ## Chapter 7 · The road ahead
 

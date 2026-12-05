@@ -1,7 +1,6 @@
 # Handoff — 2026-12-05, after gate G2 returned No
 
-Written for a fresh session with no prior context, at the maintainer's request
-as he moves to the Claude Code command line.
+Written for a fresh session with no prior context.
 
 **Where we are in three lines.** Batch F is ruled and every documentation round
 is closed. The v0.1.0 release gate ran and **failed** with six blocking
@@ -101,10 +100,7 @@ The reviewer snapshots are evidence and were deliberately left alone.
 
 ### Anything left running
 
-Nothing this work started. The host carries several `@playwright/mcp` node
-processes, which belong to the editor's own plugin and end with its session —
-they are not troll's and not a task's. The last review lane (hexe) exited
-normally.
+Nothing this work started.
 
 ## The modern redesign, as saved
 
@@ -254,10 +250,6 @@ up is, by his own words in that entry, the trigger to reopen SQLite.
   count (already `BACKLOG.md:89`). The real fix is a fresh capture against a
   fixture registry with synthetic listeners as well as synthetic claims, which
   needs `troll serve` running — a task of its own.
-- The console handoff asserts troll runs as a user service on the maintainer's
-  machine (`docs/handoffs/2026-12-01-console-phase-start.md:289-291`), and
-  `BACKLOG.md:74` gives the same host state as the reason a verification gap
-  exists. Both reword cheaply without losing their point.
 - `docs/assets/README.md:8-9` names the local image tool and its route. Drop the tool and the route; keep the model name,
   the prompt, the processing, the hash and the licence, which are provenance a
   public MIT repository should carry.
@@ -351,17 +343,9 @@ struck through and superseded by D14.
    Either re-cut R1 from the current `main` or rebase it; building on it as it
    stands reintroduces defects twelve reviews removed. Recorded in
    `BACKLOG.md`.
-5. **A configuration note of his own that no longer matches his machine**, and
-   which decides how the Top-tier reviewer seat is reached. It is recorded in
-   his local notes, outside this repository, and is his to correct.
 
 ## Gotchas worth carrying
 
-- **Disk is 21 GB free, 2.1 %, below the 3 % floor.** 935 GB of the 1007 GB
-  filesystem belongs to things outside this project; `target/` is 6.7 GB and
-  the next gate needs it. `cargo clean` reclaimed 11.3 GB once in this
-  sequence, which is the lever if a build will not fit. The floor has not
-  stopped a build yet: each gate run was measured against it first and fitted.
 - **A review brief is not a reliable narrator.** The brief written for G2
   carried two false statements about the project — the wrong file for the
   registry's hard-link publish, and twenty plan decisions where there are
@@ -379,6 +363,3 @@ struck through and superseded by D14.
   that someone needed.** The 0.0.74 deletion pass removed three facts operators
   used at the point of action; the eleventh review found them only because the
   brief asked.
-- **Every development and review lane for this project goes to Ari through
-  hexe**; this session only orchestrates. The seat bindings are in the
-  maintainer's local notes, not in this tree.

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.0.91 — 2026-12-05
+
+Fixes for the second run of release gate G2, which returned No at
+`gate/0.0.90` on three documentation findings.
+
+### Documentation
+
+- The README no longer says the service token is never logged. The request
+  log replaces the token's literal text only (security backlog S-010); the
+  task 3.1 entry below no longer says "never logged" either.
+- Two released entries in this file, a branch note, three handoffs, two
+  design-system READMEs and the task 4.2 acceptance report no longer describe
+  the maintainer's machine, its disk or processes, or local tooling.
+- `RUNBOOK.md`: the restore step names the per-operation rule (ADR 0019) and
+  no longer lists what a restore leaves in place.
+- Plan decision D14 names all four places where the HTTP API checks something
+  the command line or MCP cannot (planner patch).
+- The dependency vetting record lists the binary crate as a `time` user.
+
+### Tests
+
+- The MCP both-lifecycles test refuses the three positional-array payloads
+  (release `claim`, edit `changes`, app edit `changes`) on both lifecycles,
+  with the registry unchanged.
+
 ## 0.0.90 — 2026-12-05
 
 ### Documentation
@@ -255,8 +280,7 @@ handoff written for a fresh session.
   batch F cost. `HANDOFF.md` is repointed to it and reduced to the pointer and
   three lines the repository layout asks for; the narrative it had accumulated
   now lives in the tape.
-- `redesign/r1` is pushed. It had existed only on this machine, which left two
-  task commits and the canvas snapshot reachable from no remote.
+- `redesign/r1` is pushed.
 
 ## 0.0.77 — 2026-12-05
 
@@ -944,9 +968,9 @@ split by file between the coordinator and a lane so each file had one writer.
   build output first, because `git worktree remove` deletes them silently.
 
 Still open: the runbook's systemd procedures are verified by reading only —
-nothing was enabled, started or stopped, because the only unit available is
-the maintainer's own running service. The setup binary still introduces its
-printed commands with "To start the service, run". Both are in `BACKLOG.md`.
+nothing was enabled, started or stopped during that verification. The setup
+binary still introduces its printed commands with "To start the service,
+run". Both are in `BACKLOG.md`.
 Batch F's fifth focused review has not run, so the batch is not ruled.
 
 ## 0.0.64 — 2026-12-05
@@ -982,10 +1006,9 @@ review fixes, in the sections the earlier rounds had not opened.
 - Two earlier entries in this file were corrected where they described more
   than their version delivered.
 
-The unit procedures were checked on the maintainer's machine only as far as
-reading goes: every property name they tell you to require resolves against
-the live unit, and each read-only command exits zero. Nothing was enabled,
-started or stopped, because that service is the maintainer's to restart. One
+The unit procedures were checked only as far as reading goes: every property
+name they tell you to require resolves, and each read-only command exits zero.
+Nothing was enabled, started or stopped during that verification. One
 check they prescribed could not fail and is gone: `systemctl show` has no
 property for environment files and answers an unknown property name with
 silence and a success status. Batch F's focused re-review has not run yet, so
@@ -1647,8 +1670,8 @@ Batch B review fixes (tasks 3.4, 4.1, 4.2).
   - Every request must name `127.0.0.1:<port>` or `localhost:<port>` as its
     host (this defeats DNS rebinding), and every change needs the session
     token in the `X-Troll-Token` header. No cross-site access is granted.
-  - The token is random, written to the state folder with owner-only
-    permissions, and never logged.
+  - The token is random and written to the state folder with owner-only
+    permissions.
   - The eight routes from the plan return the same JSON as the command line.
     Releasing or renewing a lease can name the lease's start time, so a page
     can never act on a replacement lease.

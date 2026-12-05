@@ -420,12 +420,11 @@ The first automatic sweep waits one full interval (one hour by default).
 4. After confirming the path and what entries the restore will bring back,
    stage a copy of the validated backup next to the intended primary and
    atomically rename it to `registry.toml` while writes remain paused.
-   This replaces the primary directory entry. The backup, preserved copies,
-   any old primary symlink target, lock file and other registries remain in
-   place. Read the restored registry with `troll list --json` before resuming
-   writers. Apply the [startup preflight](#startup-preflight) if resuming the
-   automatic sweep requires starting a stopped service. Which registry each
-   sweep evaluates is the per-access rule in the
+   This replaces the primary directory entry. Read the restored registry with
+   `troll list --json` before resuming writers. Apply the
+   [startup preflight](#startup-preflight) if resuming the automatic sweep
+   requires starting a stopped service. Which registry each sweep evaluates is
+   the per-operation rule in the
    [sweep note](#activate-a-systemd-user-service).
 
 ## Teardown

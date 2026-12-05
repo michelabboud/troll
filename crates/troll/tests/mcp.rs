@@ -1036,6 +1036,43 @@ fn invalid_tool_arguments_are_results_and_preserve_registry_on_both_lifecycles()
             };
             assert_eq!(tool_result(&check, false), before);
         }
+        // Positional arrays where the schema advertises objects are refused on
+        // both lifecycles, with the primary and the backup untouched.
+        let tag = before["permanent"][0]["tag"].clone();
+        for (name, arguments) in [
+            ("troll_release", json!({"claim": [CLAIM_PORT, true, tag]})),
+            (
+                "troll_edit",
+                json!({"port": CLAIM_PORT, "tag": tag, "changes": positional_clear_used_by()}),
+            ),
+            (
+                "troll_app",
+                json!({
+                    "action": "edit", "app": "demo", "component": "web", "tag": tag,
+                    "changes": positional_clear_used_by()
+                }),
+            ),
+        ] {
+            let primary = fixture.registry();
+            let backup = fixture.registry_backup();
+            let params = json!({"name": name, "arguments": arguments});
+            let reply = if inline {
+                client.request_inline(INLINE_VERSION, "tools/call", params)
+            } else {
+                client.request("tools/call", params)
+            };
+            let error = tool_result(&reply, true);
+            assert_error(&error, "InvalidRequest", 2);
+            assert_eq!(fixture.registry(), primary, "{name}");
+            assert_eq!(fixture.registry_backup(), backup, "{name}");
+            let params = json!({"name": "troll_check", "arguments": {"port": CLAIM_PORT}});
+            let check = if inline {
+                client.request_inline(INLINE_VERSION, "tools/call", params)
+            } else {
+                client.request("tools/call", params)
+            };
+            assert_eq!(tool_result(&check, false), before);
+        }
         client.finish();
     }
 }

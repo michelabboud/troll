@@ -13,10 +13,12 @@ Method: crates.io API, fetched 2026-11-29 by the coordinator; GitHub Advisory Da
 | tokio | `=1.54.1` | 1.54.1 | troll | rt, macros, net, time, io-std, io-util, process, signal (off) | none | add |
 | axum | `=0.8.9` | 0.8.9 | troll | http1, json, tokio (off) | none | add |
 | rmcp | `=3.12.0` | 3.12.0 | troll | server, macros, transport-io (off; server enables schemars) | none | add |
-| time | `=0.3.55` | 0.3.55 | troll-core | std, parsing, formatting (off) | none | add |
+| time | `=0.3.55` | 0.3.55 | troll-core, troll | std, parsing, formatting (off) | none | add |
 | getrandom | `=0.4.3` | 0.4.3 | troll | none (off) | none | add |
 
 `=1.2.3` is the Cargo exact version requirement for the published `1.2.3+spec-1.1.0`; Cargo ignores build metadata in version requirements. No house pin exists for toml, time or getrandom. The allowed crates are ceilings, not a requirement to add a dependency everywhere. Never put clap, tokio, axum or rmcp in troll-core.
+
+Note 2026-12-05: the binary crate `troll` also depends on `time`, at the same pin and features (`crates/troll/Cargo.toml`). The allowed column lists it.
 
 The named direct-crate advisory results below use the complete supplied GitHub Advisory Database and RustSec advisory-db inventories fetched 2026-11-29. “None found” means neither source listed an entry for that crate on that date. The listed ranges retain the distinctions between sources; a patched release in one branch does not imply all later branches were patched.
 

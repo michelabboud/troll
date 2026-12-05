@@ -94,9 +94,8 @@ the dispatch receipt, and both briefs.
    again, and that the lock is taken under the resolved path.
 2. **One oddity in the lane's report, already explained.** It says both
    regression cases "were already present at dispatch". They were: the
-   dispatch before it, which the provider refused after 172 seconds, had
-   written them before it was stopped. Checked by the coordinator before
-   pausing — the lane's `store_tests.before.rs` snapshot differs from `main`
+   dispatch before it had written them before it was stopped. Checked by the
+   coordinator before pausing — the lane's `store_tests.before.rs` snapshot differs from `main`
    at `92325c6` (four uses of `AfterRegistryStaged` against three), while its
    `store.before.rs` is byte-identical to `92325c6`. So the recorded pre-fix
    failure ran against the unfixed store, and the proof stands. Read the test
@@ -140,26 +139,13 @@ countdown meter, CSS 3D depth, the theme picker and the browser test tooling.
    keeping it after the registry fix at least, because task 9.1 rewrites how
    the page renders and would put a second large unreviewed change into a
    candidate that has already failed its gate.
-2. **Disk.** The working filesystem is below the maintainer's 3 % floor and
-   nothing left inside this project can fix it (below). Asked whether to clear
-   two other projects' build caches; not answered.
-3. **Finding 4** — build the 1,000-entry timing check now, or move it out of
+2. **Finding 4** — build the 1,000-entry timing check now, or move it out of
    this release explicitly.
-4. **Finding 5's disputed item** — whether a model name in an authorship line
+3. **Finding 5's disputed item** — whether a model name in an authorship line
    outside `docs/reviews/` is a disclosure problem.
-5. **`redesign/r1`** — re-cut from the current `main`, or rebase.
-6. **A configuration note of his own** that no longer matches his machine and
-   decides how the Top-tier reviewer seat is reached; recorded in his local
-   notes.
+4. **`redesign/r1`** — re-cut from the current `main`, or rebase.
 
 Finding 1's approach is **decided** and is no longer on this list.
-
-**A conditional authorization that was not used and does not carry forward.**
-On 2026-12-05 the maintainer agreed that if the development lane's provider
-refused the brief a second time, the task could move to the Strong-tier Claude
-seat. The provider did not refuse again, so the move never happened. The
-authorization covered that one case; it is not a standing change to who builds
-on this project.
 
 ## Gotchas this task paid for
 
@@ -171,18 +157,8 @@ on this project.
   `.git`, so the lane cannot commit, stage or stash. The coordinator commits.
   Prove a regression test fails by writing it first and running it before the
   fix — that needs no git and is a stronger proof than a stash.
-- **The development provider's content classifier refused a brief that
-  described the defect as an attack** — a symlink repointed to overwrite
-  another directory's files. Described as the invariant it is, one transaction
-  holding one directory, the same task ran. The refused brief is kept in the
-  evidence folder.
 - **The full gate cannot run inside a lane.** It binds sockets and starts
   `troll serve`. A lane can run filtered suites; the coordinator runs the gate
   on the host.
 - **Evidence written under an ignored `target/` dies with `cargo clean`.** Copy
   it out before anything cleans; this task's is in `troll_lanes/reports/`.
-- **Disk: about 26 GB free, 2.6 %, below the 3 % floor.** This project's own
-  `target/` (8.8 GiB) was removed with `cargo clean` after checking it was
-  idle, which was needed because the development tooling refuses to dispatch
-  below 20 GB free. What is left that could restore the floor is two other
-  projects' build caches, about 13 GB and 9 GB — not this project's to remove.

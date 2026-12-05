@@ -7,7 +7,7 @@ the maintainer's own notes, since it is private and a link in a public
 repository is not.
 
 - **Built from:** `crates/troll/web/style.css`, `index.html` and `app.js` at
-  v0.0.53, and verified against the console running on this machine
+  v0.0.53, and verified against the running console
 - **Companion:** the 4.11 design brief in `../2026-12-04-console-design.md` and
   its mockup. That brief is the *intent*; this is the *record of what shipped*.
 

@@ -1,14 +1,11 @@
 # Handoff — 2026-12-01: web console phase started
 
-Written by the coordinator session at the maintainer's order to write full
-handoffs before tokens run out. Private coordination notes for this machine
-are in the git-ignored `docs/handoffs/2026-12-01-console-phase-start.local.md`.
+Written by the coordinator session.
 
 ## Resuming
 
 Resume only on the maintainer's word; the 2026-12-01 order is "finish running
-jobs, start nothing new". The start line itself is the maintainer's local
-tooling and lives in the git-ignored companion beside this file.
+jobs, start nothing new".
 
 Whatever launches it, resolve the checkout first — `git rev-parse
 --show-toplevel` from inside the checkout you mean prints it — because every
@@ -17,13 +14,12 @@ working-directory option decides which one it is.
 
 Instructions for the orchestrator:
 
-- Read `CLAUDE.md`, `CLAUDE.local.md`, the private companion file named
-  above, and the plan (`docs/plans/2026-11-29-troll-plan.md`: decisions
+- Read `CLAUDE.md`, `CLAUDE.local.md` and the plan
+  (`docs/plans/2026-11-29-troll-plan.md`: decisions
   D14–D17 and phase 4W) before dispatching anything.
 - You coordinate; separate lanes build and review. One task per lane, each in
   its own worktree under `../troll_lanes/<name>`, locked with owner, task,
-  date and state. Which lanes those are is in the maintainer's private
-  companion file. Every brief names every file the change forces (see Gotchas)
+  date and state. Every brief names every file the change forces (see Gotchas)
   and ends with the lane's gate commands.
 - Do **not** start at "Next steps" step 1 below: steps 1 to 3 are historical,
   as the note on that section says, and step 4 is the only live one. Read
@@ -48,16 +44,13 @@ Instructions for the orchestrator:
   green, 422 tests. Rulings: `docs/reviews/2026-12-04-task-4.6-deep-review.md`.
 - The maintainer's standing order of 2026-12-04: the coordinating session
   orchestrates only, with all development and review in separate lanes; run
-  hygiene before starting; builds wait until the working filesystem has the
-  free space required for this machine. Which lanes, and the free-space
-  figure, are in the maintainer's private notes.
+  hygiene before starting.
 - Task 4.7, apps and stacks (core, app range, `troll with --group`), merged
   as **0.0.46**. The `troll app` and `troll env` commands and
   `lease --group` are task 4.9's (the plan lists them there too).
 - Task 4.8, red-zone enforcement, merged as **0.0.47** (host gate 460 tests).
 - Task 4.11, the console design, merged as **0.0.48**
-  (`docs/design/2026-12-04-console-design.md` and the mockup, also published
-  as a private page for the maintainer). **Gate G3 is open:** the maintainer
+  (`docs/design/2026-12-04-console-design.md` and the mockup). **Gate G3 is open:** the maintainer
   approves or marks up the design before task 4.12. Coordinator's
   recommendations on its three questions are at the end of the design file
   (group renew and release routes, no stack edit; `force_shared` on component
@@ -94,12 +87,6 @@ Instructions for the orchestrator:
   to compare against are recorded privately. Task 4.4: the playbook session
   could not read the shared channel, so the text went to it directly, and it
   will put the rule change to the maintainer.
-- 0.0.53 was installed and checked on the maintainer's machine with his
-  approval (2026-12-04): the service came back, the health check and
-  `troll doctor` passed, and the page and its Origin rule were verified. A
-  copy of the registry was saved before the install. What was installed
-  where, and the state that machine was in, are in the maintainer's private
-  record.
 - Next: task 5.1 (docs), then 5.2 (release gate G2: the maintainer's high
   deep review, then `v0.1.0`).
 
@@ -222,10 +209,9 @@ Instructions for the orchestrator:
 - **Lane briefs must name every file a change forces**, including production
   constructors of any struct that gains a field (grep `Name {` across all
   crates) and tests that assert a changed string.
-- **Disk was tight:** reclaim the main build output after each gate by the
+- **Build output:** reclaim the main build output after each gate by the
   superseding note below, and measure host load before a build, reading it as
-  a factor of the machine's core count rather than an absolute number. The
-  bands for this machine are in the maintainer's private notes.
+  a factor of the machine's core count rather than an absolute number.
 - Lanes in the sandbox cannot run `--test commands`, `serve`, `mcp` or
   `with`; the coordinator runs those on the host.
 

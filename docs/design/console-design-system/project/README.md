@@ -4,9 +4,9 @@ The design system of the troll port-manager console: one page, served by one
 Rust binary, that shows who is listening where on a single machine.
 
 This is a record of what ships, not a proposal. Every value here was read from
-`crates/troll/web/style.css` at v0.0.53 and then verified against the console
-running on the maintainer's machine — the palette, the root font size and the
-rendered weights were all read back out of the live page, not estimated. Where
+`crates/troll/web/style.css` at v0.0.53 and then verified against the running
+console — the palette, the root font size and the rendered weights were all
+read back out of the live page, not estimated. Where
 the shipped code and a prettier idea disagreed, the shipped code won and the
 disagreement is written down under *Open questions*.
 
