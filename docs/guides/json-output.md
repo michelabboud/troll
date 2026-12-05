@@ -181,12 +181,12 @@ current lease on that port.
 
 Returns the removed entry at the top level. `tier` is `permanent` or `lease`
 and identifies the entry fields. A service with dependents requires
-`--force-shared`.
+`--force-shared`. Release leaves any process on the port running.
 
 Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
 to release only that lease. It has the same format and refusal behavior as
-[`renew`](#renew). Pass `--if-tag TAG` with the tag from `troll check` to
-release the confirmed permanent claim. A mismatch returns `Stale` (exit 3).
+[`renew`](#renew). To release a permanent claim, verify it with `troll check`
+and pass its tag as `--if-tag TAG`. A mismatch returns `Stale` (exit 3).
 
 Registries written by troll 0.0.16 or earlier can hold the same port on
 distinct binds. An operation returns `Ambiguous` when more than one entry
@@ -215,7 +215,8 @@ error can appear alongside troll's diagnostics.
   its signal. `release.result` is `released`, `already_absent` if the
   original lease is gone, or `failed` with a `message` and the original
   `lease` object. Run `troll release <port> --leased-at <the leased_at troll with reported>`
-  or let the lease expire. A release failure changes exit 0 to exit 1.
+  or let the lease expire. The guarded release leaves any process on the
+  port running. A release failure changes exit 0 to exit 1.
 - Spawn failure emits `finished` with `status: null`, an `error` message,
   the release result and exit 127. A wait failure also uses `status: null`
   and an `error` message, with exit 1.
@@ -393,7 +394,8 @@ Doctor leaves `serve.lock` untouched. Use `GET /healthz` to check the listener.
 ### `sweep`
 
 `dry_run` is whether the command ran with `--dry-run`. `removed` lists the
-leases removed or, in a dry run, the leases that would be removed.
+reclaimable leases removed or, in a dry run, those that would be removed.
+A sweep leaves all processes running.
 `kept_overdue` and `kept_unknown` list the leases retained in each state.
 Each array contains full lease entries sorted by port and bind.
 A dry run leaves the registry and its backup unchanged. It may create
@@ -621,7 +623,7 @@ preview and that are still reclaimable when the registry is locked. The
 `kept` array contains requested identities that were absent or no longer
 reclaimable. The `kept_overdue` and `kept_unknown` arrays cover all leases
 with those states. An empty `leases` array removes nothing. Omitting `leases`
-sweeps all reclaimable leases.
+sweeps all reclaimable leases. Both forms leave all processes running.
 
 #### Register and edit permanent claims
 
@@ -630,6 +632,9 @@ sweeps all reclaimable leases.
 | `POST /api/v1/claims` | Integer `port` from 1 to 65535, strings `project` and `service`. Optional strings `bind` (IP address, default `127.0.0.1`), `role` (`app` by default or `service`), `container`, `web` (path), `web_scheme` (`http` or `https`) and `component`, plus `used_by` (array of project names). | 201, the new [claim](#claim) with `tag`. Read it back for the derived `link`. |
 | `PATCH /api/v1/claims/{port}` | Optional `service`, `bind`, `role`, `container`, `used_by`, `web`, `web_scheme` and `component`, with the same types as creation. Optional booleans `clear_used_by`, `no_web` and `no_component` default to `false`. | 200, the updated permanent entry with `tag` and any eligible `link`. |
 | `DELETE /api/v1/claims/{port}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, the [release](#release) object with `tier: "permanent"`. |
+
+Before deleting a claim, confirm it with `GET /api/v1/ports/{port}` and send
+its tag in `If-Match`. Any process on the port keeps running.
 
 A claim edit keeps the port and project fixed and leaves omitted fields
 intact. Pass `"container": null` to clear the container name. Only the
@@ -658,7 +663,7 @@ ephemeral range could not be read at startup. A single-lease deletion can
 remove a lease held by any holder and leaves permanent claims intact.
 To act on a specific lease, send the `leased_at` timestamp from your own
 lease reply. If you no longer have it, let the lease expire without renewing
-or releasing it.
+or releasing it. Deleting a lease or group leaves processes running.
 Renew takes an RFC 3339 string in the JSON body. Delete takes it in
 the query string, with `+` in a numeric offset encoded as `%2B`. The
 timestamp may have a fractional second with 1–9 digits. Seconds must be
@@ -693,6 +698,11 @@ Existing allocations stay registered.
 | `POST /api/v1/apps/{app}/components` | `components`, and optional `bind` and `pins`, as on reservation. The project comes from the path. | 201, `app`, the added `entries`, and `contiguous`. |
 | `DELETE /api/v1/apps/{app}/components/{component}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, `app` and an `entries` array containing the removed component. |
 | `DELETE /api/v1/apps/{app}` | Required query `confirm={app}` with the exact project name. External dependents cause a refusal. | 200, `app` and the removed `entries`. |
+
+Before deleting a component or app, review the app with
+`GET /api/v1/apps/{app}`. Use the component tag for component deletion
+and the app tag for whole-app deletion in `If-Match`. Both actions leave
+all processes running.
 
 #### Entry tags and web links
 
@@ -784,8 +794,8 @@ you no longer have it, let the lease expire. A stale timestamp returns
 Set `group` to an array of component names on `troll_lease` to lease a
 temporary stack. Pass the returned group ID as `group` to `troll_renew`
 or `troll_release`. Both use the server's holder and act on the entire
-stack. To release a permanent claim, pass `claim: {port}` to
-`troll_release`. Include `claim.tag` to release the confirmed version.
+stack. To release a permanent claim, confirm it with `troll_check` and pass
+`claim: {port, tag}` to `troll_release`. A release leaves all processes running.
 If the service has dependents, confirm them before adding
 `claim.force_shared: true`.
 
@@ -808,16 +818,18 @@ optionally `bind` or `pins`, as with the HTTP routes. For `remove` or
 `troll_edit`. To release the app, set `confirm` to its exact name.
 Pass an optional `tag` from `show` to guard either `remove` or
 `release`. Use the component tag for `remove` and the app tag for
-`release`. The CLI equivalents accept `--if-tag TAG`, as does
-`troll zone remove`.
+`release`. Both actions leave all processes running. The CLI equivalents
+accept `--if-tag TAG`, as does `troll zone remove`.
 
 Troll leases the lowest free port in the configured lease range and refuses a
-new lease duration above the configured maximum. Release a lease when you
-finish. A sweep removes expired leases whose ports are silent, and can also
+new lease duration above the configured maximum. When you finish, release your
+lease using its original `leased_at`. The process on the port keeps running.
+A sweep removes expired leases whose ports are silent, and can also
 reclaim a silent lease before expiry if its supplied PID has exited. Expired leases with a listening port stay registered as overdue.
 Run `troll sweep` or use the HTTP service's sweep, which runs hourly by
-default. Renew resets expiry to now plus the duration. It uses the configured
-lease duration by default and caps the duration at the configured maximum.
+default. Both leave all processes running. Renew resets expiry to now plus
+the duration. It uses the configured lease duration by default and caps
+the duration at the configured maximum.
 A shorter duration can shorten the lease.
 
 After a cancelled, timed-out or failed claim, renew or release call, wait for
@@ -829,7 +841,7 @@ later if the outcome is uncertain. Retry renew or release only with the
 
 If a lease reply was lost, do not renew or release any lease you find. Take
 a new lease if needed and let the unknown one expire. `troll sweep` reclaims
-expired leases whose ports are silent.
+expired leases whose ports are silent and leaves all processes running.
 
 The tool result's `structuredContent` is the same JSON object as the command
 line's `--json` output. The result also carries that object as JSON text in
@@ -877,7 +889,8 @@ troll reads `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CONFIG_HOME` is
 absolute. Otherwise it uses `$HOME/.config/troll/config.toml` and requires
 an absolute `HOME`. An absent entry uses the defaults. An unreadable
 entry, including a dangling symlink, is a configuration read error.
-Every field is optional and unknown fields are errors.
+Every field is optional and unknown fields are errors. This example uses the
+default lease durations and allocation ranges, which you can configure.
 
 ```toml
 registry_home = "/path/to/registry"

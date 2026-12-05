@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.0.61 — 2026-12-05
+
+Documentation only; no code and no pixel changes. Batch F review fixes.
+
+- The command-line guide can be followed from top to bottom without losing
+  anything you made along the way. Its app exercise now uses its own name, so
+  releasing the app no longer takes the permanent claim from the first section
+  with it, and the guide says plainly that an app is every permanent claim whose
+  project matches the app name.
+- Every instruction that releases a port now tells you to check which entry is
+  actually there and pass its tag, because a bare `troll release <port>` finds a
+  lease as readily as a claim.
+- The runbook treats "address in use" and "another service holds the state lock"
+  as the different problems they are: the service takes its state lock before it
+  binds, so choosing another port does not clear a lock.
+- The quick start names the C build tools you need beyond rustup, and says what
+  `--locked` needs from the network or your Cargo cache.
+- The demo commands bind to the loopback address and serve a directory chosen on
+  purpose, instead of offering the current directory to the whole network.
+- Smaller corrections: `troll init --yes` keeps an existing configuration
+  untouched and claims no service port for it; lease durations and ranges are
+  defaults, not fixed limits; a sweep removes only leases; an entry tag is a
+  64-bit fingerprint for catching concurrent edits, not a cryptographic one;
+  `troll with` attempts to release its lease when the child exits; and stopping
+  the service stops the HTTP API as well as the page.
+
 ## 0.0.60 — 2026-12-05
 
 Documentation only; no code and no pixel changes.
@@ -843,7 +869,7 @@ Batch B review fixes (tasks 3.4, 4.1, 4.2).
 - Plan revised by the planner at the coordinator's request: D7, task 2.3 and
   section 10 cite ADR 0004 (the one `troll with` signal exception); task 2.3
   needs a vetted signal-sending crate first; section 12's `troll with` example
-  now quotes `$PORT` correctly (`sh -c 'python3 -m http.server "$PORT"'`).
+  now quotes `$PORT` correctly.
 
 ## 0.0.4 — 2026-11-29
 

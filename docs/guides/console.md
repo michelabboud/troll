@@ -48,8 +48,13 @@ page from its own directory and binds only to loopback.
 
 ```sh
 troll check 8123
-demo_site=$(mktemp -d)
-printf '<h1>Troll console demo</h1>\n' > "$demo_site/index.html"
+```
+
+Once the port is free, create and serve the demo directory.
+
+```sh
+demo_site=$(mktemp -d) &&
+printf '<h1>Troll console demo</h1>\n' > "$demo_site/index.html" &&
 python3 -m http.server --bind 127.0.0.1 --directory "$demo_site" 8123
 ```
 
@@ -65,10 +70,11 @@ change. They share the same registry.
 **Edit, never release and re-claim.** The port stays allocated throughout
 the edit. The original claim date and claimant stay with the entry, along
 with dependent projects unless you change them. A lease edit preserves its
-original start time and holder. Troll checks the entry tag you read and
-returns a tag for the saved contents. A change to those contents changes
-the tag. To guard a
-terminal edit based on an earlier read, copy the entry tag from
+original start time and holder. An entry tag is a 64-bit FNV-1a fingerprint
+of the saved contents. Troll compares the tag you read with the current
+tag to catch ordinary concurrent edits and returns the tag of the saved
+entry. The fingerprint can collide and is intended for stale edit detection.
+To guard a terminal edit based on an earlier read, copy the entry tag from
 `troll check 8123` and pass it as `--tag "$TAG"` after setting `TAG` to that
 value. For a shared service, clear and save the **Dependent projects**
 field before changing its role to **App**. The terminal equivalent for
@@ -88,18 +94,25 @@ contiguous block in the configured app range (10000–19999 by default), then
 uses the lowest free ports if a block will not fit. Use a new project name
 for the example.
 
+Before either CLI release below, review the members with
+`troll app show console-demo-app`. For removal, set `COMPONENT_TAG` to the
+`db` row's tag. For whole-app release, set `APP_TAG` to the header tag
+from a fresh `app show`. Both releases leave all processes running.
+
 | Step | In the console | On the command line |
 |---|---|---|
 | 1. Reserve the app. | In **Apps**, click **Reserve app** and enter `console-demo-app`. Add rows for `frontend` and `backend`, then submit **Reserve app**. A component such as `db:service` gets the service role. A **Pinned port** requests a specific port for that component. | `troll app reserve console-demo-app --components frontend,backend`. To pin a component, add `--port COMPONENT=PORT`. |
 | 2. Add a port. | On the app header, click **Add components**, enter `db:service`, and submit **Add components**. | `troll app add console-demo-app --components db:service` |
 | 3. Use the assigned ports. | Read the component names and ports in the app's rows. Use a component's **Edit** action to add its web scheme and path if it serves a page. | `troll env console-demo-app` prints assignments such as `PORT_FRONTEND=10000` for your shell or `.env` file. Set a link with `troll app edit console-demo-app frontend --web /`. |
-| 4. Remove a component or release the app. | Open a component's row actions and choose **Remove component** to release its port. To release the whole app, use **Release app**, review the members and type `console-demo-app` to confirm. | `troll app remove console-demo-app db` removes that component. `troll app release console-demo-app --confirm console-demo-app` releases the whole app. |
+| 4. Remove a component or release the app. | Open a component's row actions and choose **Remove component** to release its port. To release the whole app, use **Release app**, review the members and type `console-demo-app` to confirm. | `troll app remove console-demo-app db --if-tag "$COMPONENT_TAG"` removes that component. `troll app release console-demo-app --confirm console-demo-app --if-tag "$APP_TAG"` releases the whole app. |
 
-If a service has dependents, review them before confirming a single
-release. The matching CLI actions are `troll release <port> --force-shared`
-for a standalone claim and `troll app remove <app> <component> --force-shared`
-for a labeled component. Troll refuses a whole-app release while any member
-has a dependent outside the project.
+If a service has dependents, review them before adding `--force-shared`
+to a single release. For a standalone claim,
+confirm it with `troll check <port>` and use
+`troll release <port> --if-tag <tag> --force-shared` with that claim's tag.
+For a labeled component, add `--force-shared` to its guarded `troll app remove`
+command. Troll refuses a whole-app release while any member has a dependent
+outside the project. These releases leave all processes running.
 
 ## Borrow one port or a temporary stack
 
@@ -115,6 +128,7 @@ returned group ID for your stack.
 | 4. Take a stack. | Click **Take stack**, enter project `console-demo`, purpose `Stack preview`, and `frontend,backend` in **Stack components**. Submit and note the group ID and both ports. | `troll lease --project console-demo --purpose 'Stack preview' --group frontend,backend --json` |
 | 5. Renew or release the stack. | Use **Renew stack** or **Release stack** on its group header. Review the members and submit. A stack renewal in the console uses the configured default duration. Edit an individual lease from its own row. | `troll renew --group "$GROUP"` or `troll release --group "$GROUP"`. Use the holder identity that took the stack. |
 
+Lease and stack releases leave any processes on their ports running.
 Browser stack renew and release use the running service's holder. If you
 took a stack with a different `TROLL_HOLDER`, the browser shows a `NotHolder`
 refusal for the service. Use the original holder to manage that stack.
@@ -122,8 +136,8 @@ refusal for the service. Use the original holder to manage that stack.
 To tie a temporary stack to a child process, run
 `troll with --group frontend,backend -- your-dev-stack`, replacing
 `your-dev-stack` with the command that starts your stack. The child gets
-`PORT_FRONTEND` and `PORT_BACKEND`. Troll releases the leases it acquired
-for the command when the child exits.
+`PORT_FRONTEND` and `PORT_BACKEND`. Troll attempts to release the leases it
+acquired for the command when the child exits.
 
 ## Block a port or range with a red zone
 
@@ -140,9 +154,12 @@ claim's port into a temporary zone.
 
 To switch the policy back on before removal, choose **Enable** and confirm
 **Enable zone**, or run `troll zone enable console-demo-zone`. When you
-finish with the demo claim, choose **Release port** on its row and confirm,
-or run `troll release 8123`. If you started the example Python server, stop
-it with Ctrl+C in its terminal.
+finish with the demo claim, review the `console-demo-web` claim's row before
+choosing **Release port** and confirming. In the terminal, run
+`troll check 8123`, confirm the permanent claim belongs to `console-demo-web`,
+set `TAG` to its tag, and run `troll release 8123 --if-tag "$TAG"`. Releasing
+the claim leaves any process on the port running. If you started the example
+Python server, stop it with Ctrl+C in its own terminal.
 
 ## Sweep reclaimable leases
 
@@ -150,7 +167,7 @@ In **Sweep**, click **Preview sweep**. Review the leases Troll would remove
 and the counts for kept overdue or unknown leases. Choose **Run sweep** to
 apply it. The terminal equivalents are `troll sweep --dry-run`, then
 `troll sweep`. Expired leases on listening ports stay allocated as overdue.
-A sweep only removes reclaimable registry entries. It leaves all processes
+A sweep only removes reclaimable leases. It leaves all processes
 running.
 
 ## Recover a stale edit or refresh

@@ -8,20 +8,27 @@ errors and exit codes.
 
 ## Claim a permanent port
 
-Check a port, then register it for a project:
+Check port 8200 before claiming it. If it is registered or listening, pick
+a free port and use that number for the rest of the guide. Use `myapp` as
+the project name for this claim.
 
 ```sh
 troll check 8200
+```
+
+Once the port is free, register it.
+
+```sh
 troll claim 8200 --project myapp --service api
 troll list
 ```
 
-Choose another port if it is registered or listening. A claim records intent;
-it does not bind the socket, and claim itself does not check for a listener.
-Start your application separately. For a shared service use `--role service`
-and optionally `--used-by` with comma-separated project names. Releasing a
-claim removes its registry entry and leaves the process running. A service
-with dependents requires an explicit `--force-shared` after reviewing them.
+A claim records intent. Check for listeners yourself before claiming, and
+bind the socket when you start the application. For a shared service use
+`--role service` and optionally `--used-by` with comma-separated project
+names. Releasing a claim removes its registry entry and leaves the process
+running. A service with dependents requires an explicit `--force-shared`
+after reviewing them.
 
 ## Take and renew a lease
 
@@ -48,7 +55,7 @@ not an OS socket.
 ## Run a child with a lease
 
 ```sh
-troll with --project myapp --purpose preview -- sh -c 'printf "Port: %s\\n" "$PORT"'
+troll with --project myapp --purpose preview -- sh -c 'printf "Port %s\n" "$PORT"'
 ```
 
 Troll sets `PORT` and `TROLL_PORT`, runs the child with inherited standard
@@ -63,15 +70,19 @@ is passing a received stop signal to its own child without escalation.
 ```sh
 troll list --drift
 troll sweep --dry-run
-troll sweep
 ```
 
 Drift compares registrations with listeners. A silent claim can be intentional;
-an unregistered listener needs investigation. Review the dry run before
-sweeping. Expired leases on listening ports remain overdue; silent expired
-leases and silent leases whose recorded holder process has exited can be
-reclaimed. Unknown probe states are kept. Sweeping removes registry entries;
-processes keep running.
+an unregistered listener needs investigation. Expired leases on listening
+ports remain overdue. A lease is reclaimable when its port is silent and
+either the lease has expired or its recorded holder process has exited.
+Unknown probe states are kept. Review the dry run before running the sweep,
+which removes all leases that are reclaimable at execution time and leaves
+every process running.
+
+```sh
+troll sweep
+```
 
 ## Edit an entry
 
@@ -87,37 +98,58 @@ for a lease's purpose or expiry; the original lease start time stays the same.
 
 ## Reserve an app's ports together
 
-An app is a project's components holding their ports as one group:
+An app includes every permanent claim whose `project` matches the app name,
+including unlabeled claims and supporting services. This exercise uses
+`troll-guide-stack` so that the earlier `myapp` claim stays outside the
+reservation and its eventual release. If the name is taken, use a fresh
+name throughout this section. Continue once the reservation succeeds.
 
 ```sh
-troll app reserve myapp --components web,worker,cache:service
+troll app reserve troll-guide-stack --components web,worker,cache:service
 troll app list
-troll app show myapp
-troll env myapp
+troll app show troll-guide-stack
+troll env troll-guide-stack
 ```
 
 Name a supporting service by suffixing its component with `:service`. Pin a
 component to a particular port with a repeatable `--port web=8300`, and set the
-bind address with `--bind`. `troll env myapp` prints the component ports as
-environment assignments, ready for a shell to evaluate.
+bind address with `--bind`. `troll env troll-guide-stack` prints the component
+ports as environment assignments, ready for a shell to evaluate.
 
 To change a reservation after the fact:
 
 ```sh
-troll app add myapp --components metrics
-troll app edit myapp web --service 'Web front end'
-troll app remove myapp cache --force-shared
-troll app release myapp --confirm myapp
+troll app add troll-guide-stack --components metrics
+troll app edit troll-guide-stack web --service 'Web front end'
+troll app show troll-guide-stack
 ```
 
-`remove` releases one component's port and needs `--force-shared` only for a
-service other projects depend on, after reviewing them. `release` gives up
-every port in the app and requires the app's name typed again in `--confirm`.
-Both accept `--if-tag` to refuse the change if the entry moved since you read
-it. Releasing an app's ports removes registry entries and leaves every process
-running.
+`troll app show` prints the app tag in the header and a component tag on
+each row. Confirm the `cache` row belongs to this exercise and set `CACHE_TAG`
+to that row's tag. `remove` uses the component tag with `--if-tag` and releases
+only that component's port. Use `--force-shared` only when a service has
+dependents you have reviewed. Any process on the port keeps running.
+
+```sh
+troll app remove troll-guide-stack cache --if-tag "$CACHE_TAG"
+troll app show troll-guide-stack
+```
+
+Confirm that the remaining app members are the exercise's `web`, `worker`,
+and `metrics` claims. Set `APP_TAG` to the app tag from the latest header.
+`release` uses that app tag with `--if-tag` and requires the exact app name
+in `--confirm`. It releases every permanent claim under that project and
+leaves every process running. The final check shows the earlier `myapp`
+claim is still registered.
+
+```sh
+troll app release troll-guide-stack --confirm troll-guide-stack --if-tag "$APP_TAG"
+troll check 8200
+```
 
 ## Block a range
+
+If you chose a different claim port, adjust the example range to include it.
 
 ```sh
 troll zone add maintenance --ports 8200-8205 --reason 'Reserved for maintenance'

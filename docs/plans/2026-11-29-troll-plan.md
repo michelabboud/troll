@@ -304,7 +304,7 @@ Runs before phase 5, so the one `v0.1.0` release review covers the console once.
 
 1. `just ci` green on `main`.
 2. `troll lease --project demo --purpose t --for 1m` prints a port in 20000–24999; `troll check <port>` says claimed; after expiry `troll sweep` removes it.
-3. `troll with -- sh -c 'python3 -m http.server "$PORT"'` serves, shows as *leased, listening, ours* in `troll list`, and the lease is gone after Ctrl-C.
+3. `troll with -- sh -c 'python3 -m http.server --bind 127.0.0.1 "$PORT"'` serves, shows as *leased, listening, ours* in `troll list`, and the lease is gone after Ctrl-C.
 4. Sixteen shells running `troll lease` at once print sixteen different ports.
 5. `curl -H 'Host: evil.example' http://127.0.0.1:<port>/api/v1/ports` returns 403; a `DELETE` without the token returns 401.
 6. `troll --help | cat` contains no escape codes; `troll --llm-guide` prints the guide from any directory.

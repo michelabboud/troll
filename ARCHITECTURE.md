@@ -33,7 +33,8 @@
   House help uses a platform colour policy; the short and full agent guides are
   embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes
   the fields and exit codes. `troll with` leases a port, starts a child with
-  inherited standard streams, and releases that lease after waiting for it.
+  inherited standard streams, and attempts to release its lease after the
+  child exits.
   `troll mcp` uses rmcp over standard input and output. Its ten tools call
   the same registry and inspection builders as the command line on Tokio's
   blocking pool. The HTTP API validates any supplied lease identity; MCP requires one for
@@ -72,9 +73,10 @@ replacement. The service emits no cross-origin resource sharing headers.
 Handlers use the CLI's result builders and JSON types. They share one
 configuration, store and probe, and dispatch registry and probe work to
 Tokio's blocking pool. Lease deletion only searches leases. The background
-sweep uses the same builder and waits one configured interval before its
-first run. SIGINT and SIGTERM stop the listener, drain active requests and
-let a sweep in progress finish before exit.
+sweep uses the same builder, removes only reclaimable leases and leaves all
+processes running. It waits one configured interval before its first run.
+On SIGINT or SIGTERM the service stops accepting connections and allows up to
+ten seconds for active requests and any sweep in progress to finish.
 
 ## Web page
 
@@ -88,16 +90,16 @@ and data images, and disallows framing, form submission and a base URL.
 The browser reads the existing ports and drift endpoints every five seconds
 and retains the last successful view on a fetch error. It renders process
 names as text. The console can create and edit claims, apps, leases, stacks and red zones,
-release entries, and preview and run a sweep. Guarded edits use entry tags;
-lease release sends the confirmed lease's full creation timestamp. Releasing
-an entry leaves the process running. Mutations
+release entries, and preview and run a sweep of reclaimable leases. Guarded
+edits use entry tags. Lease release sends the confirmed lease's full creation
+timestamp. Releasing an entry or sweeping leases leaves processes running. Mutations
 use the session token header and a matching origin. [Service reference](docs/guides/json-output.md#service)
 
 ## Invariants
 
 1. **The registry file under a lock is the source of truth.** The command line
-   and the MCP server call the core directly. The HTTP service is optional;
-   when it is down, only the page and the automatic sweep are lost.
+   and the MCP server call the core directly. Stopping the HTTP service takes
+   down the HTTP API, the web page and the automatic sweep.
 2. **Every write is lock, temporary file, fsync, rename**, and keeps the
    previous file as a backup.
 3. **troll never stops, kills or signals a process.** An expired lease whose

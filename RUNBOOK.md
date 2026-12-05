@@ -56,11 +56,14 @@ Before claiming another port, use `troll check <port>` and choose an available
 port. See [configuration](docs/guides/json-output.md#optional-configuration)
 for paths, ranges and defaults.
 
-The default registry and configuration live under `~/.config/troll/`;
-XDG settings and `registry_home` can change their locations. Service state
-is under `~/.local/state/troll/` by default. Preserve registry, backups and
-configuration when troubleshooting. The service uses a private session token:
-do not share its file, page source or request headers.
+`XDG_CONFIG_HOME` selects the configuration base directory. Troll reads
+`troll/config.toml` under it, with `~/.config/troll/` as the default Troll
+configuration directory. `XDG_STATE_HOME` selects the service state base
+directory, with `~/.local/state/troll/` as the default Troll state directory.
+`registry_home` in `config.toml` selects the registry directory, which
+defaults to the Troll configuration directory. Preserve the registry,
+backups and configuration when troubleshooting. Keep the service's session
+token private, including its file, page source and request headers.
 
 ## After a reboot
 
@@ -69,7 +72,7 @@ Check `systemctl --user status troll.service` if installed, then run
 loopback address if it is running. Investigate unclaimed listeners and silent
 claims; a silent claim may simply belong to an application that has not yet
 started. Check leases before sweeping: an expired listening lease is overdue
-and stays registered. A sweep removes reclaimable registry entries and leaves
+and stays registered. A sweep removes only reclaimable leases and leaves
 processes running. The service's first automatic sweep waits one full interval
 (one hour by default).
 
@@ -80,14 +83,23 @@ processes running. The service's first automatic sweep waits one full interval
   configuration unchanged, so it will not add a service port to one that lacks
   it. On a fresh installation, where no configuration exists at all, `--yes`
   writes the defaults and does claim a service port.
-- **Address in use or another service holds the state lock:** inspect with
-  `troll check <port>` and the user service status. Stop only the service you
-  intend to replace, or choose another appropriate port through init. A port
-  claim alone does not stop a listener.
-- **Init reports an unknown running service identity:** follow its diagnostic:
-  stop that reported service yourself, run interactive init and enter its port,
-  then start it again. If the port is refused, restore the original service
-  command and investigate the conflict.
+- **`could not bind the loopback listener: Address already in use`:** another
+  listener occupies the address. Inspect it with `troll check <port>`. For a
+  foreground start, check another port and use `troll serve --port <free-port>`
+  once you find an available one. To keep the original port, arrange for the
+  listener's owner to free it before retrying. Troll cannot stop that listener
+  for you.
+- **`another troll serve is already running for state directory`:** use the
+  existing instance. To replace an instance you own, stop it with Ctrl+C in
+  its own foreground terminal or with `systemctl --user stop troll.service`
+  if that instance is your user service, then start the replacement. For an
+  instance owned by someone else, coordinate with its owner. The running
+  instance holds the state-directory lock regardless of the requested port.
+- **Init reports an unknown running service identity:** confirm you own the
+  reported Troll service before stopping it yourself. Run interactive init
+  and enter its port, then start it again. If the port is refused, restore the
+  original service command and investigate the conflict. If the service
+  belongs to someone else, coordinate with its owner.
 - **Console rejects a change after a service restart:** reload the page for the
   current session. A stale edit requires rereading the entry and reviewing the
   draft. The console guide covers the recovery steps.
@@ -111,7 +123,11 @@ For a foreground service, stop it in its own terminal with Ctrl+C. Remove the
 installed unit only after checking its reported path and contents. Its default
 location is `~/.config/systemd/user/troll.service`; setup reports the actual
 location. After removal, run `systemctl --user daemon-reload`. The registry, configuration, service state, installed binary
-and plugin installations remain until you explicitly remove them. If no longer
-needed, release the service's registry claim using its actual configured port;
-releasing that claim leaves any process on the port running. Review and preserve
-any state you need before deleting it.
+and plugin installations remain until you explicitly remove them. If the
+service's registry claim is no longer needed, use its saved `service_port`
+from `config.toml` and run `troll check <port> --json`. Confirm the entry is a
+permanent claim for project `troll`, service `troll serve`, with role `service`.
+Copy its tag and run `troll release <port> --if-tag <tag>` with the actual port
+and tag. If the expected claim is absent or the tag is stale, leave any
+replacement entry alone. A release leaves any process on the port running.
+Review and preserve any state you need before deleting it.

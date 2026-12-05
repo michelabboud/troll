@@ -38,7 +38,7 @@ On a machine full of development servers and coding agents, handwritten port cla
   </tr>
   <tr>
     <td><strong>Permanent</strong><br>For a long-lived app or shared service; stays until released.</td>
-    <td><strong>Leased</strong><br>For a port needed before startup; defaults to 24 hours, maximum 7 days, in range 20000–24999.</td>
+    <td><strong>Leased</strong><br>For a port needed before startup. The default duration is 24 hours, the default maximum is 7 days, and the default range is 20000–24999.</td>
     <td><strong>Ephemeral</strong><br>Bind port 0; the operating system picks an available port. Nothing is registered.</td>
   </tr>
 </table>
@@ -63,27 +63,35 @@ These commands are available today on Linux.
 ```sh
 troll claim 8123 --project demo --service web  # Claim a permanent port
 troll lease --project demo --purpose preview --json  # Lease a port and get its leased_at
-troll with -- sh -c 'python3 -m http.server "$PORT"'  # Run a command with a leased port
+troll with --project demo -- sh -c 'printf "Leased port %s\n" "$PORT"'  # Pass a leased port to a child
 troll check 20017  # Check a port
 troll list  # List ports and their owners
 troll renew "$LEASE_PORT" --leased-at "$LEASED_AT"  # Extend your lease
 troll release "$LEASE_PORT" --leased-at "$LEASED_AT"  # Release a lease using its original leased_at
-troll release 8123  # Release a permanent claim without --leased-at
 troll sweep --dry-run  # Preview reclaimable leases
 troll doctor  # Diagnose configuration, registry and probe problems
 troll --llm-guide  # Print the guide for AI agents
 ```
 
-Set `LEASE_PORT` and `LEASED_AT` to the `port` and `leased_at` values from your own `troll lease --json` reply. Releasing a registry entry leaves its process running.
+Set `LEASE_PORT` and `LEASED_AT` to the `port` and `leased_at` values from your own `troll lease --json` reply. Releasing that lease leaves any process on its port running. A sweep removes only reclaimable leases and leaves all processes running.
+
+To release the permanent claim from this example, run `troll check 8123`.
+Confirm that the entry is the `demo` permanent claim for `web`, set `TAG`
+to its tag, then run `troll release 8123 --if-tag "$TAG"`. The guard limits
+the release to the claim you checked. Any process on the port keeps running.
 
 Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
 
 Run `troll init` to configure a lease range and claim the dashboard's service
-port, starting with 7201 when it is free. Use `troll init --yes` for defaults
-in scripts. Run `troll serve` and open the loopback address printed on standard
-error. To run the dashboard as a user
-service on Linux, use `troll setup service` and follow the printed commands.
+port, starting with 7201 when it is free. Use `troll init --yes` to initialise
+a fresh installation with defaults. If a configuration file already exists,
+`--yes` keeps it byte for byte and makes no service-port claim. If that file
+lacks `service_port`, run interactive `troll init` to configure one or pass
+`--port` to `troll serve`. Start the service with `troll serve` and open the
+loopback address that it prints on standard error. To run the dashboard as
+a user service on Linux, use `troll setup service` and follow the printed
+commands.
 
 Register `troll mcp` as a standard-input/output server in your agent's Model
 Context Protocol client. The [agent guide](docs/llm-guide-full.md#mcp) has a
@@ -162,20 +170,28 @@ These are troll's promises:
 
 ## Quick start (Linux)
 
-Linux is the supported runtime today. Install [rustup](https://rustup.rs/) and
-ensure Cargo's bin directory (`~/.cargo/bin` by default) is on your `PATH`.
-From the root of a fresh checkout, rustup selects the pinned Rust 1.98.1
-toolchain. Install the binary and configure troll:
+Linux is the supported runtime today. Install your distribution's C build
+tools, including a C compiler driver (`cc`), a linker, and the system C
+library development files. Install [rustup](https://rustup.rs/) and put
+Cargo's bin directory (`~/.cargo/bin` by default) on your `PATH`. From the
+root of a fresh checkout, rustup selects the pinned Rust 1.98.1 toolchain.
+`--locked` uses the versions in `Cargo.lock`. Cargo needs network access to
+fetch the registry index and crates unless its cache already contains the
+required index entries and locked crates.
+
+Install the binary and configure troll.
 
 ```sh
 cargo install --path crates/troll --locked
 troll init
 ```
 
-Follow the prompts and confirm the summary. On a fresh installation, init
-selects a service port, starting at 7201 when free, and claims it in the registry. Installing or
-starting the optional systemd service is not required to use the command line.
-Now take a lease:
+Answer yes at the registry location prompt. Accept the proposed ranges,
+service port and well-known ports zone. Decline the optional systemd
+user service and answer yes at the summary to apply the settings. On a
+fresh installation, init claims a service port in the registry, starting
+at 7201 when free.
+Now take a lease.
 
 ```sh
 troll lease --project myapp --purpose preview --json
@@ -215,7 +231,6 @@ just ci
 - [Decision records](docs/adr/): decisions and alternatives considered.
 - [Security](SECURITY.md): how to report a vulnerability.
 - [Contributing](CONTRIBUTING.md): development and contribution guidance.
-- [The plain README](docs/archive/2026-11-29-README-plain.md)
 
 ## Licence
 

@@ -46,23 +46,23 @@ With `--group`, troll acquires one port per component in one update. Human outpu
 
 ## release
 
-`troll release <port> [--force-shared] [--leased-at <RFC 3339> | --if-tag TAG] [--json]` removes a claim or lease. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
+`troll release <port> [--force-shared] [--leased-at <RFC 3339> | --if-tag TAG] [--json]` removes a claim or lease and leaves any process on the port running. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
 
 For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease. CLI release searches both tiers by default. Use `--if-tag` with the claim tag from `troll check` to release only that version of a permanent claim.
 
-Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` to act on a whole lease group under the original holder. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
+Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` with the ID from your stack's lease reply to act on the whole group under the original holder. Group release leaves every process running. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
 
 ## with
 
 `troll with [--project P] [--purpose S] [--group a,b,...] [--json] -- <command...>` leases an available port before starting the command and makes the port available to it as `PORT` and `TROLL_PORT`. The child inherits all three standard streams. troll sends its diagnostics to standard error, as one JSON object per line when `--json` is set. The JSON guide describes the [lifecycle events](guides/json-output.md#with).
 
-Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stack. It exports one variable per component, such as `PORT_FRONTEND` and `PORT_BACKEND`, plus `TROLL_GROUP`. troll releases the entire group when the child exits.
+Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stack. It exports one variable per component, such as `PORT_FRONTEND` and `PORT_BACKEND`, plus `TROLL_GROUP`. Troll attempts to release the entire group when the child exits.
 
 The project defaults to the nearest Git marker or to the current folder if none is found. A `.git` directory needs a regular or symlinked `HEAD`, and a `.git` file must point to an existing directory via `gitdir:`. The search checks the current folder and stops before examining any ceiling above it. A ceiling equal to the current folder is ignored. Only absolute ceilings count, and symlinks are resolved for entries before the first empty entry; later entries are compared literally. troll uses the folder's basename, lowercases ASCII letters, replaces characters outside `[a-z0-9._-]` with hyphens and limits it to 64 characters. The purpose defaults to the command's basename, with control characters replaced by spaces and a limit of 120 characters. Missing basenames default to `unknown`. The holder uses `TROLL_HOLDER`, then `USER`, then `unknown`. The lease uses `lease_default` and tracks troll's own process ID.
 
-On Unix, a SIGINT, SIGTERM or SIGHUP that troll sees at its final startup check cancels startup. On cancellation, troll releases any lease it acquired and exits with 128 plus the received signal number. A signal arriving around spawn can leave the child running under troll's supervision. Press Ctrl-C again if needed. Once started, troll waits for the child and releases its lease after exit. It forwards SIGTERM to the child. It also forwards SIGINT and SIGHUP when outside the terminal's foreground group. With terminal input in the foreground, Ctrl-C reaches the child through the terminal. The command exits with the child's exit code or 128 plus its terminating signal. A lease refusal exits 3 before spawn. A spawn error releases the lease and exits 127.
+On Unix, a SIGINT, SIGTERM or SIGHUP that troll sees at its final startup check cancels startup. On cancellation, troll attempts to release any lease it acquired and exits with 128 plus the received signal number. A signal arriving around spawn can leave the child running under troll's supervision. Press Ctrl-C again if needed. Once started, troll waits for the child and attempts to release its lease after exit. It forwards SIGTERM to the child. It also forwards SIGINT and SIGHUP when outside the terminal's foreground group. With terminal input in the foreground, Ctrl-C reaches the child through the terminal. The command exits with the child's exit code or 128 plus its terminating signal. A lease refusal exits 3 before spawn. A spawn error triggers a lease release attempt and exits 127.
 
-A release failure prints the original lease's port, bind, holder, holder PID and lease time. The JSON `finished` event includes the original lease in `release.lease` when `release.result` is `failed`. Run `troll release <port> --leased-at <the leased_at troll with reported>` or let the lease expire. A release failure changes a successful child exit to exit 1 and preserves any nonzero exit.
+A release failure prints the original lease's port, bind, holder, holder PID and lease time. The JSON `finished` event includes the original lease in `release.lease` when `release.result` is `failed`. Run `troll release <port> --leased-at <the leased_at troll with reported>` or let the lease expire. The guarded release leaves any process on the port running. A release failure changes a successful child exit to exit 1 and preserves any nonzero exit.
 
 ## check
 
@@ -95,8 +95,8 @@ An app groups all permanent entries under the same project name, including older
 - `troll app list` and `troll app show APP` show project membership with tags for the app and each member.
 - `troll app add APP --components ...` adds ports using the same allocation options.
 - `troll app edit APP COMPONENT [edit options]` edits the matching permanent entry using the same tag rules as `edit`.
-- `troll app remove APP COMPONENT [--force-shared] [--if-tag TAG]` releases one component. The optional tag guards the confirmed component.
-- `troll app release APP --confirm APP [--if-tag TAG]` releases the entire app when the names match and there are no external dependents. Use the app tag to guard the confirmed membership.
+- `troll app remove APP COMPONENT [--force-shared] [--if-tag TAG]` releases one component and leaves any process on its port running. Use the tag of the component you confirmed with `troll app show`.
+- `troll app release APP --confirm APP [--if-tag TAG]` releases the entire app when the names match and there are no external dependents. Review the members with `troll app show` and use its app tag to guard the release. All processes keep running.
 
 ## env
 
@@ -218,9 +218,9 @@ identity. Every request carries the version and client capabilities in
 
 - `troll_check` shows registry entries and live listeners for one port. Call it before binding a fixed port.
 - `troll_list` shows the port inventory. Pass `drift: true` to see differences between the registry and live listeners.
-- `troll_lease` picks the lowest free port in the configured lease range. Release it when done. A new lease duration above the maximum is refused. A sweep reclaims silent expired leases and can reclaim a silent lease earlier if its supplied PID has exited. An expired lease on a listening port stays overdue. Tests bind port 0 and never lease.
+- `troll_lease` picks the lowest free port in the configured lease range. When done, release the lease using its original `leased_at`. A new lease duration above the configured maximum is refused. A sweep reclaims silent expired leases and can reclaim a silent lease earlier if its supplied PID has exited. An expired lease on a listening port stays overdue. Release and sweep leave all processes running. Tests bind port 0 and never lease.
 - `troll_renew` sets expiry to now plus the duration, which defaults to the configured lease duration and is capped at the configured maximum. A shorter duration can shorten a lease.
-- `troll_release` releases a lease, a temporary stack or a permanent claim. Pass `claim: {port, tag}` for a confirmed claim. A shared service also requires `force_shared: true` inside `claim` after you confirm its dependents.
+- `troll_release` releases a lease, a temporary stack or a permanent claim and leaves all processes running. Confirm a permanent claim with `troll_check` and pass `claim: {port, tag}`. A shared service also requires `force_shared: true` inside `claim` after you confirm its dependents.
 - `troll_claim` registers a fixed port for a project's long-lived service or app. It accepts `component`, `web` (a path), and `web_scheme`.
 - `troll_edit` accepts a `port`, its `tag`, and a `changes` object. Fields are `service`, `role`, `bind`, `used_by`, `clear_used_by`, `container`, `web` (a path), `web_scheme`, `no_web`, `component` and `no_component`. Pass `container: null` to clear the container name.
 - `troll_lease_edit` accepts a `port`, its `tag`, and optional `purpose` and `duration`.
@@ -242,7 +242,7 @@ port identifies a replacement. Leave it alone.
 
 If a lease reply was lost, do not renew or release any lease you find. Take
 a new lease if needed and let the unknown one expire. `troll sweep` reclaims
-expired leases whose ports are silent.
+expired leases whose ports are silent and leaves all processes running.
 
 Invalid arguments to a known tool return `isError: true` with the CLI error
 envelope, kind `InvalidRequest` and exit code 2, in both structured and text
@@ -272,7 +272,7 @@ Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `regi
 
 ## Lease states and listener kinds
 
-An `active` lease has not expired; `overdue` has expired but its port listens; `reclaimable` is silent and expired or has a dead holder PID; `unknown` means a relevant probe failed. Sweep removes only reclaimable leases and retains overdue and unknown ones.
+A lease is `reclaimable` only when its port is silent and either the lease has expired or its recorded holder PID has exited. A listening lease is `active` before expiry and `overdue` afterward. The `unknown` state means a required probe failed. Sweep removes only reclaimable leases and leaves every process running.
 
 The classifier reports `ours` for a process under a configured project root, `third-party` for a configured executable pattern, `system` when no owner is visible or its UID belongs to another user, and `unknown` when classification is not established. It uses the lowest-PID visible owner, checking project paths before executable names.
 

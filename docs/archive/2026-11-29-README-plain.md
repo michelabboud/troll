@@ -2,6 +2,13 @@
 
 # troll
 
+> **Archived snapshot, 2026-11-29.** This is kept as a record of what the
+> README said, not as guidance. Its examples are superseded by the current
+> [README](../../README.md) and the [command-line guide](../guides/command-line.md);
+> two of them — a server bound to every interface, and a port released without
+> establishing which entry is there — were corrected after the batch F review on
+> 2026-12-05. Follow the current documents, not this page.
+
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
 > **Status: early development.** Nothing works yet beyond `troll --version`. See the [plan](../plans/2026-11-29-troll-plan.md).
