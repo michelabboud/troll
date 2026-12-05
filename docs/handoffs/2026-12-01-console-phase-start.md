@@ -84,9 +84,7 @@ Instructions for the orchestrator:
 - Acknowledged 2026-12-04 by both 4.5 recipients: one already binds port 0 and
   writes no claim files, the other has no claim file and its fix waits on the
   maintainer's go. Task 4.5's verification window and the saved folder listing
-  to compare against are recorded privately. Task 4.4: the playbook session
-  could not read the shared channel, so the text went to it directly, and it
-  will put the rule change to the maintainer.
+  to compare against are recorded privately.
 - Next: task 5.1 (docs), then 5.2 (release gate G2: the maintainer's high
   deep review, then `v0.1.0`).
 
@@ -97,8 +95,7 @@ Instructions for the orchestrator:
   removed. Its **deep review is running** (review folder
   `../troll_lanes/reviews/4.6-core-9e71832/`, writes `review.md`). Next:
   rule on it; then task 4.7, apps and stacks.
-- The working filesystem was short of space from growth outside troll. See the
-  superseding note under Gotchas before removing any build output: resolve the
+- See the superseding note under Gotchas before removing any build output: resolve the
   exact output directory, confirm it is idle and regenerable, and remove that
   one directory. Preserve logs, reports, registries and anything git cannot
   give back before removing anything.

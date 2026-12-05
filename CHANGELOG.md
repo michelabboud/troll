@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.93 — 2026-12-05
+
+Fixes for the focused re-check of 0.0.91 (release gate G2), which returned No
+on two sentences the 0.0.91 sweep missed.
+
+### Documentation
+
+- `docs/handoffs/2026-12-01-console-phase-start.md` no longer states the
+  host's free-space condition or how task 4.4's letter travelled between the
+  maintainer's sessions.
+- `docs/design/console-design-system/project/README.md` no longer describes
+  the maintainer's registry. The gate G2 failed handoff no longer gives lane
+  directory sizes or says a branch had been local only. A dangling "(below)"
+  in the paused handoff is deleted.
+- Correction to 0.0.91: its entry did not mention that it also deleted task
+  4.4's status clause from `PROGRESS.md`. `PROGRESS.md` now records 4.4 as
+  awaiting a response. `PLAN.md` records batch R1 as ruled. The gate G2 second
+  run record carries a dated note on what 0.0.91 left.
+
 ## 0.0.92 — 2026-12-05
 
 ### Dependencies

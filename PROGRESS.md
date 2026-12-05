@@ -19,7 +19,7 @@
 | 4 skills, migration, rules | 4.2 Claude and Codex plugins | done 2026-11-30, batch B ruled 2026-11-30 | `checkpoint/0.0.31` |
 | 4 skills, migration, rules | 4.1 `import-legacy` | done 2026-11-30, batch B ruled 2026-11-30 | `checkpoint/0.0.32` |
 | 3–4 | batch B review (3.1–3.4, 4.1, 4.2) | reviews returned 2026-11-30; ruled by the maintainer 2026-11-30 after seven fix rounds | `checkpoint/0.0.33`, `0.0.35`–`0.0.41` |
-| 4 skills, migration, rules | 4.3 to 4.5 | 4.3 done 2026-11-30 (gate G1, maintainer rollout); letters 4.4 and 4.5 sent 2026-12-04; 4.5 acknowledged by both recipients and inside its verification window. Recipients, addresses and dates are in the maintainer's private rollout record | — |
+| 4 skills, migration, rules | 4.3 to 4.5 | 4.3 done 2026-11-30 (gate G1, maintainer rollout); letters 4.4 and 4.5 sent 2026-12-04; 4.5 acknowledged by both recipients and inside its verification window; 4.4 awaiting a response. Recipients, addresses and dates are in the maintainer's private rollout record | — |
 | maintainer request | default service port 7201 (ADR 0009) | done 2026-11-30, batch C | `checkpoint/0.0.42` |
 | 4W web console | 4.6 console core (schema 2, edits, new fields) | done 2026-12-04; deep review ruled 2026-12-04, blocking finding fixed in 0.0.45 | `checkpoint/0.0.44` |
 | 4W web console | 4.6 fix round 1 (blank zone reason, tag pins, plan example) | done 2026-12-04 | `checkpoint/0.0.45` |
@@ -49,3 +49,4 @@
 | 5 release | plan row 4.1 records the timing check (planner patch) | done 2026-12-05 | `checkpoint/0.0.90` |
 | 5 release | G2-F fixes for the gate G2 second run (README token sentence, host detail in tracked files, runbook, D14 planner patch, MCP array test) | done 2026-12-05; focused re-check owed | `checkpoint/0.0.91` |
 | 5 release | pre-release dependency audit: two yanked transitive crates moved to patch releases | done 2026-12-05 | `checkpoint/0.0.92` |
+| 5 release | gate G2 focused re-check residue: two handoff sentences and minor bookkeeping | done 2026-12-05; second focused re-check owed | `checkpoint/0.0.93` |

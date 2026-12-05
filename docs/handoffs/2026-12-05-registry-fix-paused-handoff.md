@@ -20,7 +20,7 @@ superseded on those: `docs/handoffs/2026-12-05-gate-G2-failed-handoff.md`.
 |---|---|
 | `main` | the commit that adds this tape, on top of `92325c6` (ADR 0019); pushed with it |
 | Version | `0.0.79`, unchanged. ADR 0019 and this tape are records inside task G2-1, which is open; its close-out carries the bump |
-| Last green gate | `0.0.79`: 26 suites, 541 passed, 0 failed, exit 0. **`target/` was removed since** (below), so the next gate is a cold build |
+| Last green gate | `0.0.79`: 26 suites, 541 passed, 0 failed, exit 0. **`target/` was removed since**, so the next gate is a cold build |
 | Tags | latest `checkpoint/0.0.79`; `gate/0.0.77` marks the candidate G2 rejected. **No `v*` tag** |
 | Dev mode | mvp |
 | Open batches | **R1**, unruled — console tasks 8.2 and 8.3, merged unreviewed (ADR 0018) |

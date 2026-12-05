@@ -26,7 +26,7 @@ R1 on the release line and leaves two task-level deep reviews owed.
 | Branch | Tip | Pushed | Contents |
 |---|---|---|---|
 | `main` | `checkpoint/0.0.79` | yes | everything through 0.0.79, including console tasks 8.2 and 8.3 |
-| `redesign/r1` | `cd11391` | yes (pushed 2026-12-05; it had been local only) | documentation only: the canvas snapshot and the R1 ledger entry. **Still cut at `307bcfa`** |
+| `redesign/r1` | `cd11391` | yes (pushed 2026-12-05) | documentation only: the canvas snapshot and the R1 ledger entry. **Still cut at `307bcfa`** |
 | `lane/r1-8.2` | `542c4dc` | yes | merged into `main` at 0.0.79 |
 | `lane/r1-8.3` | `ede6064` | yes | merged into `main` at 0.0.79 |
 
@@ -94,8 +94,8 @@ worktrees; it is in `troll_lanes/reports/2026-12-05-task-8.2/` and
 `git worktree add` recreates either tree if a reviewer wants one.
 
 Three plain directories in the same place are **not** worktrees and are not
-git-managed: `troll_lanes/reviews` (203 MB of reviewer snapshots — batch D to F
-evidence), `troll_lanes/reports` (888 KB), `troll_lanes/vendor-src` (72 KB).
+git-managed: `troll_lanes/reviews` (reviewer snapshots — batch D to F evidence),
+`troll_lanes/reports` and `troll_lanes/vendor-src`.
 The reviewer snapshots are evidence and were deliberately left alone.
 
 ### Anything left running

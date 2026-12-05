@@ -170,6 +170,4 @@ each one live and themed — `Masthead`, `MetricTile`, `RegistryPanel`,
 `ActionDialog`. Their stylesheet is the shipped one, loaded unmodified, so what
 you see on a card is what the console does.
 
-The sample data in every preview is invented. The real registry on the
-maintainer's machine names real projects and real process IDs, and none of that
-belongs in a page that can be shared.
+The sample data in every preview is invented.
