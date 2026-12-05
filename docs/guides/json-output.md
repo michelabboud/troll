@@ -821,17 +821,18 @@ To act on a specific lease, send the `leased_at` timestamp from your own
 lease reply. If you no longer have it, let the lease expire without renewing
 or releasing it. For group release, start with the group ID from your
 own stack reply and compare its members with `GET /api/v1/ports`. The
-service's current holder must match the stack's original holder. Deleting a
-lease or group leaves permanent claims, other leases and processes in place.
+service's current holder must match the stack's original holder.
 
 For single-lease deletion, troll compares a supplied `If-Match` with the
 lease's current `tag` before checking any supplied `leased_at`. For stack
 deletion, troll compares a supplied `If-Match` with the current
 `group_tag`. Read the lease tag from `GET /api/v1/ports/{port}` and the
-group tag from any member row in `GET /api/v1/ports`. The group tag changes
-when a member tag changes or a member is added or removed. Troll compares
+group tag from any member row in `GET /api/v1/ports`. Troll compares
 tags under the registry lock. If the supplied tag differs, troll returns
-`412 Stale` and removes no leases.
+`412 Stale` and removes no leases. If the single lease is gone, troll returns
+`404 NotFound` before comparing its tag. If all stack members are gone, troll
+compares the supplied tag with the empty set's tag and returns `412 Stale` if
+they differ.
 
 Renew takes an RFC 3339 string in the JSON body. Delete takes it in
 the query string, with `+` in a numeric offset encoded as `%2B`. The

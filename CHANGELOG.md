@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Document missing lease and stack responses for tagged deletion, and remove
+  unsupported claims from the lease deletion guidance.
+
+### Tests
+
+- Verify that filtered port listings retain the full stack's group tag.
+
 ## 0.0.86 — 2026-12-05
 
 The three blocking findings of the console redesign's batch R1 deep review
