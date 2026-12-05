@@ -1,24 +1,59 @@
 # Changelog
 
+## 0.0.62 — 2026-12-05
+
+Documentation only; no code and no pixel changes. Batch F review fixes, round
+two, applied as one rule rather than a list of corrections.
+
+**The rule:** no document tells you to release, remove, sweep, disable, delete
+or stop anything without first having you establish what the operation will act
+on, and every such instruction says what it leaves alone. Every instruction of
+that kind in the repository was inventoried and brought in line — the guides,
+both agent guides, both bundled editor skills, the HTTP and MCP references, and
+the release walkthrough.
+
+- The runbook gained **Verify the running service**: a short procedure that
+  confirms a service's port, process and registry before you act on it, because
+  a listener or a held lock proves neither ownership nor which registry that
+  instance serves. Everything that previously said "stop the reported service"
+  now sends you through it.
+- Advice to pick a free port now also checks enabled red zones. `troll check`
+  reads the registry and the listeners, so a port it calls free can still be
+  refused by a zone — and a fresh installation blocks 0–1023.
+- The guides' exercises can be followed on a machine that already has a
+  `maintenance` zone, an app, or a claim of its own, without touching any of
+  them.
+- The console's sweep and the command line's are no longer described as
+  equivalent. The browser submits the lease identities you reviewed; the command
+  line re-evaluates the whole registry and can remove a lease that was not in
+  the preview.
+- An entry tag is a fingerprint of an entry's contents, not a name for it, so
+  the guard means "the contents still match" rather than "this is the entry I
+  checked".
+- The reference documents still show which fields are optional, because they
+  are; the procedures tell you to send the guard anyway.
+
 ## 0.0.61 — 2026-12-05
 
 Documentation only; no code and no pixel changes. Batch F review fixes.
 
-- The command-line guide can be followed from top to bottom without losing
-  anything you made along the way. Its app exercise now uses its own name, so
-  releasing the app no longer takes the permanent claim from the first section
-  with it, and the guide says plainly that an app is every permanent claim whose
-  project matches the app name.
-- Every instruction that releases a port now tells you to check which entry is
-  actually there and pass its tag, because a bare `troll release <port>` finds a
-  lease as readily as a claim.
+- The command-line guide uses a private registry and keeps the first
+  permanent claim registered through the app and zone exercises. It explains
+  that an app includes every permanent claim whose project matches its name.
+- The README, runbook, command-line and console guides, agent guides, MCP
+  procedures and bundled skills describe how to identify the claim, lease or
+  group before releasing it. They use the applicable tag or lease identity
+  and explain that processes keep running. The zone walkthroughs check for an
+  unused label and the port examples check enabled ranges before claiming.
 - The runbook treats "address in use" and "another service holds the state lock"
   as the different problems they are: the service takes its state lock before it
-  binds, so choosing another port does not clear a lock.
+  binds, so choosing another port does not clear a lock. Recovery checks the
+  running service's startup registry and actual bound port. The console guide
+  explains how its reviewed sweep scope differs from the registry-wide CLI sweep.
 - The quick start names the C build tools you need beyond rustup, and says what
   `--locked` needs from the network or your Cargo cache.
-- The demo commands bind to the loopback address and serve a directory chosen on
-  purpose, instead of offering the current directory to the whole network.
+- The demo servers in the console guide and the plan's release walkthrough bind
+  to loopback and serve a dedicated demo directory.
 - Smaller corrections: `troll init --yes` keeps an existing configuration
   untouched and claims no service port for it; lease durations and ranges are
   defaults, not fixed limits; a sweep removes only leases; an entry tag is a
@@ -338,11 +373,10 @@ Wording fixes from the focused review of 0.0.40 (no blocking finding left).
 
 Batch B fix round 7, after the focused review of 0.0.39 (import held).
 
-- `troll init`: the `ServiceIdentityUnknown` refusal says its recovery (stop
-  the old process, run interactive `troll init`, start the dashboard again)
-  is for a terminal, and that an agent without one leaves the process running
-  and reports the refusal: `init` without a terminal exits, and `init --yes`
-  keeps an existing configuration without setting a missing `service_port`.
+- `troll init`: the `ServiceIdentityUnknown` refusal distinguished terminal
+  recovery from noninteractive failure. For current recovery guidance, see the
+  [runbook](RUNBOOK.md#failure-modes). `init --yes` keeps an existing
+  configuration without setting a missing `service_port`.
 - Guides: a fenced Markdown bullet with an unreadable port token gets no
   entry of its own in the `import-legacy` report.
 
@@ -356,10 +390,11 @@ Batch B fix round 6, after the focused review of 0.0.38.
   release. A `status` counts as released only when it is the whole word
   `released` (`released 2026-11-01` yes, `releasedBuilds` no). The full agent
   guide states the Markdown rules.
-- `troll init`: the `ServiceIdentityUnknown` refusal now gives one sequence
-  that always works: stop the reported process, rerun `troll init`, then
-  start the dashboard again. The guides say init changes no configuration,
-  claim or unit on this refusal (it may create the empty registry lock).
+- `troll init`: the `ServiceIdentityUnknown` refusal gained a recovery hint.
+  The guides say configuration, claims and the unit remain in place on this
+  refusal (init may create the empty registry lock). The current
+  [runbook](RUNBOOK.md#failure-modes) describes how the operator verifies
+  ownership and the startup registry before recovering the service.
 
 ## 0.0.38 — 2026-11-30
 
@@ -714,8 +749,8 @@ Batch B review fixes (tasks 3.4, 4.1, 4.2).
   - the cleanup-failure hint shows `troll check <port> --json` directly;
   - the signal guard test also catches `kill` utilities called by path,
     `Child::kill`, and signal crates declared for the whole workspace;
-  - the guides no longer promise that a Ctrl-C arriving just as the child
-    starts cancels it (press Ctrl-C again; troll keeps supervising).
+  - the guides explain that a Ctrl-C arriving around spawn can leave the
+    child running under troll's supervision.
 - The drift and doctor count test no longer fails when an unrelated program
   starts or stops listening between its two scans.
 

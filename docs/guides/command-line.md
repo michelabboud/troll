@@ -8,27 +8,43 @@ errors and exit codes.
 
 ## Claim a permanent port
 
-Check port 8200 before claiming it. If it is registered or listening, pick
-a free port and use that number for the rest of the guide. Use `myapp` as
-the project name for this claim.
+Use a dedicated shell and a private registry for this walkthrough. The sweep
+later in the guide acts on that registry. Your usual configuration and state
+remain in their existing directories.
 
 ```sh
-troll check 8200
+guide_home=$(mktemp -d) &&
+export XDG_CONFIG_HOME="$guide_home/config" XDG_STATE_HOME="$guide_home/state" &&
+troll init --yes
 ```
 
-Once the port is free, register it.
+Set `CLAIM_PORT` to 8200 to start. Check that it is free and outside every
+enabled zone's inclusive ranges. `troll check` reports registrations and
+listeners. `troll zone list` reports the allocation policy, including the
+default `well-known` zone covering 0–1023. If either check rules out 8200,
+set `CLAIM_PORT` to another number and repeat both checks.
 
 ```sh
-troll claim 8200 --project myapp --service api
+CLAIM_PORT=8200
+troll check "$CLAIM_PORT"
+troll zone list
+```
+
+Once both checks pass, register the port under `myapp`. Continue only after
+the claim succeeds, and keep `CLAIM_PORT` set for the rest of the guide.
+
+```sh
+troll claim "$CLAIM_PORT" --project myapp --service api
 troll list
 ```
 
 A claim records intent. Check for listeners yourself before claiming, and
 bind the socket when you start the application. For a shared service use
 `--role service` and optionally `--used-by` with comma-separated project
-names. Releasing a claim removes its registry entry and leaves the process
-running. A service with dependents requires an explicit `--force-shared`
-after reviewing them.
+names. To release a shared claim you manage, confirm its current permanent
+entry and dependents with `troll check <port>`, then pass its tag in
+`--if-tag`. A service with dependents also requires `--force-shared`.
+Releasing a claim leaves the process on its port running.
 
 ## Take and renew a lease
 
@@ -76,9 +92,13 @@ Drift compares registrations with listeners. A silent claim can be intentional;
 an unregistered listener needs investigation. Expired leases on listening
 ports remain overdue. A lease is reclaimable when its port is silent and
 either the lease has expired or its recorded holder process has exited.
-Unknown probe states are kept. Review the dry run before running the sweep,
-which removes all leases that are reclaimable at execution time and leaves
-every process running.
+Unknown probe states are kept. In the private registry created for this
+guide, review the preview and confirm that only your own exercises use the
+registry before running the sweep. The CLI reevaluates every lease at
+execution time and can remove a lease that became reclaimable after the
+preview. Permanent claims and all processes are left alone. For a shared
+registry, use the [console sweep](console.md#sweep-reclaimable-leases) to
+approve specific leases you manage.
 
 ```sh
 troll sweep
@@ -87,8 +107,8 @@ troll sweep
 ## Edit an entry
 
 ```sh
-troll edit 8200 --service 'API preview'
-troll check 8200
+troll edit "$CLAIM_PORT" --service 'API preview'
+troll check "$CLAIM_PORT"
 ```
 
 Editing preserves the allocation and its original claim date. To guard an edit
@@ -101,27 +121,32 @@ for a lease's purpose or expiry; the original lease start time stays the same.
 An app includes every permanent claim whose `project` matches the app name,
 including unlabeled claims and supporting services. This exercise uses
 `troll-guide-stack` so that the earlier `myapp` claim stays outside the
-reservation and its eventual release. If the name is taken, use a fresh
-name throughout this section. Continue once the reservation succeeds.
+reservation and its eventual release. Check `troll app list` and set
+`APP` to an unused project name. If the reservation is refused because the
+name was taken, choose a fresh name and retry. Continue once it succeeds.
 
 ```sh
-troll app reserve troll-guide-stack --components web,worker,cache:service
+APP=troll-guide-stack
 troll app list
-troll app show troll-guide-stack
-troll env troll-guide-stack
+```
+
+```sh
+troll app reserve "$APP" --components web,worker,cache:service
+troll app show "$APP"
+troll env "$APP"
 ```
 
 Name a supporting service by suffixing its component with `:service`. Pin a
 component to a particular port with a repeatable `--port web=8300`, and set the
-bind address with `--bind`. `troll env troll-guide-stack` prints the component
+bind address with `--bind`. `troll env "$APP"` prints the component
 ports as environment assignments, ready for a shell to evaluate.
 
 To change a reservation after the fact:
 
 ```sh
-troll app add troll-guide-stack --components metrics
-troll app edit troll-guide-stack web --service 'Web front end'
-troll app show troll-guide-stack
+troll app add "$APP" --components metrics
+troll app edit "$APP" web --service 'Web front end'
+troll app show "$APP"
 ```
 
 `troll app show` prints the app tag in the header and a component tag on
@@ -131,8 +156,8 @@ only that component's port. Use `--force-shared` only when a service has
 dependents you have reviewed. Any process on the port keeps running.
 
 ```sh
-troll app remove troll-guide-stack cache --if-tag "$CACHE_TAG"
-troll app show troll-guide-stack
+troll app remove "$APP" cache --if-tag "$CACHE_TAG"
+troll app show "$APP"
 ```
 
 Confirm that the remaining app members are the exercise's `web`, `worker`,
@@ -143,23 +168,48 @@ leaves every process running. The final check shows the earlier `myapp`
 claim is still registered.
 
 ```sh
-troll app release troll-guide-stack --confirm troll-guide-stack --if-tag "$APP_TAG"
-troll check 8200
+troll app release "$APP" --confirm "$APP" --if-tag "$APP_TAG"
+troll check "$CLAIM_PORT"
 ```
 
 ## Block a range
 
-If you chose a different claim port, adjust the example range to include it.
+Set `ZONE` to `maintenance` and check the list for that label, including
+disabled zones. If it exists, set `ZONE` to an unused label and keep the
+existing zone. Add a temporary zone over your claim's port. If the label
+was taken before the add reached the registry, choose another and retry.
+Continue only after your own add succeeds.
 
 ```sh
-troll zone add maintenance --ports 8200-8205 --reason 'Reserved for maintenance'
+ZONE=maintenance
 troll zone list
-troll zone disable maintenance
-troll zone remove maintenance
+```
+
+```sh
+troll zone add "$ZONE" --ports "$CLAIM_PORT" --reason 'Guide maintenance exercise'
+troll zone list --json
 ```
 
 An enabled red zone excludes ports from new allocations and init's service-port
-selection. Existing entries remain allocated and are reported as conflicts;
-adding a zone does not stop their processes. Disabling or removing a zone
-changes the policy, not existing entries. See the [console guide](console.md)
-for the equivalent browser workflows.
+selection. The claim remains allocated and appears as a conflict. Review the
+zone's label, port and reason in the list and confirm it is the one you added.
+In this private registry, disable by label. Both disabling and removing the
+zone leave existing entries allocated and their processes running.
+
+```sh
+troll zone disable "$ZONE"
+troll zone list --json
+```
+
+Confirm the same zone is now disabled and set `ZONE_TAG` to its current `tag`.
+Use the new tag because disabling changes the contents. If a tag is stale,
+inspect the current zone before deciding whether to retry.
+
+```sh
+troll zone remove "$ZONE" --if-tag "$ZONE_TAG"
+troll check "$CLAIM_PORT"
+```
+
+The final check still shows `myapp`. For zones in a shared registry, the
+[console](console.md#block-a-port-or-range-with-a-red-zone) binds disable and
+remove to the zone contents you reviewed.

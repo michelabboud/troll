@@ -2,20 +2,24 @@
 
 ## Open the console
 
-On Linux, run `troll init` to configure Troll on first use. To run the
-console in your terminal, skip service activation in the wizard and run
-`troll serve`. Leave it running and open the address it prints with
-`http://` in front, for example `http://127.0.0.1:7201/`. To let the
-operating system choose the console port, run `troll serve --port 0`
-and use the printed address.
+Use a dedicated terminal and a private registry for the walkthrough. The
+automatic sweep will check that registry and leave your usual registry and
+all processes alone. The operating system picks the console's listening port.
 
-To run Troll as a Linux user service, run `troll setup service` after
-`troll init`. Setup writes the unit. Run the two commands it prints,
-`systemctl --user daemon-reload` and `systemctl --user enable --now troll.service`,
-to load and start it. Find its listening address in
-`journalctl --user-unit=troll.service` and open it in the browser. Use the
-running service directly if it is already active. Only one instance can run
-for a given Troll state directory.
+```sh
+console_home=$(mktemp -d) &&
+export XDG_CONFIG_HOME="$console_home/config" XDG_STATE_HOME="$console_home/state" &&
+troll init --yes &&
+troll serve --port 0
+```
+
+Leave it running and open the printed loopback address with `http://` in
+front. To use the terminal examples, export the same two absolute directory
+paths in a second terminal before running them.
+
+For a regular installation, see the [runbook](../../RUNBOOK.md#start-and-stop)
+for starting Troll as a Linux user service and checking the registry an
+already-running service uses. Only one instance can run per state directory.
 
 ![Light Troll console showing the port summary, registered projects, leases, listeners and red zones](../assets/console/console-light.png)
 
@@ -40,17 +44,17 @@ terminal views are `troll list`, `troll list --drift`, `troll app list`,
 
 ## Claim a port, open its link and edit the claim
 
-Pick a port for a local web server you control. The example uses port
-8123. If that port is already in use or registered for something else,
-choose another and substitute it throughout. To try the link without an
-existing app, run this in a separate terminal. It serves a small example
-page from its own directory and binds only to loopback.
+Pick a port for a local web server you control. The example uses 8123.
+If it is registered, listening, or covered by an enabled zone, choose
+another number, repeat both checks, and substitute it throughout this guide.
 
 ```sh
 troll check 8123
+troll zone list
 ```
 
-Once the port is free, create and serve the demo directory.
+Once the port passes both checks, create and serve the demo directory in a
+separate terminal. The example binds only to loopback.
 
 ```sh
 demo_site=$(mktemp -d) &&
@@ -76,39 +80,49 @@ tag to catch ordinary concurrent edits and returns the tag of the saved
 entry. The fingerprint can collide and is intended for stale edit detection.
 To guard a terminal edit based on an earlier read, copy the entry tag from
 `troll check 8123` and pass it as `--tag "$TAG"` after setting `TAG` to that
-value. For a shared service, clear and save the **Dependent projects**
-field before changing its role to **App**. The terminal equivalent for
-that first edit is `troll edit 8123 --clear-used-by` on the corresponding
-service port.
+value. To change a shared service you manage to **App**, first review its
+current dependent projects and confirm they no longer use the service. Clear
+and save the **Dependent projects** field. In the terminal, check the service
+port, then run `troll edit "$SERVICE_PORT" --clear-used-by --tag "$SERVICE_TAG"`
+with that port and the confirmed tag. The service claim stays allocated and
+its process keeps running.
 
 The web link uses a scheme and path saved on the claim. The full URL is
-built from those fields, the port and the bind address. Use **Clear web
-link** in the edit form or `troll edit 8123 --no-web` to remove it.
-Keep the demo claim for the red zone exercise below.
+built from those fields, the port and the bind address. To clear the link,
+first confirm you are editing your demo claim and its current web fields.
+Use **Clear web link** or pass `--no-web --tag "$TAG"` to `troll edit 8123`
+after reading the current tag. The claim stays allocated and the demo server
+keeps running. Keep the demo claim for the red zone exercise below.
 
 ## Reserve a project's ports together
 
 Use an app reservation when a project needs several permanent ports.
 Troll allocates all requested components together. It tries the lowest
 contiguous block in the configured app range (10000–19999 by default), then
-uses the lowest free ports if a block will not fit. Use a new project name
-for the example.
+uses the lowest free ports if a block will not fit. Check the **Apps** and
+**Services and single claims** sections, or run `troll app list`, for
+`console-demo-app`. If it exists, choose an unused project name distinct
+from the demo claim's project and substitute it throughout this section,
+including in confirmations. Continue only after your own reservation succeeds.
 
-Before either CLI release below, review the members with
-`troll app show console-demo-app`. For removal, set `COMPONENT_TAG` to the
-`db` row's tag. For whole-app release, set `APP_TAG` to the header tag
-from a fresh `app show`. Both releases leave all processes running.
+Before either release below, confirm the target belongs to your exercise.
+Review the `db` component or every permanent member of the app, including
+unlabeled claims, in the console confirmation or with
+`troll app show console-demo-app`. For CLI removal, set `COMPONENT_TAG` to
+the `db` row's tag. For whole-app release, set `APP_TAG` to the header tag
+from a fresh `app show` after any component removal. Component removal leaves
+the other members registered. Both actions leave all processes running.
 
 | Step | In the console | On the command line |
 |---|---|---|
 | 1. Reserve the app. | In **Apps**, click **Reserve app** and enter `console-demo-app`. Add rows for `frontend` and `backend`, then submit **Reserve app**. A component such as `db:service` gets the service role. A **Pinned port** requests a specific port for that component. | `troll app reserve console-demo-app --components frontend,backend`. To pin a component, add `--port COMPONENT=PORT`. |
 | 2. Add a port. | On the app header, click **Add components**, enter `db:service`, and submit **Add components**. | `troll app add console-demo-app --components db:service` |
 | 3. Use the assigned ports. | Read the component names and ports in the app's rows. Use a component's **Edit** action to add its web scheme and path if it serves a page. | `troll env console-demo-app` prints assignments such as `PORT_FRONTEND=10000` for your shell or `.env` file. Set a link with `troll app edit console-demo-app frontend --web /`. |
-| 4. Remove a component or release the app. | Open a component's row actions and choose **Remove component** to release its port. To release the whole app, use **Release app**, review the members and type `console-demo-app` to confirm. | `troll app remove console-demo-app db --if-tag "$COMPONENT_TAG"` removes that component. `troll app release console-demo-app --confirm console-demo-app --if-tag "$APP_TAG"` releases the whole app. |
+| 4. Remove the `db` component, then release the app. | Choose **Remove component** on the `db` row, review its port, project and description, then confirm. Use **Release app**, review the remaining members and type `console-demo-app` to confirm. | `troll app remove console-demo-app db --if-tag "$COMPONENT_TAG"` removes that component. `troll app release console-demo-app --confirm console-demo-app --if-tag "$APP_TAG"` releases the remaining members. |
 
-If a service has dependents, review them before adding `--force-shared`
-to a single release. For a standalone claim,
-confirm it with `troll check <port>` and use
+If you manage a shared service with dependents, review the service and those
+projects before adding `--force-shared` to a single release. For a standalone
+claim, confirm it with `troll check <port>` and use
 `troll release <port> --if-tag <tag> --force-shared` with that claim's tag.
 For a labeled component, add `--force-shared` to its guarded `troll app remove`
 command. Troll refuses a whole-app release while any member has a dependent
@@ -118,15 +132,17 @@ outside the project. These releases leave all processes running.
 
 In these terminal examples, set `LEASE_PORT` and `LEASED_AT` to the
 `port` and `leased_at` from your own lease reply. Set `GROUP` to the
-returned group ID for your stack.
+returned group ID for your stack. Before acting on the group, compare the
+group ID and current members in the console or `troll list --json` with your
+own lease reply. Both single and group releases leave processes running.
 
 | Step | In the console | On the command line |
 |---|---|---|
 | 1. Take one lease. | In **Leases and temporary stacks**, click **Take lease**, enter project `console-demo` and purpose `Preview`, then submit. You can set a duration such as `30m`, a holder process ID, and a bind address. Read the allocated port and expiry in the result. | `troll lease --project console-demo --purpose Preview --for 30m --json` |
 | 2. Edit or renew it. | In the lease's row actions, choose **Edit lease** to change the purpose or set **Expires in**. Leave **Expires in** blank to keep the expiry. Choose **Renew lease** to reset expiry from now and review the returned expiry. | `troll lease-edit "$LEASE_PORT" --purpose 'Preview for review'` changes the purpose. `troll renew "$LEASE_PORT" --leased-at "$LEASED_AT" --for 1h` renews from now. |
-| 3. Release it. | Choose **Release lease** in the row actions, review the port and purpose, then confirm. | `troll release "$LEASE_PORT" --leased-at "$LEASED_AT"` |
+| 3. Release it. | Choose **Release lease** on the row for the lease you just took. Review its port, project and purpose, then confirm. | `troll release "$LEASE_PORT" --leased-at "$LEASED_AT"` |
 | 4. Take a stack. | Click **Take stack**, enter project `console-demo`, purpose `Stack preview`, and `frontend,backend` in **Stack components**. Submit and note the group ID and both ports. | `troll lease --project console-demo --purpose 'Stack preview' --group frontend,backend --json` |
-| 5. Renew or release the stack. | Use **Renew stack** or **Release stack** on its group header. Review the members and submit. A stack renewal in the console uses the configured default duration. Edit an individual lease from its own row. | `troll renew --group "$GROUP"` or `troll release --group "$GROUP"`. Use the holder identity that took the stack. |
+| 5. Renew, then release the stack. | Use **Renew stack**, review the members and submit. Then use **Release stack** and review the group again before confirming. A stack renewal in the console uses the configured default duration. | `troll renew --group "$GROUP"`, then `troll release --group "$GROUP"` after checking the group again. Use the holder identity that took the stack. |
 
 Lease and stack releases leave any processes on their ports running.
 Browser stack renew and release use the running service's holder. If you
@@ -143,37 +159,56 @@ acquired for the command when the child exits.
 
 An enabled zone blocks new permanent claims, app port allocations, leases and
 Troll's service-port selection in `troll init`. Existing claims and leases stay
-allocated and appear as conflicts. You can see this by putting the demo
-claim's port into a temporary zone.
+allocated and appear as conflicts. Check the zone list, including disabled
+zones, and use `console-demo-zone` only if the label is unused. If it is
+taken or the add is refused for a duplicate, choose an unused label and
+substitute it in the following steps. Continue once your own add succeeds.
+Both disabling and removing a zone leave allocations and processes in place.
 
 | Step | In the console | On the command line |
 |---|---|---|
 | 1. Exclude the port. | In **Red zones**, click **Add zone**. Enter label `console-demo-zone` and `8123` in **Ports and inclusive ranges**. Leave **Enabled** checked, then submit. The same field also accepts ranges such as `8120-8125` and comma-separated lists. | `troll zone add console-demo-zone --ports 8123` |
 | 2. Inspect the conflict. | The enabled zone lists the claim on 8123. Follow its link to the claim, or choose the **Zone conflicts** summary tile to see affected entries. | `troll zone list` or `troll list --drift` |
-| 3. Disable and remove the zone. | Choose **Disable** on the zone row, review the label and ports, then click **Disable zone**. The zone stops blocking allocations. Choose **Remove** and confirm **Remove zone** to delete the policy entry. | `troll zone disable console-demo-zone`, then `troll zone remove console-demo-zone` |
+| 3. Disable and remove the zone. | Choose **Disable** on your zone's row, review its label and ports, then click **Disable zone**. On that same zone, choose **Remove**, review the now-disabled policy, and confirm **Remove zone**. | In this private registry, confirm your zone's label and port with `troll zone list`, then run `troll zone disable console-demo-zone`. Read `troll zone list --json`, verify the disabled zone, and set `ZONE_TAG` to its current tag. Run `troll zone remove console-demo-zone --if-tag "$ZONE_TAG"`. |
 
-To switch the policy back on before removal, choose **Enable** and confirm
-**Enable zone**, or run `troll zone enable console-demo-zone`. When you
-finish with the demo claim, review the `console-demo-web` claim's row before
-choosing **Release port** and confirming. In the terminal, run
-`troll check 8123`, confirm the permanent claim belongs to `console-demo-web`,
-set `TAG` to its tag, and run `troll release 8123 --if-tag "$TAG"`. Releasing
-the claim leaves any process on the port running. If you started the example
-Python server, stop it with Ctrl+C in its own terminal.
+Check that the demo claim is still registered after removing the zone.
 
 ## Sweep reclaimable leases
 
 In **Sweep**, click **Preview sweep**. Review the leases Troll would remove
-and the counts for kept overdue or unknown leases. Choose **Run sweep** to
-apply it. The terminal equivalents are `troll sweep --dry-run`, then
-`troll sweep`. Expired leases on listening ports stay allocated as overdue.
-A sweep only removes reclaimable leases. It leaves all processes
-running.
+and the counts for kept overdue or unknown leases. Choose **Run sweep** only
+if you manage every lease in the preview. The console sends the reviewed
+port, bind and `leased_at` for each lease and removes it only if that identity
+still matches and the lease is still reclaimable. An expired lease on a
+listening port stays allocated as overdue. Permanent claims and all processes
+remain in place.
+
+`troll sweep --dry-run` previews the registry from a terminal. A bare
+`troll sweep` reevaluates the whole registry and can remove a lease absent
+from the preview. Use it only where you manage the entire registry, such as
+the private registry in this guide. To apply a reviewed subset from a
+terminal, send those identities in the HTTP [sweep request](json-output.md#read-the-registry-and-preview-or-run-a-sweep).
+Both sweep forms leave permanent claims and processes alone.
+
+## Finish the walkthrough
+
+The demo claim still exists after the zone exercise. To release it, review
+your `console-demo-web` claim in the console, then confirm **Release port**.
+In the terminal, run `troll check 8123`, verify your permanent claim and set
+`TAG` to its current tag before running `troll release 8123 --if-tag "$TAG"`.
+The Python server and other processes keep running after release.
+
+If you started the Python demo server, confirm it is the foreground job in
+the separate terminal where you started it, then press Ctrl+C there. The
+Troll console and its registry stay available. To stop the console itself,
+follow the [foreground stop instructions](../../RUNBOOK.md#start-and-stop)
+in its own terminal.
 
 ## Recover a stale edit or refresh
 
 The console refreshes its tables every five seconds while the page is
-visible. **Pause refresh** stops polling and **Resume refresh** restarts it.
+visible. Use **Pause refresh** on this page to stop its automatic polling.
+The service and any open form stay active. **Resume refresh** restarts polling.
 An open form keeps its draft and original tag while the tables update.
 Successful changes refresh the tables even while polling is paused.
 If a refresh fails, the last successful rows stay visible and marked

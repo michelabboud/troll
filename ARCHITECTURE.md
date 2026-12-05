@@ -90,10 +90,14 @@ and data images, and disallows framing, form submission and a base URL.
 The browser reads the existing ports and drift endpoints every five seconds
 and retains the last successful view on a fetch error. It renders process
 names as text. The console can create and edit claims, apps, leases, stacks and red zones,
-release entries, and preview and run a sweep of reclaimable leases. Guarded
-edits use entry tags. Lease release sends the confirmed lease's full creation
-timestamp. Releasing an entry or sweeping leases leaves processes running. Mutations
-use the session token header and a matching origin. [Service reference](docs/guides/json-output.md#service)
+release entries, and preview and run a sweep of reclaimable leases. Claim,
+component, app and zone actions that release or disable send the reviewed
+entry or app tag. Single-lease release sends the confirmed creation timestamp.
+Group release sends the confirmed group ID and checks the holder. The browser
+sweep sends the reviewed port, bind and creation timestamp for each lease and
+removes only matches that remain reclaimable. Releasing or sweeping entries
+leaves processes running. Mutations use the session token header and a
+matching origin. [Service reference](docs/guides/json-output.md#service)
 
 ## Invariants
 

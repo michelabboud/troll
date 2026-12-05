@@ -97,14 +97,22 @@ them before the v0.1.0 release gate can start.
 
 ---
 
-**One edit to both verbatim bodies, declared.** Each lane cites findings by
+**Two edits to the verbatim bodies, declared.** Each lane cites findings by
 absolute path. The coordinator replaced its own home-directory prefix with the
 repository-relative path throughout, and the one descriptive mention of that
 prefix with `/home/<user>`, because this is a public repository and one of the
-findings below is that two earlier review records carry those paths. Nothing
-else in either body was changed: no finding, class, figure, line number or
-sentence. The earlier records stay as they were pending the maintainer's
-decision.
+findings below is that two earlier review records carry those paths.
+
+The second edit was the coordinator's own mistake, caught by the focused
+re-review of the fixes: the mechanical lane's disclosure finding quoted the two
+other fleet projects **by name**, and persisting it verbatim republished exactly
+what the finding said not to publish. Those two names are now described rather
+than quoted. The irony is recorded on purpose — a record that only catches other
+people's errors is worth less.
+
+Nothing else in either body was changed: no finding, class, figure, line number
+or sentence. The two earlier review records stay as they were, pending the
+maintainer's decision on them.
 
 ## Deep review — Ari `gpt-6.2-sol` at xhigh, verbatim
 
@@ -213,7 +221,7 @@ A contributor with a fresh checkout can install rustup, put Cargo’s bin direct
 
 - **Blocking — `README.md:21-25` and `docs/plans/2026-11-29-troll-plan.md:42`:** The README’s exact ledger counts are from the actual machine inventory; the plan explicitly calls them counts from “the machine that prompted troll.” The plan also names actual services and port claims, including PostgreSQL `5432` and Redis `6379`. **Fix:** remove the real inventory or replace it with clearly synthetic data. These README and plan details predate Batch F.
 
-- **Blocking — `PROGRESS.md:36`:** The new Batch F progress line exposes rollout status, named projects (`telefox-gateway`, `jobseek-ai`) and a registry-folder check deadline. The plan says this maintainer rollout is kept in private notes (`docs/plans/2026-11-29-troll-plan.md:9,218`). `PROGRESS.md:22` already contains related details. **Fix:** keep only public task status in tracked progress and move rollout details to ignored local notes.
+- **Blocking — `PROGRESS.md:36`:** The new Batch F progress line exposes rollout status, two other fleet projects by name, and a registry-folder check deadline. The plan says this maintainer rollout is kept in private notes (`docs/plans/2026-11-29-troll-plan.md:9,218`). `PROGRESS.md:22` already contains related details. **Fix:** keep only public task status in tracked progress and move rollout details to ignored local notes.
 
 - **Blocking — `docs/handoffs/2026-12-01-console-phase-start.md:74-89`:** This tracked handoff contains internal message destinations and session IDs, named external projects, a live registry-check schedule and details about the maintainer’s installed service and registry. **Fix:** remove the private operational details from tracked material; retain only public, aggregate progress.
 

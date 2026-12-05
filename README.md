@@ -52,33 +52,50 @@ flowchart TD
     Known -- "No" --> Ephemeral["Bind port 0"]
 ```
 
-> A shared service, such as a database or cache, is claimed once with the projects that use it. Any local user of the account can release the claim. A service listing dependent projects requires `--force-shared` to release.
+> A shared service, such as a database or cache, is claimed once with the projects that use it. Any local user of the account can release the claim. To release a service you manage, confirm its claim and dependents with `troll check`, then pass its tag with `--if-tag`. A service listing dependents also requires `--force-shared`. Processes on the port keep running.
 
 ## Chapter 3 · The troll's spellbook
 
 *In which a ticket earns a most satisfying stamp.*
 
-These commands are available today on Linux.
+Install and configure troll with the [quick start](#quick-start-linux) first.
+Check the example port and the zone list. If 8123 is registered, listening
+or in an enabled zone, choose another port, repeat both checks, and set
+`CLAIM_PORT` to that number.
 
 ```sh
-troll claim 8123 --project demo --service web  # Claim a permanent port
-troll lease --project demo --purpose preview --json  # Lease a port and get its leased_at
-troll with --project demo -- sh -c 'printf "Leased port %s\n" "$PORT"'  # Pass a leased port to a child
-troll check 20017  # Check a port
-troll list  # List ports and their owners
-troll renew "$LEASE_PORT" --leased-at "$LEASED_AT"  # Extend your lease
-troll release "$LEASE_PORT" --leased-at "$LEASED_AT"  # Release a lease using its original leased_at
-troll sweep --dry-run  # Preview reclaimable leases
-troll doctor  # Diagnose configuration, registry and probe problems
-troll --llm-guide  # Print the guide for AI agents
+CLAIM_PORT=8123
+troll check "$CLAIM_PORT"
+troll zone list
 ```
 
-Set `LEASE_PORT` and `LEASED_AT` to the `port` and `leased_at` values from your own `troll lease --json` reply. Releasing that lease leaves any process on its port running. A sweep removes only reclaimable leases and leaves all processes running.
+Continue once the permanent claim succeeds. Set `LEASE_PORT` and `LEASED_AT`
+to the `port` and `leased_at` values from your own lease reply.
 
-To release the permanent claim from this example, run `troll check 8123`.
-Confirm that the entry is the `demo` permanent claim for `web`, set `TAG`
-to its tag, then run `troll release 8123 --if-tag "$TAG"`. The guard limits
-the release to the claim you checked. Any process on the port keeps running.
+```sh
+troll claim "$CLAIM_PORT" --project demo --service web
+troll lease --project demo --purpose preview --json
+```
+
+Releasing that lease leaves any process on its port running. The sweep
+example previews which leases are reclaimable and leaves them registered.
+
+```sh
+troll with --project demo -- sh -c 'printf "Leased port %s\n" "$PORT"'
+troll check "$LEASE_PORT"
+troll list
+troll renew "$LEASE_PORT" --leased-at "$LEASED_AT"
+troll release "$LEASE_PORT" --leased-at "$LEASED_AT"
+troll sweep --dry-run
+troll doctor
+troll --llm-guide
+```
+
+To release the permanent claim from this example, run `troll check "$CLAIM_PORT"`.
+Confirm that it is the permanent `demo` claim for `web` that you created and
+set `TAG` to its current tag. Run `troll release "$CLAIM_PORT" --if-tag "$TAG"`.
+The guard checks that the saved contents still match their tag. An identical
+recreation can have the same tag. Any process on the port keeps running.
 
 Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
@@ -88,10 +105,9 @@ port, starting with 7201 when it is free. Use `troll init --yes` to initialise
 a fresh installation with defaults. If a configuration file already exists,
 `--yes` keeps it byte for byte and makes no service-port claim. If that file
 lacks `service_port`, run interactive `troll init` to configure one or pass
-`--port` to `troll serve`. Start the service with `troll serve` and open the
-loopback address that it prints on standard error. To run the dashboard as
-a user service on Linux, use `troll setup service` and follow the printed
-commands.
+`--port` to `troll serve`. See the [runbook](RUNBOOK.md#start-and-stop) to
+start the console for the registry you administer. The service's automatic
+sweep leaves permanent claims and all processes in place.
 
 Register `troll mcp` as a standard-input/output server in your agent's Model
 Context Protocol client. The [agent guide](docs/llm-guide-full.md#mcp) has a
@@ -140,7 +156,7 @@ The file under a lock is the source of truth. The command line and MCP server wo
 
 ### The web console
 
-Run `troll serve` and open the address it prints to see the ledger in your browser. It shows **Apps**, **Services and single claims**, **Leases and temporary stacks**, **Unregistered listeners**, and **Red zones**. Open a local app from its claim, change a claim in place, or set aside a range of ports. See the [console guide](docs/guides/console.md) for the browser steps and their terminal equivalents.
+The console shows **Apps**, **Services and single claims**, **Leases and temporary stacks**, **Unregistered listeners**, and **Red zones**. Open a local app from its claim, change a claim in place, or set aside a range of ports. The [console guide](docs/guides/console.md) walks through a private registry in the browser and gives terminal commands for the same workflows.
 
 ![Light Troll console showing the port summary and registry sections with their controls](docs/assets/console/console-light.png)
 
@@ -179,12 +195,14 @@ root of a fresh checkout, rustup selects the pinned Rust 1.98.1 toolchain.
 fetch the registry index and crates unless its cache already contains the
 required index entries and locked crates.
 
-Install the binary and configure troll.
+Install the binary.
 
 ```sh
 cargo install --path crates/troll --locked
-troll init
 ```
+
+On a fresh installation, run `troll init`. If you already configured troll,
+use that configuration for the lease example below.
 
 Answer yes at the registry location prompt. Accept the proposed ranges,
 service port and well-known ports zone. Decline the optional systemd

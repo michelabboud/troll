@@ -302,14 +302,24 @@ Runs before phase 5, so the one `v0.1.0` release review covers the console once.
 
 ## 12. End-to-end verification
 
+Run the walkthrough in a dedicated shell with a private configuration and
+state directory. Give every participating terminal and MCP client those same
+two absolute paths. Keep the fixture registry separate from any live service.
+
+```sh
+verify_home=$(mktemp -d) &&
+export XDG_CONFIG_HOME="$verify_home/config" XDG_STATE_HOME="$verify_home/state" &&
+troll init --yes
+```
+
 1. `just ci` green on `main`.
-2. `troll lease --project demo --purpose t --for 1m` prints a port in 20000–24999; `troll check <port>` says claimed; after expiry `troll sweep` removes it.
-3. `troll with -- sh -c 'python3 -m http.server --bind 127.0.0.1 "$PORT"'` serves, shows as *leased, listening, ours* in `troll list`, and the lease is gone after Ctrl-C.
-4. Sixteen shells running `troll lease` at once print sixteen different ports.
-5. `curl -H 'Host: evil.example' http://127.0.0.1:<port>/api/v1/ports` returns 403; a `DELETE` without the token returns 401.
+2. `troll lease --project troll-plan-expiry --purpose verification --for 1m --json` returns a port in 20000–24999 and its `leased_at`. Check that port with `troll check <port>`. After the returned `expires_at`, verify the port is silent and check that `troll sweep --dry-run --json` lists the same port and start time. If the lease is kept, inspect the listener and preview again before proceeding. In this private registry, confirm the fixture is the only lease, then run `troll sweep` and verify it removed that lease. Permanent claims and all processes stay in place.
+3. In a dedicated terminal, `demo=$(mktemp -d) && printf '<h1>troll</h1>\n' > "$demo/index.html" && troll with --project troll-plan-demo --purpose verification -- sh -c 'exec python3 -m http.server --bind 127.0.0.1 --directory "$1" "$PORT"' sh "$demo"` serves the demo directory on loopback. Check that the demo port shows as leased and listening in `troll list` from another terminal. Confirm your `troll with` command is the foreground job in the demo terminal, then press Ctrl-C there. It interrupts that job, leaves unrelated processes running, and triggers a lease release attempt. Check the command's result and the port to verify cleanup.
+4. Sixteen shells sharing the fixture registry run `troll lease --project troll-plan-load --purpose verification --json` at once. Check that they return sixteen different ports and keep the replies for the HTTP checks.
+5. Start `troll serve --port 0` for the fixture registry in its own terminal. The service's automatic sweep leaves claims and processes in place. Use the printed address for the remaining HTTP checks. A GET to `/api/v1/ports` with `Host: evil.example` returns 403. For a lease you made in step 4, check its port and original timestamp. Send a `DELETE` to its lease route with that `leased_at`, the matching loopback `Origin` and no token. Expect 401 and verify the lease stays registered and processes keep running.
 6. `troll --help | cat` contains no escape codes; `troll --llm-guide` prints the guide from any directory.
-7. The web page shows the three drift counters matching `troll list --drift --json`.
-8. A fresh Claude session and a fresh Codex session each lease and release a port through the MCP tools.
-9. (Phase 4W) From the page: claim a port with a web path, click its link and see the app open in a new tab; edit its role; add a zone over it and see the conflict reported with nothing released; release it. `troll list --json` matches after each step.
-10. (Phase 4W) `curl -X PATCH` with a foreign `Origin`, or with a stale `If-Match`, is refused (403, 412) and the registry is unchanged.
-11. (Phase 4W) `troll app reserve demo --components frontend,backend,pgdb:service,redis:service` prints four ports from 10000–19999; `troll env demo` prints four `PORT_` lines; the page shows `demo` as one group; releasing it from the page after typing `demo` frees all four.
+7. The web page shows the drift and zone conflict counts matching `troll list --drift --json`.
+8. Point a fresh Claude session and a fresh Codex session at the fixture registry. In each, take a lease through MCP and release it using the port and `leased_at` from that session's own lease reply. Verify each release leaves the other leases and all processes in place.
+9. (Phase 4W) Use the [console claim exercise](../guides/console.md#claim-a-port-open-its-link-and-edit-the-claim) in the fixture registry. Pick a free port outside enabled zones, start the demo web server, claim its port with a web path, open its link, and edit its role. Add a new zone over the claim and verify the conflict. In the claim's release dialog, verify the port, project and description belong to your fixture before confirming. The demo server and the zone stay in place. Compare the page and `troll list --json` after each change.
+10. (Phase 4W) To exercise refusals, target the fixture zone from step 9. Send a PATCH with the session token and a foreign `Origin`, then with the matching loopback origin and a stale `If-Match`. Expect 403 and 412 respectively. Verify that the zone still has its prior ranges and state.
+11. (Phase 4W) Choose an unused project name such as `troll-plan-app`. `troll app reserve troll-plan-app --components frontend,backend,pgdb:service,redis:service` prints four ports from 10000–19999. `troll env troll-plan-app` prints four `PORT_` lines. In the page's **Release app** dialog, verify that all members are the four you just reserved, then type the exact app name to confirm. The reviewed claims disappear. Other entries and all processes stay in place.

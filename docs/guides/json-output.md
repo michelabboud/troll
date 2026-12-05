@@ -40,8 +40,10 @@ If the configuration changed while init was waiting for the registry lock,
 init returns `ConfigChanged` (exit 3) before publishing the claim and zone.
 If publishing `config.toml` fails after the registry commit, `SetupIo`
 (exit 1) identifies the claim, any zone just added, and the commands to
-undo the entries init created. If a saved service port belongs to an enabled
-zone, interactive init names the zone and offers a replacement. `--yes`
+undo the entries init created. Before using the guarded commands, verify the
+registry and match each claim or zone against that invocation's report.
+Other entries and all processes stay in place. If a saved service port belongs
+to an enabled zone, interactive init names the zone and offers a replacement. `--yes`
 returns `InZone` (exit 3) with the zone name.
 
 Init refuses a lease range containing a running service port verified by
@@ -52,16 +54,11 @@ recorded registry differs, init refuses the listening port with `PortTaken`.
 If the field is absent and the listener is on a candidate service port,
 interactive init and `init --yes` exit 3 with `ServiceIdentityUnknown` without
 changing configuration, claims or a unit, or activating the service. It may
-create an empty registry lock file. The error identifies the port and PID. In a
-terminal, stop the reported process (with `systemctl --user stop troll.service`
-if it runs as the installed unit), run interactive `troll init` and enter the
-reported port at the service port prompt to keep it, then start the dashboard
-again with the upgraded troll using its original command. If init refuses that
-port (for example because it is inside the lease range), restart the old dashboard
-with its original command and leave the port decision to the user.
-`init --yes` keeps an existing configuration and does not set a missing
-`service_port`. An agent without a terminal must leave the process running and
-report the refusal to the user.
+create an empty registry lock file. Report the port and PID to the operator
+and leave the service running. The operator can verify ownership and the
+startup registry using the original launch details before following the
+[runbook recovery procedure](../../RUNBOOK.md#failure-modes).
+`init --yes` keeps an existing configuration.
 
 ### `setup claude` and `setup codex`
 
@@ -185,8 +182,9 @@ and identifies the entry fields. A service with dependents requires
 
 Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
 to release only that lease. It has the same format and refusal behavior as
-[`renew`](#renew). To release a permanent claim, verify it with `troll check`
-and pass its tag as `--if-tag TAG`. A mismatch returns `Stale` (exit 3).
+[`renew`](#renew). To release a permanent claim you manage, verify it with
+`troll check` and pass its tag as `--if-tag TAG`. Review any dependents before
+using `--force-shared`. A mismatch returns `Stale` (exit 3).
 
 Registries written by troll 0.0.16 or earlier can hold the same port on
 distinct binds. An operation returns `Ambiguous` when more than one entry
@@ -214,15 +212,19 @@ error can appear alongside troll's diagnostics.
   `exit_code` is troll's exit code, which is the child's code or 128 plus
   its signal. `release.result` is `released`, `already_absent` if the
   original lease is gone, or `failed` with a `message` and the original
-  `lease` object. Run `troll release <port> --leased-at <the leased_at troll with reported>`
-  or let the lease expire. The guarded release leaves any process on the
+  `lease` object. Use the reported port and `leased_at` from your own invocation
+  in `troll release <port> --leased-at <leased_at>`, or let the lease expire.
+  The guarded release leaves any process on the
   port running. A release failure changes exit 0 to exit 1.
 - Spawn failure emits `finished` with `status: null`, an `error` message,
   the release result and exit 127. A wait failure also uses `status: null`
   and an `error` message, with exit 1.
 - On Unix, a SIGINT, SIGTERM or SIGHUP that troll sees at its final startup
   check cancels startup. A signal arriving around spawn can leave the child
-  running under troll's supervision. Press Ctrl-C again if needed. After
+  running under troll's supervision. To interrupt it, verify that this
+  invocation is still the foreground job in the dedicated terminal where
+  you started it, then press Ctrl-C there. It signals that foreground job
+  and leaves unrelated jobs running. After
   allocation, cancellation emits `finished` with
   `status: null`, an `error` describing the cancellation, the release result
   and exit code 128 plus the received signal number. If allocation returned an
@@ -364,9 +366,9 @@ unfiltered drift count names as `list --drift`. Counts are `null` if the
 registry or probe could not be read. If the listener scan skips rows, the
 drift-count check warns and reports how many rows were skipped. If the
 registry holds the same port more than once, a warning names the port.
-Troll refuses to choose. The maintainer decides which entry moves and
-repairs the registry file with other troll writers stopped. Agents report
-the duplicate and stop.
+Troll refuses to choose. Agents report the duplicate to the maintainer.
+The maintainer can inspect and preserve the registry and its backup, then
+repair the chosen entry under that registry's write lock.
 A dangling registry-home link fails the registry check. Doctor leaves an absent
 registry home and registry file absent.
 
@@ -395,7 +397,9 @@ Doctor leaves `serve.lock` untouched. Use `GET /healthz` to check the listener.
 
 `dry_run` is whether the command ran with `--dry-run`. `removed` lists the
 reclaimable leases removed or, in a dry run, those that would be removed.
-A sweep leaves all processes running.
+An applying CLI sweep reevaluates the whole registry. Use it only after
+confirming you manage that registry and reviewing the dry run. A sweep leaves
+permanent claims and all processes running.
 `kept_overdue` and `kept_unknown` list the leases retained in each state.
 Each array contains full lease entries sorted by port and bind.
 A dry run leaves the registry and its backup unchanged. It may create
@@ -515,6 +519,10 @@ command error format.
 let the operating system pick the port. Standard error announces the actual
 address. With `--json`, the announcement is a JSON event.
 
+Before starting a service, confirm that its configuration selects the
+registry you administer. The automatic sweep evaluates all leases in that
+registry and leaves permanent claims and processes in place.
+
 ```json
 {"schema":1,"event":"listening","addr":"127.0.0.1:7201"}
 ```
@@ -542,7 +550,9 @@ the lock and binding, startup atomically replaces both `serve.token` and
 (the trimmed string from `/proc/sys/kernel/random/boot_id`), the actual bound
 `port`, and the canonical `registry_home` selected at startup, when it can be
 resolved and represented in JSON. A missing `registry_home`, including in an
-older status file, leaves the startup registry unknown.
+older status file, leaves the startup registry unknown. Before sending writes,
+use the [service identity check](../../RUNBOOK.md#verify-the-running-service)
+to match the bound address and startup registry against your intended target.
 A status file from an older binary without `boot_id` produces a warning
 until the service publishes a new status file.
 The state directory is created with mode 0700. An existing state directory
@@ -585,7 +595,8 @@ or unsupported content type returns 415, including types ending in
 `+json`. Unknown and repeated body fields are rejected. The request body
 limit is 64 KiB (65,536 bytes), including routes that don't read a body.
 An oversized body returns 413. The `GET` and `DELETE` routes below take no
-body. Send `{}` for a default renewal or sweep. Durations are strings
+body. Send `{}` for a default renewal. An empty sweep request uses the
+unscoped behavior below. Durations are strings
 such as `"30m"` or `"1h"`. API replies are JSON with `schema: 1`.
 
 Every `PATCH` requires one `If-Match` header with the tag from the last
@@ -623,7 +634,12 @@ preview and that are still reclaimable when the registry is locked. The
 `kept` array contains requested identities that were absent or no longer
 reclaimable. The `kept_overdue` and `kept_unknown` arrays cover all leases
 with those states. An empty `leases` array removes nothing. Omitting `leases`
-sweeps all reclaimable leases. Both forms leave all processes running.
+sweeps all reclaimable leases at execution time. Preview with `dry_run: true`,
+review which leases you manage, and send their exact `{port, bind, leased_at}`
+identities in `leases` with `dry_run: false`. Use an unscoped request only if
+you administer the entire selected registry and intend to remove every lease
+that is reclaimable at execution. Both forms leave permanent claims and all
+processes in place.
 
 #### Register and edit permanent claims
 
@@ -633,16 +649,18 @@ sweeps all reclaimable leases. Both forms leave all processes running.
 | `PATCH /api/v1/claims/{port}` | Optional `service`, `bind`, `role`, `container`, `used_by`, `web`, `web_scheme` and `component`, with the same types as creation. Optional booleans `clear_used_by`, `no_web` and `no_component` default to `false`. | 200, the updated permanent entry with `tag` and any eligible `link`. |
 | `DELETE /api/v1/claims/{port}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, the [release](#release) object with `tier: "permanent"`. |
 
-Before deleting a claim, confirm it with `GET /api/v1/ports/{port}` and send
-its tag in `If-Match`. Any process on the port keeps running.
+Before deleting a claim you manage, confirm it with `GET /api/v1/ports/{port}`
+and send its tag in `If-Match`. Review any dependents before forcing a
+shared-service release. Any process on the port keeps running.
 
 A claim edit keeps the port and project fixed and leaves omitted fields
 intact. Pass `"container": null` to clear the container name. Only the
-`service` role accepts a nonempty `used_by` list. To clear the dependents,
-web link or component label, use its matching boolean and
-omit the fields it clears. Clear a service's dependents in a separate edit
-before changing its role to `app`. Change a component through the claim's
-port with the same `PATCH`.
+`service` role accepts a nonempty `used_by` list. Before clearing a field,
+confirm the current claim and the field you intend to clear. Use its matching
+boolean and send the reviewed tag in `If-Match`. The allocation and any
+process on the port stay in place. Review dependent projects before clearing
+them in a separate edit to change a service's role to `app`. Use the claim's
+port in the same `PATCH` route to edit a component.
 
 #### Borrow and return ports
 
@@ -663,7 +681,10 @@ ephemeral range could not be read at startup. A single-lease deletion can
 remove a lease held by any holder and leaves permanent claims intact.
 To act on a specific lease, send the `leased_at` timestamp from your own
 lease reply. If you no longer have it, let the lease expire without renewing
-or releasing it. Deleting a lease or group leaves processes running.
+or releasing it. For group release, start with the group ID from your
+own stack reply and compare its members with `GET /api/v1/ports`. The
+service's current holder must match the stack's original holder. Deleting a
+lease or group leaves permanent claims, other leases and processes in place.
 Renew takes an RFC 3339 string in the JSON body. Delete takes it in
 the query string, with `+` in a numeric offset encoded as `%2B`. The
 timestamp may have a fractional second with 1–9 digits. Seconds must be
@@ -686,7 +707,9 @@ Each zone lists its `label`, `ports`, `enabled` state and optional `reason`.
 A conflict names the zone `label` and affected `port`, `tier` and
 `project`. The list route reports an allocation once per overlapping enabled
 zone in `conflicts` and counts that allocation once in `conflict_count`.
-Existing allocations stay registered.
+Before disabling or deleting a zone you manage, confirm its label, ranges
+and state with `GET /api/v1/zones` and send its tag in `If-Match`. Existing
+allocations stay registered and their processes keep running.
 
 #### Reserve and manage a project's ports
 
@@ -699,10 +722,12 @@ Existing allocations stay registered.
 | `DELETE /api/v1/apps/{app}/components/{component}` | Optional query `force_shared=true\|false` (default `false`). A service with dependents requires `true`. | 200, `app` and an `entries` array containing the removed component. |
 | `DELETE /api/v1/apps/{app}` | Required query `confirm={app}` with the exact project name. External dependents cause a refusal. | 200, `app` and the removed `entries`. |
 
-Before deleting a component or app, review the app with
-`GET /api/v1/apps/{app}`. Use the component tag for component deletion
-and the app tag for whole-app deletion in `If-Match`. Both actions leave
-all processes running.
+Before deleting a component or app, use `GET /api/v1/apps/{app}` to confirm
+you manage that component or every permanent member of the project, including
+unlabeled claims. Use the component tag for component deletion and the app
+tag for whole-app deletion in `If-Match`. Review a shared component's
+dependents before forcing its removal. Both actions leave every process
+running.
 
 #### Entry tags and web links
 
@@ -793,8 +818,9 @@ you no longer have it, let the lease expire. A stale timestamp returns
 
 Set `group` to an array of component names on `troll_lease` to lease a
 temporary stack. Pass the returned group ID as `group` to `troll_renew`
-or `troll_release`. Both use the server's holder and act on the entire
-stack. To release a permanent claim, confirm it with `troll_check` and pass
+or `troll_release` after confirming the current members of your stack with
+`troll_list`. Both use the server's holder and act on the entire stack.
+To release a permanent claim you manage, confirm it with `troll_check` and pass
 `claim: {port, tag}` to `troll_release`. A release leaves all processes running.
 If the service has dependents, confirm them before adding
 `claim.force_shared: true`.
@@ -808,26 +834,37 @@ For `troll_zone`, the actions are `add`, `list`, `edit`, `enable`,
 `ports` and optionally `reason` or `disabled: true`. For `edit`, pass the
 current zone `tag` from `list` and the fields to change. Pass `ports` to
 replace the ranges, and pass `reason: null` to clear the reason.
-Use the same tag optionally on `remove` to remove the confirmed version.
+The `tag` is optional in the `remove` request schema. Before disabling or
+removing a zone you manage, use `list` to confirm its label, ranges and
+state. Always send the reviewed tag with `remove`. Disable by label only
+where you control changes to that label, or use tagged disable through HTTP.
+Existing allocations and processes stay in place.
 
 For `troll_app`, the actions are `reserve`, `show`, `add`, `remove`,
 `edit` and `release`. For `reserve` or `add`, pass `components` and
 optionally `bind` or `pins`, as with the HTTP routes. For `remove` or
 `edit`, pass `component`. A shared component removal accepts
 `force_shared: true`. An edit requires `tag` and `changes` as for
-`troll_edit`. To release the app, set `confirm` to its exact name.
-Pass an optional `tag` from `show` to guard either `remove` or
-`release`. Use the component tag for `remove` and the app tag for
-`release`. Both actions leave all processes running. The CLI equivalents
-accept `--if-tag TAG`, as does `troll zone remove`.
+`troll_edit`. App release also requires `confirm` with the exact app name.
+The request schema makes `tag` optional for `remove` and `release`.
+
+Before either action, use `show` and verify the component you manage or
+all permanent members of the project, including unlabeled claims. Always
+send the component tag for `remove` and the app tag for `release`. Review
+dependent projects before forcing a shared component removal. Both actions
+leave all processes running. CLI component removal, app release and zone
+removal take the reviewed tag as `--if-tag TAG`.
 
 Troll leases the lowest free port in the configured lease range and refuses a
 new lease duration above the configured maximum. When you finish, release your
 lease using its original `leased_at`. The process on the port keeps running.
 A sweep removes expired leases whose ports are silent, and can also
-reclaim a silent lease before expiry if its supplied PID has exited. Expired leases with a listening port stay registered as overdue.
-Run `troll sweep` or use the HTTP service's sweep, which runs hourly by
-default. Both leave all processes running. Renew resets expiry to now plus
+reclaim a silent lease before expiry if its supplied PID has exited. Expired
+leases with a listening port stay registered as overdue. To sweep leases you
+manage, use the reviewed identities in the [HTTP sweep](#read-the-registry-and-preview-or-run-a-sweep).
+The CLI and the service's automatic sweep reevaluate the entire selected
+registry. All sweep forms leave permanent claims and all processes in place.
+Renew resets expiry to now plus
 the duration. It uses the configured lease duration by default and caps
 the duration at the configured maximum.
 A shorter duration can shorten the lease.
@@ -836,8 +873,9 @@ After a cancelled, timed-out or failed claim, renew or release call, wait for
 the registry lock timeout (10 seconds by default), then read the port with
 `troll_check` or use `troll_list` if the port is unknown. The original call may
 still be on its way to the lock and can commit after that read. Check again
-later if the outcome is uncertain. Retry renew or release only with the
-`leased_at` you already had.
+later if the outcome is uncertain. For a single lease, retry renew or release
+only with the `leased_at` you already had. For a claim, app or zone, compare
+the current entry with the approved target before retrying with its tag.
 
 If a lease reply was lost, do not renew or release any lease you find. Take
 a new lease if needed and let the unknown one expire. `troll sweep` reclaims
@@ -876,7 +914,8 @@ the final directory sync failed. The registry may already contain a newly
 created lease or show that a release removed one. Before retrying a claim,
 renew or release, read the current registry using `troll check <port> --json`.
 For a lease mutation, compare the current entry to the `leased_at` you already
-have. If allocation failed before you received your lease reply, let the
+have. For a claim release, confirm the intended claim and use its current
+tag. A release leaves processes running. If allocation failed before you received your lease reply, let the
 unknown lease expire and take a new one if needed. The visible result may
 not survive a crash or power loss.
 

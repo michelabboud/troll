@@ -8,7 +8,7 @@ troll manages permanent TCP port claims and expiring leases for one machine and 
 
 If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 
-Use troll commands to change the registry. If you are an agent and find a port held by two or more entries, report the duplicate to the maintainer and stop. Troll refuses to choose which entry moves. The maintainer makes that decision and repairs the file with other troll writers stopped. Permanent apps and shared services use the same registry. Set `--role service` and `--used-by` for shared services, and use `--force-shared` only when deliberately releasing one with dependents.
+Use troll commands to change the registry. If you are an agent and find a port held by two or more entries, report the duplicate to the maintainer. The maintainer can inspect and preserve the registry and its backup, then repair the chosen entry under that registry's write lock. Permanent apps and shared services use the same registry. Set `--role service` and `--used-by` for shared services. See [release](#release) for the shared-service guard.
 
 ## Global options
 
@@ -26,7 +26,7 @@ Set `--component NAME` to include the port in `troll env PROJECT`. Set `--web PA
 
 `troll edit <port> [--tag TAG] [--service S] [--role app|service] [--bind ADDRESS] [--used-by P,... | --clear-used-by] [--container C | --clear-container] [--web PATH | --no-web] [--web-scheme http|https] [--component NAME | --no-component]` edits the entry in place. Edit, never release and re-claim.
 
-The port stays allocated throughout an edit. The original claim date, claimant and `used_by` list stay with the entry unless you edit the list. Use the tag from `troll check` to guard an edit based on an earlier read. Without `--tag`, troll reads the current tag before attempting the edit. A mismatch exits 3 and names the port. Read again and retry only if the change still makes sense. The resulting tag reflects the saved contents. Clear a service's dependents before changing its role to `app`. Changing just the web path or scheme keeps the other field when the entry has a web link.
+The port stays allocated throughout an edit. The original claim date, claimant and `used_by` list stay with the entry unless you edit the list. Use the tag from `troll check` to guard an edit based on an earlier read. Without `--tag`, troll reads the current tag before attempting the edit. A mismatch exits 3 and names the port. Read again and retry only if the change still makes sense. The resulting tag reflects the saved contents. Before changing a service you manage to `app`, review its claim and dependent projects with `troll check`. Once those projects no longer use the service, clear its dependents with the reviewed tag. The claim stays allocated and its process keeps running. Changing just the web path or scheme keeps the other field when the entry has a web link.
 
 ## lease
 
@@ -48,9 +48,9 @@ With `--group`, troll acquires one port per component in one update. Human outpu
 
 `troll release <port> [--force-shared] [--leased-at <RFC 3339> | --if-tag TAG] [--json]` removes a claim or lease and leaves any process on the port running. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
 
-For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease. CLI release searches both tiers by default. Use `--if-tag` with the claim tag from `troll check` to release only that version of a permanent claim.
+For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease. CLI release searches both tiers by default. To release a permanent claim you manage, first confirm the claim with `troll check` and pass its current tag with `--if-tag`. Review any dependent projects before adding `--force-shared`. Any process on the port keeps running.
 
-Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` with the ID from your stack's lease reply to act on the whole group under the original holder. Group release leaves every process running. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
+Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` with the ID from your stack's lease reply to act on the whole group under the original holder. Compare the group's current members in `troll list --json` with your own stack before acting. Group release leaves every process running. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
 
 ## with
 
@@ -60,9 +60,9 @@ Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stac
 
 The project defaults to the nearest Git marker or to the current folder if none is found. A `.git` directory needs a regular or symlinked `HEAD`, and a `.git` file must point to an existing directory via `gitdir:`. The search checks the current folder and stops before examining any ceiling above it. A ceiling equal to the current folder is ignored. Only absolute ceilings count, and symlinks are resolved for entries before the first empty entry; later entries are compared literally. troll uses the folder's basename, lowercases ASCII letters, replaces characters outside `[a-z0-9._-]` with hyphens and limits it to 64 characters. The purpose defaults to the command's basename, with control characters replaced by spaces and a limit of 120 characters. Missing basenames default to `unknown`. The holder uses `TROLL_HOLDER`, then `USER`, then `unknown`. The lease uses `lease_default` and tracks troll's own process ID.
 
-On Unix, a SIGINT, SIGTERM or SIGHUP that troll sees at its final startup check cancels startup. On cancellation, troll attempts to release any lease it acquired and exits with 128 plus the received signal number. A signal arriving around spawn can leave the child running under troll's supervision. Press Ctrl-C again if needed. Once started, troll waits for the child and attempts to release its lease after exit. It forwards SIGTERM to the child. It also forwards SIGINT and SIGHUP when outside the terminal's foreground group. With terminal input in the foreground, Ctrl-C reaches the child through the terminal. The command exits with the child's exit code or 128 plus its terminating signal. A lease refusal exits 3 before spawn. A spawn error triggers a lease release attempt and exits 127.
+On Unix, a SIGINT, SIGTERM or SIGHUP that troll sees at its final startup check cancels startup. On cancellation, troll attempts to release any lease it acquired and exits with 128 plus the received signal number. A signal arriving around spawn can leave the child running under troll's supervision. To interrupt it, verify that your own `troll with` invocation is still the foreground job in its dedicated terminal, then press Ctrl-C there. This signals that foreground job and leaves unrelated jobs running. Once started, troll waits for the child and attempts to release its lease after exit. It forwards SIGTERM to its own child. It also forwards SIGINT and SIGHUP when outside the terminal's foreground group. With terminal input in the foreground, Ctrl-C reaches the child through the terminal. Troll forwards received signals unchanged, without escalation. The command exits with the child's exit code or 128 plus its terminating signal. A lease refusal exits 3 before spawn. A spawn error triggers a lease release attempt and exits 127.
 
-A release failure prints the original lease's port, bind, holder, holder PID and lease time. The JSON `finished` event includes the original lease in `release.lease` when `release.result` is `failed`. Run `troll release <port> --leased-at <the leased_at troll with reported>` or let the lease expire. The guarded release leaves any process on the port running. A release failure changes a successful child exit to exit 1 and preserves any nonzero exit.
+A release failure prints the original lease's port, bind, holder, holder PID and lease time. The JSON `finished` event includes the original lease in `release.lease` when `release.result` is `failed`. Use the port and `leased_at` reported by your own invocation in `troll release <port> --leased-at <leased_at>`, or let the lease expire. The guarded release leaves any process on the port running. A release failure changes a successful child exit to exit 1 and preserves any nonzero exit.
 
 ## check
 
@@ -84,7 +84,13 @@ Red zones reserve ports in troll's allocation policy. They do not change the sys
 - `troll zone list`
 - `troll zone enable LABEL` or `troll zone disable LABEL`
 - `troll zone edit LABEL [--ports 0-1023,8080] [--reason R | --no-reason]`
-- `troll zone remove LABEL [--if-tag TAG]` uses the optional tag from `troll zone list --json`.
+- `troll zone remove LABEL [--if-tag TAG]` removes a named policy entry.
+
+Before disabling or removing a zone you manage, use `troll zone list --json`
+to confirm its label, ranges and state. Always send the reviewed tag with
+`--if-tag` for removal. The CLI's disable command takes only a label. Where
+another writer may change that label, use the console's tagged disable.
+Both actions leave existing allocations and processes in place.
 
 A zone accepts single port numbers and inclusive ranges. An enabled zone blocks new claims, app allocations and leases on those ports. A refusal for a specified port names the zone. The results show conflicts with existing claims and leases, which stay allocated. Use `troll list --drift` or `troll doctor` to see those conflicts again.
 
@@ -95,8 +101,8 @@ An app groups all permanent entries under the same project name, including older
 - `troll app list` and `troll app show APP` show project membership with tags for the app and each member.
 - `troll app add APP --components ...` adds ports using the same allocation options.
 - `troll app edit APP COMPONENT [edit options]` edits the matching permanent entry using the same tag rules as `edit`.
-- `troll app remove APP COMPONENT [--force-shared] [--if-tag TAG]` releases one component and leaves any process on its port running. Use the tag of the component you confirmed with `troll app show`.
-- `troll app release APP --confirm APP [--if-tag TAG]` releases the entire app when the names match and there are no external dependents. Review the members with `troll app show` and use its app tag to guard the release. All processes keep running.
+- `troll app remove APP COMPONENT [--force-shared] [--if-tag TAG]` releases one component and leaves any process on its port running. Use `troll app show` to confirm the component you manage, review any dependents before forcing, and always send its tag.
+- `troll app release APP --confirm APP [--if-tag TAG]` releases the entire app when the names match and there are no external dependents. Confirm you manage every member shown by `troll app show`, including unlabeled members, and always send the app tag. All processes keep running.
 
 ## env
 
@@ -104,7 +110,7 @@ An app groups all permanent entries under the same project name, including older
 
 ## sweep
 
-`troll sweep [--dry-run] [--json]` removes reclaimable leases. A dry run previews them and preserves the registry and backup. It may create a lock file in an existing home. `check`, `list` and `sweep --dry-run` leave a missing registry home absent. Human output lists removed or prospective ports and retained overdue or unknown leases, and JSON returns the corresponding entries. Sweep never stops a process.
+`troll sweep [--dry-run] [--json]` removes reclaimable leases. A dry run previews them and preserves the registry and backup. It may create a lock file in an existing home. `check`, `list` and `sweep --dry-run` leave a missing registry home absent. Human output lists removed or prospective ports and retained overdue or unknown leases, and JSON returns the corresponding entries. Before an applying CLI sweep, verify that you manage the entire selected registry and review the dry run. The CLI reevaluates all leases when it runs. Use the console or the [HTTP sweep](guides/json-output.md#read-the-registry-and-preview-or-run-a-sweep) with the reviewed identities to limit the scope. All forms leave permanent claims and processes in place.
 
 ## init
 
@@ -112,11 +118,11 @@ An app groups all permanent entries under the same project name, including older
 
 Init detects a running service when `serve.status` in the selected state home matches the current boot, process start time, listener PID and port. It refuses to include that port in a lease range even when the port has no claim. Confirming reuse of the listening port requires troll's permanent service claim and a recorded `registry_home` that matches the canonical path of the selected registry. A recorded `registry_home` for a different registry causes init to refuse the listening port.
 
-If a verified service has no recorded `registry_home` and is listening on the configured port, an existing service claim, or a port init would select, both interactive init and `init --yes` return `ServiceIdentityUnknown` (exit 3) without changing configuration, claims or a unit, or activating the service. It may create an empty registry lock file. The error identifies the port and PID. In a terminal, stop the reported process (with `systemctl --user stop troll.service` if it runs as the installed unit), run interactive `troll init` and enter the reported port at the service port prompt to keep it, then start the dashboard again with the upgraded troll using its original command. If init refuses that port (for example because it is inside the lease range), restart the old dashboard with its original command and leave the port decision to the user. `init --yes` keeps an existing configuration and does not set a missing `service_port`. An agent without a terminal must leave the process running and report the refusal to the user.
+If a verified service has no recorded `registry_home` and is listening on the configured port, an existing service claim, or a port init would select, both interactive init and `init --yes` return `ServiceIdentityUnknown` (exit 3). Configuration, claims, the unit and the running service stay in place. Init may create an empty registry lock file. Report the port and PID to the operator and leave the service running. The operator can verify ownership and startup registry from the original launch details before following the [runbook recovery procedure](../RUNBOOK.md#failure-modes). `init --yes` keeps an existing configuration.
 
 When init writes new settings, the running service keeps its startup settings until it is restarted. The wizard writes the configuration after the final confirmation and asks separately before replacing an existing configuration. It shows the file changes and retains the values of other supported settings.
 
-If the saved service port is inside an enabled zone, the wizard names the zone and offers a replacement. `init --yes` returns `InZone`. If a config edit is detected before the registry update is published, init returns `ConfigChanged` without publishing the claim or zone. If saving the configuration fails after the registry update, init returns `SetupIo` and identifies the claim, any zone it added, and how to undo the entries it created.
+If the saved service port is inside an enabled zone, the wizard names the zone and offers a replacement. `init --yes` returns `InZone`. If a config edit is detected before the registry update is published, init returns `ConfigChanged` without publishing the claim or zone. If saving the configuration fails after the registry update, init returns `SetupIo` and reports guarded undo commands for entries it created. Before using them, verify the registry and the claim or zone against that invocation's report. The commands leave other entries and all processes in place.
 
 Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` byte for byte and skips registry changes. Adding `--service` also installs the user unit. Interactive init can offer to install the unit and asks separately before enabling and starting it. A failure from systemctl is reported with its status and the installed configuration is usable. Interactive prompts go to standard error. `--json` alone still requires terminal input.
 
@@ -179,7 +185,7 @@ With `--json`, the report goes to stdout and the apply result goes to stderr.
 
 ## serve
 
-`troll serve [--port N] [--bind 127.0.0.1] [--json]` serves the [browser console](guides/console.md) at `GET /` and the local HTTP API, and sweeps reclaimable leases every `sweep_interval` (default one hour, maximum seven days). It uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. Only one service can run per state directory. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the listener. When standard error stalls and the log queue fills, the service drops ordinary log lines and reports how many when output resumes. SIGINT and SIGTERM allow up to 10 seconds for graceful shutdown.
+`troll serve [--port N] [--bind 127.0.0.1] [--json]` serves the [browser console](guides/console.md) at `GET /` and the local HTTP API. Before starting it, confirm that the chosen configuration points to the registry you administer. The automatic sweep revisits that entire registry every `sweep_interval` (default one hour, maximum seven days) and leaves permanent claims and processes in place. The service uses `service_port` from the config when `--port` is omitted. Pass `--port 0` for an operating-system-assigned port. Only one service can run per state directory. The bound address is announced on standard error, as a `listening` event with `--json`. Use `GET /healthz` to check the verified listener. When standard error stalls and the log queue fills, the service drops ordinary log lines and reports how many when output resumes. SIGINT and SIGTERM allow up to 10 seconds for graceful shutdown.
 
 After acquiring `serve.lock` and binding, the service atomically writes `serve.status` in `$XDG_STATE_HOME/troll` if `XDG_STATE_HOME` is absolute, or in `$HOME/.local/state/troll` otherwise. It writes mode 0600 JSON with `schema: 1`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id` (the trimmed string from `/proc/sys/kernel/random/boot_id`), the actual bound `port`, and the canonical `registry_home` selected at startup. Older status files can omit `registry_home`, in which case the startup registry is unknown. A status file from an older binary without `boot_id` produces a warning until the service publishes a new status file. The service attempts to remove the file on graceful shutdown.
 
@@ -220,14 +226,14 @@ identity. Every request carries the version and client capabilities in
 - `troll_list` shows the port inventory. Pass `drift: true` to see differences between the registry and live listeners.
 - `troll_lease` picks the lowest free port in the configured lease range. When done, release the lease using its original `leased_at`. A new lease duration above the configured maximum is refused. A sweep reclaims silent expired leases and can reclaim a silent lease earlier if its supplied PID has exited. An expired lease on a listening port stays overdue. Release and sweep leave all processes running. Tests bind port 0 and never lease.
 - `troll_renew` sets expiry to now plus the duration, which defaults to the configured lease duration and is capped at the configured maximum. A shorter duration can shorten a lease.
-- `troll_release` releases a lease, a temporary stack or a permanent claim and leaves all processes running. Confirm a permanent claim with `troll_check` and pass `claim: {port, tag}`. A shared service also requires `force_shared: true` inside `claim` after you confirm its dependents.
+- `troll_release` releases a lease, a temporary stack or a permanent claim and leaves all processes running. Confirm a permanent claim you manage with `troll_check` and pass `claim: {port, tag}`. A shared service also requires `force_shared: true` inside `claim` after you confirm its dependents.
 - `troll_claim` registers a fixed port for a project's long-lived service or app. It accepts `component`, `web` (a path), and `web_scheme`.
 - `troll_edit` accepts a `port`, its `tag`, and a `changes` object. Fields are `service`, `role`, `bind`, `used_by`, `clear_used_by`, `container`, `web` (a path), `web_scheme`, `no_web`, `component` and `no_component`. Pass `container: null` to clear the container name.
 - `troll_lease_edit` accepts a `port`, its `tag`, and optional `purpose` and `duration`.
-- `troll_zone` takes an `action` of `add`, `list`, `edit`, `enable`, `disable` or `remove`. Supply `label` except for `list`. For `add`, supply a `ports` array of strings such as `["0-1023", "8080"]` and optionally `reason` and `disabled`. For `edit`, give the zone's `tag` from `list` and the replacement `ports` or `reason`. Pass `reason: null` to clear the reason. The tag is optional on `remove`.
-- `troll_app` takes an `app` name and an `action` of `reserve`, `show`, `add`, `remove`, `edit` or `release`. For `reserve` and `add`, supply a `components` array and optionally `bind` and a `pins` array of `COMPONENT=PORT` strings. For `remove` and `edit`, supply `component`. A shared removal can use `force_shared`. An edit requires `tag` and a `changes` object as in `troll_edit`. For `release`, repeat the app name in `confirm`. Pass an optional component or app `tag` from `show` to guard `remove` or `release`, respectively.
+- `troll_zone` takes an `action` of `add`, `list`, `edit`, `enable`, `disable` or `remove`. Supply `label` except for `list`. For `add`, supply a `ports` array of strings such as `["0-1023", "8080"]` and optionally `reason` and `disabled`. Before changing a zone you manage, confirm its label, ranges and state with `list`. For `edit`, send its current `tag` and the replacement `ports` or `reason`. Pass `reason: null` to clear the confirmed zone's reason. Always send the reviewed tag for removal. Disable by label only where you control changes to that label, or use tagged disable in the console. These changes leave existing allocations and processes in place.
+- `troll_app` takes an `app` name and an `action` of `reserve`, `show`, `add`, `remove`, `edit` or `release`. For `reserve` and `add`, supply a `components` array and optionally `bind` and a `pins` array of `COMPONENT=PORT` strings. For `remove` and `edit`, supply `component`. An edit requires `tag` and a `changes` object as in `troll_edit`. Before `remove` or `release`, use `show` to confirm the component you manage or every permanent member of the project, including unlabeled claims. Always send the reviewed component or app `tag`, respectively. For `release`, also repeat the app name in `confirm`. For a shared removal, review dependents before using `force_shared`. Both actions leave processes running.
 
-Set `group` on `troll_lease` to an array of component names for a temporary stack. Pass the returned ID as `group` to `troll_renew` or `troll_release`. Both act on every member under the server’s holder. For an edit, read the entry's tag with `troll_check` first. On a stale tag, read again and retry only if the change still makes sense. Edit, never release and re-claim.
+Set `group` on `troll_lease` to an array of component names for a temporary stack. Before a group action, use `troll_list` to confirm the current members match your stack. Pass its returned ID as `group` to `troll_renew` or `troll_release`. Both act on every member under the server’s holder. Release leaves all processes running. For an edit, read the entry's tag with `troll_check` first. On a stale tag, read again and retry only if the change still makes sense. Edit, never release and re-claim.
 
 Renewing or releasing a single lease requires `port` and the `leased_at` from your own lease reply. A port
 lookup shows the current lease, which may be a replacement. If you no longer
@@ -272,7 +278,12 @@ Durations are positive integers followed by `s`, `m`, `h` or `d`. Relative `regi
 
 ## Lease states and listener kinds
 
-A lease is `reclaimable` only when its port is silent and either the lease has expired or its recorded holder PID has exited. A listening lease is `active` before expiry and `overdue` afterward. The `unknown` state means a required probe failed. Sweep removes only reclaimable leases and leaves every process running.
+An unexpired lease with no recorded holder PID, or with a live recorded PID,
+is `active` without a listener probe. For an expired lease or an unexpired
+lease whose recorded PID has exited, Troll checks the port. A silent port
+makes the lease `reclaimable`. A listening port leaves it `active` before
+expiry and `overdue` afterward. The `unknown` state means a required probe
+failed. Sweep removes only reclaimable leases and leaves every process running.
 
 The classifier reports `ours` for a process under a configured project root, `third-party` for a configured executable pattern, `system` when no owner is visible or its UID belongs to another user, and `unknown` when classification is not established. It uses the lowest-PID visible owner, checking project paths before executable names.
 
