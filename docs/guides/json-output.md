@@ -536,6 +536,8 @@ these files. Markdown claims have no release marker. In TOML and JSON, a
 `released` (case-insensitive) after leading whitespace, followed by the end
 of the text or a non-alphanumeric character.
 
+In this example, the configured lease range is 8123–8124.
+
 ```json
 {
   "schema": 1,
@@ -560,6 +562,21 @@ of the text or a non-alphanumeric character.
       "reason": "marked released (released)"
     }
   ],
+  "live_lease_range_claims": [
+    {
+      "source": {"file": "viewer.toml", "section": "port", "entry": 1},
+      "port": 8123,
+      "project": "viewer"
+    }
+  ],
+  "unknown_lease_range_claims": [
+    {
+      "source": {"file": "retired.json", "entry": 1},
+      "port": 8124,
+      "project": "retired",
+      "listener_check_error": "listener scan was incomplete (1 unreadable rows)"
+    }
+  ],
   "unparseable": [],
   "conflicts": [],
   "already_registered": [],
@@ -569,6 +586,8 @@ of the text or a non-alphanumeric character.
   "summary": {
     "permanent_candidates": 1,
     "dead_claims": 1,
+    "live_lease_range_claims": 1,
+    "unknown_lease_range_claims": 1,
     "unparseable": 0,
     "conflicts": 0,
     "already_registered": 0,
@@ -598,6 +617,11 @@ of the text or a non-alphanumeric character.
   flat claim and may invalidate it. A named TOML table outside the flat claim
   with a `port` field and no description field is skipped with a reason naming
   its table.
+- `live_lease_range_claims` lists the `source`, `port` and `project` of each
+  classified legacy claim whose port is inside the configured lease range and
+  has a TCP listener. `unknown_lease_range_claims` uses the same fields and
+  adds `listener_check_error` when the listener probe returns an error. A claim
+  can appear in a lease-range list as well as its import category.
 - `conflicts` has one group per port. Each group includes `port`, `reason`,
   `candidates` and a `registry` list of current allocations with `project`,
   `bind` and `service` (`null` for leases). The optional `invalid_claimants`

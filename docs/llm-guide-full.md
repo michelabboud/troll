@@ -190,6 +190,12 @@ invalid claimant, an existing permanent entry with the same project and
 service is reported as already registered. Other allocations on that port
 are conflicts.
 
+The report also lists classified legacy claims whose port has a TCP listener
+inside the configured lease range (`live_lease_range_claims`). If the listener
+check fails for an in-range port, the report lists the claim under
+`unknown_lease_range_claims` with the probe error. These entries can also
+appear in their original import categories.
+
 Review the report before using `--apply`. It writes all eligible candidates in
 one locked update, preserving recorded calendar dates and using today's UTC
 date when missing. If an allocation or validation check fails under the lock,

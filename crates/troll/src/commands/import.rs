@@ -13,7 +13,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 use troll_core::{
     ClaimRequest, Permanent, Role,
-    legacy::{Candidate, ClaimIdentity, Input, Report, Source},
+    legacy::{Candidate, ClaimIdentity, Input, LeaseRangeClaim, Report, Source},
 };
 
 use crate::{
@@ -37,6 +37,8 @@ struct ImportOutput<'a> {
 struct Summary {
     permanent_candidates: usize,
     dead_claims: usize,
+    live_lease_range_claims: usize,
+    unknown_lease_range_claims: usize,
     unparseable: usize,
     conflicts: usize,
     already_registered: usize,
@@ -48,6 +50,8 @@ impl Summary {
         Self {
             permanent_candidates: report.permanent_candidates.len(),
             dead_claims: report.dead_claims.len(),
+            live_lease_range_claims: report.live_lease_range_claims.len(),
+            unknown_lease_range_claims: report.unknown_lease_range_claims.len(),
             unparseable: report.unparseable.len(),
             conflicts: report.conflicts.len(),
             already_registered: report.already_registered.len(),
@@ -69,9 +73,13 @@ pub(super) fn run(context: &Context, dir: &Path, apply: bool, json: bool) -> Res
     require_separate_registry(&dir, &context.config.registry_home)?;
     let input = read_folder(&dir)?;
     let snapshot = context.store.load()?;
-    let report = input.classify(&snapshot, &context.probe, |pid| {
-        context.probe.process_start_time(pid)
-    });
+    let report = input.classify(
+        &snapshot,
+        &context.config.policy.lease_range,
+        &context.probe,
+        &context.probe,
+        |pid| context.probe.process_start_time(pid),
+    );
     let result = ImportOutput {
         schema: SCHEMA,
         summary: Summary::new(&report),
@@ -350,6 +358,24 @@ fn write_report(out: &mut dyn Write, output: &ImportOutput<'_>) -> Result<(), Cl
             entry.port, entry.project, entry.reason, entry.source_text
         )?;
     }
+    writeln!(
+        out,
+        "Live listeners in the lease range ({})",
+        summary.live_lease_range_claims
+    )?;
+    for entry in &report.live_lease_range_claims {
+        write_lease_range_claim(out, entry)?;
+        writeln!(out)?;
+    }
+    writeln!(
+        out,
+        "Unknown listener state in the lease range ({})",
+        summary.unknown_lease_range_claims
+    )?;
+    for entry in &report.unknown_lease_range_claims {
+        write_lease_range_claim(out, &entry.claim)?;
+        writeln!(out, " · {:?}", entry.listener_check_error)?;
+    }
     writeln!(out, "Unparseable ({})", summary.unparseable)?;
     for entry in &report.unparseable {
         write_source(out, "  ", &entry.source)?;
@@ -416,6 +442,11 @@ fn write_candidate(out: &mut dyn Write, indent: &str, entry: &Candidate) -> io::
         write!(out, " · PID {} live", process.pid)?;
     }
     writeln!(out, " · source text {:?}", entry.source_text)
+}
+
+fn write_lease_range_claim(out: &mut dyn Write, claim: &LeaseRangeClaim) -> io::Result<()> {
+    write_source(out, "  ", &claim.source)?;
+    write!(out, "port {} for {:?}", claim.port, claim.project)
 }
 
 fn write_source(out: &mut dyn Write, indent: &str, source: &Source) -> io::Result<()> {
