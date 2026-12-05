@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.0.74 — 2026-12-05
+
+Documentation only, and **subtractive**: the maintainer's call after ten review
+rounds, five of which found an error in a sentence the round before had
+written. Rather than restate those sentences more carefully again, this round
+removes the class they belong to. Net 40 lines fewer.
+
+**What went.** Thirty-six sentences that enumerated what a command leaves
+untouched — "the registry, configuration and running services stay in place",
+"other allocations and unrelated processes stay in place", and the rest. They
+were not checkable against source: they described the absence of code, and
+every strong form of them depended on path resolution or process state troll
+does not control. Five review rounds attacked members of this class. Also gone:
+the duplicate statements of the sweep's scope, which the runbook repeated four
+times and two guides twice; the launch diagnostic built from the startup order
+(already removed at 0.0.73); the inference that a unit resembling a rendering
+cannot be troll's, which the four-branch list shows anyway; and the causal
+story attached to token replacement, whose code fact is enough.
+
+**What stayed, deliberately.** "Release leaves any process on the port
+running", everywhere it appears. That is not reassurance: it is troll's
+defining contract — troll never signals or stops a process — it is backed by
+the absence of any such call and by a test, and an agent needs it at the point
+of use. The narrow scope statements that follow directly from what the code
+touches stayed too: a dry run leaves the registry unchanged, importing legacy
+files leaves the sources untouched, releasing a lease leaves permanent claims
+intact. The sweep's remove-and-keep contract stayed once per document.
+
+**The method, now a line in the project's `CLAUDE.md`:** state what troll
+writes, refuses, skips or replaces; do not add what the reader should conclude
+from it. When a sentence has to go, delete it — a deletion cannot introduce a
+new false claim, and a rewrite can. Most of this round is deletion. Four
+places needed a short replacement instead, because deleting the whole sentence
+would have dropped an operator requirement with it: the plugin
+resolve-the-paths instruction in the JSON guide, the full guide, `AGENTS.md`
+and both plugin READMEs now say that until the five destinations are resolved,
+which files a run can reach is *not established* — a weaker claim than the
+list of things that supposedly stay put, and one an operator can act on.
+
 ## 0.0.73 — 2026-12-05
 
 Documentation only. The eight blocking findings of the tenth batch F review,

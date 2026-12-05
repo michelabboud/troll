@@ -110,8 +110,8 @@ Instructions for the orchestrator:
 - The working filesystem was short of space from growth outside troll. See the
   superseding note under Gotchas before removing any build output: resolve the
   exact output directory, confirm it is idle and regenerable, and remove that
-  one directory. Logs, reports, registries and anything git cannot give back
-  stay in place.
+  one directory. Preserve logs, reports, registries and anything git cannot
+  give back before removing anything.
 
 ## Repository state
 

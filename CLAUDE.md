@@ -19,5 +19,13 @@ HTTP API and web page over one core.
   git or the kernel then does with it is cited — `systemctl(1)`,
   `systemd.unit(5)`, `git-branch(1)`, `rename(2)` and so on — not restated.
   Three review rounds in a row found a restated sentence of that kind wrong.
+- **State behaviour; do not infer consequences** (maintainer's call,
+  2026-12-05, after ten review rounds). Say what troll writes, refuses, skips
+  or replaces. Do not add what the reader should therefore conclude — a list
+  of everything a command leaves untouched, a diagnostic built from an
+  ordering, a reassurance that something is safe. Those sentences are not
+  checkable against source, and five rounds running found one of them wrong.
+  When a sentence has to go, **delete it**; a deletion cannot introduce a new
+  false claim, and a rewrite can.
 - **Public repository, solo maintainer:** pushes go to `main`. Nothing machine-specific or private in tracked files; local notes go in the git-ignored `CLAUDE.local.md`.
 - **Licence:** MIT.

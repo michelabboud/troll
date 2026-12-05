@@ -44,8 +44,8 @@ If publishing `config.toml` fails after the registry commit, `SetupIo`
 (exit 1) identifies the claim, any zone just added, and the commands to
 undo the entries init created. Before using the guarded commands, verify the
 registry and match each claim or zone against that invocation's report.
-Other entries and all processes stay in place. If a saved service port belongs
-to an enabled zone, interactive init names the zone and offers a replacement.
+If a saved service port belongs to an enabled zone, interactive init names the
+zone and offers a replacement.
 Verify the configuration and registry, then review the old and proposed port
 before accepting. The new setting leaves existing claims and running services
 in place. Init `--yes` returns `InZone` (exit 3) when it checks that port.
@@ -115,14 +115,11 @@ under the same names. `path_resolution(7)`, `link(2)` and `rename(2)` are
 where to read what traversal, a second name for one file, and replacement by
 rename mean on disk; the decisions above are setup's.
 
-**What the run preserves therefore depends on where those five paths resolve
-to, so establish that before forcing one.** Resolve each destination fully,
-confirm every one lands inside the package you intend, inspect any link you
-find, and check the five resolved paths against each other as well as against
-the directory around them. Once that holds, identical files, files outside
-this list, the other host's marketplace, host configuration and running
-services stay in place. Until it holds, those files are not established as
-being outside the run's reach.
+**Establish where those five paths resolve to before forcing a run.** Resolve
+each destination fully, confirm every one lands inside the package you intend,
+inspect any link you find, and check the five resolved paths against each
+other as well as against the directory around them. Until that is done, which
+files a forced run can reach is not established.
 
 Before using the printed host commands, check the target host and account, and
 verify that the marketplace `troll-local` and plugin `troll@troll-local` refer
@@ -170,9 +167,7 @@ its current contents, check any symlink and preserve what you need. With
 `troll setup service --force`, a differing unit is replaced — by rename, at
 the path itself, which is what setup chooses; `path_resolution(7)` and
 `rename(2)` are where to read what that does when the entry is a symlink or a
-parent directory is one. Identical
-units, other unit files, drop-ins, enablement, Troll's configuration and
-registry, and running services stay in place.
+parent directory is one.
 
 `InvalidExecutablePath` (exit 3) means troll's own renderer refused to put
 that path in a unit, before any `systemctl` command is involved. Install troll
@@ -184,8 +179,8 @@ system returns `Unsupported` (exit 1).
 Output example. `next_commands` lists what Troll printed. Use the
 [runbook activation preflight](../../RUNBOOK.md#activate-a-systemd-user-service)
 before enabling or starting the service. The automatic sweep checks the whole
-registry the launched process opens. Permanent claims, active, overdue and
-unknown leases, and all processes stay in place.
+registry the launched process opens, removing reclaimable leases and keeping
+permanent claims and leases that are active, overdue or of unknown state.
 
 ```json
 {"schema":1,"path":"/home/demo/.config/systemd/user/troll.service","status":"written","next_commands":["systemctl --user daemon-reload","systemctl --user enable --now troll.service"],"activation":[]}
@@ -308,8 +303,7 @@ claims. Lease-only API release and `renew` search leases.
 object with `"schema": 1`, one per line on standard error. The child inherits
 standard input, standard output and standard error. Its output on standard
 error can appear alongside troll's diagnostics. Automatic cleanup attempts
-to release the lease or stack acquired by that invocation. Other allocations
-and unrelated processes stay in place.
+to release the lease or stack acquired by that invocation.
 
 - `started` follows a successful spawn. `lease` contains the lease fields
   above, including troll's own process ID in `holder_pid`. The child receives
@@ -772,8 +766,7 @@ shared-service release. Any process on the port keeps running.
 A claim edit keeps the port and project fixed and leaves omitted fields
 intact. Before clearing a field, confirm you manage the current claim and
 review the field to clear. Send its matching boolean, or `"container": null`
-for the container name, with the reviewed tag in `If-Match`. The allocation
-and any process on the port stay in place. Only the `service` role accepts a
+for the container name, with the reviewed tag in `If-Match`. Only the `service` role accepts a
 nonempty `used_by` list. Review dependent projects before clearing them in a
 separate edit to change a service's role to `app`. Use the claim's port in
 the same `PATCH` route to edit a component.
@@ -965,7 +958,7 @@ request schema. Always send the reviewed tag with `remove`. **Neither `enable`
 nor `disable` accepts a tag** — both take the label alone, here and on the
 command line — so toggle by label only in a registry where you control changes
 to that label, and otherwise use the tagged toggle through HTTP, a `PATCH` with
-`If-Match`. Existing allocations and processes stay in place.
+`If-Match`.
 
 For `troll_app`, the actions are `reserve`, `show`, `add`, `remove`,
 `edit` and `release`. For `reserve` or `add`, pass `components` and
@@ -1004,7 +997,7 @@ still be on its way to the lock and can commit after that read. Check again
 later if the outcome is uncertain. For a single lease, retry renew or release
 only with the `leased_at` you already had. For a claim, app or zone, compare
 the current entry with the approved target before retrying with its tag. A
-release or zone removal leaves all processes and unrelated allocations in place.
+release or zone removal leaves all processes running.
 
 If a lease reply was lost, do not renew or release any lease you find. Take
 a new lease if needed and let the unknown one expire. To clean up reclaimable

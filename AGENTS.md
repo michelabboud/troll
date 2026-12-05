@@ -25,12 +25,9 @@ the [plugin package review](docs/guides/json-output.md#setup-claude-and-setup-co
 it resolves the exact directory setup wrote to, and it establishes that the
 marketplace `troll-local` and the plugin `troll@troll-local` name that package
 and not another registration already under those names. Setup writes only the
-five files that review lists, and once those five are resolved through every
-parent symlink and shown to land inside the package you intend, the other
-host's package, every other marketplace and plugin, the rest of the host's
-configuration and all running services stay as they are. Until they are
-resolved, those files are not established as being outside the run's reach —
-a symlinked parent redirects the destinations beneath it, under the same
-names. Then restart the agent session and select the
+five files that review lists. Resolve all five through every parent symlink
+and confirm each lands inside the package you intend: until that is done,
+which files a run can reach is not established, because a symlinked parent
+redirects the destinations beneath it under the same names. Then restart the agent session and select the
 bundled `troll` skill. The plugin sources are in `integrations/claude-code/`
 and `integrations/codex/`.

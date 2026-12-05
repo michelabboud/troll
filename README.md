@@ -86,7 +86,7 @@ troll lease --project demo --purpose preview --json
 Releasing that lease leaves any process on its port running. The sweep
 example previews which leases are reclaimable and leaves them registered.
 The `with` example attempts to release only the lease it acquires when its
-child exits. Other allocations and unrelated processes stay in place.
+child exits.
 
 ```sh
 troll with --project demo -- sh -c 'printf "Leased port %s\n" "$PORT"'
@@ -149,11 +149,6 @@ So a yes to the unit, a no to activation and a yes to the summary leaves the
 unit **written, upgraded, or kept unchanged** — unchanged when the installed
 unit already matches what troll generates now — and init reports which.
 
-Whatever it writes, the
-registry's permanent claims, active, overdue and unknown leases, other unit
-files, drop-ins and every running process stay in place, and a service that is
-already running keeps its startup settings until it is restarted.
-
 Use `troll init --yes` to initialise a fresh installation with defaults. If a
 configuration file already exists, `--yes` keeps it byte for byte and makes no
 service-port claim. If that file lacks `service_port`, see the
@@ -161,8 +156,8 @@ service-port claim. If that file lacks `service_port`, see the
 
 Decline activation in the wizard and follow the [startup preflight](RUNBOOK.md#startup-preflight)
 before starting the console. The automatic sweep evaluates the whole registry
-the process actually opens. Permanent claims, active, overdue and unknown
-leases, and all processes stay in place.
+the process actually opens, removing reclaimable leases and keeping permanent
+claims and leases that are active, overdue or of unknown state.
 
 Register `troll mcp` as a standard-input/output server in your agent's Model
 Context Protocol client. The [agent guide](docs/llm-guide-full.md#mcp) has a
@@ -252,8 +247,7 @@ required index entries and locked crates.
 
 Install the binary. If Cargo's install destination already contains `troll`,
 verify that it is the binary you intend to update and preserve the old file if
-you need it. This command installs the executable. Troll's configuration,
-registry and running services stay in place.
+you need it. This command installs the executable.
 
 ```sh
 cargo install --path crates/troll --locked

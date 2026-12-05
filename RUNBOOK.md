@@ -11,8 +11,7 @@ On Linux, run `troll init` for first-time setup. Review the configuration,
 registry, state directory and proposed changes before applying them. If init
 offers to replace an existing `config.toml`, verify its path and registry,
 review the proposed changes, and preserve the existing file or symlink before
-confirming. The replacement retains other supported settings and leaves any
-symlink target intact. A running service keeps its startup settings.
+confirming. The replacement retains other supported settings.
 The wizard's unit question is **Background service — write a systemd user unit
 for troll serve?**, and it reads the same whether or not a unit is already
 installed, so work through the
@@ -49,7 +48,7 @@ For systemd, use the effective unit settings checked below.
    Confirm the path is stable, you administer the whole registry, and the
    state directory belongs to this installation. Startup replaces any
    `serve.token` in that verified state directory, and then, as a separate
-   write, any `serve.status`. Other installations' state stays in place.
+   write, any `serve.status`.
 3. Keep activation pending if you cannot establish the effective environment,
    state directory or registry. The automatic sweep starts after one full
    interval and reevaluates the whole registry the process actually opens.
@@ -67,8 +66,7 @@ troll serve
 Open the loopback address printed on standard error in a browser. To stop the
 foreground service you started, confirm that `troll serve` is still the
 foreground job in that dedicated terminal, then press Ctrl+C there. This stops
-that instance's API, console and automatic sweep. The registry, command line,
-MCP and unrelated processes remain available. The service allows up to ten
+that instance's API, console and automatic sweep. The service allows up to ten
 seconds to drain active work, including a sweep in progress, after SIGINT or
 SIGTERM.
 
@@ -161,9 +159,6 @@ decides, taking the first branch that applies:
 
 A status is reported only after the write succeeded; an inspection or write
 that fails for another reason is a `SetupIo` error and nothing is published.
-Resembling the template is therefore not evidence that Troll wrote the file,
-and branches 1, 3 and 4 treat a symlink differently from a regular file while
-branch 2 treats them alike.
 
 **Compare, then account for every difference.** Compare the properties printed
 above against what Troll writes. If anything is added — a hook, a dependency
@@ -181,14 +176,10 @@ For a unit whose reported properties match what Troll writes, in both
 directions, run `systemctl --user enable troll.service` if you want automatic
 startup for this unit, recheck the loaded unit and launch settings, then run
 `systemctl --user start troll.service`. What each command does to a unit in
-that state is what `systemctl(1)` documents — read it there, rather than
-inferring it from Troll's template, and read `systemd.unit(5)` for how the
-`[Install]` section and the relations you printed take effect. Troll's own
-half is narrow and does hold: nothing Troll puts in the unit touches the unit
-file, the drop-ins, Troll's configuration or the registry's contents. What the
-launched process does to Troll's own state is the paragraph below. A
-customized unit carries no such assurance, because a hook does whatever its
-command does.
+that state is what `systemctl(1)` documents — read it there — and
+`systemd.unit(5)` covers how the `[Install]` section and the relations you
+printed take effect. What the launched process does to Troll's own state is
+the paragraph below.
 
 **A start that actually launches a new process replaces two state files, in
 order and not together.** Having bound its listener, the process generates a
@@ -199,33 +190,23 @@ it binds reaches neither write, and one that fails in between leaves the new
 token with no matching status.
 
 **Replacing the token file is not a revocation.** A running service validates
-requests against the token it holds in memory from its own startup, so
-rewriting the file does not affect it: the tokens a previous instance handed
-out stop working because that instance is gone, not because the file changed.
-Read the new token from the new file rather than reusing an old one, and when
-you need to end a session, stop the service rather than editing its state.
+requests against the token it holds in memory from its own startup. Read the
+new token from the new file rather than reusing an old one, and to end a
+session, stop the service rather than editing its state.
 
-**Do not diagnose a launch from these two files' timestamps.** A healthy
-startup passes through the same window as a failed one, and a first launch
-that fails can leave a token with no status file at all. Use the
-[startup identity check](#verify-the-running-service), which matches the
-process and its listener, to establish whether a service is running. Keep the
-verified paths and effective
-configuration stable
-for future automatic launches, including after reboot or a service failure.
-Check them again before changing the settings of an enabled unit or starting
-it manually. For a restart, also verify the running target using the
-[stop procedure](#stop-a-systemd-user-service). A running process keeps its
-startup configuration. The startup sweep evaluates the registry the launch
-resolved, preserving permanent claims, active, overdue and unknown leases, and
-all processes. **Sweeping is not a one-off at launch:** the service keeps
-sweeping on its configured interval, the first one a full interval after
-startup, so a reclaimable lease can be removed at any point while it runs.
-Each access resolves the configured registry path again rather than holding
-the directory it opened at startup, so that path must stay stable for the
-service's lifetime — if a parent symlink is repointed under a running service,
-a later sweep acts on whatever the path then leads to, and the assurance above
-covers only the registry established at startup.
+Use the [startup identity check](#verify-the-running-service) to establish
+whether a service is running; these two files' timestamps do not establish it.
+Keep the verified paths and effective configuration stable for future
+automatic launches, including after reboot or a service failure. Check them
+again before changing the settings of an enabled unit or starting it manually.
+For a restart, also verify the running target using the
+[stop procedure](#stop-a-systemd-user-service).
+
+**Sweeping is not a one-off at launch:** the service keeps sweeping on its
+configured interval, the first one a full interval after startup. Each
+registry access resolves the configured path again rather than holding the
+directory opened at startup, so that path must stay stable for the service's
+lifetime.
 
 ### Stop a systemd user service
 
@@ -233,9 +214,7 @@ Use the [generated-unit scope check](#verify-the-generated-unit-for-stop-or-disa
 first. Match its current `MainPID` to the PID from the
 [startup identity check](#verify-the-running-service). If the startup registry
 is unknown, use the [legacy recovery path](#recover-a-service-with-unknown-startup-identity).
-Stopping the verified stock unit leaves its enablement, the registry, CLI,
-MCP and application processes in place. A sweep already in progress can
-finish while the service drains.
+A sweep already in progress can finish while the service drains.
 
 ```sh
 systemctl --user stop troll.service
@@ -288,9 +267,8 @@ service port, run `troll check <port>` in the intended registry and require a
 and stay outside every enabled zone. Also stay outside the configured
 `lease_range` and the operating system's ephemeral range. On Linux, read the
 inclusive endpoints in `/proc/sys/net/ipv4/ip_local_port_range` in the network
-namespace that will use the port. A claim or pin records an allocation. The
-listener check is a snapshot, and the application still has to bind its own
-socket. See [configuration](docs/guides/json-output.md#optional-configuration)
+namespace that will use the port. The listener check is a snapshot.
+See [configuration](docs/guides/json-output.md#optional-configuration)
 for paths, ranges and defaults.
 
 The [startup preflight](#startup-preflight) gives the configuration, registry
@@ -333,15 +311,13 @@ gives no evidence of authority to stop the service.
 Check `systemctl --user status troll.service` if installed, then use the
 service identity check above before opening its actual bound address. Before
 manually starting a service that did not come up, repeat the
-[startup preflight](#startup-preflight) for its launch path. The automatic
-sweep will act on the whole registry it opens and preserve permanent claims,
-active, overdue and unknown leases, and all processes. Run
+[startup preflight](#startup-preflight) for its launch path, which also states
+what the automatic sweep removes and keeps. Run
 `troll list --drift` to inspect unclaimed listeners and silent claims. A
 silent claim may belong to an application that has yet to start. If a sweep
 is needed, preview it in the verified console and confirm only when you
-manage all previewed leases. The console limits the sweep to those identities.
-Permanent claims, unapproved leases and all processes stay in place.
-Approved leases are removed only while still reclaimable.
+manage all previewed leases. The console limits the sweep to those identities,
+and removes an approved lease only while it is still reclaimable.
 The first automatic sweep waits one full interval (one hour by default).
 
 ## Failure modes
@@ -350,8 +326,6 @@ The first automatic sweep waits one full interval (one hour by default).
   under [Start and stop](#start-and-stop), or choose an available override
   with the [fixed-port check](#check-a-fixed-port). Complete the
   [startup preflight](#startup-preflight) before `troll serve --port <port>`.
-  The automatic sweep evaluates the whole registry it opens and preserves
-  permanent claims, active, overdue and unknown leases, and all processes.
   `troll init --yes` keeps an existing configuration byte for byte, including
   one without a service port. On a fresh installation, it writes the defaults
   and claims a service port.
@@ -370,10 +344,7 @@ The first automatic sweep waits one full interval (one hour by default).
   uses the same state-directory lock. To replace an instance you administer,
   match the job or unit to the verified instance. Follow the applicable
   [stop procedure](#start-and-stop), then run the
-  [startup preflight](#startup-preflight) for the replacement. The registry
-  remains available during the change. The next automatic sweep evaluates the
-  whole registry the new process opens and preserves permanent claims, active,
-  overdue and unknown leases, and all processes. If ownership or the startup
+  [startup preflight](#startup-preflight) for the replacement. If ownership or the startup
   registry is uncertain, coordinate with the operator.
 - **Init reports an unknown running service identity:** give its reported PID
   and port to the service operator. See [legacy service recovery](#recover-a-service-with-unknown-startup-identity).
@@ -467,16 +438,14 @@ Then stop that unit and turn off its automatic startup.
 systemctl --user disable --now troll.service
 ```
 
-The registry, configuration, state directory, binary, plugins, other units and
-application processes remain available. Graceful shutdown can finish a sweep
+Graceful shutdown can finish a sweep
 already in progress and attempts to clear the service's own `serve.status`.
 For a foreground instance, follow the
 [dedicated-terminal stop procedure](#start-or-stop-in-a-dedicated-terminal).
 To uninstall the unit file, first confirm the unit is inactive and disabled.
 Verify that the exact path reported by setup is your regular generated unit
 file and matches the reviewed `FragmentPath` and contents. Remove that file,
-then run `systemctl --user daemon-reload`. Other unit files, the registry,
-configuration, state directory, binary and plugins stay in place.
+then run `systemctl --user daemon-reload`.
 
 If you also intend to retire the service claim, confirm the CLI resolves the
 registry in your installation record. Read the saved `service_port` from
