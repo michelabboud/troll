@@ -6,6 +6,7 @@ Task 9.2 of the [console redesign plan](../plans/2026-12-04-console-redesign-pla
 |---|---|
 | Date | 2026-12-05 |
 | troll commit | `d77494e2351b7746e19e24aeeb85aae5e22c7b51` (`git rev-parse HEAD`), `VERSION` 0.0.86 |
+| Reproduced by | `3d6b104` (task 9.2), the first commit that holds both this table layout and `tests/browser/scale_fixture.py` |
 | Layout measured | The console as shipped at that commit: one `<table>` per section, no card renderer |
 | Viewport | 1280 × 900 CSS pixels, device scale factor 1 |
 | Font size | The page's own root size, 14 px; no zoom and no user font setting |
@@ -36,9 +37,11 @@ Across the 92 registered entries the controlled listener status is 18 Listening,
 - **`fit_at_median_height`** is 600 divided by the median entry height, rounded down. A few tall entries do not decide it.
 - The minimum, median and maximum entry height, the section height, and the median height divided by the computed line height (`median_row_lines`).
 
-The plan's acceptance row speaks of two-line entries. The shipped table rows are taller than two lines (see `median_row_lines`). The numbers below are for the entries the shipped page renders for this fixture. A later layout is measured with the same function, on the same fixture and viewport, with its own section and entry selectors.
+The plan's acceptance row speaks of two-line entries. The shipped table rows are taller than two lines (see `median_row_lines`). The numbers below are for the entries the shipped page renders for this fixture.
 
-To reproduce, run from the repository root, with the venv and built binary from the [README](../../tests/browser/README.md):
+From task 9.1 on, `measure_density` counts entries that share a top edge as one visual row. In a one-column layout each visual row holds one entry, and `fit_rows_only` and `fit_at_median_height` are computed as they were for this table.
+
+To reproduce, check out `3d6b104` and run from the repository root, with the venv and built binary from the [README](../../tests/browser/README.md):
 
 ```sh
 tests/browser/.venv/bin/python -B tests/browser/scale_fixture.py
@@ -59,7 +62,3 @@ Heights are CSS pixels. Fit counts are whole entries in the 600 px area.
 | Red zones | 4 | 0 | 1 | 1 | 120.0 / 529.4 / 830.0 | 26.1 | 1781 |
 
 The computed line height is 20.3 px. A red zone row lists a link for each allocation in conflict (`zoneRow` in `crates/troll/web/app.js`); the first zone row is taller than the area.
-
-## Use
-
-Task 9.1 repeats the measurement for Cards and List on the same dense case at the same viewport and area, for comparison with the table above. Which columns the comparison uses, and whether the new sections map one-to-one onto the five table sections, is that task's call; the fixture's `expected["entries"]` gives each entry's section and kind, so a mapping can be stated per entry.

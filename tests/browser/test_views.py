@@ -27,6 +27,7 @@ NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 LONG_SERVICE = "Archive " + "replication " * 9 + "שלום"
 LONG_DEPENDENTS = [f"dependent-project-{index}" for index in range(8)]
 LONG_CONTAINER = "long-values-container-" + "x" * 60
+LONG_RANGES = [f"{start}-{start + 9}" for start in range(45000, 45120, 10)]
 
 
 def instant(offset):
@@ -451,25 +452,44 @@ class SyntheticViewTests(ConsoleTestCase):
             self.assertEqual(writes, [])
 
     async def test_long_values_are_disclosed_in_both_layouts(self):
+        self.responses[ZONES]["zones"].append({
+            "label": "long-ranges", "enabled": False, "ports": LONG_RANGES, "reason": "Many ranges",
+            "tag": "zone-tag-long",
+        })
         async with self.console_page() as page:
             await self.load(page)
             claimed = entry(page, "permanent-port-41021-0-0-0-0")
             shared = entry(page, "permanent-port-41031-127-0-0-1")
+            zone = entry(page, "zone-row-long-ranges")
             notes = claimed.locator(".entry-notes")
             facts = shared.locator(".entry-facts")
+            ranges = zone.locator(".zone-ranges")
             dependents = ", ".join(LONG_DEPENDENTS)
             await expect(notes).to_contain_text(LONG_SERVICE)
             await expect(notes.locator("bdi").first).to_have_attribute("dir", "auto")
             await expect(facts).to_contain_text(f"Used by {dependents}")
             await expect(facts).to_contain_text(f"Container {LONG_CONTAINER}")
+            await expect(ranges).to_have_text(", ".join(LONG_RANGES))
             clipped = "node => node.scrollWidth > node.clientWidth + 1"
-            for node in (notes, facts):
+            for node in (notes, facts, ranges):
                 self.assertFalse(await node.evaluate(clipped))
+            # A long range list does not narrow the zone's name: the name keeps
+            # the card's full content width and one line.
+            name = zone.locator(".entry-name")
+            await expect(name).to_have_text("long-ranges")
+            self.assertTrue(await name.evaluate("""node => {
+                const card = node.closest('.entry'), style = getComputedStyle(card);
+                const inner = card.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                // Layout sizes: the Cards transform does not scale them.
+                return Math.abs(node.offsetWidth - inner) < 1 &&
+                    node.offsetHeight < 1.5 * parseFloat(getComputedStyle(node).lineHeight);
+            }"""))
 
             await page.get_by_role("button", name="List", exact=True).click()
             for node, owner, opener in (
                 (notes, claimed, "Edit long-values on port 41021"),
                 (facts, shared, "Edit long-dependents on port 41031"),
+                (ranges, zone, "Edit zone long-ranges"),
             ):
                 with self.subTest(value=await owner.get_attribute("id")):
                     await page.mouse.move(0, 0)
@@ -481,7 +501,91 @@ class SyntheticViewTests(ConsoleTestCase):
                     self.assertFalse(await node.evaluate(clipped))
                     await expect(node).to_be_in_viewport()
 
+    async def test_list_disclosure_keeps_lower_controls_in_place(self):
+        # A focused List row discloses its long values without moving the rows
+        # below it, so a pointer click on a lower row's control opens its dialog.
+        top = "node => node.getBoundingClientRect().top + window.scrollY"
+        height = "node => node.getBoundingClientRect().height"
+        # The Console shows the long service in the notes; the Apps screen names the entry by it.
+        for screen, path, long_value, opener, title in (
+            ("console", "", ".entry-notes", "Edit lan-only on port 41022",
+             "Edit claim on port 41022 · Bound to one interface"),
+            ("apps", APPS_SCREEN, ".entry-name", "Edit malformed-web on port 41023",
+             "Edit claim on port 41023 · Unsupported web scheme"),
+        ):
+            with self.subTest(screen=screen):
+                async with self.console_page() as page:
+                    await self.load(page, path=path)
+                    await page.get_by_role("button", name="List", exact=True).click()
+                    claimed = entry(page, "permanent-port-41021-0-0-0-0")
+                    notes = claimed.locator(long_value)
+                    lower = page.get_by_role("button", name=opener, exact=True)
+                    await claimed.scroll_into_view_if_needed()
+                    before = (await claimed.evaluate(height), await lower.evaluate(top))
+                    await notes.click()
+                    await expect(claimed).to_be_focused()
+                    await expect(notes).to_have_css("white-space", "normal")
+                    self.assertGreater(await notes.evaluate("node => node.scrollHeight"),
+                                       2 * await notes.evaluate("node => parseFloat(getComputedStyle(node).lineHeight)"))
+                    self.assertEqual((await claimed.evaluate(height), await lower.evaluate(top)), before)
+                    await lower.click()
+                    dialog = page.get_by_role("dialog")
+                    await expect(dialog).to_have_accessible_name(title)
+                    await dialog.get_by_role("button", name="Cancel").click()
+                    await expect(lower).to_be_focused()
+
+    async def test_stale_page_outlines_panels_but_not_the_cards_grid(self):
+        async with self.console_page() as page:
+            await self.load(page)
+
+            async def unavailable(route):
+                await route.fulfill(status=503, json={"error": {"message": "Service unavailable"}})
+
+            await page.route(f"{self.troll.origin}{PORTS}", unavailable)
+            await page.get_by_role("button", name="Refresh now").click()
+            await expect(page.locator("#registry-rows")).to_have_class(re.compile(r"\bstale\b"))
+            borders = """selector => [...document.querySelectorAll(selector)].filter(node => node.offsetParent)
+                .map(node => getComputedStyle(node)).map(style => `${style.borderTopStyle} ${style.borderTopWidth}`)"""
+            grids = await page.evaluate(borders, "#registry-rows .entries")
+            self.assertGreater(len(grids), 0)
+            self.assertEqual(set(grids), {"none 0px"})
+            self.assertEqual(set(await page.evaluate(borders, "#registry-rows .entry")), {"dashed 1px"})
+            await page.get_by_role("button", name="List", exact=True).click()
+            self.assertEqual(set(await page.evaluate(borders, "#registry-rows .entries")), {"dashed 1px"})
+
+    async def test_list_shows_lease_urgency_ahead_of_owners_and_zone_links(self):
+        owners = [(5101, "crowded-listener-" + "a" * 40), (5102, "crowded-listener-" + "b" * 40)]
+        crowded = lease(42019, "atlas", "Crowded", leased=-3300, expires=240, status="listening",
+                        listeners=[socket(42019, "s42019", owners=owners)])
+        self.responses[PORTS]["leases"].append(crowded)
+        zones = self.responses[ZONES]
+        zones["zones"].append({"label": "crowded-zone-with-a-long-label", "enabled": True, "ports": ["42019"],
+                               "reason": "Crowded", "tag": "zone-tag-crowded"})
+        for label in ("legacy-range", "crowded-zone-with-a-long-label"):
+            zones["conflicts"].append({"label": label, "tier": "lease", "port": 42019, "project": "atlas"})
+        async with self.console_page() as page:
+            await self.load(page)
+            await page.get_by_role("button", name="List", exact=True).click()
+            await page.mouse.move(0, 0)
+            node = entry(page, f"lease-port-42019-127-0-0-1-{crowded['leased_at']}")
+            facts = node.locator(".entry-facts")
+            await expect(facts.locator("a.row-note")).to_have_count(2)
+            urgency = facts.locator(".expiry .state")
+            await expect(urgency).to_have_text("Expires within 5 minutes")
+            await expect(urgency).to_be_visible()
+            # The facts line is clipped, and the urgency pill ends inside it.
+            self.assertTrue(await facts.evaluate("node => node.scrollWidth > node.clientWidth + 1"))
+            self.assertTrue(await urgency.evaluate("""node => {
+                const box = node.closest('.entry-facts').getBoundingClientRect();
+                const own = node.getBoundingClientRect();
+                return own.width > 0 && own.left >= box.left && own.right <= box.right;
+            }"""))
+
     async def test_lease_expiry_and_meter_edges(self):
+        self.responses[PORTS]["leases"] += [
+            lease(42040, "atlas", "Exactly two hours", leased=-3600, expires=7200),
+            lease(42041, "atlas", "Just over two hours", leased=-3600, expires=7230),
+        ]
         async with self.console_page() as page:
             await self.load(page)
             leases = {row["port"]: row for row in self.responses[PORTS]["leases"]}
@@ -498,11 +602,17 @@ class SyntheticViewTests(ConsoleTestCase):
                 (42015, ["Lease state unknown", "Expiring soon"], 1200, 600, False),
                 (42016, ["Expiring soon"], None, None, False),
                 (42017, ["Lease state unknown", "Expires within 5 minutes"], 840, 240, True),
+                (42040, ["Expiring soon"], 10800, 7200, False),
+                (42041, [], 10830, 7230, False),
             ):
                 with self.subTest(lease=port):
                     node = lease_entry(port)
                     expiry = node.locator(".expiry")
-                    await expect(expiry.locator(".state")).to_have_text(pills)
+                    if pills:
+                        await expect(expiry.locator(".state")).to_have_text(pills)
+                    else:
+                        # Every pill in the entry: the listener state alone.
+                        await expect(node.locator(".entry-facts .state")).to_have_text(["Silent"])
                     time = expiry.locator("time")
                     await expect(time).to_have_text(leases[port]["expires_at"])
                     await expect(time).to_have_attribute("datetime", leases[port]["expires_at"])

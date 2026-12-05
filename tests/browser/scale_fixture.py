@@ -492,12 +492,14 @@ _DENSITY_SCRIPT = """({section, rows, area}) => {
   const style = getComputedStyle(lead);
   const line = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.2;
   const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+  const widest = Math.max(0, ...lines.map(line => line.count));
   return {
     entries: nodes.length,
     fit_from_section_top: nodes.filter(node =>
       node.getBoundingClientRect().bottom + window.scrollY <= top + area).length,
     fit_rows_only: stacked,
-    fit_at_median_height: median ? Math.floor(area / median) : 0,
+    max_entries_per_row: widest,
+    fit_at_median_height: widest > 1 ? null : median ? Math.floor(area / median) : 0,
     row_height_min: sorted[0] ?? 0, row_height_median: median, row_height_max: sorted.at(-1) ?? 0,
     line_height: line, median_row_lines: line ? Math.round(median / line * 10) / 10 : 0,
     section_height: root.getBoundingClientRect().height,
@@ -515,9 +517,11 @@ async def measure_density(page, section: str, rows: str, area: int = DENSITY_ARE
     (entries that share a top edge, as in the Cards grid, are one row as high
     as the tallest of them) and ignores everything between rows. Both start at
     the first entry in document order.
+    `max_entries_per_row` is the largest number of entries in one visual row.
     `fit_at_median_height` divides the area by the median entry height, so a
-    few tall entries (long text, many conflicts) do not decide the figure; it
-    counts one entry per row, so in a multi-column Cards grid it undercounts.
+    few tall entries (long text, many conflicts) do not decide the figure. It
+    is reported only for a one-column layout (`max_entries_per_row` of 1 or
+    0) and is `None` otherwise.
     """
     return await page.evaluate(_DENSITY_SCRIPT, {"section": section, "rows": rows, "area": area})
 

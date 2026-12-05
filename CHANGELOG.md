@@ -13,6 +13,12 @@
   names an entry or group heading to focus, and a fragment that names no
   rendered entry leaves the filters unchanged. Console app and stack groups have
   a **Show in Apps** link to the same group.
+- Console layout fixes from the batch R2a review: in List, a focused row shows
+  its full values on a panel over the rows below and keeps its height, and on
+  narrow screens List rows show their full values; a lease's expiry pills come
+  before its owners and zone links; in Cards a red zone's ranges have their own
+  line; a failed refresh no longer outlines the Cards grid; and an entry's
+  accessible name includes its bind when another entry has the same port.
 - Correction to 0.0.79 (2026-12-05): the palette test checks the table in
   [`docs/design/console-design-system/project/accessibility.md`](docs/design/console-design-system/project/accessibility.md),
   not `docs/design/console-redesign/README.md`.

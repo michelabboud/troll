@@ -50,7 +50,11 @@ read with a synthetic registry and checks the Cards / List switch: node
 identity, focus, stored value and zero requests across a switch, each tier's
 entry and action names, Open links, long values in both layouts, lease meters
 and expiry text, and keyboard focus after a poll, a closed dialog and a removed
-target. On the Apps screen it checks the `/?screen=apps` deep link, fragment
+target. In List it checks that a focused row's disclosed values leave the
+rows below in place, so a click on a lower row's control opens that row's
+dialog on both screens, that a lease's urgency pill comes ahead of its owners
+and zone links, and that a stale page outlines no Cards grid. It also checks
+that a lease just over two hours out has no expiry pill. On the Apps screen it checks the `/?screen=apps` deep link, fragment
 targets, Back and Forward, keyboard switching without requests, one routing
 call per traversal, project sections with claims and leases, the Release app
 scope and its absence on a lease-only project, the group filter's context and
@@ -74,9 +78,12 @@ unregistered sockets) through route-controlled `/api/v1/ports` and
 `test_scale_fixture.py` checks the expectations against the API and the served
 page: it counts the `article.entry` nodes in each section, reads each entry's
 port, bind and listener state, checks the zone entries and the app and stack
-`article.group` panels, and counts whole entries in the density measurement
-of the default Cards view. `python tests/browser/scale_fixture.py` prints that
-density measurement for the dense case as JSON. The
+`article.group` panels, checks that no two entries share an accessible name,
+and counts whole entries in the density measurement in Cards and in List.
+`DensityMeasurementGeometryTests` runs the measurement on a page of fixed
+geometry, a three-column grid and a single column, and compares every figure
+exactly. `python tests/browser/scale_fixture.py` prints the density measurement
+of the default Cards view for the dense case as JSON. The
 [density baseline](../../docs/reviews/2026-12-05-console-density-baseline.md)
 records the same measurement taken on the earlier table layout.
 
