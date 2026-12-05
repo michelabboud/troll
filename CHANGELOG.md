@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The offline console palette guard reports the line of any unquoted `url()`
+  token in the shipped stylesheet and continues to accept quoted URLs.
+
 ## 0.0.85 — 2026-12-05
 
 ### Changed
