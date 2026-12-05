@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.0.67 — 2026-12-05
+
+Documentation only. The three things the sixth batch F review confirmed against
+source, two of them errors 0.0.66 introduced.
+
+- **The README gave the wrong effect for init's activation answer.** The wizard
+  asks whether to write the unit *first*, and only then whether to enable it,
+  so answering no to **Enable the service now** still leaves the unit written
+  or upgraded. 0.0.66 said answering no to either prompt left the file
+  untouched. The README now separates all three questions and says which thing
+  each one governs.
+- **Starting the stock unit does not leave the verified state alone.** The
+  launched process generates a fresh session token and overwrites the token
+  file, and overwrites `serve.status`, so a token a previously running instance
+  handed out stops working. The runbook's activation section said what `start`
+  preserves and omitted both.
+- **The two plugin READMEs pointed at an inventory the installed reader cannot
+  reach.** They sent the reader to `troll --llm-guide --full` for the five
+  destination entries, but the embedded guide names them only through a link to
+  a repository file that is not in the installed package. Each README now lists
+  its own five paths inline, and the guide is cited for the resolution rules
+  rather than the list.
+
 ## 0.0.66 — 2026-12-05
 
 Documentation only; no code and no pixel changes. Batch F's fifth fix round.

@@ -127,7 +127,12 @@ enablement, the unit file and drop-ins, Troll's configuration and registry,
 and every running process as they are. Recheck the loaded unit and launch
 settings before running `systemctl --user start troll.service`, which launches
 this unit only and leaves other units, the configuration and the registry's
-own contents alone. Keep the verified paths and effective configuration stable
+own contents alone. **Starting it does replace two state files:** the launched
+process generates a fresh session token and overwrites the token file, and it
+overwrites `serve.status`. Any token a previously running instance handed out
+stops working, so close an open console page and read the new token from the
+new file rather than reusing the old one. Keep the verified paths and
+effective configuration stable
 for future automatic launches, including after reboot or a service failure.
 Check them again before changing the settings of an enabled unit or starting
 it manually. For a restart, also verify the running target using the

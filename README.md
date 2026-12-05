@@ -120,11 +120,22 @@ both targets first. The
 [startup preflight](RUNBOOK.md#startup-preflight) resolves which
 `config.toml` init will read and write, and the
 [unit file review](docs/guides/json-output.md#setup-service) resolves the unit
-entry, including symlinked parents. Init then asks before it acts: it shows a
-line-by-line preview of the replacement and asks to replace `config.toml`,
-and it asks separately before enabling the service. Answering no to either
-leaves that file untouched. It re-renders the file only when the lease range,
-the service port or an explicit app range changes. Whatever it writes, the
+entry, including symlinked parents. Init then asks three separate questions,
+and each one governs a different thing:
+
+- **Replace existing `config.toml`**, shown with a line-by-line preview of the
+  replacement. No here cancels init and leaves the file byte for byte. The
+  question appears at all only when the lease range, the service port or an
+  explicit app range changes; otherwise init keeps the file.
+- **Background service — write a systemd user unit for troll serve?** No here
+  means no unit is written or upgraded. This is the question that governs the
+  unit file.
+- **Enable the service now.** This one is asked only after you said yes to the
+  unit, and it governs enablement and startup, not the file: **answering no
+  here still leaves the unit written or upgraded**, just not enabled and not
+  started.
+
+Whatever it writes, the
 registry's permanent claims, active, overdue and unknown leases, other unit
 files, drop-ins and every running process stay in place, and a service that is
 already running keeps its startup settings until it is restarted.
