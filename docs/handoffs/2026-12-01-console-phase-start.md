@@ -222,48 +222,45 @@ Instructions for the orchestrator:
 
 > **Editorial note (2026-12-05).** The teardown commands below are historical.
 > Use the runbook's [verified unit stop procedure](../../RUNBOOK.md#stop-a-systemd-user-service)
-> for a current service. For a lane, use `git worktree list --porcelain` to
-> verify the exact worktree and branch. List its tracked, untracked **and
-> ignored** files — `git status --short --ignored --untracked-files=all`,
-> because without the last flag an ignored directory collapses to one line and
-> hides what is inside it. `git worktree remove` deletes ignored files
-> silently, so anything there that is not regenerable build output — an
-> `.env`, a local registry or database, a log, a report — must be preserved or
-> set aside **before** you remove the worktree. A modified tracked file is the
-> same case: its changes exist only in that worktree, and removal takes them
-> with it, so commit them, or copy them somewhere outside the worktree, before
-> you remove anything. `git worktree remove` refuses while a tracked file is
-> modified, and that refusal is the check working — answer it by preserving
-> the change, never by adding `--force`. Confirm its commits are reachable
-> from a branch or tag and that the worktree is idle, then use
-> `git worktree remove` without force. It deletes that one directory and the
-> worktree's administrative entry; the branch, every commit on it, every other
-> worktree, the main checkout and every process stay as they are.
+> for a current service. For a lane, this project's own requirement is that
+> nothing leaves a worktree or a branch that git cannot give back, and that is
+> established by checks you run, never by a command's own refusal. What each
+> command below removes, and what it refuses, is defined by git: see
+> `git-worktree(1)`, `git-branch(1)`, `git-config(1)`, `git-reflog(1)` and
+> `git-status(1)`.
 >
-> Before deleting the branch, separately resolve the exact `refs/heads/` ref,
-> confirm its tip and commits are reachable from another local branch or tag,
-> and check that no worktree uses it. Then `git branch -d` removes that one
-> local ref, its reflog, and the local `branch.<name>` configuration section
-> if the branch has one — its upstream, merge and rebase settings. The commits
-> stay reachable through whatever else names them, and the remote's own
-> branch, every tag and every other local branch are untouched. The reflog and
-> the configuration are the parts worth noticing: if you need the branch's own
-> record of commits it moved away from, read `git reflog <branch>` first, and
-> if you may recreate the branch, note its settings before deleting it —
-> `git config --get branch.<name>.remote` and `.merge`, by exact key, because
-> a branch name can contain characters a pattern match would treat as regular
-> expression syntax.
+> **The worktree.** Use `git worktree list --porcelain` to verify the exact
+> worktree and branch. List its tracked, untracked **and ignored** files with
+> `git status --short --ignored --untracked-files=all`; the last flag is there
+> because of how `git-status(1)` reports the contents of an untracked or
+> ignored directory, and without it such a directory can hide what is inside
+> it. Removal takes ignored files and uncommitted changes with it, and a
+> worktree's changes exist only there, so anything that is not regenerable
+> build output — an `.env`, a local registry or database, a log, a report, a
+> modified tracked file — is committed, copied outside the worktree, or set
+> aside **before** you remove it. Confirm the commits are reachable from a
+> branch or tag and that the worktree is idle, then run `git worktree remove`
+> without `--force`. A refusal is the check working: answer it by preserving
+> whatever it is protecting, never by forcing past it — which is also what
+> rule 13.3 requires.
 >
-> **Read a refusal for what it is.** `git branch -d` refuses when the branch
-> is not merged into its upstream — the one that configuration names, when it
-> resolves — or into `HEAD` when there is no resolvable upstream. That is not
-> the same question as whether the work survives. A tag or
-> another branch can hold every commit and `-d` will still refuse, and a
-> pushed branch its upstream merged will be deleted even though the default
-> branch never took it. So establish reachability yourself with
+> **The branch.** Separately resolve the exact `refs/heads/` ref, confirm its
+> tip and commits are reachable from another local branch or tag, and check
+> that no worktree uses it. Establish that reachability yourself —
 > `git for-each-ref --contains <branch> refs/heads refs/tags` and
-> `git merge-base --is-ancestor <branch> main`, and treat `-d` as the last
-> step rather than the proof. Never reach for `-D` to get past a refusal.
+> `git merge-base --is-ancestor <branch> main` — and treat `git branch -d` as
+> the last step rather than the proof. The condition `-d` tests is stated in
+> `git-branch(1)`, and it is a different question from whether the work
+> survives, so neither its refusal nor its consent answers the one you need to
+> ask. Never reach for `-D` to get past a refusal.
+>
+> Two things are easy to want back once the ref is gone. If you need the
+> branch's own record of where it has been, read `git reflog <branch>`
+> **before** deleting it; and if you may recreate the branch, note its
+> settings first with `git config --get branch.<name>.remote` and `.merge`.
+> Use those exact keys: `git-config(1)` says which lookups read their argument
+> as a pattern, and a branch name can contain characters a pattern would treat
+> as syntax.
 
 - The 4.6 development lane (background). Teardown if it must be abandoned:
   let it exit; then, after checking the worktree is the lane's own and holds

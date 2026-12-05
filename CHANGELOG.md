@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.0.71 — 2026-12-05
+
+Documentation only. The class held at 0.0.70 is closed the way the eighth
+review advised and the maintainer decided: where troll's documentation was
+restating systemd, git or kernel semantics, it now states what troll itself
+decides and cites the manual for the rest.
+
+- **The runbook's activation section is divided at the boundary of what troll
+  knows.** What troll writes into the unit, and when troll will replace an
+  existing one, are troll's own and stay stated in full. What `enable` and
+  `start` then do, and how the `[Install]` section, the dependency directives
+  and the `Exec*=` hooks take effect, now point at `systemctl(1)`,
+  `systemd.unit(5)` and `systemd.service(5)`. The restated effects of `Also=`,
+  `Requires=`, `Wants=`, `BindsTo=` and `PartOf=` are gone — three rounds found
+  one of them wrong each time.
+- **The activation and stop checks now read the reverse direction too.** Both
+  property lists gained `WantedBy`, `RequiredBy`, `BoundBy`, `ConsistsOf` and
+  `ConflictedBy`, because an install link in a `.wants/` or `.requires/`
+  directory and a relation another unit declares toward `troll.service` belong
+  to the effective unit without appearing in the file troll wrote. The eighth
+  review's blocking finding was that the procedure could not see them; it can
+  now, and the manual says what they mean.
+- **The environment precedence rules are cited, not restated** —
+  `systemd.exec(5)` — and the warning about `systemctl show` and environment
+  files is now an instruction with a pointer rather than a claim about which
+  properties exist.
+- **The console handoff's lane teardown keeps its checks and cites git for the
+  rest.** What must be preserved before a worktree is removed, and
+  establishing reachability yourself instead of trusting `git branch -d`'s own
+  refusal, are this project's requirements and stay. What `-d` tests, what it
+  removes with the ref, and how `git config` reads a key are left to
+  `git-branch(1)`, `git-config(1)`, `git-worktree(1)`, `git-reflog(1)` and
+  `git-status(1)`.
+- **The plugin publication rules keep troll's decisions and cite the system
+  calls.** Skipping a matching destination, hard-linking a new path, renaming
+  to replace one, and resolving each parent on its own are troll's; what they
+  mean on disk is `path_resolution(7)`, `link(2)` and `rename(2)`, in both
+  guides and both plugin READMEs. The same citation replaces the two
+  "replacing a link leaves its target intact" sentences, for the plugin
+  destinations and for a forced unit replacement.
+
+Nothing in troll's own behaviour changed, and no first-party statement was
+dropped: the sentences removed were all about software troll calls rather than
+software troll is.
+
 ## 0.0.70 — 2026-12-05
 
 Documentation only. The eighth batch F review's findings, except one class held

@@ -89,13 +89,20 @@ systemctl --user cat troll.service
 systemctl --user show troll.service -p LoadState -p FragmentPath -p DropInPaths \
   -p ExecStart -p ExecStartPre -p ExecStartPost -p ExecReload -p ExecStop \
   -p ExecStopPost -p Requires -p Wants -p BindsTo -p PartOf -p After \
+  -p WantedBy -p RequiredBy -p BoundBy -p ConsistsOf -p ConflictedBy \
   -p Environment -p UnsetEnvironment -p NeedDaemonReload
 ```
 
-`systemctl show` has no property for environment files, and it answers an
-unknown property name with no output and a success status, so a check written
-against one cannot fail. Read `EnvironmentFile=` directives from the
-`systemctl --user cat` output above, which includes the drop-ins.
+The second line of properties is the reverse direction: a relation another
+unit declares toward `troll.service`, and an install link in a `.wants/` or
+`.requires/` directory, belong to the effective unit without appearing in the
+file Troll wrote. Read them here rather than from the fragment.
+
+Read `EnvironmentFile=` directives from the `systemctl --user cat` output
+above, which includes the drop-ins, rather than from `systemctl show`. Check
+which properties `show` reports and how it treats a name that is not among
+them in `systemctl(1)` before writing any check against it: a check written
+against a property that does not exist cannot fail.
 
 Require `LoadState=loaded` and `NeedDaemonReload=no`. Confirm that
 `FragmentPath` resolves to the intended file and the loaded unit runs the
@@ -104,70 +111,79 @@ different configuration directory than the shell used for setup. Use
 `systemctl --user show-environment` to check inherited values privately.
 Read the fragment and drop-ins for `Environment=`, `EnvironmentFile=` and
 `UnsetEnvironment=`. Inspect the contents of the effective environment files.
-Apply the unit and drop-in resets in order. Values from later environment
-files take precedence over earlier files and override `Environment=`.
-Apply `UnsetEnvironment=` last. Account for any other launch settings that
+Work out the resulting environment using the precedence and reset rules in
+`systemd.exec(5)`, which is where the order these directives combine in is
+defined. Account for any other launch settings that
 affect the environment or path resolution. Establish the actual `HOME`,
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` the launched process will receive.
 Use those values and the [startup preflight](#startup-preflight) to resolve
 `registry_home` and confirm the target. Keep activation pending if any of this
 is uncertain.
 
-Establish the unit's full effect before enabling or starting it, because
-`enable` and `start` run whatever the loaded unit declares, not only its
-`ExecStart`. The commands below are written for the unit Troll generates,
-whose template is the whole of its `[Service]` and `[Install]`: one
-`ExecStart` running the Troll binary with `serve`, `Restart=on-failure`, an
-`Environment=` assignment for each of `XDG_CONFIG_HOME` and `XDG_STATE_HOME`
-— a unit troll generates today always carries both — and
-`WantedBy=default.target`. Some of the older renderings troll can recognise
-carry one assignment or neither, but that is not what makes a unit eligible
-for an automatic upgrade: troll offers one only for a **regular file whose
-bytes exactly match** one of those renderings. A unit that merely resembles
-one, or a symlink, is refused with `UnitExists` unless you force the
-replacement. It
-declares no `ExecStartPre=`, `ExecStartPost=`, `ExecReload=`, `ExecStop=` or
-`ExecStopPost=` hook, no `Requires=`, `Wants=`, `BindsTo=` or `PartOf=`
-relation of its own, and no `[Install] Also=`. Compare the properties printed
-above against that list.
+Establish the unit's full effect before enabling or starting it. `enable` and
+`start` act on the unit the manager has loaded, drop-ins included, and what
+each directive in that unit does is defined by systemd rather than by Troll:
+see `systemctl(1)` for what those two commands do, `systemd.unit(5)` for the
+`[Install]` section and the dependency directives, and `systemd.service(5)`
+for the `Exec*=` hooks. The effective unit is wider than the fragment Troll
+wrote — drop-ins, install links in a `.wants/` or `.requires/` directory, and
+relations other units declare toward this one all take part in it, and none of
+them is in the file — so this procedure establishes the part Troll can vouch
+for, the unit Troll itself writes, and then asks you to account for every
+difference between that and what the manager reports.
 
-If the loaded unit or a drop-in adds anything to it, this procedure has not
-established what `enable` and `start` would do, and the scope is yours to
-establish: read each additional hook and work out what it runs and as whom,
-read each relation and the units it names, and resolve any `Also=` to the
-units `enable` would enable alongside this one. Keep activation pending until
-every addition is accounted for.
+**What Troll writes.** The template is the whole of the unit's `[Service]`
+and `[Install]`: one `ExecStart` running the Troll binary with `serve`,
+`Restart=on-failure`, an `Environment=` assignment for each of
+`XDG_CONFIG_HOME` and `XDG_STATE_HOME` — a unit Troll generates today always
+carries both — and `WantedBy=default.target`. It declares no `ExecStartPre=`,
+`ExecStartPost=`, `ExecReload=`, `ExecStop=` or `ExecStopPost=` hook, no
+`Requires=`, `Wants=`, `BindsTo=` or `PartOf=` relation, and no
+`[Install] Also=`. Some older renderings Troll still recognises carry one of
+the two `Environment=` assignments, or neither.
 
-For a unit that matches the stock template, use
-`systemctl --user enable troll.service` if you want automatic startup for this
-unit. On the stock template, enabling creates the symlink that
-`WantedBy=default.target` asks for and starts nothing; it leaves other units'
-enablement, the unit file and drop-ins, Troll's configuration and registry,
-and every running process as they are. Recheck the loaded unit and launch
-settings, then `systemctl --user start troll.service` launches this unit only
-and leaves other units, the configuration and the registry's own contents
-alone.
+**When Troll replaces an existing unit.** Only when the path holds a regular
+file whose bytes exactly match one of those renderings; a file already
+byte-identical to the current template is reported unchanged and is not
+rewritten. A unit that merely resembles a rendering, and a symlink to one, are
+refused with `UnitExists` unless you force the replacement. Resembling the
+template is therefore not evidence that Troll wrote the file.
 
-**Both of those are the stock template's scope, not systemd's.** On a unit
-that adds anything, neither carries over, and the effect depends on what was
-added. An `[Install] Also=` makes `enable` process the units it names, which
-*can* change their enablement — it does not if they are already in the state
-`enable` would put them in. A `Requires=`, `Wants=` or `BindsTo=` relation can
-pull other units into the start transaction. A `PartOf=` relation does not:
-it propagates stop and restart, not start. A hook does whatever its own
-command does, and nothing but reading that command establishes it. So for a
-customized unit, write down what its own additions enable, start and touch,
-and treat that as the scope of these two commands rather than the two
-sentences above.
+**Compare, then account for every difference.** Compare the properties printed
+above against what Troll writes. If anything is added — a hook, a dependency
+directive, an `[Install]` entry beyond `WantedBy=default.target`, an install
+link the file does not declare, or a reverse relation from another unit —
+this procedure has not established what `enable`
+and `start` would do on your installation, and the scope is yours to
+establish: look each addition up in the manual that defines it, read any
+command a hook runs and establish as whom it runs, and resolve the units named
+by any dependency or `[Install]` directive. Write down what those additions
+enable, start and touch, treat that as the scope of the two commands below,
+and keep activation pending until every addition is accounted for.
+
+For a unit whose reported properties match what Troll writes, in both
+directions, run `systemctl --user enable troll.service` if you want automatic
+startup for this unit, recheck the loaded unit and launch settings, then run
+`systemctl --user start troll.service`. What each command does to a unit in
+that state is what `systemctl(1)` documents — read it there, rather than
+inferring it from Troll's template, and read `systemd.unit(5)` for how the
+`[Install]` section and the relations you printed take effect. Troll's own
+half is narrow and does hold: nothing Troll puts in the unit touches the unit
+file, the drop-ins, Troll's configuration or the registry's contents. What the
+launched process does to Troll's own state is the paragraph below. A
+customized unit carries no such assurance, because a hook does whatever its
+command does.
 
 **A start that actually launches a new process replaces two state files:**
 having bound its listener, the process generates a fresh session token and
 overwrites the token file, then overwrites `serve.status`. Any token a
 previously running instance handed out stops working, so close an open console
 page and read the new token from the new file rather than reusing the old one.
-Neither file changes when there is no new process to write them — starting an
-already-active unit does nothing, and a launch that fails before it binds
-never reaches either write. Keep the verified paths and effective
+Both writes sit on a new process's startup path, after its listener is bound,
+so a `start` that launches no new process leaves both files alone, and a launch
+that fails before it binds reaches neither write. Whether a given `start`
+launches a new process is a question for `systemctl(1)` and the unit's current
+state, not for Troll. Keep the verified paths and effective
 configuration stable
 for future automatic launches, including after reboot or a service failure.
 Check them again before changing the settings of an enabled unit or starting
@@ -203,13 +219,16 @@ installation record. Inspect the effective stop settings and control group.
 systemctl --user cat troll.service
 systemctl --user show troll.service -p LoadState -p ActiveState -p NeedDaemonReload \
   -p FragmentPath -p DropInPaths -p ExecStart -p ExecStop -p ExecStopPost \
+  -p PartOf -p BindsTo -p ConsistsOf -p BoundBy -p ConflictedBy \
   -p MainPID -p ControlGroup
 ```
 
 Require `LoadState=loaded` and `NeedDaemonReload=no`. For a running unit,
 use `systemd-cgls` on the reported `ControlGroup` to inspect the full subtree
-and confirm it contains only the identified Troll service. Check that stop
-relationships do not extend the operation to other units. If the unit is
+and confirm it contains only the identified Troll service. Check that no
+relationship extends the operation to other units — in both directions, which
+is what the second line of properties above is for; `systemd.unit(5)` states
+which relations propagate a stop and which do not. If the unit is
 transitioning between states, wait for a stable state and check it again.
 A unit you did not generate, or one with drop-ins,
 stop hooks such as `ExecStop`, an `[Install] Also=` entry or other processes

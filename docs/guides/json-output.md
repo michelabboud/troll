@@ -97,12 +97,18 @@ published by hard link, and only a path being replaced is published by rename.
 Each destination's parent is resolved on its own, so a symlinked directory
 redirects the paths beneath it and no others.
 
-A differing symlink at one of those paths is replaced at that path, and *that*
-write leaves its target intact. Whether the target survives the run is a
-separate question: if the link points at another of the five destinations, that
-destination is written too when it differs from what setup would put there, and
-skipped when it matches. So check the five resolved paths against each other as
-well as against the directory around them.
+Those are setup's choices; what they mean on disk is the operating system's,
+and `path_resolution(7)`, `link(2)` and `rename(2)` are where to read it —
+how a symlinked component is traversed, what a second name for one file
+implies, and what replacing a path by rename does to a symlink sitting there
+rather than to the file it points at.
+
+A differing symlink at one of those paths is replaced at that path. Whether
+its target survives the run is a separate question: if the link points at
+another of the five destinations, that destination is written too when it
+differs from what setup would put there, and skipped when it matches. So check
+the five resolved paths against each other as well as against the directory
+around them.
 
 What the run preserves depends on where those five paths resolve to, so
 establish that before forcing one. A symlinked parent — the plugin directory
@@ -141,8 +147,10 @@ entry under `systemd/user` in the setup process's configuration base. Use its
 absolute `XDG_CONFIG_HOME` or `.config` under its absolute `HOME`. Follow
 symlinked parent directories and inspect the destination entry itself. Read
 its current contents, check any symlink and preserve what you need. With
-`troll setup service --force`, a differing unit is replaced. When the entry
-is a symlink, setup replaces the link and leaves its target intact. Identical
+`troll setup service --force`, a differing unit is replaced — by rename, at
+the path itself, which is what setup chooses; `path_resolution(7)` and
+`rename(2)` are where to read what that does when the entry is a symlink or a
+parent directory is one. Identical
 units, other unit files, drop-ins, enablement, Troll's configuration and
 registry, and running services stay in place.
 
