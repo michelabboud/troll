@@ -22,7 +22,7 @@ Run `troll zone list` to see excluded ports and ranges. Enabled red zones block 
 
 Model Context Protocol (MCP) tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to reserve and manage app components, `troll_zone` to manage red zones, and the `group` array on `troll_lease` for a temporary stack. Keep the returned group ID and review its members with `troll_list` before using it as `group` with `troll_renew` or `troll_release`, or as `--group` on the command line. Group actions use the holder that originally took the stack. Group release leaves every process running.
 
-Before releasing a permanent claim you manage, confirm it with `troll check` or `troll_check`. Pass its tag with `--if-tag` to `troll release` or send `claim: {port, tag}` to `troll_release`. Review any dependent projects before using `--force-shared` or `claim.force_shared`.
+Before releasing a permanent claim you manage, confirm it with `troll check` or `troll_check`. Pass its tag with `--if-tag` to `troll release` or send `claim: {port, tag}` to `troll_release`. Review any dependent projects before using `--force-shared` or `claim.force_shared`. Release leaves any process on the port running.
 
 For app release and component removal, run `troll_app` with `action: "show"` or `troll app show`. Confirm the component you manage, or every permanent claim under the project for whole-app release. Always send the component tag for removal or the app tag for release (`tag` in MCP, `--if-tag` in the CLI). Repeat the exact app name in `confirm` for app release. These releases leave all processes running.
 

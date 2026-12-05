@@ -192,10 +192,11 @@ Both sweep forms leave permanent claims and processes alone.
 
 ## Finish the walkthrough
 
-The demo claim still exists after the zone exercise. To release it, review
-your `console-demo-web` claim in the console, then confirm **Release port**.
-In the terminal, run `troll check 8123`, verify your permanent claim and set
-`TAG` to its current tag before running `troll release 8123 --if-tag "$TAG"`.
+The demo claim still exists after the zone exercise. To release it in the
+console, choose **Release port** on your `console-demo-web` row, review its
+port, project and description in the dialog, then choose **Confirm removal**.
+For terminal release, run `troll check 8123`, verify your permanent claim and
+set `TAG` to its current tag before running `troll release 8123 --if-tag "$TAG"`.
 The Python server and other processes keep running after release.
 
 If you started the Python demo server, confirm it is the foreground job in

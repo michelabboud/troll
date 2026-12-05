@@ -137,7 +137,10 @@ troll env "$APP"
 ```
 
 Name a supporting service by suffixing its component with `:service`. Pin a
-component to a particular port with a repeatable `--port web=8300`, and set the
+component to a particular port with a repeatable `--port web=8300`. Before
+choosing that port, check current allocations with `troll check 8300` and
+enabled zones with `troll zone list`. The app reservation checks enabled
+zones and existing allocations again under the registry write lock. Set the
 bind address with `--bind`. `troll env "$APP"` prints the component
 ports as environment assignments, ready for a shell to evaluate.
 

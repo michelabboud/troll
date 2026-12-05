@@ -96,7 +96,7 @@ A zone accepts single port numbers and inclusive ranges. An enabled zone blocks 
 
 ## app
 
-An app groups all permanent entries under the same project name, including older claims without a component label. For a new project needing several permanent ports, use `troll app reserve demo --components frontend,backend,pgdb:service,redis:service [--port backend=8100] [--bind ADDRESS]`. Names are 1–32 lowercase ASCII letters, digits or hyphens. The `:service` suffix sets the role. Each `--port COMPONENT=PORT` pins one component. troll reserves every component together and reports whether the automatically assigned ports are contiguous. The default app range is 10000–19999.
+An app groups all permanent entries under the same project name, including older claims without a component label. For a new project needing several permanent ports, use `troll app reserve demo --components frontend,backend,pgdb:service,redis:service [--port backend=8100] [--bind ADDRESS]`. Names are 1–32 lowercase ASCII letters, digits or hyphens. The `:service` suffix sets the role. Each `--port COMPONENT=PORT` pins one component. For the example pin, run `troll check 8100` and `troll zone list` to review existing allocations and enabled zones. The app reservation checks both again under the registry write lock. Troll reserves every component together and reports whether the automatically assigned ports are contiguous. The default app range is 10000–19999.
 
 - `troll app list` and `troll app show APP` show project membership with tags for the app and each member.
 - `troll app add APP --components ...` adds ports using the same allocation options.
@@ -247,8 +247,9 @@ with the `leased_at` you already had. A different `leased_at` on that
 port identifies a replacement. Leave it alone.
 
 If a lease reply was lost, do not renew or release any lease you find. Take
-a new lease if needed and let the unknown one expire. `troll sweep` reclaims
-expired leases whose ports are silent and leaves all processes running.
+a new lease if needed and let the unknown one expire. For cleanup, use the
+[scoped sweep or whole-registry procedure](#sweep). Sweeps leave permanent
+claims and processes in place.
 
 Invalid arguments to a known tool return `isError: true` with the CLI error
 envelope, kind `InvalidRequest` and exit code 2, in both structured and text

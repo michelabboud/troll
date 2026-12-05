@@ -689,10 +689,11 @@ Renew takes an RFC 3339 string in the JSON body. Delete takes it in
 the query string, with `+` in a numeric offset encoded as `%2B`. The
 timestamp may have a fractional second with 1–9 digits. Seconds must be
 `00`–`59`, and the offset must be `Z`, `z`, or a numeric offset in `±hh:mm`
-form. Every `leased_at` emitted by troll qualifies. Omit
-`leased_at` to act on the current lease on that port. A malformed timestamp
-returns 400. A timestamp that differs from the current lease's `leased_at`
-returns 409 `Changed` and leaves the lease untouched.
+form. Every `leased_at` emitted by troll qualifies. If a renew or delete
+request omits `leased_at`, the server targets whichever lease currently
+occupies the port. A malformed timestamp returns 400. A timestamp that differs
+from the current lease's `leased_at` returns 409 `Changed` and leaves the lease
+untouched.
 
 #### Set aside ports with red zones
 
@@ -878,8 +879,11 @@ only with the `leased_at` you already had. For a claim, app or zone, compare
 the current entry with the approved target before retrying with its tag.
 
 If a lease reply was lost, do not renew or release any lease you find. Take
-a new lease if needed and let the unknown one expire. `troll sweep` reclaims
-expired leases whose ports are silent and leaves all processes running.
+a new lease if needed and let the unknown one expire. To clean up reclaimable
+leases you manage, pass the identities from a preview to the
+[scoped HTTP sweep](#read-the-registry-and-preview-or-run-a-sweep). A bare
+`troll sweep` reevaluates the whole registry, so use it only if you manage that
+entire registry. Sweeps leave permanent claims and processes in place.
 
 The tool result's `structuredContent` is the same JSON object as the command
 line's `--json` output. The result also carries that object as JSON text in

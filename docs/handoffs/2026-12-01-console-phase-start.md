@@ -154,6 +154,11 @@ Instructions for the orchestrator:
 
 ## Gotchas
 
+> **Editorial note (2026-12-05).** The cleanup command below is historical.
+> For current builds, resolve the exact Cargo output path (normally `target/`
+> under the main checkout). Verify that directory is idle and regenerable
+> before using `cargo clean --target-dir <verified-directory>`.
+
 - **Version bump touches five files:** `VERSION`, line 8 of the root
   `Cargo.toml`, `integrations/claude-code/.claude-plugin/plugin.json`,
   `integrations/codex/.codex-plugin/plugin.json`,
@@ -171,6 +176,16 @@ Instructions for the orchestrator:
   `with`; the coordinator runs those on the host.
 
 ## Left running
+
+> **Editorial note (2026-12-05).** The teardown commands below are historical.
+> Use the runbook's [verified unit stop procedure](../../RUNBOOK.md#stop-a-systemd-user-service)
+> for a current service. For a lane, use `git worktree list --porcelain` to
+> verify the exact worktree and branch. Inspect its tracked, untracked and
+> ignored files, confirm that its commits are preserved and that the worktree
+> is idle, then use `git worktree remove` without force. Before deleting the
+> branch, separately resolve the exact `refs/heads/` ref, confirm its tip and
+> commits are reachable from another local branch or tag, and check that no
+> worktree uses it. Use `git branch -d` for that verified branch.
 
 - The 4.6 development lane (background). Teardown if it must be abandoned:
   let it exit; then, after checking the worktree is the lane's own and holds

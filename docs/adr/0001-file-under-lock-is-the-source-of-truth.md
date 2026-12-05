@@ -1,5 +1,8 @@
 # 0001 — The registry file under a lock is the source of truth
 
+> **Editorial note (2026-12-05).** The runbook's [registry recovery procedure](../../RUNBOOK.md#recover-the-registry)
+> supersedes the recovery instructions in this record. The decision remains accepted.
+
 ## Context
 
 The command line and Model Context Protocol (MCP) server must be able to

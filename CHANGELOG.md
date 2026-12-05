@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.0.64 — 2026-12-05
+
+Documentation only; no code and no pixel changes. The third round of batch F
+review fixes, in the sections the earlier rounds had not opened.
+
+- The runbook gained procedures for activating and stopping a systemd user
+  service, each starting from the unit the manager has actually loaded rather
+  than from the unit file you think it loaded, and each saying what it leaves
+  running. It also gained a registry recovery procedure and a path for a
+  service whose startup identity cannot be established.
+- A bare `troll sweep` re-evaluates the whole registry; the console's and the
+  HTTP API's scoped sweep act only on the identities in their preview. Both
+  agent guides said only the first thing, so an agent reading them would
+  reach for the wider command.
+- A renew or release that omits `leased_at` acts on whichever lease occupies
+  the port at that moment, which the HTTP reference now states rather than
+  implies.
+- Advice to pin or prefer a particular port — the app guide, both agent
+  guides, the ideas note and the README's 7201 paragraph — now checks enabled
+  zones as well as allocations. `troll init` skips a port an enabled zone
+  covers and refuses one you name yourself.
+- The console guide names the buttons the page actually renders, and the
+  console design record describes the lease edit that shipped instead of the
+  stack edit that was ruled out at gate G3.
+- The plan's refusal exercise names the zone, the headers and the tags it
+  needs, and ends by re-reading the zone to prove nothing changed.
+- The record that the registry file under a lock is the source of truth keeps
+  its decision, with a dated note pointing recovery at the runbook. Two older
+  documents whose cleanup and teardown commands were never verified now say
+  so and point at the verified procedures.
+- Two earlier entries in this file were corrected where they described more
+  than their version delivered.
+
+The unit procedures were checked on the maintainer's machine only as far as
+reading goes: every property name they tell you to require resolves against
+the live unit, and each read-only command exits zero. Nothing was enabled,
+started or stopped, because that service is the maintainer's to restart. One
+check they prescribed could not fail and is gone: `systemctl show` has no
+property for environment files and answers an unknown property name with
+silence and a success status. Batch F's focused re-review has not run yet, so
+the batch is not ruled.
+
 ## 0.0.63 — 2026-12-05
 
 Documentation only; no code and no pixel changes.
@@ -22,24 +64,19 @@ Documentation only; no code and no pixel changes.
 
 ## 0.0.62 — 2026-12-05
 
-Documentation only; no code and no pixel changes. Batch F review fixes, round
-two, applied as one rule rather than a list of corrections.
+The second Batch F documentation pass added target and scope checks to the
+runbook, guides, both agent guides, both bundled editor skills, the HTTP and
+MCP references, and the release walkthrough. These checks identify the port,
+entry, service or registry an operation will affect and describe its effects.
 
-**The rule:** no document tells you to release, remove, sweep, disable, delete
-or stop anything without first having you establish what the operation will act
-on, and every such instruction says what it leaves alone. Every instruction of
-that kind in the repository was inventoried and brought in line — the guides,
-both agent guides, both bundled editor skills, the HTTP and MCP references, and
-the release walkthrough.
-
-- The runbook gained **Verify the running service**: a short procedure that
-  confirms a service's port, process and registry before you act on it, because
-  a listener or a held lock proves neither ownership nor which registry that
-  instance serves. Everything that previously said "stop the reported service"
-  now sends you through it.
-- Advice to pick a free port now also checks enabled red zones. `troll check`
-  reads the registry and the listeners, so a port it calls free can still be
-  refused by a zone — and a fresh installation blocks 0–1023.
+- The runbook added a service check that compares the listener and process
+  with the status file's startup metadata, including the registry path
+  recorded at startup when available. Console writes and the automatic sweep
+  depend on the configured path continuing to resolve to that registry.
+- The port examples added checks for enabled red zones. `troll check` reads
+  the registry and listeners, so a port it calls free can still be refused by
+  a zone. On a fresh `troll init`, the `well-known` zone for 0–1023 is enabled
+  by default. The interactive wizard lets the operator decline it.
 - The guides' exercises can be followed on a machine that already has a
   `maintenance` zone, an app, or a claim of its own, without touching any of
   them.
@@ -50,8 +87,8 @@ the release walkthrough.
 - An entry tag is a fingerprint of an entry's contents, not a name for it, so
   the guard means "the contents still match" rather than "this is the entry I
   checked".
-- The reference documents still show which fields are optional, because they
-  are; the procedures tell you to send the guard anyway.
+- The references document which guard fields the interfaces accept. The
+  updated procedures use the applicable entry tag or original lease timestamp.
 
 ## 0.0.61 — 2026-12-05
 
@@ -193,9 +230,9 @@ Fixes from the review of the whole console batch (batch D, ruled).
 
 - Releasing a claim, a component, an app or a red zone acts only on what was
   confirmed: the page sends the entry's tag (an app's member-set tag) and the
-  server compares it under the lock. A confirmed sweep removes only the
-  leases shown in its preview. The command line (`--if-tag`) and MCP (`tag`)
-  can do the same.
+  server compares it under the lock. The command line (`--if-tag`) and MCP
+  (`tag`) also support tagged deletion. A confirmed console sweep removes
+  only the leases shown in its preview.
 - Agents can do what the page can: `troll_renew` and `troll_release` take a
   stack's group ID, `troll_release` can release one claim, and `troll_zone`
   can edit a zone.

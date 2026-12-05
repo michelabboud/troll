@@ -105,7 +105,9 @@ Subcommands accept `--json` for scripts and agents. Add `--full` to
 `troll --llm-guide` to print the complete manual.
 
 Run `troll init` to configure a lease range and claim the dashboard's service
-port, starting with 7201 when it is free. Use `troll init --yes` to initialise
+port, starting with 7201 when it is free and outside every enabled zone. The
+suggestion skips a port an enabled zone covers, and a port you enter yourself
+that a zone covers is refused. Use `troll init --yes` to initialise
 a fresh installation with defaults. If a configuration file already exists,
 `--yes` keeps it byte for byte and makes no service-port claim. If that file
 lacks `service_port`, run interactive `troll init` to configure one or pass
@@ -212,7 +214,7 @@ Answer yes at the registry location prompt. Accept the proposed ranges,
 service port and well-known ports zone. Decline the optional systemd
 user service and answer yes at the summary to apply the settings. On a
 fresh installation, init claims a service port in the registry, starting
-at 7201 when free.
+at 7201 when it is free and no enabled zone covers it.
 Now take a lease.
 
 ```sh
