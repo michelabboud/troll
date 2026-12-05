@@ -2,15 +2,15 @@
 
 Current tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Work on this repository is paused at the maintainer's word, 2026-12-05.**
-  Version 0.0.79 on `main`; last green gate 541 passed, 0 failed. Nothing is
-  left running.
-- **Gate G2's registry defect has a decided fix and an implementation, not yet
-  validated.** ADR 0019 (resolve the home once per store operation) is on
-  `main`. The code is on the pushed branch `lane/g2-1-registry-home` at
-  `04594ad`: no session has read it against source, and the full gate has not
-  run on it. It is not on `main` and must not be merged before both happen.
-- **Next, when work resumes:** validate and gate that branch, amend three
-  runbook sentences, close the task as 0.0.80, then G2 findings 2–6 and a fresh
-  gate before `v0.1.0`. The six findings in full are in
+- **Work resumed at the maintainer's word, 2026-12-05.** Version 0.0.80 on
+  `main`; host gate on the merged fix 26 suites, 543 passed, 0 failed. The
+  tape's "paused" status and its G2-1 steps are done: the fix is validated,
+  gated and merged (ADR 0019); finding 1 is fixed, not yet ruled.
+- **Next on the release line:** G2 findings 2–6, the plan revision, a fresh
+  gate, then `v0.1.0`. The six findings in full are in
   `docs/handoffs/2026-12-05-gate-G2-failed-handoff.md`.
+- **The console redesign continues on its own line**, `redesign/r1-2`, cut
+  from `main` at `25b1b52`, at the maintainer's go of 2026-12-05. Task 8.1
+  (browser test tooling) is with a Strong-tier development lane on
+  `lane/r1-8.1`. Nothing on that line merges into the v0.1.0 candidate
+  without the maintainer's word.

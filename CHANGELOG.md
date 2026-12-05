@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.0.80 — 2026-12-05
+
+Gate G2's first finding is fixed. It is not ruled until the gate re-runs.
+
+### Fixed
+
+- **One store operation now works on one registry folder**
+  (`crates/troll-core/src/store.rs`, ADR 0019). `Store::load` and
+  `Store::update` resolve the configured registry home once, on entry, take
+  `registry.lock` under the resolved path, and read, stage, replace and sync
+  through that path for the rest of the operation. Before, every step joined
+  the configured path again, so a symlink repointed during an update sent its
+  staged files, backup replacement and registry replacement to another folder.
+  A failure to resolve the home still names the path as configured; errors
+  after resolution name the resolved folder. An absent home still loads as an
+  empty registry.
+- Two regression tests pause an update after the change and after the
+  registry is staged, repoint the home, and check that the second folder's
+  registry and backup are byte-for-byte unchanged. Both failed on the unfixed
+  store and pass with the fix.
+
+### Changed
+
+- `RUNBOOK.md` states that each registry operation resolves the configured
+  path once, when it starts, in the three passages that described per-access
+  resolution.
+
 ## 0.0.79 — 2026-12-05
 
 The first two console-redesign tasks land in the v0.1.0 candidate, at the
