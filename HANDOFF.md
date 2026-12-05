@@ -2,13 +2,14 @@
 
 Current tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Work resumed at the maintainer's word, 2026-12-05.** Version 0.0.82 on
+- **Work resumed at the maintainer's word, 2026-12-05.** Version 0.0.83 on
   `main`; last host gate 26 suites, 548 passed, 0 failed. Findings 1, 2, 5
   (confirmed items) and 6 fixed (0.0.80–0.0.82). The
   tape's "paused" status and its G2-1 steps are done: the fix is validated,
   gated and merged (ADR 0019); finding 1 is fixed, not yet ruled.
-- **Next on the release line:** G2 findings 2–6, the plan revision, a fresh
-  gate, then `v0.1.0`. The six findings in full are in
+- **Next on the release line:** G2 finding 3 (in a lane), finding 4 (the
+  maintainer's call), the screenshot recapture, the plan revision (applied
+  at 0.0.83), a fresh gate, then `v0.1.0`. The six findings in full are in
   `docs/handoffs/2026-12-05-gate-G2-failed-handoff.md`.
 - **The console redesign continues on its own line**, `redesign/r1-2`, cut
   from `main` at `25b1b52`, at the maintainer's go of 2026-12-05. Task 8.1

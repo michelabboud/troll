@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.83 — 2026-12-05
+
+The troll plan is revised where gate G2 found it wrong about the code.
+
+### Changed
+
+- **`docs/plans/2026-11-29-troll-plan.md`**, a patch from the planner applied
+  as written: the threat sketch (the Host allowlist's bare loopback names on
+  port 80, the first write by hard link with no backup, the injection and
+  token-redaction limits), decisions D4, D8, D12, D14, D15 and D17, the rmcp
+  pin, the `unknown` lease state, the command summary, rows 4.1, 4.2, 4.8 and
+  4.12, the manual checklist's per-operation registry resolution (ADR 0019),
+  and the redesign line. Decision D6 is unchanged; the code is being brought
+  to it (gate G2 finding 3). Row 4.1's 1,000-entry timing check is marked as
+  awaiting the maintainer's decision.
+
 ## 0.0.82 — 2026-12-05
 
 Gate G2's findings 5 (confirmed items) and 6 are fixed. They are not ruled
