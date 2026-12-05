@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn console_controls_are_wired_to_scripts() {
-        for id in ["listener-filter", "refresh-now", "theme-picker"] {
+        for id in ["listener-filter", "refresh-now", "theme-picker", "density"] {
             assert!(
                 INDEX.contains(&format!("id=\"{id}\"")),
                 "missing {id} markup"
@@ -111,6 +111,39 @@ mod tests {
                 "missing {id} script reference"
             );
         }
+    }
+
+    // The threat sketch admits only the two display enums to browser storage.
+    #[test]
+    fn browser_storage_holds_only_display_preferences() {
+        let mut calls = 0;
+        for (asset, source) in [("app.js", SCRIPT), ("actions.js", ACTIONS)] {
+            let script: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
+            assert!(
+                !script.contains("sessionStorage"),
+                "{asset} uses sessionStorage"
+            );
+            for call in script.split("localStorage").skip(1) {
+                calls += 1;
+                assert!(
+                    [
+                        ".getItem(THEME_KEY)",
+                        ".setItem(THEME_KEY,theme)",
+                        ".removeItem(THEME_KEY)",
+                        ".getItem(DENSITY_KEY)",
+                        ".setItem(DENSITY_KEY,density)",
+                    ]
+                    .iter()
+                    .any(|allowed| call.starts_with(allowed)),
+                    "{asset} uses localStorage outside the display preferences: {}",
+                    &call[..call.len().min(40)],
+                );
+            }
+        }
+        assert_eq!(calls, 5, "expected the theme and density storage calls");
+        assert!(SCRIPT.contains(r#"const THEME_KEY = "troll.console.theme";"#));
+        assert!(SCRIPT.contains(r#"const DENSITY_KEY = "troll.console.density";"#));
+        assert!(SCRIPT.contains(r#"const DENSITIES = new Set(["cards", "list"]);"#));
     }
 
     #[test]
@@ -303,9 +336,9 @@ mod palettes {
     }
 
     const PAIRS: &[Pair] = &[
-        text("text", "surface", "Cards, inputs and dialog text"),
+        text("text", "surface", "Cards, inputs, dialogs and tooltips"),
         text("text", "canvas", "Page headings and body"),
-        text("text", "band", "Insets and hovered metrics"),
+        text("text", "band", "Insets, groups and hovered metrics"),
         text("text", "soft", "Neutral button hover and read-only fields"),
         text("text", "button", "Neutral buttons and selects"),
         text("text", "accent-soft", "Pressed metrics and matched rows"),
@@ -317,8 +350,9 @@ mod palettes {
         text("accent", "surface", "Links and dialog summary"),
         text("accent", "canvas", "Links on the page"),
         text("accent", "accent-soft", "Links in matched rows"),
-        text("accent-text", "accent-fill", "Primary actions"),
-        text("accent-text", "accent-hover", "Hovered primary actions"),
+        text("accent", "soft", "Hovered Open link"),
+        text("accent-text", "accent-fill", "Primary and pressed layout"),
+        text("accent-text", "accent-hover", "Hovered primary and layout"),
         text("warning", "surface", "Positive expiry counts"),
         text("warning", "band", "Hovered expiry counts"),
         text("warning", "accent-soft", "Pressed expiry counts"),
@@ -328,6 +362,7 @@ mod palettes {
         text("danger", "button", "Release or removal opener"),
         text("danger", "danger-bg", "Release hover, errors and pills"),
         text("dFillInk", "dFill", "Destructive confirmation states"),
+        text("chip-ink", "chip-a", "Port chips"),
         text("live", "live-bg", "Listening pills"),
         text("quiet", "quiet-bg", "Silent and unknown pills"),
         text("warning", "warning-bg", "Warning pills, banners and insets"),
@@ -340,11 +375,14 @@ mod palettes {
         edge("control", "accent-soft", "Edge in a matched row"),
         edge("control", "danger-bg", "Error banner and danger edge"),
         edge("control", "warning-bg", "Warning banner or inset edge"),
-        edge("accent", "band", "Open menu edge on a header"),
-        edge("accent", "button", "Resting open menu edge"),
-        edge("accent", "soft", "Hovered open menu edge"),
-        edge("accent-text", "canvas", "Hovered primary edge on page"),
-        edge("accent-text", "surface", "Hovered primary edge in dialog"),
+        edge("accent", "band", "Lease meter fill on its track"),
+        edge("warning", "band", "Warm lease meter fill on its track"),
+        edge("accent-text", "canvas", "Hovered primary and layout edge"),
+        edge(
+            "accent-text",
+            "surface",
+            "Hovered primary edge on a card or dialog",
+        ),
         edge("live", "surface", "Success banner indicator"),
         edge("focus", "canvas", "Focus on the page"),
         edge("focus", "surface", "Focus on a card or dialog"),

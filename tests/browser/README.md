@@ -43,7 +43,13 @@ the durability-error test with a `500`. The listener filter and endpoint join
 use synthetic API responses. `PaletteTests` measures the shipped palettes,
 answers one release `DELETE` with a synthetic `200` to render the success
 banner, and checks in forced-colours mode that a pressed filter label is
-underlined.
+underlined. `SyntheticViewTests` in `test_views.py` answers every
+read with a synthetic registry and checks the Cards / List switch: node
+identity, focus, stored value and zero requests across a switch, each tier's
+entry and action names, Open links, long values in both layouts, lease meters
+and expiry text, and keyboard focus after a poll, a closed dialog and a removed
+target. `LiveViewTests` releases the seeded claim from List through the live
+service.
 
 `scale_fixture.py` seeds a registry through the CLI in the same isolated
 environment: a `small` case of 15 port entries and a `dense` case of 120. They
