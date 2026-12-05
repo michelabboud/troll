@@ -30,26 +30,164 @@ For a regular installation, use the [runbook](../../RUNBOOK.md#start-and-stop)
 to start Troll or [verify a running service](../../RUNBOOK.md#verify-the-running-service)
 before using its console. Only one instance can run per state directory.
 
-![Light Troll console showing the port summary, registered projects, leases, listeners and red zones](../assets/console/console-light.png)
+![Troll console in the Daylight theme, Console screen, Cards layout: summary tiles, filters, the storefront app with its four components, three single claims, one stack of leases and two standalone leases](../assets/console/console-light.png)
 
-![Dark Troll console showing the port summary and registry rows with their actions](../assets/console/console-dark.png)
+*Daylight theme, **Console** screen, **Cards** layout. The registry is synthetic: a throwaway service answered every read with made-up data held by the holder `demo`.*
 
-## Read the registry
+![Troll console in the Slate theme, Apps and local ports screen, List layout: one section per project with compact claim and lease rows and icon-only actions](../assets/console/console-dark.png)
 
-| Section | What it shows |
+*Slate theme, **Apps and local ports** screen at `/?screen=apps`, **List** layout, from the same synthetic data.*
+
+## Read the two screens
+
+The page has two screens over one snapshot of the registry. The links under
+the masthead switch between them without a new read, and Back and Forward
+move between them. **Console** is `/`. **Apps and local ports** is
+`/?screen=apps`, which you can also open directly. The summary tiles, search,
+filters and the Cards / List switch sit above both.
+
+| Screen and section | What it shows |
 |---|---|
-| **Apps** | Permanent ports grouped by project when the project has several claims or a labeled component. The group includes supporting services and any unlabeled claims. |
-| **Services and single claims** | Projects with one unlabeled permanent claim. Rows show the service description, role, port, bind address, listener status and any web link or dependent projects. |
-| **Leases and temporary stacks** | Expiring reservations, with ports, holders, purposes and expiry times. A temporary stack groups one lease per component under a shared ID. |
-| **Unregistered listeners** | Listening sockets with no matching registry entry, with their bind, process and kind when known. |
-| **Red zones** | Port numbers and inclusive ranges that Troll can block for new allocations. Enabled zones link to existing entries in conflict. |
+| Console: **Claims → Apps** | A panel for each project with several permanent claims or a component label. Its header has **Show in Apps**, **Add components** and, when the apps read lists the project, **Release app**; each component is an entry inside it. **Reserve app** is on the section header. |
+| Console: **Claims → Services and single claims** | Permanent claims that are not part of an app panel. **Claim port** is on the section header. A single claim also has **Add components**. |
+| Console: **Leases** | A panel for each temporary stack, named by its project with the stack ID, and the leases that belong to no stack in a region labelled **Standalone leases**. **Take lease** and **Take stack** are on the section header. |
+| Console: **Listening with no claim** | Listening sockets that no claim or lease covers, with process name, process kind and a **Claim** action. |
+| Console: **Red zones** | Ports and inclusive ranges that Troll blocks for new allocations. Each zone lists the claims and leases in conflict as links. **Add zone** is on the section header. |
+| Console: **Sweep** | **Preview sweep**. This section appears on the Console screen only. |
+| Apps and local ports: **Projects** | One section per project, including a project that holds only leases. It has a **Claims** group and a **Leases** group, with a stack shown under its stack ID. The header shows how many claims and leases the project has and how many entries are listening. **Add components** is offered for a project with a permanent claim, and **Release app** for one the apps read lists; a project's leases are never part of **Release app**. |
+| Apps and local ports: **No claim** | The same listening sockets as **Listening with no claim**. |
 
-Use a summary tile to filter by unclaimed listeners, silent claims, leases
-expiring within two hours, or zone conflicts. **Process kind** filters by the
-observed listener classification. Matching rows stay visible with their
-whole app or stack, so you can see what a group action would affect. The
-terminal views are `troll list`, `troll list --drift`, `troll app list`,
+An entry shows its port and bind address, a textual state (**Listening**,
+**Silent** or **Listener unknown**, plus **Zone conflict** where one applies),
+the process names and PIDs, and for a claim its owner, `used_by`, container
+and web link, or for a lease its holder and expiry. Red zones are listed on
+the Console only; a zone link takes you to the Console, and **Show in Apps**
+takes you from a Console panel to the same project or stack on the other
+screen.
+
+### Summary tiles
+
+| Tile | What it counts |
+|---|---|
+| **Claims held** | Permanent claims in the latest read. Its **Claimed silent** button filters to claims and leases with no listener. |
+| **Leases held** | Leases in the latest read. A line under it reads `No lease expires within five minutes` or, for example, `1 lease expires within five minutes`. Its **Leases expiring within 2 h** button filters to leases the service's drift read reports as expiring within two hours. |
+| **Listening now** | The distinct listening sockets in that read, whether or not a claim or lease covers them. Its **Listening unclaimed** button filters to sockets with no claim. |
+| **Zone conflicts** | Claims and leases whose port is inside an enabled zone, as the drift read reports them. The button filters to them. |
+
+Each filter button toggles: select it to filter, select it again to clear
+it, and only one of the four applies at a time. The four button counts come
+from the drift read (`troll list --drift` shows the same lists); the headline
+numbers come from the ports read, which scans separately. The counts for
+**Leases expiring within 2 h** and **Zone conflicts** take a warning colour only above zero.
+
+The terminal views are `troll list`, `troll list --drift`, `troll app list`,
 `troll zone list` and `troll check <port>`.
+
+### Search and filter
+
+The toolbar has four controls that combine. A row is shown only if it passes
+all of them, and applying them in any order gives the same rows.
+
+| Control | Choices and behaviour |
+|---|---|
+| **Search** | Up to 120 characters, split on whitespace. Every term must appear, case-insensitively, within one field of the row: its port number, its service (claims) or purpose (leases), its project, component, stack ID, its owner (claims) or holder (leases), or the name of a process listening on it. A term never matches across two fields. |
+| **Process kind** | **All kinds**, **Ours**, **System**, **Third-party** or **Unknown**. A row with no listener has kind Unknown. |
+| **Listener** | **Any listener state**, **Listening**, **Silent** or **Listener unknown**. **Any listener state** clears only this choice. A listening socket with no claim counts as Listening; a registered row whose status is neither listening nor silent counts as unknown. |
+| Summary tile | One of the four filter buttons above. |
+
+When a filter is active, a line under the toolbar reads, for example,
+`3 matched · 2 context rows shown`. When one member of an app, stack or
+project matches, the whole group stays visible so you can see what a
+group action would affect. The members that match carry a **Matches filter**
+note, and the others are the context rows. On the Console, a red zone is
+shown while a filter is active only if one of the allocations in conflict
+with it matches. With nothing matching, a section reads `No matching
+entries.`; with no filter it reads its own empty message, such as `No apps.
+Reserve an app to allocate its component ports.`
+
+A link that targets an entry or group, such as a zone's conflict link or
+**Show in Apps**, takes focus there. If a filter hides the target, the link
+clears the filters first; if the target does not exist on that screen, the
+filters and focus stay as they were.
+
+While the first read is in progress the page shows `Loading registry…`. If
+the listener scan skipped rows, a warning says up to that many rows per scan
+could not be read and that ports or owners may be missing.
+
+### Cards, List and the theme
+
+**Cards** is the default layout. **List** shows the same entries as compact,
+aligned rows. Switching changes one class on the container and makes no new
+read. The **Theme** control offers **System**, **Slate**, **Graphite**,
+**Harbor**, **Daylight**, **Meridian** and **Parchment**. **System** follows
+the operating system's colour scheme: Daylight when it is light and Slate when
+it is dark, and it follows later changes of that setting. Any other choice
+stays until you change it.
+
+Where the preferences live:
+
+- The theme and the layout are two separate values in the browser's local
+  storage under the keys `troll.console.theme` and `troll.console.density`.
+  They hold only a theme or layout name. No registry data, search text, draft
+  or token is stored.
+- Local storage is kept per origin, which is scheme, host name and port, and
+  per browser profile. A different browser, profile, host name such as
+  `localhost` instead of `127.0.0.1`, or service port starts from the
+  defaults. See [ADR 0015](../adr/0015-console-display-preferences.md).
+- Reset the theme by choosing **System**, which removes its key. Reset the
+  layout by choosing **Cards**, which stores `cards`. Clearing the site's data
+  in the browser resets both. A stored value that is not one of the allowed
+  names is treated as the default.
+- When the browser denies access to local storage, both controls still change
+  the open page, but nothing is stored, so a reload starts from the defaults.
+  The registry still loads.
+
+### Lease timing
+
+A lease's expiry block shows its state pills, a relative time such as `in 4
+minutes`, a meter and the exact expiry in a `time` element.
+
+| What you see | Where it comes from |
+|---|---|
+| **Overdue**, **Reclaimable**, **Lease state unknown** | The lease state the service reports. The browser's clock plays no part. |
+| **Expires within 5 minutes** | The browser's clock: more than zero and under five minutes remain, and the lease is not overdue or reclaimable. It also sets the line under **Leases held** and turns the meter warm. |
+| **Expiring soon** | The browser's clock: from five minutes up to two hours remain. A lease with exactly five minutes left gets this pill. |
+| The meter | A labelled meter, `Time remaining on lease on port N`. Its value is the time remaining out of the time between `leased_at` and `expires_at`, kept between zero and the total. It is warm under five minutes. |
+| `Time remaining unavailable` | The two times do not give a positive interval. |
+
+The five-minute marker is the page's own and is separate from the two-hour
+count on the summary tile, which the service computes. The page recalculates
+the relative time, the pills and the meter each time it renders, including
+after a renew.
+
+## Use the action buttons
+
+In **Cards**, each action shows an icon and a text label. In **List**, the
+rows show only icons, and the label appears while the pointer is over the
+button or the button has keyboard focus. Every action also has an accessible
+name that includes its target, for example `Edit storefront component web on
+port 13000`, `Release metrics on port 47100`, `Renew lease on port 20017`,
+`Release stack review-7`, `Open web on port 13000 (opens in a new tab)` and
+`Claim unregistered port 5173 on 127.0.0.1`. When two entries share a port
+number, the name adds the bind address, as in `on port 8123 on ::1`.
+
+- **Open** is on a permanent claim with valid web fields. It opens `http` or
+  `https` at the claim's port and path in a new tab, and appears only for
+  binds `127.0.0.1`, `0.0.0.0`, `::1` and `::`. A lease, a listening socket
+  with no claim and a claim without web fields have none.
+- **Edit**, **Renew** and **Add components** are neutral buttons. **Claim**
+  on a listening socket with no claim has the primary style.
+- **Release**, **Remove** (a component), **Release app**, **Release stack**,
+  and a zone's **Disable** and **Remove** use the red danger style.
+
+Every release confirmation names its target and lists what it removes. The
+dialogs for a single claim, a component and a single lease say: `Anything
+listening on this port keeps running. Troll never stops or signals it.` The
+dialogs for an app and a stack list the ports and say: `Anything listening on
+any of the listed ports keeps running. Troll never stops or signals it.`
+**Release app** also asks you to type the app name. If the target changes
+while a confirmation is open, the dialog says so, shows the changes and keeps
+its confirm button disabled until you choose **Review updated details**.
 
 ## Claim a port, open its link and edit the claim
 
@@ -79,9 +217,9 @@ change. They share the same registry.
 
 | Step | In the console | On the command line |
 |---|---|---|
-| 1. Register the port. | In **Unregistered listeners**, find 8123 and click **Claim port** to use the observed port and bind. You can also start from **Services and single claims → Claim port** and enter them yourself. Set **Project** to `console-demo-web`, **Service description** to `Demo web`, **Role** to **App**, **Bind address** to `127.0.0.1`, **Web scheme** to **HTTP** and **Web path** to `/index.html`. Submit with **Claim port**. | `troll claim 8123 --project console-demo-web --service 'Demo web' --role app --bind 127.0.0.1 --web /index.html --web-scheme http` |
-| 2. Open the page. | In the new claim's row under **Services and single claims**, click **Open console-demo-web**. The page opens in a new tab. | Run `troll check 8123` and open the printed link in your browser. |
-| 3. Change the description. | In the claim's row, click **Edit**, change **Service description** to `Demo web preview`, and click **Save claim**. | `troll edit 8123 --service 'Demo web preview'` |
+| 1. Register the port. | In **Listening with no claim**, find 8123 and click **Claim**, which fills in the observed port and bind. You can also start from **Services and single claims → Claim port** and enter them yourself. Set **Project** to `console-demo-web`, **Service description** to `Demo web`, **Role** to **App**, **Bind address** to `127.0.0.1`, **Web scheme** to **HTTP** and **Web path** to `/index.html`. Submit with **Claim port**. | `troll claim 8123 --project console-demo-web --service 'Demo web' --role app --bind 127.0.0.1 --web /index.html --web-scheme http` |
+| 2. Open the page. | In the new claim's card under **Services and single claims**, click **Open** (named `Open console-demo-web on port 8123 (opens in a new tab)`). The page opens in a new tab. | Run `troll check 8123` and open the printed link in your browser. |
+| 3. Change the description. | In the claim's card, click **Edit**, change **Service description** to `Demo web preview`, and click **Save claim**. | `troll edit 8123 --service 'Demo web preview'` |
 
 **Edit, never release and re-claim.** The port stays allocated throughout
 the edit. The original claim date and claimant stay with the entry, along
@@ -111,8 +249,9 @@ keeps running. Keep the demo claim for the red zone exercise below.
 Use an app reservation when a project needs several permanent ports.
 Troll allocates all requested components together. It tries the lowest
 contiguous block in the configured app range (10000–19999 by default), then
-uses the lowest free ports if a block will not fit. Check the **Apps** and
-**Services and single claims** sections, or run `troll app list`, for
+uses the lowest free ports if a block will not fit. Check **Claims → Apps**
+and **Services and single claims**, the projects on **Apps and local ports**,
+or run `troll app list`, for
 `console-demo-app`. If it exists, choose an unused project name distinct
 from the demo claim's project and substitute it throughout this section,
 including in confirmations. Continue only after your own reservation succeeds.
@@ -121,7 +260,7 @@ Before either release below, confirm the target belongs to your exercise.
 Review the `db` component or every permanent member of the app, including
 unlabeled claims, in the console confirmation or with
 `troll app show console-demo-app`. For CLI removal, set `COMPONENT_TAG` to
-the `db` row's tag. For whole-app release, set `APP_TAG` to the header tag
+the `db` entry's tag. For whole-app release, set `APP_TAG` to the header tag
 from a fresh `app show` after any component removal. Component removal leaves
 the other members registered. Both actions leave all processes running.
 
@@ -135,8 +274,8 @@ zones, the lease range and the operating system's ephemeral range. See the
 |---|---|---|
 | 1. Reserve the app. | In **Apps**, click **Reserve app** and enter `console-demo-app`. Add rows for `frontend` and `backend`, then submit **Reserve app**. A component such as `db:service` gets the service role. A **Pinned port** requests a specific port for that component. | `troll app reserve console-demo-app --components frontend,backend`. To pin a component, add `--port COMPONENT=PORT`. |
 | 2. Add a port. | On the app header, click **Add components**, enter `db:service`, and submit **Add components**. | `troll app add console-demo-app --components db:service` |
-| 3. Use the assigned ports. | Read the component names and ports in the app's rows. Use a component's **Edit** action to add its web scheme and path if it serves a page. | `troll env console-demo-app` prints assignments such as `PORT_FRONTEND=10000` for your shell or `.env` file. Set a link with `troll app edit console-demo-app frontend --web /`. |
-| 4. Remove the `db` component, then release the app. | Choose **Remove component** on the `db` row, review its port, project and description, then confirm. Use **Release app**, review the remaining members and type `console-demo-app` to confirm. | `troll app remove console-demo-app db --if-tag "$COMPONENT_TAG"` removes that component. `troll app release console-demo-app --confirm console-demo-app --if-tag "$APP_TAG"` releases the remaining members. |
+| 3. Use the assigned ports. | Read the component names and ports on the app's entries. Use a component's **Edit** action to add its web scheme and path if it serves a page. | `troll env console-demo-app` prints assignments such as `PORT_FRONTEND=10000` for your shell or `.env` file. Set a link with `troll app edit console-demo-app frontend --web /`. |
+| 4. Remove the `db` component, then release the app. | Choose **Remove** on the `db` entry (its name is `Remove component console-demo-app component db on port N`), review its port, project and description in the dialog, then choose **Confirm removal**. Use **Release app**, review the remaining members and type `console-demo-app` to confirm. | `troll app remove console-demo-app db --if-tag "$COMPONENT_TAG"` removes that component. `troll app release console-demo-app --confirm console-demo-app --if-tag "$APP_TAG"` releases the remaining members. |
 
 If you manage a shared service with dependents, review the service and those
 projects before adding `--force-shared` to a single release. For a standalone
@@ -156,12 +295,13 @@ own lease reply. Both single and group releases leave processes running.
 
 | Step | In the console | On the command line |
 |---|---|---|
-| 1. Take one lease. | In **Leases and temporary stacks**, click **Take lease**, enter project `console-demo` and purpose `Preview`, then submit. You can set a duration such as `30m`, a holder process ID, and a bind address. Read the allocated port and expiry in the result. | `troll lease --project console-demo --purpose Preview --for 30m --json` |
-| 2. Edit or renew it. | In the lease's row actions, choose **Edit lease** to change the purpose or set **Expires in**. Leave **Expires in** blank to keep the expiry. Choose **Renew lease** to reset expiry from now and review the returned expiry. | `troll lease-edit "$LEASE_PORT" --purpose 'Preview for review'` changes the purpose. `troll renew "$LEASE_PORT" --leased-at "$LEASED_AT" --for 1h` renews from now. |
-| 3. Release it. | Choose **Release lease** on the row for the lease you just took. Review its port, project and purpose, then confirm. | `troll release "$LEASE_PORT" --leased-at "$LEASED_AT"` |
+| 1. Take one lease. | In **Leases**, click **Take lease**, enter project `console-demo` and purpose `Preview`, then submit. You can set a duration such as `30m`, a holder process ID, and a bind address. Read the allocated port and expiry in the result. | `troll lease --project console-demo --purpose Preview --for 30m --json` |
+| 2. Edit or renew it. | On the lease's entry, choose **Edit** to open **Edit lease on port N**, change the purpose or set **Expires in**, and click **Save lease**. Leave **Expires in** blank to keep the expiry. Choose **Renew** to open **Renew lease on port N**, optionally enter a **Duration**, and click **Renew lease** to reset expiry from now. Review the returned expiry. | `troll lease-edit "$LEASE_PORT" --purpose 'Preview for review'` changes the purpose. `troll renew "$LEASE_PORT" --leased-at "$LEASED_AT" --for 1h` renews from now. |
+| 3. Release it. | Choose **Release** on the entry for the lease you just took. Review its port, project and purpose, then click **Release lease**. | `troll release "$LEASE_PORT" --leased-at "$LEASED_AT"` |
 | 4. Take a stack. | Click **Take stack**, enter project `console-demo`, purpose `Stack preview`, and `frontend,backend` in **Stack components**. Submit and note the group ID and both ports. | `troll lease --project console-demo --purpose 'Stack preview' --group frontend,backend --json` |
-| 5. Renew, then release the stack. | Use **Renew stack**, review the members and submit. Then use **Release stack** and review the group again before confirming. A stack renewal in the console uses the configured default duration. | `troll renew --group "$GROUP"`, then `troll release --group "$GROUP"` after checking the group again. Use the holder identity that took the stack. |
+| 5. Renew, then release the stack. | On the stack's panel, use **Renew stack**, review the members and submit. Then use **Release stack** and review the group again before confirming. A stack renewal in the console uses the configured default duration. | `troll renew --group "$GROUP"`, then `troll release --group "$GROUP"` after checking the group again. Use the holder identity that took the stack. |
 
+Each lease entry shows its expiry as described under [Lease timing](#lease-timing).
 Lease and stack releases leave any processes on their ports running.
 Browser stack renew and release use the running service's holder. If you
 took a stack with a different `TROLL_HOLDER`, the browser shows a `NotHolder`
@@ -187,15 +327,16 @@ Both disabling and removing a zone leave allocations and processes in place.
 | Step | In the console | On the command line |
 |---|---|---|
 | 1. Exclude the port. | In **Red zones**, click **Add zone**. Enter label `console-demo-zone` and `8123` in **Ports and inclusive ranges**. Leave **Enabled** checked, then submit. The same field also accepts ranges such as `8120-8125` and comma-separated lists. | `troll zone add console-demo-zone --ports 8123` |
-| 2. Inspect the conflict. | The enabled zone lists the claim on 8123. Follow its link to the claim, or choose the **Zone conflicts** summary tile to see affected entries. | `troll zone list` or `troll list --drift` |
-| 3. Disable and remove the zone. | Choose **Disable** on your zone's row, review its label and ports, then click **Disable zone**. On that same zone, choose **Remove**, review the now-disabled policy, and confirm **Remove zone**. | In this private registry, confirm your zone's label and port with `troll zone list`, then run `troll zone disable console-demo-zone`. Read `troll zone list --json`, verify the disabled zone, and set `ZONE_TAG` to its current tag. Run `troll zone remove console-demo-zone --if-tag "$ZONE_TAG"`. |
+| 2. Inspect the conflict. | The enabled zone lists the claim on 8123 as a link, `Port 8123 · console-demo-web claim`, and the claim's entry shows **Zone conflict** with the zone's label as a link. Follow either link, or choose the **Zone conflicts** summary tile to see affected entries. | `troll zone list` or `troll list --drift` |
+| 3. Disable and remove the zone. | Choose **Disable** on your zone's entry, review its label and ports, then click **Disable zone**. On that same zone, choose **Remove**, review the now-disabled policy, and click **Remove zone**. | In this private registry, confirm your zone's label and port with `troll zone list`, then run `troll zone disable console-demo-zone`. Read `troll zone list --json`, verify the disabled zone, and set `ZONE_TAG` to its current tag. Run `troll zone remove console-demo-zone --if-tag "$ZONE_TAG"`. |
 
 Check that the demo claim is still registered after removing the zone.
 
 ## Sweep reclaimable leases
 
-In **Sweep**, click **Preview sweep**. Review the leases Troll would remove
-and the counts for kept overdue or unknown leases. Choose **Run sweep** only
+In **Sweep**, which is on the Console screen only, click **Preview sweep**. The
+**Sweep leases** dialog reads, for example, `Would remove 1 lease · 0 overdue
+kept · 0 unknown kept` and lists the leases Troll would remove. Choose **Run sweep** only
 if you manage every lease in the preview. The console sends the reviewed
 port, bind and `leased_at` for each lease and removes it only if that identity
 still matches and the lease is still reclaimable. An expired lease on a
@@ -212,8 +353,9 @@ Both sweep forms leave permanent claims and processes alone.
 ## Finish the walkthrough
 
 The demo claim still exists after the zone exercise. To release it in the
-console, choose **Release port** on your `console-demo-web` row, review its
-port, project and description in the dialog, then choose **Confirm removal**.
+console, choose **Release** on your `console-demo-web` entry (named `Release
+console-demo-web on port 8123`), review its port, project and description in
+the dialog, then choose **Confirm removal**.
 For terminal release, run `troll check 8123`, verify your permanent claim and
 set `TAG` to its current tag before running `troll release 8123 --if-tag "$TAG"`.
 The Python server and other processes keep running after release.
@@ -226,14 +368,19 @@ in its own terminal. The private registry stays available to the CLI.
 
 ## Recover a stale edit or refresh
 
-The console refreshes its tables every five seconds while the page is
-visible. Confirm you are on the console tab you want to pause, then use
-**Pause refresh** to pause its automatic polling. The service, other tabs
-and any open form stay active. **Resume refresh** restarts polling in that tab.
-An open form keeps its draft and original tag while the tables update.
-Successful changes refresh the tables even while polling is paused.
-If a refresh fails, the last successful rows stay visible and marked
-stale. Use **Retry** to fetch them again.
+The console reads the registry every five seconds while the page is visible,
+and again when the tab becomes visible. **Last refreshed** shows the time of
+the last successful read, and **Refresh now** reads at once. Confirm you are on
+the console tab you want to pause, then use **Pause refresh** to pause its
+automatic polling. The service, other tabs and any open form stay active, and
+**Refresh now** still reads. **Resume refresh** restarts polling in that tab.
+An open form keeps its draft and original tag while the entries update.
+Successful changes refresh the entries even while polling is paused.
+If a read fails, the last successful entries stay visible with dashed outlines,
+and a message reads, for example, `Could not refresh the registry. Showing
+stale data from the last successful refresh.` Use **Retry** to fetch them
+again. While the data is stale, opening an action first tries a fresh read and
+stops with a message if that read fails.
 
 If you see a message such as `entry tag for port 8123 is stale`, someone
 changed the entry after you opened the form. Troll refused the save and
@@ -246,6 +393,18 @@ entry and other forms alone. If the entry is gone, copy any draft text you
 need before closing the form. Closing it leaves the registry alone. On the
 command line, re-read the entry with `troll check` and use the fresh tag for
 the next edit.
+
+A confirmation for a release, a removal, a zone change or a sweep has no draft
+to keep, and it reads the registry again before it sends anything. If the
+target changed, the dialog shows the new details, lists the changes since your
+last review where it can, and keeps its confirm button disabled until you
+choose **Review updated details**. If the target is gone, the dialog says `The
+target is gone. Your draft is still in the form.` If a read fails, **Retry
+read** repeats it. If the connection fails while a request is in flight, the
+dialog says `The request outcome is uncertain`, reloads the registry and shows
+the current data to review before you try again. If the service reports that a
+change was saved but may not be durable yet, the banner says so and the
+registry is read again.
 
 ## Safety
 

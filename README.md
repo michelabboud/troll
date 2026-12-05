@@ -208,9 +208,9 @@ The file under a lock is the source of truth. The command line and MCP server wo
 
 ### The web console
 
-The console shows **Apps**, **Services and single claims**, **Leases and temporary stacks**, **Unregistered listeners**, and **Red zones**. Open a local app from its claim, change a claim in place, or set aside a range of ports. The [console guide](docs/guides/console.md) walks through a private registry in the browser and gives terminal commands for the same workflows.
+The console has two screens. **Console** lists **Claims** (**Apps**, and **Services and single claims**), **Leases**, **Listening with no claim**, **Red zones** and **Sweep**. **Apps and local ports** shows one section per project with its claims and leases. Both screens have summary tiles that filter, a search box, process-kind and listener-state filters, a choice of six colour themes and a Cards or List layout. Open a local app from its claim, change a claim in place, or set aside a range of ports. The [console guide](docs/guides/console.md) walks through a private registry in the browser and gives terminal commands for the same workflows.
 
-![Light Troll console showing the port summary and registry sections with their controls](docs/assets/console/console-light.png)
+![Troll console in the Daylight theme, Console screen, Cards layout: summary tiles, filters, an app, single claims and leases](docs/assets/console/console-light.png)
 
 ## Chapter 6 · The troll's oath
 
