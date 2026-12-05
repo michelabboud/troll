@@ -61,7 +61,30 @@ scope and its absence on a lease-only project, the group filter's context and
 match marks, the stack, component, project and zone jumps between screens,
 rows present in only one of the `/ports` and `/apps` reads, density and
 focus, project names such as `rows` against the page's static IDs, filters
-kept when a fragment names a removed entry, and Back under an open dialog. `LiveViewTests` releases the seeded claim from List through the live
+kept when a fragment names a removed entry, and Back under an open dialog. `SearchTests`, `SummaryTests` and `PresentationTests` in the same file cover
+the search box and the page's summary tiles. Search matches port, service or
+purpose, project, component, stack, claim owner or lease holder and process
+name, with every term required, and is checked on both screens. A test applies
+every pair of search, drift filter, process kind and listener state in both
+orders and compares the shown rows, the marked matches and the match summary
+with the intersection of the single filters; another checks that **Any
+listener state** clears only the listener state. The loading, incomplete-scan,
+stale, retry, empty and filtered-empty states are checked with a search
+typed. `SummaryTests` measures the five-minute urgency apart from the two-hour
+drift count (a lease at four minutes and one at ninety), and the zero-count ink.
+`PresentationTests` checks that a card and its controls do not move under the
+pointer on hover, that reduced motion leaves no transform, transition or
+animation, that controls keep text contrast, an edge and a focus outline in
+forced-colours mode, that every Tab stop on the Console and Apps screens shows
+focus, that List rows share a height and column positions with no horizontal
+overflow at three widths, that no listener is registered twice and the new
+controls work after two polls and in a paused tab, that the standalone leases
+have a labelled region, that action and dialog names include the bind on a
+shared port, and that **Release app** is offered only for a project in the
+apps read. `DenseTests` checks on the dense registry that no two write buttons
+share an accessible name on either screen. `LiveSummaryTests` compares the four
+drift counts on the page with `troll list --drift --json` on the same live
+registry. `LiveViewTests` releases the seeded claim from List through the live
 service. `LiveAppsTests` adds a lease to the seeded app, releases the app from
 the Apps screen and reads back that its claims are gone and its lease remains.
 

@@ -51,6 +51,7 @@ function saveTheme(value) {
 const byId = id => document.getElementById(id);
 const token = document.querySelector('meta[name="troll-token"]')?.content;
 const refreshToggle = byId("refresh-toggle");
+const searchInput = byId("search-filter");
 const kindSelect = byId("kind-filter");
 const listenerSelect = byId("listener-filter");
 const driftButtons = document.querySelectorAll("#drift-filters [data-drift]");
@@ -376,10 +377,31 @@ function registrySnapshot(ports, drift, apps, zones) {
   };
 }
 
+// The text a search can match for one row: its port, its service or purpose,
+// the project, component and stack it is shown under, its owner, and the
+// names of the processes listening on it. Each field is matched on its own, so
+// a term never matches across the end of one field and the start of the next.
+function searchFields(tier, row) {
+  const processes = (tier === "unregistered" ? [row] : row.listeners)
+    .flatMap(listener => listener.owners.map(owner => owner.name));
+  const own = tier === "unregistered" ? [] : tier === "permanent" ?
+    [row.project, row.component, row.service, row.claimed_by] :
+    [row.project, row.component, row.purpose, row.group, row.holder];
+  return [String(row.port), ...own, ...processes]
+    .filter(field => typeof field === "string" && field)
+    .map(field => field.toLowerCase());
+}
+
+// Whitespace-separated terms; a row matches when every term is in one of its fields.
+function searchTerms() {
+  return searchInput.value.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
 function matchingRows(now) {
   const { drift, permanent, ports } = snapshot;
   const kind = kindSelect.value;
   const listener = listenerSelect.value;
+  const terms = searchTerms();
   let keys;
   if (driftFilter === "listening_unclaimed") {
     keys = drift.listening_unclaimed.map(row => driftKey("unregistered", row));
@@ -400,10 +422,14 @@ function matchingRows(now) {
   const driftKeys = keys && new Set(keys);
   return {
     now,
-    filtered: Boolean(driftKeys) || kind !== "all" || listener !== "all",
+    filtered: Boolean(driftKeys) || kind !== "all" || listener !== "all" || terms.length > 0,
     matches(tier, row) {
       const state = tier === "unregistered" ? "listening" :
         (row.status === "listening" || row.status === "silent" ? row.status : "unknown");
+      if (terms.length) {
+        const fields = searchFields(tier, row);
+        if (!terms.every(term => fields.some(field => field.includes(term)))) return false;
+      }
       return (!driftKeys || driftKeys.has(driftKey(tier, row))) &&
         (listener === "all" || listener === state) &&
         (kind === "all" || listenerKinds(tier === "unregistered" ? [row] : row.listeners).includes(kind));
@@ -453,16 +479,52 @@ function renderRegistry(now = Date.now()) {
     if (ink) count.classList.toggle(ink, Boolean(snapshot && snapshot.drift.counts[key] > 0));
     node.disabled = !snapshot;
   }
+  renderSummary(now);
   if (!snapshot) return;
 
   const focused = captureRowFocus(document.activeElement);
   const match = matchingRows(now);
   if (screen === "apps") renderApps(match);
   else renderConsole(match);
+  renderMatchSummary(match);
 
   renderAccess();
   if (!active) restoreFocus(focused);
   revealPendingTarget();
+}
+
+// The headline figures come from the one /ports read: the claims and leases it
+// holds, and the distinct listening sockets in its scan. The four drift counts
+// come from /drift, which scans separately, and keep their own buttons.
+function renderSummary(now) {
+  const urgent = snapshot ? snapshot.ports.leases.filter(row => leaseTiming(row, now).warm).length : null;
+  const sockets = snapshot ? new Set([
+    ...snapshot.permanent.flatMap(row => row.listeners), ...snapshot.ports.leases.flatMap(row => row.listeners),
+    ...snapshot.ports.unregistered,
+  ].map(socket => socket.id)).size : null;
+  const unclaimed = snapshot ? new Set(snapshot.ports.unregistered.map(socket => socket.id)).size : null;
+  setText(byId("claims-held"), snapshot ? String(snapshot.permanent.length) : "—");
+  setText(byId("leases-held"), snapshot ? String(snapshot.ports.leases.length) : "—");
+  setText(byId("listening-now"), snapshot ? String(sockets) : "—");
+  // Urgency is the five-minute window, separate from the two-hour drift count.
+  const urgency = byId("leases-urgent");
+  setText(urgency, snapshot ? (urgent ? `${counted(urgent, "lease expires", "leases expire")} within five minutes` :
+    "No lease expires within five minutes") : "");
+  urgency.classList.toggle("urgent", urgent > 0);
+  setText(byId("listening-note"), snapshot ? (sockets ? `${unclaimed} of them ${unclaimed === 1 ? "holds" : "hold"} no claim` :
+    "No listening sockets in this scan") : "");
+}
+
+// Rows that match every filter, apart from the group and zone rows shown only
+// to keep their context in view.
+function renderMatchSummary(match) {
+  const { permanent, ports } = snapshot;
+  const matched = permanent.filter(row => match.matches("permanent", row)).length +
+    ports.leases.filter(row => match.matches("lease", row)).length +
+    ports.unregistered.filter(row => match.matches("unregistered", row)).length;
+  const context = registryRows.querySelectorAll(".entry").length - matched;
+  setText(byId("match-summary"), !match.filtered ? "" :
+    `${matched} matched` + (context > 0 ? ` · ${counted(context, "context row", "context rows")} shown` : ""));
 }
 
 const CONSOLE_PANELS = ["app-groups", "single-claim-rows", "lease-rows", "unregistered-rows", "zone-rows"];
@@ -480,7 +542,7 @@ function renderConsole(match) {
     .map(rows => stackPanel(rows, match));
   const soloLeases = ports.leases.filter(row => !row.group && match.matches("lease", row))
     .map(row => leaseEntry(row, false, match));
-  if (soloLeases.length) leasePanels.push(entryList(soloLeases));
+  if (soloLeases.length) leasePanels.push(standaloneLeases(soloLeases));
   const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerEntry);
   const zoneEntries = zones.filter(zone => !match.filtered || (snapshot.conflictsByZone.get(zone.label) ?? [])
     .some(({ tier, row }) => match.matches(tier, row))).map(zoneEntry);
@@ -563,7 +625,7 @@ function projectSection(project, permanent, leases, match) {
     const parts = [...groupBy(leases.filter(row => row.group), "group").values()]
       .map(rows => stackPanel(rows, match, true));
     const solo = leases.filter(row => !row.group).map(row => leaseEntry(row, true, match));
-    if (solo.length) parts.push(entryList(solo));
+    if (solo.length) parts.push(standaloneLeases(solo));
     section.append(projectPart(`apps-leases-${project}`, "Leases", parts));
   }
   return section;
@@ -588,6 +650,13 @@ function panels(id, children, match, empty) {
 // one class on #registry-rows and never rebuilds an entry.
 function entryList(entries) {
   return element("div", entries, "entries");
+}
+
+// Leases outside a stack share one labelled region, as the old table did.
+function standaloneLeases(entries) {
+  const region = element("section", [entryList(entries)]);
+  region.ariaLabel = "Standalone leases";
+  return region;
 }
 
 function entry(id, { label, port, name, notes, facts, actions, matched = false, kind }) {
@@ -628,13 +697,19 @@ function appPanel(rows, match) {
   const id = `app-group-${project}`;
   const listening = rows.filter(row => row.status === "listening").length;
   const count = rows.length === 1 ? "1 port" : `${rows.length} ports`;
-  return groupPanel(project, `${count} · ${listening} listening`, [
+  const actions = [
     screenLink(project, "apps", projectId(project), id),
     writeButton("Add components", `Add components to ${project}`, `add-${id}`, openAppAllocation, project,
       { icon: "add" }),
-    writeButton("Release app", `Release app ${project}`, `release-${id}`, openAppRelease, project,
-      { icon: "release", danger: true }),
-  ], rows.map(row => permanentEntry(row, true, match)), id, "h4");
+  ];
+  // Release app removes the server's member set: a project that /apps does not
+  // list yet has none, as on the Apps screen.
+  if (snapshot.appDetails.has(project)) {
+    actions.push(writeButton("Release app", `Release app ${project}`, `release-${id}`, openAppRelease, project,
+      { icon: "release", danger: true }));
+  }
+  return groupPanel(project, `${count} · ${listening} listening`, actions,
+    rows.map(row => permanentEntry(row, true, match)), id, "h4");
 }
 
 function stackPanel(rows, match, inProject = false) {
@@ -705,9 +780,18 @@ function writeButton(label, name, key, open, target, { icon: glyph, danger = fal
   return node;
 }
 
-// An entry's name gives its bind when another entry has the same port.
+// A name gives the bind when another allocation or listener has the same port,
+// so two targets on one port never share an entry, action or dialog name.
+function bindNote(row) {
+  return snapshot.sharedPorts.has(row.port) ? ` on ${row.bind}` : "";
+}
+
+function portLabel(row) {
+  return `port ${row.port}${bindNote(row)}`;
+}
+
 function onPort(row) {
-  return snapshot.sharedPorts.has(row.port) ? `on port ${row.port} on ${row.bind}` : `on port ${row.port}`;
+  return `on ${portLabel(row)}`;
 }
 
 function portBlock(row) {
@@ -764,7 +848,7 @@ function openLink(row, href) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.dataset.focusKey = `web-${rowId("permanent", row)}`;
-  link.ariaLabel = `Open ${name} on port ${row.port} (opens in a new tab)`;
+  link.ariaLabel = `Open ${name} ${onPort(row)} (opens in a new tab)`;
   return link;
 }
 
@@ -790,8 +874,8 @@ function permanentEntry(row, grouped, match) {
   const matched = grouped && match.filtered && match.matches("permanent", row);
   const notes = matchNotes([note(description), note(["Claimed by ", isolatedText(row.claimed_by)])], matched);
 
-  const target = row.component ? `${row.project} component ${row.component} on port ${row.port}` :
-    `${row.project} on port ${row.port}`;
+  const target = row.component ? `${row.project} component ${row.component} ${onPort(row)}` :
+    `${row.project} ${onPort(row)}`;
   const href = claimLink(row);
   const actions = href ? [openLink(row, href)] : [];
   if (!grouped) {
@@ -818,7 +902,7 @@ function leaseEntry(row, grouped, match) {
   const named = grouped && !row.component;
   const notes = matchNotes(named ? [note(holder)] : [note([isolatedText(row.purpose)]), note(holder)], matched);
   const name = grouped ? (row.component || row.purpose) : row.project;
-  const target = `lease on port ${row.port}`;
+  const target = `lease ${onPort(row)}`;
   return entry(id, {
     label: `${name} lease ${onPort(row)}`, port: portBlock(row), name: [isolatedText(name)], notes,
     facts: listenerFacts("lease", row, expiryFacts(row, match.now)),
@@ -844,18 +928,23 @@ function instant(value) {
   return typeof value === "string" ? Date.parse(value.replace(/(\.\d{3})\d+/, "$1")) : NaN;
 }
 
+// The core's lease state decides overdue and reclaimable; the local clock only
+// selects the five-minute urgency (the page's own, apart from the two-hour
+// window the drift count uses) and the meter colour.
+function leaseTiming(row, now) {
+  const seconds = (instant(row.expires_at) - now) / 1_000;
+  const settled = row.state === "overdue" || row.state === "reclaimable";
+  return { seconds, settled, warm: !settled && seconds > 0 && seconds < WARM_WINDOW_SECONDS };
+}
+
 function expiryFacts(row, now) {
   const block = element("div", undefined, "expiry");
   const expires = instant(row.expires_at);
-  const seconds = (expires - now) / 1_000;
+  const { seconds, settled, warm } = leaseTiming(row, now);
   const [unit, size] = RELATIVE_EXPIRY_UNITS.find(([, size]) => Math.abs(seconds) >= size) ??
     RELATIVE_EXPIRY_UNITS.at(-1);
   const relative = Number.isFinite(seconds) ? relativeTime.format(
     seconds < 0 ? Math.floor(seconds / size) : Math.ceil(seconds / size), unit) : "";
-  // The core's lease state decides overdue and reclaimable; the local clock
-  // only selects the urgency text and the meter colour.
-  const settled = row.state === "overdue" || row.state === "reclaimable";
-  const warm = !settled && seconds > 0 && seconds < WARM_WINDOW_SECONDS;
   const status = element("div", undefined, "state-line");
   if (row.state === "overdue") status.append(pill("Overdue", "warning"));
   else if (row.state === "reclaimable") status.append(pill("Reclaimable", "conflict"));
@@ -873,7 +962,7 @@ function expiryFacts(row, now) {
     meter.min = 0;
     meter.max = total;
     meter.value = Math.min(Math.max(seconds, 0), total);
-    meter.ariaLabel = `Time remaining on lease on port ${row.port}`;
+    meter.ariaLabel = `Time remaining on lease ${onPort(row)}`;
     meter.setAttribute("aria-valuetext", relative);
     meter.textContent = `${Math.round(meter.value / total * 100)}% of the lease remains`;
     block.append(meter);
@@ -974,13 +1063,14 @@ function revealPendingTarget() {
 function revealTarget(id) {
   const shown = node => registryRows.contains(node) && !node.closest("[hidden]");
   if (!shown(byId(id))) {
-    const filters = [driftFilter, kindSelect.value, listenerSelect.value];
+    const filters = [driftFilter, kindSelect.value, listenerSelect.value, searchInput.value];
     driftFilter = null;
     kindSelect.value = "all";
     listenerSelect.value = "all";
+    searchInput.value = "";
     renderRegistry();
     if (!shown(byId(id))) {
-      [driftFilter, kindSelect.value, listenerSelect.value] = filters;
+      [driftFilter, kindSelect.value, listenerSelect.value, searchInput.value] = filters;
       renderRegistry();
       return;
     }

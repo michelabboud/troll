@@ -321,22 +321,71 @@ section[id], article[id] { scroll-margin-block-start: 1rem; }
 .masthead-inner { padding-block: .75rem; min-height: 4rem; }
 .brand, .header-tools, .group-title { gap: .55rem; }
 .brand strong { font-size: 1.2rem; letter-spacing: -.045em; }
-.brand-mark { width: 1.6rem; height: 1.6rem; background: var(--accent-soft); border-radius: .35rem; display: grid; place-items: center; }
-.brand-mark::before { content: ""; width: .57rem; height: .57rem; transform: rotate(45deg); border: 2px solid var(--accent); border-radius: 2px; }
+/* The wordmark: three faces of a cube, drawn from the mark tokens. Decorative. */
+.cube {
+  position: relative;
+  display: block;
+  inline-size: 1.4rem;
+  block-size: 1.4rem;
+  margin-inline: .15rem;
+  flex: none;
+  transform-style: preserve-3d;
+  transform: rotateX(-22deg) rotateY(-34deg);
+}
+.cube i { position: absolute; inset: 0; border-radius: 2px; }
+.cube .top { background: var(--mark-top); transform: rotateX(90deg) translateZ(.7rem); }
+.cube .front { background: var(--mark-front); transform: translateZ(.7rem); }
+.cube .side { background: var(--mark-side); transform: rotateY(90deg) translateZ(.7rem); }
 .address { margin-inline-start: .3rem; padding-inline-start: .7rem; border-inline-start: 1px solid var(--rule); color: var(--muted); }
 .header-tools time { color: var(--text); font-variant-numeric: tabular-nums; }
 
 main { padding-block: 1.6rem 3rem; }
 main > h1 { margin-block-end: 1rem; }
 .screens { margin-block-end: .9rem; }
-.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; }
-.metric {
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; perspective: 1600px; }
+.stat {
   display: grid;
-  align-content: space-between;
-  gap: .5rem;
-  min-height: 6.15rem;
+  align-content: start;
+  gap: .3rem;
+  min-width: 0;
+  padding: .8rem .9rem;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: .75rem;
+  box-shadow: 0 1px 0 var(--highlight) inset, 0 18px 30px -24px rgb(0 0 0 / 55%);
+  transform: rotateX(2deg);
+  transform-origin: 50% 140%;
+  transition: box-shadow .25s ease;
+}
+/* The lift is a shadow and a ledge. The card and its controls never move, so a
+ * pointer at the edge of a card keeps the hover it started. */
+.stat:hover, .entry:hover { box-shadow: 0 1px 0 var(--highlight) inset, 0 3px 0 -1px var(--rule), 0 28px 40px -26px rgb(0 0 0 / 60%); }
+.stat-label { color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.stat-value .count { font-size: 1.9rem; line-height: 1.05; font-weight: 720; }
+.stat-note { min-height: 1.45em; color: var(--muted); font-size: 12px; }
+.stat-note.urgent { color: var(--warning); font-weight: 650; }
+.rack-frame { block-size: 2.1rem; overflow: hidden; }
+/* An isometric rack of slabs. Decorative: the heights are fixed. */
+.rack { display: flex; align-items: flex-end; gap: 4px; block-size: 1.9rem; transform: rotateX(54deg) rotateZ(-40deg); transform-origin: 8% 100%; }
+.rack i { display: block; inline-size: 10px; border-radius: 2px; background: linear-gradient(var(--mark-front), var(--mark-side)); box-shadow: 0 0 0 1px var(--surface); }
+.rack i:nth-child(1) { block-size: 30px; }
+.rack i:nth-child(2) { block-size: 22px; }
+.rack i:nth-child(3) { block-size: 27px; }
+.rack i:nth-child(4) { block-size: 14px; }
+.rack i:nth-child(5) { block-size: 24px; }
+.rack i:nth-child(6) { block-size: 19px; }
+.rack i:nth-child(7) { block-size: 29px; }
+.rack i:nth-child(8) { block-size: 11px; }
+/* The conflict count is its own headline: the button is the tile. */
+.stat-drift, .stat-drift:hover { padding: 0; background: none; border: 0; box-shadow: none; }
+.metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .6rem;
+  min-height: 2.2rem;
   text-align: start;
-  padding: .7rem .9rem;
+  padding: .3rem .6rem;
   background: var(--surface);
   border: 1px solid var(--control);
   border-radius: .45rem;
@@ -345,11 +394,28 @@ main > h1 { margin-block-end: 1rem; }
 }
 .metric:hover { border-color: var(--control); background: var(--band); }
 .metric-label { color: var(--muted); font-weight: 550; }
-.count { font-size: 1.75rem; line-height: 1.05; font-weight: 720; }
+.metric .count { font-size: 1.2rem; line-height: 1.2; font-weight: 720; }
+.stat-drift .metric {
+  flex-direction: column;
+  align-items: start;
+  justify-content: space-between;
+  min-height: 6.1rem;
+  padding: .7rem .9rem;
+  border-radius: .75rem;
+  box-shadow: 0 1px 0 var(--highlight) inset, 0 18px 30px -24px rgb(0 0 0 / 55%);
+  transition: box-shadow .25s ease;
+}
+.stat-drift:hover .metric { box-shadow: 0 1px 0 var(--highlight) inset, 0 3px 0 -1px var(--rule), 0 28px 40px -26px rgb(0 0 0 / 60%); }
+.stat-drift .metric .count { font-size: 1.9rem; line-height: 1.05; }
 .expire-ink { color: var(--warning); }
 .conflict-ink { color: var(--danger); }
 .toolbar { margin-block: .7rem 0; display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: .55rem; }
 .toolbar label { color: var(--muted); }
+.search-box { display: flex; align-items: center; flex: 1 1 18rem; gap: .55rem; }
+.search-box input { flex: 1 1 auto; min-inline-size: 0; min-height: 2.2rem; }
+.search-box input::placeholder { color: var(--muted); opacity: 1; }
+#search-hint { margin-block-start: .35rem; }
+#match-summary { margin-block-start: .2rem; min-height: 1.45em; font-weight: 650; }
 
 button, input, select, summary { font: inherit; }
 button, select, summary { cursor: pointer; }
@@ -438,9 +504,8 @@ button, select, summary { cursor: pointer; }
   box-shadow: 0 1px 0 var(--highlight) inset, 0 18px 30px -24px rgb(0 0 0 / 55%);
   transform: rotateX(2deg);
   transform-origin: 50% 140%;
-  transition: transform .25s ease, box-shadow .25s ease;
+  transition: box-shadow .25s ease;
 }
-.entry:hover { transform: translateY(-3px); box-shadow: 0 1px 0 var(--highlight) inset, 0 28px 40px -26px rgb(0 0 0 / 60%); }
 .entry-port { grid-area: port; display: grid; justify-items: start; align-content: start; gap: .3rem; }
 .entry-title { grid-area: title; min-width: 0; }
 .entry-name { font-weight: 650; overflow-wrap: anywhere; }
@@ -517,7 +582,8 @@ button, select, summary { cursor: pointer; }
   /* A List row keeps one height when it is focused: the port chip over the
    * bind, or two lines of name and notes, plus padding and the rule above. */
   block-size: calc(max(1.85rem + 12px * 1.35, 2.9rem) + .9rem + 1px);
-  grid-template-columns: 6.5rem minmax(0, 1.6fr) minmax(0, 3fr) auto;
+  /* The actions column has a fixed width, so rows with fewer buttons start every column in the same place. */
+  grid-template-columns: 6.5rem minmax(0, 1.6fr) minmax(0, 3fr) 10.5rem;
   grid-template-areas: "port title facts actions";
   align-items: start;
   gap: .2rem .9rem;
@@ -622,18 +688,25 @@ input[type="checkbox"] { inline-size: 1.12rem; block-size: 1.12rem; margin: 0; a
 
 @media (max-width: 47rem) {
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .search-box { flex-basis: 100%; }
   .list-view .entry { block-size: auto; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "port title" "facts facts" "actions actions"; }
   /* Narrow List rows show their whole values, so focus has nothing to disclose. */
   .list-view :is(.entry-name, .entry-notes, .entry-facts, .bind, .zone-ranges) { white-space: normal; overflow: visible; }
   .list-view .entry:focus-within::before { content: none; }
 }
+/* A flat, stationary layout: no transform, transition or animation. The cube
+ * keeps its front face and the rack its slabs, side by side. */
 @media (prefers-reduced-motion: reduce) {
-  .entry, .entry:hover { transform: none; transition: none; }
+  .entries, .summary { perspective: none; }
+  .entry, .stat, .stat-drift .metric, .rack, .cube, .cube :is(.top, .front, .side) { transform: none; transition: none; }
+  .cube { transform-style: flat; }
+  .cube :is(.top, .side) { display: none; }
 }
 @media (max-width: 27rem) {
   .form-grid { grid-template-columns: 1fr; }
   .masthead-inner { padding-block: .6rem; }
-  .metric { min-height: 5.55rem; padding: .6rem; }
+  .summary { grid-template-columns: minmax(0, 1fr); }
+  .stat-drift .metric { min-height: 4.6rem; }
 }
 
 [hidden] { display: none !important; }
@@ -697,4 +770,5 @@ dialog::backdrop { background: rgb(12 19 34 / 55%); }
   .lease-meter { appearance: auto; }
   .metric[aria-pressed="true"] .metric-label { text-decoration: underline; }
   .state::before { border: 2px solid currentColor; }
+  .cube i, .rack i { border: 1px solid CanvasText; }
 }
