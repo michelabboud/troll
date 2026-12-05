@@ -1,0 +1,517 @@
+"""The shared Cards / List renderer on the Console, in Chromium."""
+
+import re
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+
+from playwright.async_api import expect
+
+from fixture import CLAIM_PORT, LOOPBACK
+from test_console import CLAIM_PATH, PORTS, ConsoleTestCase, mutations_from
+
+
+DRIFT = "/api/v1/drift"
+APPS = "/api/v1/apps"
+ZONES = "/api/v1/zones"
+DENSITY_KEY = "troll.console.density"
+POLL_INTERVAL_MS = 5_000
+START = datetime(2026, 1, 1, 11, 59, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+LONG_SERVICE = "Archive " + "replication " * 9 + "שלום"
+LONG_DEPENDENTS = [f"dependent-project-{index}" for index in range(8)]
+LONG_CONTAINER = "long-values-container-" + "x" * 60
+
+
+def instant(offset):
+    return (NOW + timedelta(seconds=offset)).isoformat().replace("+00:00", "Z")
+
+
+def socket(port, identity, *, bind=LOOPBACK, kind="ours", owners=()):
+    return {"id": identity, "port": port, "bind": bind, "kind": kind,
+            "owners": [{"pid": pid, "name": name} for pid, name in owners]}
+
+
+def claim(port, project, service, *, status="listening", **fields):
+    row = {
+        "port": port, "bind": LOOPBACK, "project": project, "service": service, "role": "app",
+        "claimed_by": "fixture-user", "claimed": "2026-01-01", "tag": f"claim-{port}",
+        "status": status, "listeners": [socket(port, f"s{port}")] if status == "listening" else [],
+    }
+    row.update(fields)
+    return row
+
+
+def lease(port, project, purpose, *, leased, expires, state="active", **fields):
+    row = {
+        "port": port, "bind": LOOPBACK, "project": project, "purpose": purpose,
+        "holder": "fixture-lane", "tag": f"lease-{port}", "leased_at": instant(leased),
+        "expires_at": instant(expires), "state": state, "status": "silent", "listeners": [],
+    }
+    row.update(fields)
+    return row
+
+
+def synthetic_registry():
+    """Reads for every tier, detail and expiry case the Console renders."""
+    orchard = [
+        claim(41010, "orchard", "Orchard web", component="web", web={"scheme": "http", "path": "/"},
+              listeners=[socket(41010, "s41010", owners=[(4100, "orchard-web")])]),
+        claim(41011, "orchard", "Orchard worker", component="worker", status="silent"),
+        claim(41012, "orchard", "Orchard API", component="api", bind="::1", status=None,
+              web={"scheme": "https", "path": "/v1"}),
+    ]
+    for row in orchard[2:]:
+        del row["status"]
+    singles = [
+        claim(41020, "beacon", "Beacon dashboard", web={"scheme": "http", "path": "/"}),
+        claim(41021, "long-values", LONG_SERVICE, bind="0.0.0.0", status="silent",
+              web={"scheme": "http", "path": "/status//detail"}),
+        claim(41022, "lan-only", "Bound to one interface", bind="192.0.2.10",
+              web={"scheme": "http", "path": "/"}),
+        claim(41023, "malformed-web", "Unsupported web scheme", web={"scheme": "ftp", "path": "/"}),
+    ]
+    services = [
+        claim(41030, "harbor-db", "Harbor database", role="service", used_by=["orchard", "beacon"],
+              container="harbor-db-1"),
+        claim(41031, "long-dependents", "Shared cache", role="service", status="silent",
+              used_by=LONG_DEPENDENTS, container=LONG_CONTAINER),
+    ]
+    stack = [
+        lease(42020, "beacon", "Beacon preview", leased=-1800, expires=1800, component="frontend",
+              group="beacon-preview", group_tag="stack-tag-1"),
+        lease(42021, "beacon", "Beacon preview", leased=-1800, expires=1800, component="backend",
+              group="beacon-preview", group_tag="stack-tag-1"),
+    ]
+    solo_stack = [
+        lease(42030, "atlas", "Atlas soak", leased=-600, expires=3000, component="api",
+              group="atlas-soak", group_tag="stack-tag-2"),
+    ]
+    leases = [
+        lease(42010, "atlas", "Under five minutes", leased=-3300, expires=240, holder_pid=777),
+        lease(42011, "atlas", "Exactly five minutes", leased=-3300, expires=300),
+        lease(42012, "atlas", "One hour", leased=-3600, expires=3600),
+        lease(42013, "atlas", "Overdue", leased=-3600, expires=-60, state="overdue"),
+        lease(42014, "atlas", "Reclaimable", leased=-7200, expires=-600, state="reclaimable"),
+        lease(42015, "atlas", "State unknown", leased=-600, expires=600, state="unknown"),
+        lease(42016, "atlas", "Invalid interval", leased=1200, expires=600),
+        *stack, *solo_stack,
+    ]
+    unregistered = [
+        socket(43010, "501", kind="third-party", owners=[(48213, "node")]),
+        socket(43011, "502", kind="unknown"),
+    ]
+    lists = {"schema": 1, "complete": True, "skipped_rows": 0}
+    conflict = {"label": "legacy-range", "tier": "permanent", "port": 41020, "project": "beacon"}
+    permanent = orchard + singles
+    return {
+        PORTS: {**lists, "apps": permanent, "services": services, "leases": leases,
+                "unregistered": unregistered},
+        DRIFT: {
+            **lists, "listening_unclaimed": unregistered, "claimed_silent": [],
+            "leases_expiring": [], "zone_conflicts": [conflict],
+            "counts": {"listening_unclaimed": 2, "claimed_silent": 0, "leases_expiring": 0,
+                       "zone_conflicts": 1},
+        },
+        APPS: {"schema": 1, "apps": [{"app": "orchard", "tag": "app-orchard", "entries": orchard}]},
+        ZONES: {"schema": 1, "zones": [{
+            "label": "legacy-range", "enabled": True, "ports": ["41020", "42000-42009"],
+            "reason": "Old CI runners", "tag": "zone-tag",
+        }], "conflicts": [conflict]},
+    }
+
+
+# Hand references to the page so a later check can compare node identity.
+MARK_NODES = """() => {
+    const rows = document.getElementById('registry-rows');
+    window.viewNodes = {
+        entries: [...rows.querySelectorAll('.entry')],
+        controls: [...rows.querySelectorAll('[data-focus-key]')],
+        listeners: [...document.querySelectorAll('#unregistered-rows .entry')],
+    };
+    return window.viewNodes.entries.length;
+}"""
+
+SAME_NODES = """() => {
+    const rows = document.getElementById('registry-rows');
+    const now = {
+        entries: [...rows.querySelectorAll('.entry')],
+        controls: [...rows.querySelectorAll('[data-focus-key]')],
+        listeners: [...document.querySelectorAll('#unregistered-rows .entry')],
+    };
+    return Object.fromEntries(Object.entries(now).map(([name, nodes]) => [name,
+        nodes.length === window.viewNodes[name].length &&
+        nodes.every((node, index) => node === window.viewNodes[name][index])]));
+}"""
+
+UNIQUE_IDENTIFIERS = """() => {
+    const ids = [...document.querySelectorAll('[id]')].map(node => node.id);
+    const keys = [...document.querySelectorAll('[data-focus-key]')].map(node => node.dataset.focusKey);
+    return {ids: ids.length - new Set(ids).size, keys: keys.length - new Set(keys).size, controls: keys.length};
+}"""
+
+COUNT_MODALS = """() => {
+    window.modalOpens = 0;
+    const showModal = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function() {
+        window.modalOpens += 1;
+        return showModal.call(this);
+    };
+}"""
+
+
+def entry(page, entry_id):
+    return page.locator(f'[id="{entry_id}"]')
+
+
+class SyntheticViewTests(ConsoleTestCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.responses = synthetic_registry()
+
+    async def load(self, page, *, density=None, paused_clock=True):
+        async def respond(route):
+            if route.request.method != "GET":
+                await route.abort()
+                return
+            path = route.request.url.removeprefix(self.troll.origin)
+            await route.fulfill(json=self.responses[path])
+
+        await page.route(f"{self.troll.origin}/api/v1/**", respond)
+        if density:
+            await page.add_init_script(f'localStorage.setItem("{DENSITY_KEY}", "{density}")')
+        if paused_clock:
+            await page.clock.install(time=START)
+            await page.clock.pause_at(NOW)
+        else:
+            await page.clock.set_fixed_time(NOW)
+        await self.load_console(page)
+        await expect(page.locator(".entry").first).to_be_visible()
+
+    async def poll(self, page):
+        last_refresh = page.locator("#last-refresh")
+        previous = await last_refresh.get_attribute("datetime")
+        await page.clock.run_for(POLL_INTERVAL_MS)
+        await expect(last_refresh).not_to_have_attribute("datetime", previous)
+
+    async def test_density_toggle_keeps_nodes_and_makes_no_requests(self):
+        async with self.console_page() as page:
+            await self.load(page)
+            rows = page.locator("#registry-rows")
+            cards = page.get_by_role("button", name="Cards", exact=True)
+            list_button = page.get_by_role("button", name="List", exact=True)
+            await expect(rows).not_to_have_class("list-view")
+            await expect(cards).to_have_attribute("aria-pressed", "true")
+            await expect(list_button).to_have_attribute("aria-pressed", "false")
+            self.assertIsNone(await page.evaluate("key => localStorage.getItem(key)", DENSITY_KEY))
+            await page.evaluate(COUNT_MODALS)
+            entries = await page.evaluate(MARK_NODES)
+            self.assertGreaterEqual(entries, 20)
+            before = await page.evaluate(UNIQUE_IDENTIFIERS)
+            self.assertEqual((before["ids"], before["keys"]), (0, 0))
+
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            edit = page.get_by_role("button", name="Edit beacon on port 41020", exact=True)
+            for choice, toggle, other in (("list", list_button, cards), ("cards", cards, list_button)):
+                with self.subTest(density=choice, control="keyboard"):
+                    await toggle.focus()
+                    await page.keyboard.press("Enter")
+                    await expect(toggle).to_be_focused()
+                    await expect(toggle).to_have_attribute("aria-pressed", "true")
+                    await expect(other).to_have_attribute("aria-pressed", "false")
+                    if choice == "list":
+                        await expect(rows).to_have_class("list-view")
+                    else:
+                        await expect(rows).not_to_have_class("list-view")
+                    self.assertEqual(await page.evaluate("key => localStorage.getItem(key)", DENSITY_KEY), choice)
+                    self.assertEqual(await page.evaluate(SAME_NODES),
+                                     {"entries": True, "controls": True, "listeners": True})
+                    self.assertEqual(await page.evaluate(UNIQUE_IDENTIFIERS), before)
+
+                with self.subTest(density=choice, control="entry focus"):
+                    # A density change while an entry control holds focus leaves it there.
+                    await edit.focus()
+                    await page.evaluate("value => saveDensity(value)", "cards" if choice == "list" else "list")
+                    await page.evaluate("value => saveDensity(value)", choice)
+                    await expect(edit).to_be_focused()
+                    self.assertEqual(await page.evaluate(SAME_NODES),
+                                     {"entries": True, "controls": True, "listeners": True})
+
+                with self.subTest(density=choice, control="action wiring"):
+                    await edit.click()
+                    dialog = page.get_by_role("dialog")
+                    await expect(dialog).to_have_accessible_name("Edit claim on port 41020 · Beacon dashboard")
+                    await dialog.get_by_role("button", name="Cancel").click()
+                    await expect(dialog).to_be_hidden()
+                    await expect(edit).to_be_focused()
+                    self.assertEqual(await page.evaluate("() => window.modalOpens"),
+                                     1 if choice == "list" else 2)
+            self.assertEqual(requests, [])
+
+    async def test_density_persists_and_survives_denied_storage(self):
+        async with self.console_page() as page:
+            await self.load(page, density="list")
+            await expect(page.locator("#registry-rows")).to_have_class("list-view")
+            await expect(page.get_by_role("button", name="List", exact=True)).to_have_attribute("aria-pressed", "true")
+
+        async with self.console_page() as page:
+            await self.load(page)
+            await page.get_by_role("button", name="List", exact=True).click()
+            await page.reload()
+            await expect(page.locator(".entry").first).to_be_visible()
+            await expect(page.locator("#registry-rows")).to_have_class("list-view")
+            await expect(page.get_by_role("button", name="List", exact=True)).to_have_attribute("aria-pressed", "true")
+            await page.get_by_role("button", name="Cards", exact=True).click()
+            self.assertEqual(await page.evaluate("key => localStorage.getItem(key)", DENSITY_KEY), "cards")
+
+        for label, script in (
+            ("unknown value", f'localStorage.setItem("{DENSITY_KEY}", "dense")'),
+            ("denied read and write", """(() => {
+                Storage.prototype.getItem = function() { throw new DOMException('denied', 'SecurityError'); };
+                Storage.prototype.setItem = function() { throw new DOMException('denied', 'SecurityError'); };
+            })();"""),
+        ):
+            with self.subTest(storage=label):
+                async with self.console_page() as page:
+                    await page.add_init_script(script)
+                    await self.load(page)
+                    rows = page.locator("#registry-rows")
+                    await expect(rows).not_to_have_class("list-view")
+                    await page.get_by_role("button", name="List", exact=True).click()
+                    await expect(rows).to_have_class("list-view")
+                    await expect(page.locator("#last-refresh")).to_have_attribute("datetime", NOW.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+
+    async def test_entries_cover_tiers_details_and_links(self):
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            await self.load(page)
+            apps = page.locator("#app-groups")
+            group = apps.get_by_role("article", name="orchard", exact=True)
+            await expect(group.get_by_role("heading", level=4)).to_have_text("orchard")
+            await expect(group.locator(".group-title .small")).to_have_text("3 ports · 1 listening")
+            for name in ("Add components to orchard", "Release app orchard"):
+                await expect(group.get_by_role("button", name=name, exact=True)).to_be_visible()
+
+            # Open appears only on a permanent claim with valid web fields and an eligible bind.
+            links = {
+                "permanent-port-41010-127-0-0-1": ("Open web on port 41010 (opens in a new tab)", "http://127.0.0.1:41010/"),
+                "permanent-port-41012-__1": ("Open api on port 41012 (opens in a new tab)", "https://[::1]:41012/v1"),
+                "permanent-port-41020-127-0-0-1": ("Open beacon on port 41020 (opens in a new tab)", "http://127.0.0.1:41020/"),
+                "permanent-port-41021-0-0-0-0": ("Open long-values on port 41021 (opens in a new tab)",
+                                                 "http://127.0.0.1:41021/status//detail"),
+            }
+            for entry_id, (name, href) in links.items():
+                with self.subTest(open_link=entry_id):
+                    link = entry(page, entry_id).get_by_role("link", name=re.compile(r"^Open "))
+                    await expect(link).to_have_count(1)
+                    await expect(link).to_have_accessible_name(name)
+                    await expect(link).to_have_attribute("href", href)
+                    await expect(link).to_have_attribute("target", "_blank")
+                    await expect(link).to_have_attribute("rel", "noopener noreferrer")
+                    await expect(entry(page, entry_id).locator(".link-target")).to_have_text(href)
+            for entry_id in ("permanent-port-41011-127-0-0-1", "permanent-port-41022-192-0-2-10",
+                             "permanent-port-41023-127-0-0-1", "permanent-port-41030-127-0-0-1",
+                             "unregistered-socket-501", "lease-port-42020-127-0-0-1-" + instant(-1800)):
+                with self.subTest(no_open_link=entry_id):
+                    await expect(entry(page, entry_id)).to_be_visible()
+                    await expect(entry(page, entry_id).get_by_role("link", name=re.compile(r"^Open "))).to_have_count(0)
+                    await expect(entry(page, entry_id).locator(".link-target")).to_have_count(0)
+
+            component = entry(page, "permanent-port-41010-127-0-0-1")
+            await expect(component.locator(".port")).to_have_text("41010")
+            await expect(component.locator(".bind")).to_have_text(LOOPBACK)
+            await expect(component.locator(".entry-name")).to_have_text("web")
+            await expect(component.locator(".entry-notes")).to_contain_text("Orchard web · App")
+            await expect(component.locator(".entry-facts")).to_contain_text("orchard-web · PID 4100")
+            for name in ("Edit orchard component web on port 41010", "Remove component orchard component web on port 41010"):
+                await expect(component.get_by_role("button", name=name, exact=True)).to_be_visible()
+            await expect(entry(page, "permanent-port-41011-127-0-0-1").locator(".state")).to_have_text("Silent")
+            await expect(entry(page, "permanent-port-41012-__1").locator(".state")).to_have_text("Listener unknown")
+
+            single = entry(page, "permanent-port-41020-127-0-0-1")
+            await expect(single.locator(".state")).to_have_text(["Listening", "Zone conflict"])
+            await expect(single.get_by_role("link", name="legacy-range", exact=True)).to_be_visible()
+            for name in ("Add components to beacon", "Edit beacon on port 41020", "Release beacon on port 41020"):
+                await expect(single.get_by_role("button", name=name, exact=True)).to_be_visible()
+
+            service = entry(page, "permanent-port-41030-127-0-0-1")
+            await expect(service.locator(".entry-notes")).to_contain_text("Harbor database · Service")
+            await expect(service.locator(".entry-facts")).to_contain_text("Used by orchard, beacon")
+            await expect(service.locator(".entry-facts")).to_contain_text("Container harbor-db-1")
+            release = service.get_by_role("button", name="Release harbor-db on port 41030", exact=True)
+            await expect(release).to_have_class("button icon-action danger")
+            await expect(release.locator("svg")).to_have_attribute("aria-hidden", "true")
+            await expect(release.locator(".action-label")).to_have_text("Release")
+
+            stacks = page.locator("#lease-rows")
+            for group_id, members in (("beacon-preview", (42020, 42021)), ("atlas-soak", (42030,))):
+                with self.subTest(stack=group_id):
+                    stack = stacks.locator(".group").filter(has=page.locator(f'[id="stack-group-{group_id}"]'))
+                    await expect(stack.locator(".entry")).to_have_count(len(members))
+                    for name in (f"Renew stack {group_id}", f"Release stack {group_id}"):
+                        await expect(stack.get_by_role("button", name=name, exact=True)).to_be_visible()
+                    for port in members:
+                        for verb in ("Edit", "Renew", "Release"):
+                            await expect(stack.get_by_role("button", name=f"{verb} lease on port {port}", exact=True)).to_be_visible()
+
+            await stacks.get_by_role("button", name="Renew lease on port 42021", exact=True).click()
+            dialog = page.get_by_role("dialog")
+            await expect(dialog).to_have_accessible_name("Renew lease on port 42021")
+            await expect(dialog.locator("#dialog-scope")).to_contain_text("backend")
+            await dialog.get_by_role("button", name="Cancel").click()
+
+            listener = entry(page, "unregistered-socket-501")
+            await expect(listener.locator(".entry-name")).to_have_text("node")
+            await expect(listener.locator(".entry-notes")).to_have_text("Process kind · Third-party")
+            await expect(listener.locator(".state")).to_have_text("Listening")
+            await expect(listener.get_by_role("button")).to_have_count(1)
+            await expect(listener.get_by_role("button")).to_have_accessible_name(
+                f"Claim unregistered port 43010 on {LOOPBACK}")
+            await expect(entry(page, "unregistered-socket-502").locator(".entry-name")).to_have_text("Unknown process")
+
+            zone = entry(page, "zone-row-legacy-range")
+            await expect(zone.locator(".zone-ranges")).to_have_text("41020, 42000-42009")
+            for name in ("Edit zone legacy-range", "Disable zone legacy-range", "Remove zone legacy-range"):
+                await expect(zone.get_by_role("button", name=name, exact=True)).to_be_visible()
+            await zone.get_by_role("link", name="Port 41020 · beacon claim").click()
+            await expect(single).to_be_focused()
+            self.assertEqual(writes, [])
+
+    async def test_long_values_are_disclosed_in_both_layouts(self):
+        async with self.console_page() as page:
+            await self.load(page)
+            claimed = entry(page, "permanent-port-41021-0-0-0-0")
+            shared = entry(page, "permanent-port-41031-127-0-0-1")
+            notes = claimed.locator(".entry-notes")
+            facts = shared.locator(".entry-facts")
+            dependents = ", ".join(LONG_DEPENDENTS)
+            await expect(notes).to_contain_text(LONG_SERVICE)
+            await expect(notes.locator("bdi").first).to_have_attribute("dir", "auto")
+            await expect(facts).to_contain_text(f"Used by {dependents}")
+            await expect(facts).to_contain_text(f"Container {LONG_CONTAINER}")
+            clipped = "node => node.scrollWidth > node.clientWidth + 1"
+            for node in (notes, facts):
+                self.assertFalse(await node.evaluate(clipped))
+
+            await page.get_by_role("button", name="List", exact=True).click()
+            for node, owner, opener in (
+                (notes, claimed, "Edit long-values on port 41021"),
+                (facts, shared, "Edit long-dependents on port 41031"),
+            ):
+                with self.subTest(value=await owner.get_attribute("id")):
+                    await page.mouse.move(0, 0)
+                    await page.locator("main > h1").click()
+                    await expect(node).to_have_css("text-overflow", "ellipsis")
+                    self.assertTrue(await node.evaluate(clipped))
+                    await owner.get_by_role("button", name=opener, exact=True).focus()
+                    await expect(node).to_have_css("white-space", "normal")
+                    self.assertFalse(await node.evaluate(clipped))
+                    await expect(node).to_be_in_viewport()
+
+    async def test_lease_expiry_and_meter_edges(self):
+        async with self.console_page() as page:
+            await self.load(page)
+            leases = {row["port"]: row for row in self.responses[PORTS]["leases"]}
+
+            def lease_entry(port):
+                return entry(page, f"lease-port-{port}-127-0-0-1-{leases[port]['leased_at']}")
+
+            for port, pills, total, remaining, warm in (
+                (42010, ["Expires within 5 minutes"], 3540, 240, True),
+                (42011, ["Expiring soon"], 3600, 300, False),
+                (42012, ["Expiring soon"], 7200, 3600, False),
+                (42013, ["Overdue"], 3540, 0, False),
+                (42014, ["Reclaimable"], 6600, 0, False),
+                (42015, ["Lease state unknown"], 1200, 600, False),
+                (42016, ["Expiring soon"], None, None, False),
+            ):
+                with self.subTest(lease=port):
+                    node = lease_entry(port)
+                    expiry = node.locator(".expiry")
+                    await expect(expiry.locator(".state")).to_have_text(pills)
+                    time = expiry.locator("time")
+                    await expect(time).to_have_text(leases[port]["expires_at"])
+                    await expect(time).to_have_attribute("datetime", leases[port]["expires_at"])
+                    meter = expiry.get_by_role("meter")
+                    if total is None:
+                        await expect(meter).to_have_count(0)
+                        await expect(expiry).to_contain_text("Time remaining unavailable")
+                        continue
+                    await expect(meter).to_have_accessible_name(f"Time remaining on lease on port {port}")
+                    self.assertEqual(await meter.evaluate("node => [node.min, node.max, node.value]"),
+                                     [0, total, remaining])
+                    if warm:
+                        await expect(meter).to_have_class("lease-meter warm")
+                    else:
+                        await expect(meter).to_have_class("lease-meter")
+
+            # The next render recalculates from the clock: 5:00 becomes 4:55 and turns warm.
+            await self.poll(page)
+            meter = lease_entry(42011).get_by_role("meter")
+            await expect(meter).to_have_class("lease-meter warm")
+            self.assertEqual(await meter.evaluate("node => node.value"), 295)
+            await expect(lease_entry(42011).locator(".expiry .state")).to_have_text("Expires within 5 minutes")
+            # Past expiry the meter empties. Only the core's lease state labels it overdue.
+            await page.clock.run_for(POLL_INTERVAL_MS * 61)
+            await expect(lease_entry(42010).locator(".expiry .state")).to_have_count(0)
+            meter = lease_entry(42010).get_by_role("meter")
+            await expect(meter).to_have_class("lease-meter")
+            self.assertEqual(await meter.evaluate("node => node.value"), 0)
+
+    async def test_keyboard_focus_after_poll_modal_close_and_target_removal(self):
+        async with self.console_page() as page:
+            await self.load(page)
+            edit = page.get_by_role("button", name="Edit beacon on port 41020", exact=True)
+            await edit.focus()
+            await page.evaluate("() => { window.focusedBeforePoll = document.activeElement; }")
+            await self.poll(page)
+            await expect(edit).to_be_focused()
+            self.assertFalse(await page.evaluate("() => window.focusedBeforePoll.isConnected"))
+
+            await page.keyboard.press("Enter")
+            dialog = page.get_by_role("dialog")
+            await expect(dialog).to_be_visible()
+            await page.keyboard.press("Escape")
+            await expect(dialog).to_be_hidden()
+            await expect(edit).to_be_focused()
+
+            await page.get_by_role("button", name="List", exact=True).click()
+            renew = page.get_by_role("button", name="Renew lease on port 42012", exact=True)
+            await renew.focus()
+            await page.keyboard.press("Enter")
+            await expect(dialog).to_have_accessible_name("Renew lease on port 42012")
+            await dialog.get_by_role("button", name="Cancel").click()
+            await expect(renew).to_be_focused()
+
+            self.responses[PORTS]["leases"] = [
+                row for row in self.responses[PORTS]["leases"] if row["port"] != 42012]
+            await self.poll(page)
+            await expect(renew).to_have_count(0)
+            await expect(page.locator("#leases-heading")).to_be_focused()
+
+
+class LiveViewTests(ConsoleTestCase):
+    async def test_list_view_release_keeps_the_live_request_path(self):
+        status, port = self.http(f"{PORTS}/{CLAIM_PORT}")
+        self.assertEqual(status, 200)
+        seeded, = port["permanent"]
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            await self.load_console(page)
+            await page.get_by_role("button", name="List", exact=True).click()
+            await expect(page.locator("#registry-rows")).to_have_class("list-view")
+            dialog = await self.open_release(page)
+            await expect(dialog.locator("#dialog-scope > p")).to_contain_text(
+                "Anything listening on this port keeps running. Troll never stops or signals it.")
+            async with page.expect_response(lambda reply: reply.request.method == "DELETE") as sent:
+                await dialog.get_by_role("button", name="Confirm removal").click()
+            reply = await sent.value
+            self.assertEqual(urlsplit(reply.url).path, CLAIM_PATH)
+            self.assertEqual(await reply.request.header_value("if-match"), seeded["tag"])
+            await expect(page.locator("#action-result")).to_contain_text("Claim released.")
+            self.assertEqual(writes, [("DELETE", CLAIM_PATH)])
+            self.assertEqual(self.registered_services(), [])
+            await expect(page.locator("#registry-rows")).to_have_class("list-view")
+            await expect(page.locator("#single-claims .panel.empty")).to_have_text(
+                "No single claims. Claim a port to register it.")
+

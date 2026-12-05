@@ -23,7 +23,6 @@ THEMES = (
 SYSTEM_DEFAULTS = {"light": "daylight", "dark": "slate"}
 UNRENDERED_PAIRS = (
     "Accent text on canvas (the skip link paints its own surface; other links are inside panels)",
-    "Accent edge on band for an open Actions menu (the menus are in table rows)",
 )
 INITIAL_TIME = "2026-01-01T00:01:00Z"
 REFRESH_TIME = "2026-01-01T00:02:00Z"
@@ -105,6 +104,28 @@ READ_PAINT = r"""(node, {kind, pseudo, tokens}) => {
 }"""
 
 
+# Chromium's getComputedStyle reports the host element for meter
+# pseudo-elements, so read the fill and track tokens from the shipped rules and
+# resolve them on the root, as the page paints them.
+READ_METER = r"""(node, warm) => {
+    const fill = warm ? '.lease-meter.warm::-webkit-meter-optimum-value' : '.lease-meter::-webkit-meter-optimum-value';
+    const rules = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]);
+    const token = selector => {
+        const rule = rules.find(rule => rule.selectorText === selector);
+        const match = /^var\(--([a-z-]+)\)$/.exec(rule?.style.getPropertyValue('background') ?? '');
+        if (!match) throw new Error(`No token background for ${selector}`);
+        return match[1];
+    };
+    const tokens = [token(fill), token('.lease-meter::-webkit-meter-bar')];
+    const root = getComputedStyle(document.documentElement);
+    const canvas = document.createElement('canvas').getContext('2d');
+    return {tokens, warm: node.classList.contains('warm'), colours: tokens.map(name => {
+        canvas.fillStyle = root.getPropertyValue('--' + name).trim();
+        return [1, 3, 5].map(index => parseInt(canvas.fillStyle.slice(index, index + 2), 16) / 255);
+    })};
+}"""
+
+
 def composite(ink, ground):
     """Return the sRGB colour of an RGBA layer over an opaque RGB ground."""
     alpha = ink[3]
@@ -179,6 +200,21 @@ class Measurements:
             self.failures.append(f"{pair}: ground {background} differs from --{ground} {expected_ground}")
         return result
 
+    async def take_meter(self, pair, node, *, warm, ink):
+        await expect(node).to_be_visible()
+        paint = await node.evaluate(READ_METER, warm)
+        if paint["warm"] != warm:
+            self.failures.append(f"{pair}: meter warm state is {paint['warm']}")
+        if paint["tokens"] != [ink, "band"]:
+            self.failures.append(f"{pair}: meter paints --{paint['tokens'][0]} on --{paint['tokens'][1]}")
+        foreground, background = paint["colours"]
+        result = Result(self.palette, pair, contrast(foreground, background), NON_TEXT_MINIMUM)
+        self.rows.append(result)
+        self.colours.append((pair, tuple(foreground), tuple(background)))
+        if not result.passed:
+            self.failures.append(result.row())
+        return result
+
 
 def same_colour(first, second):
     # The floating-point canvas fallback can introduce half-float rounding.
@@ -203,7 +239,10 @@ def palette_responses(claim, *, positive=False):
     ports["apps"] = [component, silent_claim]
     expires_at = "2026-01-01T01:00:00Z" if positive else "2026-01-02T00:00:00Z"
     lease = dict(ports["leases"][0], expires_at=expires_at)
-    ports["leases"] = [lease]
+    # A second lease expires under five minutes after both render times: its meter is warm.
+    warm = dict(ports["leases"][1], status="silent", leased_at="2026-01-01T00:00:00Z",
+                expires_at="2026-01-01T00:05:30Z")
+    ports["leases"] = [lease, warm]
     drift["complete"] = False
     drift["skipped_rows"] = 1
     drift["claimed_silent"] = [dict(silent_claim, tier="permanent")]
@@ -328,6 +367,13 @@ class PaletteTests(ConsoleTestCase):
         await take("Masthead address on surface", page.locator("#listening-address"), ink="muted")
         await take("Theme picker text", picker, ink="text", ground="button")
         await take("Theme picker edge / masthead", picker, "outer edge")
+        cards = page.get_by_role("button", name="Cards", exact=True)
+        await expect(cards).to_have_attribute("aria-pressed", "true")
+        await take("Pressed layout text / fill", cards, ink="accent-text", ground="accent-fill")
+        await take("Pressed layout edge / canvas", cards, "outer edge", ink="accent-text")
+        await cards.hover()
+        await take("Pressed layout text / hover fill", cards, ink="accent-text", ground="accent-hover")
+        await page.mouse.move(0, 0)
         await take("Listener picker edge / canvas", listener, "outer edge")
         await keyboard_focus(page, listener)
         await take("Listener picker focus / canvas", listener, "focus")
@@ -375,8 +421,8 @@ class PaletteTests(ConsoleTestCase):
 
     async def check_matched_row(self, page, checks):
         take = checks.take
-        component = page.locator("#app-groups tbody tr")
-        claim_rows = page.locator("#single-claim-rows tbody tr")
+        component = page.locator("#app-groups .entry")
+        claim_rows = page.locator("#single-claim-rows .entry")
         link = component.get_by_role("link", name=re.compile(r"^Open frontend on port"))
         live = component.get_by_text("Listening", exact=True)
         quiet = claim_rows.get_by_text("Silent", exact=True)
@@ -387,9 +433,17 @@ class PaletteTests(ConsoleTestCase):
         await take("Conflict pill", component.get_by_text("Zone conflict", exact=True), ink="danger", ground="danger-bg")
         await take("Expiry pill", page.get_by_text("Expiring soon", exact=True), ink="warning", ground="warning-bg")
         await take("Claim bind on surface", claim_rows.locator(".bind"), ink="muted", ground="surface")
-        await take("Claim text on surface", claim_rows.locator(".port"), ink="text", ground="surface")
-        await take("Column heading on band", page.locator("#single-claim-rows thead th").first, ink="muted", ground="band")
+        await take("Claim text on surface", claim_rows.locator(".entry-name"), ink="text", ground="surface")
+        await take("Port chip text", claim_rows.locator(".port"), ink="chip-ink", ground="chip-a")
+        await take("Group summary on band", page.locator("#app-groups .group-title .small"), ink="muted", ground="band")
+        await take("Group name on band", page.locator("#app-groups .group-title h4"), ink="text", ground="band")
         await take("Open link on surface", link, ink="accent", ground="surface")
+        await take("Open link edge / surface", link, "outer edge", ink="control")
+        meters = page.locator("#lease-rows meter")
+        await expect(meters).to_have_count(2)
+        await checks.take_meter("Lease meter fill / track", meters.first, warm=False, ink="accent")
+        await checks.take_meter("Warm lease meter fill / track", meters.last, warm=True, ink="warning")
+        await take("Lease meter edge / surface", meters.first, "outer edge", ink="control", ground="surface")
 
         header = page.locator("#app-groups .group-head")
         add_components = header.get_by_role("button", name=re.compile(r"^Add components to"))
@@ -401,22 +455,27 @@ class PaletteTests(ConsoleTestCase):
         await listener.select_option("listening")
         await expect(claim_rows).to_have_count(0)
         await expect(component.get_by_text("Matches filter", exact=True)).to_be_visible()
-        await take("Matched row text", component.locator(".port"), ink="text", ground="accent-soft")
+        await take("Matched row text", component.locator(".entry-name"), ink="text", ground="accent-soft")
         await take("Matched row bind", component.locator(".bind"), ink="muted", ground="accent-soft")
         await take("Open link in matched row", link, ink="accent", ground="accent-soft")
-        summary = component.locator("details.menu > summary")
-        await take("Matched row menu edge / row", summary, "outer edge", ink="control")
-        await keyboard_focus(page, summary)
-        await take("Matched row menu focus / row", summary, "focus")
-        await summary.click()
-        open_summary = component.locator("details.menu[open] > summary")
-        # Move the pointer onto the summary after the table has laid out the open menu.
-        await open_summary.hover()
-        hovered_summary = open_summary.and_(page.locator(":hover"))
-        await take("Open menu edge / hover fill", hovered_summary, "inner edge", ink="accent", ground="soft")
+        await take("Open link edge / matched row", link, "outer edge", ink="control", ground="accent-soft")
+        edit = component.get_by_role("button", name=re.compile(r"^Edit "))
+        await take("Matched row action edge / row", edit, "outer edge", ink="control")
+        await keyboard_focus(page, edit)
+        await take("Matched row action focus / row", edit, "focus")
+
+        # List hides entry action words until hover or keyboard focus shows them.
+        await page.get_by_role("button", name="List", exact=True).click()
+        label = edit.locator(".action-label")
         await page.mouse.move(0, 0)
-        await take("Open menu edge / resting fill", open_summary, "inner edge", ink="accent", ground="button")
-        await open_summary.click()
+        await page.locator("main > h1").click()
+        await expect(label).to_be_hidden()
+        await keyboard_focus(page, edit)
+        await expect(label).to_have_text("Edit")
+        await take("List action label / tooltip", label, ink="text", ground="surface")
+        await take("List action label edge / tooltip", label, "inner edge", ink="control", ground="surface")
+        await take("List matched row text", component.locator(".entry-name"), ink="text", ground="accent-soft")
+        await page.get_by_role("button", name="Cards", exact=True).click()
         await listener.select_option("silent")
         await expect(component).to_have_count(0)
         await expect(claim_rows.locator(".port")).to_have_text(str(CLAIM_PORT))

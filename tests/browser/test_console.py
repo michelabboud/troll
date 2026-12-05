@@ -209,9 +209,7 @@ class LiveReleaseTests(ConsoleTestCase):
         await self.load_console(page)
         await page.get_by_role("button", name="Pause refresh").click()
 
-    async def open_target_release(self, page, opener, *, menu=None):
-        if menu:
-            await page.get_by_label(f"Actions for {menu}", exact=True).click()
+    async def open_target_release(self, page, opener):
         await page.get_by_role("button", name=opener, exact=True).click()
         return page.get_by_role("dialog")
 
@@ -236,23 +234,23 @@ class LiveReleaseTests(ConsoleTestCase):
         before = self.troll.registry_bytes()
 
         app_ports = [row["port"] for row in entries]
-        for kind, opener, menu, title, ports, description in (
-            ("component", f"Remove component {component_target}", component_target,
+        for kind, opener, title, ports, description in (
+            ("component", f"Remove component {component_target}",
              f"Remove component {RELEASE_COMPONENT}", [port],
              f"Remove the {RELEASE_COMPONENT} component of {RELEASE_APP} on port {port} "
              f"from the registry. {SINGLE_PORT_EFFECT}"),
-            ("shared service", f"Release {SHARED_PROJECT} on port {SHARED_PORT}", None,
+            ("shared service", f"Release {SHARED_PROJECT} on port {SHARED_PORT}",
              f"Release port {SHARED_PORT} · {SHARED_SERVICE}", [SHARED_PORT],
              f"Remove the shared service claim for {SHARED_SERVICE} on port {SHARED_PORT} "
              f"from the registry. {SINGLE_PORT_EFFECT} Review its dependent projects below."),
-            ("app", f"Release app {RELEASE_APP}", None,
+            ("app", f"Release app {RELEASE_APP}",
              f"Release app {RELEASE_APP}", app_ports,
              f"Remove {len(entries)} claims for {RELEASE_APP} from the registry. {LISTED_PORTS_EFFECT}"),
-            ("lease", f"Release {lease_target}", lease_target,
+            ("lease", f"Release {lease_target}",
              f"Release lease on port {solo['port']}", [solo["port"]],
              f"Remove the lease for {LEASE_PROJECT} on port {solo['port']} "
              f"from the registry. {SINGLE_PORT_EFFECT}"),
-            ("stack", f"Release stack {group}", None,
+            ("stack", f"Release stack {group}",
              f"Release stack {group}", [row["port"] for row in leases if row.get("group") == group],
              f"Remove all leases in stack {group} from the registry. {LISTED_PORTS_EFFECT}"),
         ):
@@ -260,7 +258,7 @@ class LiveReleaseTests(ConsoleTestCase):
                 async with self.console_page() as page:
                     writes = mutations_from(page)
                     await self.load_paused_console(page)
-                    dialog = await self.open_target_release(page, opener, menu=menu)
+                    dialog = await self.open_target_release(page, opener)
                     await expect(dialog).to_have_accessible_name(title)
                     await expect_release_description(dialog, description)
                     listed = dialog.locator("#dialog-scope > ul > li")
@@ -279,7 +277,7 @@ class LiveReleaseTests(ConsoleTestCase):
         target = f"lease on port {port}"
         async with self.console_page() as page:
             await self.load_paused_console(page)
-            dialog = await self.open_target_release(page, f"Release {target}", menu=target)
+            dialog = await self.open_target_release(page, f"Release {target}")
             request = await self.confirm_release(page, dialog, "Release lease", f"/api/v1/leases/{port}")
             self.assertEqual(await request.header_value("if-match"), solo["tag"])
             self.assertEqual(parse_qs(urlsplit(request.url).query), {"leased_at": [solo["leased_at"]]})
@@ -569,10 +567,10 @@ class RouteControlledConsoleTests(ConsoleTestCase):
 
             listener_filter = page.get_by_label("Listener", exact=True)
             registered = (
-                ("#single-claim-rows tbody", 47010),
-                ("#lease-rows tbody", 47110),
+                ("#single-claim-rows", 47010),
+                ("#lease-rows", 47110),
             )
-            unregistered = page.locator("#unregistered-rows tbody tr")
+            unregistered = page.locator("#unregistered-rows .entry")
             for state, label, offsets, observed in (
                 ("listening", "Listening", [0], 3),
                 ("silent", "Silent", [1], 0),
@@ -584,12 +582,13 @@ class RouteControlledConsoleTests(ConsoleTestCase):
                         rows = page.locator(selector)
                         ports = [str(base_port + offset) for offset in offsets]
                         await expect(rows.locator(".port")).to_have_text(ports)
-                        await expect(rows.locator(".state")).to_have_text([label] * len(offsets))
+                        await expect(rows.locator(".entry-facts > .state-line .state")).to_have_text(
+                            [label] * len(offsets))
                     await expect(unregistered).to_have_count(observed)
 
             await listener_filter.select_option("all")
             for selector, _ in registered:
-                await expect(page.locator(f"{selector} tr")).to_have_count(6)
+                await expect(page.locator(f"{selector} .entry")).to_have_count(6)
             await expect(unregistered).to_have_count(3)
 
             drift = page.get_by_role("button", name=re.compile(r"^Listening unclaimed"))

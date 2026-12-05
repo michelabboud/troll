@@ -1212,6 +1212,12 @@ themePicker.addEventListener("change", () => {
   themePicker.value = saveTheme(themePicker.value);
 });
 
+readDensity();
+for (const node of densityButtons) {
+  node.prepend(icon(node.dataset.density));
+  node.addEventListener("click", () => saveDensity(node.dataset.density));
+}
+
 for (const node of driftButtons) {
   node.addEventListener("click", () => {
     driftFilter = driftFilter === node.dataset.drift ? null : node.dataset.drift;

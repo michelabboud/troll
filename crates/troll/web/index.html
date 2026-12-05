@@ -75,6 +75,10 @@
         <option value="silent">Silent</option>
         <option value="unknown">Listener unknown</option>
       </select>
+      <div id="density" class="segmented" role="group" aria-label="Layout">
+        <button class="button" type="button" data-density="cards" aria-pressed="true">Cards</button>
+        <button class="button" type="button" data-density="list" aria-pressed="false">List</button>
+      </div>
     </div>
 
     <p id="loading-status" class="banner" role="status">Loading registry…</p>
@@ -92,25 +96,30 @@
     <p id="action-result" class="banner" role="status"></p>
 
     <div id="registry-rows">
-      <section id="apps" class="registry-section" aria-labelledby="apps-heading">
+      <section id="claims" class="registry-section" aria-labelledby="claims-heading">
         <header class="section-head">
-          <h2 id="apps-heading" tabindex="-1">Apps</h2>
-          <button id="reserve-app" class="button primary" type="button" data-write disabled>Reserve app</button>
+          <h2 id="claims-heading" tabindex="-1">Claims</h2>
         </header>
-        <div id="app-groups" class="panels"></div>
-      </section>
+        <section id="apps" class="registry-group" aria-labelledby="apps-heading">
+          <header class="section-head">
+            <h3 id="apps-heading" tabindex="-1">Apps</h3>
+            <button id="reserve-app" class="button primary" type="button" data-write disabled>Reserve app</button>
+          </header>
+          <div id="app-groups" class="panels"></div>
+        </section>
 
-      <section id="single-claims" class="registry-section" aria-labelledby="services-heading">
-        <header class="section-head">
-          <h2 id="services-heading" tabindex="-1">Services and single claims</h2>
-          <button id="claim-port" class="button" type="button" data-write disabled>Claim port</button>
-        </header>
-        <div id="single-claim-rows" class="panels"></div>
+        <section id="single-claims" class="registry-group" aria-labelledby="services-heading">
+          <header class="section-head">
+            <h3 id="services-heading" tabindex="-1">Services and single claims</h3>
+            <button id="claim-port" class="button" type="button" data-write disabled>Claim port</button>
+          </header>
+          <div id="single-claim-rows" class="panels"></div>
+        </section>
       </section>
 
       <section id="leases" class="registry-section" aria-labelledby="leases-heading">
         <header class="section-head">
-          <h2 id="leases-heading" tabindex="-1">Leases and temporary stacks</h2>
+          <h2 id="leases-heading" tabindex="-1">Leases</h2>
           <div class="actions">
             <button id="take-lease" class="button" type="button" data-write disabled>Take lease</button>
             <button id="take-stack" class="button" type="button" data-write disabled>Take stack</button>
@@ -121,7 +130,7 @@
 
       <section id="unregistered" class="registry-section" aria-labelledby="unregistered-heading">
         <header class="section-head">
-          <h2 id="unregistered-heading" tabindex="-1">Unregistered listeners</h2>
+          <h2 id="unregistered-heading" tabindex="-1">Listening with no claim</h2>
         </header>
         <div id="unregistered-rows" class="panels"></div>
       </section>
