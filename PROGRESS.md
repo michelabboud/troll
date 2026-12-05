@@ -45,3 +45,4 @@
 | 5 release | R1-B12 lease and stack release bound to the reviewed scope; R1-B3 palette guard rejects unquoted `url()` (batch R1 blocking findings present on main) | done 2026-12-05; task deep review holds | `checkpoint/0.0.86` |
 | 5 release | plan revision: rows 1.3 and 3.2, the rmcp note, the two `If-Match` DELETEs (planner patch) | done 2026-12-05 | `checkpoint/0.0.87` |
 | 5 release | R1-B12F follow-ups: filtered-listing `group_tag` test, JSON guide corrections, task review record | done 2026-12-05 | `checkpoint/0.0.88` |
+| 5 release | G2-4 timing check: a generated 1,000-entry registry, timed load and locked update, limits about 15× the debug medians (gate G2 finding 4) | done 2026-12-05; not ruled until the gate re-runs | `checkpoint/0.0.89` |

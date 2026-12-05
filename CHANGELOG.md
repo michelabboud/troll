@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.0.89 — 2026-12-05
+
+Release review (gate G2) finding 4: the 1,000-entry timing check the
+maintainer approved for task 4.1 on 2026-11-29.
 
 ### Tests
 
