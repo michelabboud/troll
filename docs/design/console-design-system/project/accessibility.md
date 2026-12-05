@@ -15,8 +15,8 @@ The artboard supplies the danger ink and tinted hover ground for release
 openers. The confirmation uses its filled destructive pair in every enabled
 state and adds an underline on hover. The focus outline sits outside the
 button on the adjacent dialog surface. Operable edges use `control` by default.
-The pressed metric and open menu use accent ink at their edges, as does the
-hovered primary action, and the pressed layout button. Card and list
+The pressed metric uses accent ink at its edges, as do the hovered primary
+action and the pressed layout button. Card and list
 dividers use the decorative `rule`. The lease meter's fill is measured against
 its track, which carries a `control` edge.
 
@@ -38,6 +38,7 @@ its track, which carries a `control` edge.
 | `accent` on `surface` | Links and dialog summary | 4.5 | 6.81 | 7.47 | 8.00 | 7.47 | 6.16 | 5.88 |
 | `accent` on `canvas` | Links on the page | 4.5 | 8.05 | 8.48 | 9.58 | 6.90 | 5.48 | 5.35 |
 | `accent` on `accent-soft` | Links in matched rows | 4.5 | 6.64 | 6.84 | 7.31 | 6.49 | 5.20 | 4.95 |
+| `accent` on `soft` | Hovered Open link | 4.5 | 7.35 | 7.87 | 8.72 | 7.28 | 5.88 | 5.59 |
 | `accent-text` on `accent-fill` | Primary and pressed layout | 4.5 | 6.64 | 6.84 | 7.31 | 6.49 | 5.20 | 4.95 |
 | `accent-text` on `accent-hover` | Hovered primary and layout | 4.5 | 4.81 | 5.20 | 4.96 | 5.96 | 4.86 | 4.58 |
 | `warning` on `surface` | Positive expiry counts | 4.5 | 8.59 | 9.01 | 8.35 | 5.93 | 6.75 | 6.26 |
@@ -65,7 +66,7 @@ its track, which carries a `control` edge.
 | `accent` on `band` | Lease meter fill on its track | 3.0 | 7.35 | 7.87 | 8.72 | 7.28 | 5.88 | 5.59 |
 | `warning` on `band` | Warm lease meter fill on its track | 3.0 | 9.27 | 9.49 | 9.11 | 5.77 | 6.46 | 5.95 |
 | `accent-text` on `canvas` | Hovered primary and layout edge | 3.0 | 8.05 | 8.48 | 9.58 | 6.90 | 5.48 | 5.35 |
-| `accent-text` on `surface` | Hovered primary edge in dialog | 3.0 | 6.81 | 7.47 | 8.00 | 7.47 | 6.16 | 5.88 |
+| `accent-text` on `surface` | Hovered primary edge on a card or dialog | 3.0 | 6.81 | 7.47 | 8.00 | 7.47 | 6.16 | 5.88 |
 | `live` on `surface` | Success banner indicator | 3.0 | 8.75 | 8.95 | 8.78 | 5.33 | 5.89 | 6.38 |
 | `focus` on `canvas` | Focus on the page | 3.0 | 8.05 | 8.48 | 9.58 | 6.90 | 5.48 | 5.35 |
 | `focus` on `surface` | Focus on a card or dialog | 3.0 | 6.81 | 7.47 | 8.00 | 7.47 | 6.16 | 5.88 |

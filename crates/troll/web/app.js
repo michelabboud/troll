@@ -18,13 +18,6 @@ const DRIFT_INK = { leases_expiring: "expire-ink", zone_conflicts: "conflict-ink
 const APPS_URL = "/api/v1/apps";
 const ZONES_URL = "/api/v1/zones";
 const SWEEP_URL = "/api/v1/sweep";
-const HEADINGS = {
-  "app-groups": "apps-heading",
-  "single-claim-rows": "services-heading",
-  "lease-rows": "leases-heading",
-  "unregistered-rows": "unregistered-heading",
-  "zone-rows": "zones-heading",
-};
 
 const THEME_KEY = "troll.console.theme";
 const THEMES = new Set(["slate", "graphite", "harbor", "daylight", "meridian", "parchment"]);
@@ -482,6 +475,7 @@ function entryList(entries) {
 function entry(id, { label, port, name, notes, facts, actions, matched = false }) {
   const node = element("article", undefined, matched ? "entry match" : "entry");
   node.id = id;
+  node.dataset.focusKey = id;
   node.tabIndex = -1;
   node.ariaLabel = label;
   const title = element("div", undefined, "entry-title");
@@ -644,7 +638,8 @@ function permanentDetails(row, href) {
 }
 
 function matchNotes(notes, matched) {
-  if (matched) notes.push(element("span", "Matches filter", "row-note match-note"));
+  // First, so List's one-line ellipsis cannot clip it.
+  if (matched) notes.unshift(element("span", "Matches filter", "row-note match-note"));
   return notes;
 }
 
@@ -724,8 +719,10 @@ function expiryFacts(row, now) {
   if (row.state === "overdue") status.append(pill("Overdue", "warning"));
   else if (row.state === "reclaimable") status.append(pill("Reclaimable", "conflict"));
   else if (row.state === "unknown") status.append(pill("Lease state unknown", "quiet"));
+  // An unknown lease still gets the time pills: the drift count of leases
+  // expiring within two hours includes leases in every state.
   if (warm) status.append(pill("Expires within 5 minutes", "warning"));
-  else if (!settled && row.state !== "unknown" && seconds > 0 && seconds <= EXPIRING_WINDOW_SECONDS) {
+  else if (!settled && seconds > 0 && seconds <= EXPIRING_WINDOW_SECONDS) {
     status.append(pill("Expiring soon", "warning"));
   }
   if (status.hasChildNodes()) block.append(status);

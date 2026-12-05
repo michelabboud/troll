@@ -31,7 +31,7 @@ def socket(port, identity, *, bind=LOOPBACK, kind="ours", owners=()):
             "owners": [{"pid": pid, "name": name} for pid, name in owners]}
 
 
-def claim(port, project, service, *, status="listening", **fields):
+def claim(port, project, service, *, status: str | None = "listening", **fields):
     row = {
         "port": port, "bind": LOOPBACK, "project": project, "service": service, "role": "app",
         "claimed_by": "fixture-user", "claimed": "2026-01-01", "tag": f"claim-{port}",
@@ -69,6 +69,10 @@ def synthetic_registry():
         claim(41022, "lan-only", "Bound to one interface", bind="192.0.2.10",
               web={"scheme": "http", "path": "/"}),
         claim(41023, "malformed-web", "Unsupported web scheme", web={"scheme": "ftp", "path": "/"}),
+        claim(41024, "wildcard", "Bound to every IPv6 address", bind="::", status="silent",
+              web={"scheme": "http", "path": "/"}),
+        claim(41025, "double-slash", "Path with a leading double slash", status="silent",
+              web={"scheme": "http", "path": "//attacker.example/x"}),
     ]
     services = [
         claim(41030, "harbor-db", "Harbor database", role="service", used_by=["orchard", "beacon"],
@@ -94,6 +98,7 @@ def synthetic_registry():
         lease(42014, "atlas", "Reclaimable", leased=-7200, expires=-600, state="reclaimable"),
         lease(42015, "atlas", "State unknown", leased=-600, expires=600, state="unknown"),
         lease(42016, "atlas", "Invalid interval", leased=1200, expires=600),
+        lease(42017, "atlas", "State unknown, under five minutes", leased=-600, expires=240, state="unknown"),
         *stack, *solo_stack,
     ]
     unregistered = [
@@ -149,6 +154,23 @@ UNIQUE_IDENTIFIERS = """() => {
     return {ids: ids.length - new Set(ids).size, keys: keys.length - new Set(keys).size, controls: keys.length};
 }"""
 
+COUNT_LISTENERS = """() => {
+    window.listenersAdded = 0;
+    const add = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function(...args) {
+        window.listenersAdded += 1;
+        return add.apply(this, args);
+    };
+}"""
+
+# The CSP forbids inline styles and handlers; the renderer must not set them at runtime.
+INLINE_ATTRIBUTES = """() => {
+    const rows = document.getElementById('registry-rows');
+    return [rows, ...rows.querySelectorAll('*')].flatMap(node => [...node.attributes]
+        .filter(attribute => attribute.name === 'style' || attribute.name.startsWith('on'))
+        .map(attribute => `${node.id || node.localName} ${attribute.name}`));
+}"""
+
 COUNT_MODALS = """() => {
     window.modalOpens = 0;
     const showModal = HTMLDialogElement.prototype.showModal;
@@ -190,6 +212,7 @@ class SyntheticViewTests(ConsoleTestCase):
     async def poll(self, page):
         last_refresh = page.locator("#last-refresh")
         previous = await last_refresh.get_attribute("datetime")
+        self.assertIsNotNone(previous)
         await page.clock.run_for(POLL_INTERVAL_MS)
         await expect(last_refresh).not_to_have_attribute("datetime", previous)
 
@@ -203,7 +226,9 @@ class SyntheticViewTests(ConsoleTestCase):
             await expect(cards).to_have_attribute("aria-pressed", "true")
             await expect(list_button).to_have_attribute("aria-pressed", "false")
             self.assertIsNone(await page.evaluate("key => localStorage.getItem(key)", DENSITY_KEY))
+            self.assertEqual(await page.evaluate(INLINE_ATTRIBUTES), [])
             await page.evaluate(COUNT_MODALS)
+            await page.evaluate(COUNT_LISTENERS)
             entries = await page.evaluate(MARK_NODES)
             self.assertGreaterEqual(entries, 20)
             before = await page.evaluate(UNIQUE_IDENTIFIERS)
@@ -213,6 +238,7 @@ class SyntheticViewTests(ConsoleTestCase):
             page.on("request", lambda request: requests.append(request.url))
             edit = page.get_by_role("button", name="Edit beacon on port 41020", exact=True)
             for choice, toggle, other in (("list", list_button, cards), ("cards", cards, list_button)):
+                listeners = await page.evaluate("() => window.listenersAdded")
                 with self.subTest(density=choice, control="keyboard"):
                     await toggle.focus()
                     await page.keyboard.press("Enter")
@@ -236,6 +262,8 @@ class SyntheticViewTests(ConsoleTestCase):
                     await expect(edit).to_be_focused()
                     self.assertEqual(await page.evaluate(SAME_NODES),
                                      {"entries": True, "controls": True, "listeners": True})
+                    self.assertEqual(await page.evaluate("() => window.listenersAdded"), listeners)
+                    self.assertEqual(await page.evaluate(INLINE_ATTRIBUTES), [])
 
                 with self.subTest(density=choice, control="action wiring"):
                     await edit.click()
@@ -299,6 +327,9 @@ class SyntheticViewTests(ConsoleTestCase):
                 "permanent-port-41020-127-0-0-1": ("Open beacon on port 41020 (opens in a new tab)", "http://127.0.0.1:41020/"),
                 "permanent-port-41021-0-0-0-0": ("Open long-values on port 41021 (opens in a new tab)",
                                                  "http://127.0.0.1:41021/status//detail"),
+                "permanent-port-41024-__": ("Open wildcard on port 41024 (opens in a new tab)", "http://[::1]:41024/"),
+                "permanent-port-41025-127-0-0-1": ("Open double-slash on port 41025 (opens in a new tab)",
+                                                   "http://127.0.0.1:41025//attacker.example/x"),
             }
             for entry_id, (name, href) in links.items():
                 with self.subTest(open_link=entry_id):
@@ -309,6 +340,7 @@ class SyntheticViewTests(ConsoleTestCase):
                     await expect(link).to_have_attribute("target", "_blank")
                     await expect(link).to_have_attribute("rel", "noopener noreferrer")
                     await expect(entry(page, entry_id).locator(".link-target")).to_have_text(href)
+                    self.assertEqual(await link.evaluate("node => new URL(node.href).host"), urlsplit(href).netloc)
             for entry_id in ("permanent-port-41011-127-0-0-1", "permanent-port-41022-192-0-2-10",
                              "permanent-port-41023-127-0-0-1", "permanent-port-41030-127-0-0-1",
                              "unregistered-socket-501", "lease-port-42020-127-0-0-1-" + instant(-1800)):
@@ -422,8 +454,9 @@ class SyntheticViewTests(ConsoleTestCase):
                 (42012, ["Expiring soon"], 7200, 3600, False),
                 (42013, ["Overdue"], 3540, 0, False),
                 (42014, ["Reclaimable"], 6600, 0, False),
-                (42015, ["Lease state unknown"], 1200, 600, False),
+                (42015, ["Lease state unknown", "Expiring soon"], 1200, 600, False),
                 (42016, ["Expiring soon"], None, None, False),
+                (42017, ["Lease state unknown", "Expires within 5 minutes"], 840, 240, True),
             ):
                 with self.subTest(lease=port):
                     node = lease_entry(port)
@@ -457,6 +490,47 @@ class SyntheticViewTests(ConsoleTestCase):
             meter = lease_entry(42010).get_by_role("meter")
             await expect(meter).to_have_class("lease-meter")
             self.assertEqual(await meter.evaluate("node => node.value"), 0)
+
+    async def test_entry_focus_survives_a_poll(self):
+        async with self.console_page() as page:
+            await self.load(page)
+            beacon = entry(page, "permanent-port-41020-127-0-0-1")
+            await entry(page, "zone-row-legacy-range").get_by_role("link", name="Port 41020 · beacon claim").click()
+            await expect(beacon).to_be_focused()
+            await page.evaluate("() => { window.focusedBeforePoll = document.activeElement; }")
+            await self.poll(page)
+            await expect(beacon).to_be_focused()
+            self.assertFalse(await page.evaluate("() => window.focusedBeforePoll.isConnected"))
+
+            # In List a click on a row's text focuses the row and discloses its values.
+            await page.get_by_role("button", name="List", exact=True).click()
+            claimed = entry(page, "permanent-port-41021-0-0-0-0")
+            notes = claimed.locator(".entry-notes")
+            clipped = "node => node.scrollWidth > node.clientWidth + 1"
+            self.assertTrue(await notes.evaluate(clipped))
+            await notes.click()
+            await expect(claimed).to_be_focused()
+            await expect(notes).to_have_css("white-space", "normal")
+            await self.poll(page)
+            await expect(claimed).to_be_focused()
+            await expect(notes).to_have_css("white-space", "normal")
+            self.assertFalse(await notes.evaluate(clipped))
+
+    async def test_list_keeps_the_match_marker_visible(self):
+        async with self.console_page() as page:
+            await self.load(page)
+            await page.get_by_label("Listener", exact=True).select_option("listening")
+            await page.get_by_role("button", name="List", exact=True).click()
+            component = entry(page, "permanent-port-41010-127-0-0-1")
+            await expect(component).to_have_class("entry match")
+            marker = component.locator(".entry-notes .match-note")
+            await expect(marker).to_have_text("Matches filter")
+            # The marker ends inside the notes box, before any ellipsis.
+            self.assertTrue(await marker.evaluate("""node => {
+                const box = node.parentElement.getBoundingClientRect();
+                const own = node.getBoundingClientRect();
+                return own.width > 0 && own.left >= box.left && own.right <= box.right;
+            }"""))
 
     async def test_keyboard_focus_after_poll_modal_close_and_target_removal(self):
         async with self.console_page() as page:
