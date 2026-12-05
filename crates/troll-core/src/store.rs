@@ -92,17 +92,25 @@ impl Store {
     /// read and validate under the lock, treating a missing registry as empty
     /// only when there is no backup. The first call may create the lock file.
     pub fn load(&self) -> Result<Registry, StoreError> {
-        // A trailing separator makes symlink_metadata follow the last link.
-        match self.home.components().as_path().symlink_metadata() {
-            Ok(_) => {}
-            Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                return Ok(Registry::default());
+        let home = match fs::canonicalize(&self.home) {
+            Ok(home) => home,
+            Err(mut source) => {
+                if source.kind() == io::ErrorKind::NotFound {
+                    // Strip trailing separators before inspecting the final entry itself.
+                    match self.home.components().as_path().symlink_metadata() {
+                        Ok(_) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            return Ok(Registry::default());
+                        }
+                        Err(error) => source = error,
+                    }
+                }
+                return Err(io_error(&self.home, "inspect registry home", source));
             }
-            Err(source) => return Err(io_error(&self.home, "inspect registry home", source)),
-        }
-        let _lock = self.acquire_lock()?;
+        };
+        let _lock = self.acquire_lock(&home)?;
         let (registry, _) =
-            self.read_current(&self.home.join(REGISTRY_FILE), &self.home.join(BACKUP_FILE))?;
+            self.read_current(&home.join(REGISTRY_FILE), &home.join(BACKUP_FILE))?;
         Ok(registry)
     }
 
@@ -120,9 +128,11 @@ impl Store {
         &self,
         change: impl FnOnce(&mut Registry) -> Result<T, E>,
     ) -> Result<T, UpdateError<E>> {
-        let _lock = self.acquire_lock()?;
-        let path = self.home.join(REGISTRY_FILE);
-        let backup = self.home.join(BACKUP_FILE);
+        let home = fs::canonicalize(&self.home)
+            .map_err(|source| io_error(&self.home, "inspect registry home", source))?;
+        let _lock = self.acquire_lock(&home)?;
+        let path = home.join(REGISTRY_FILE);
+        let backup = home.join(BACKUP_FILE);
         let (mut registry, previous) = self.read_current(&path, &backup)?;
         let result = change(&mut registry).map_err(UpdateError::Operation)?;
         #[cfg(test)]
@@ -131,23 +141,23 @@ impl Store {
             registry.schema = SCHEMA_VERSION;
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
-        self.write(&path, &backup, &registry, previous.as_ref())?;
+        self.write(&home, &path, &backup, &registry, previous.as_ref())?;
         Ok(result)
     }
 
-    fn acquire_lock(&self) -> Result<File, StoreError> {
-        let metadata = fs::metadata(&self.home)
-            .map_err(|source| io_error(&self.home, "inspect registry home", source))?;
+    fn acquire_lock(&self, home: &Path) -> Result<File, StoreError> {
+        let metadata =
+            fs::metadata(home).map_err(|source| io_error(home, "inspect registry home", source))?;
         if !metadata.is_dir() {
             return Err(io_error(
-                &self.home,
+                home,
                 "use registry home",
                 io::Error::new(io::ErrorKind::NotADirectory, "expected a directory"),
             ));
         }
 
         // Keep this inode across updates. File releases the lock on drop.
-        let path = self.home.join(LOCK_FILE);
+        let path = home.join(LOCK_FILE);
         regular_file_metadata(&path)?;
         let lock = OpenOptions::new()
             .read(true)
@@ -223,6 +233,7 @@ impl Store {
 
     fn write(
         &self,
+        home: &Path,
         path: &Path,
         backup: &Path,
         registry: &Registry,
@@ -238,10 +249,10 @@ impl Store {
 
         let text = format!("{HEADER}{body}");
         check_update_state(path, backup, previous.is_some())?;
-        let directory = File::open(&self.home)
-            .map_err(|source| io_error(&self.home, "open registry home for sync", source))?;
+        let directory = File::open(home)
+            .map_err(|source| io_error(home, "open registry home for sync", source))?;
         let permissions = previous.map(|previous| &previous.permissions);
-        let next = write_temp(&self.home, text.as_bytes(), permissions)?;
+        let next = write_temp(home, text.as_bytes(), permissions)?;
 
         #[cfg(test)]
         self.at_test_point(TestPoint::AfterRegistryStaged);
@@ -249,7 +260,7 @@ impl Store {
         self.check_interruption(WriteFault::BeforeBackup, &next.path)?;
 
         let staged_backup = previous
-            .map(|previous| write_temp(&self.home, previous.text.as_bytes(), permissions))
+            .map(|previous| write_temp(home, previous.text.as_bytes(), permissions))
             .transpose()?;
         // Recheck before publishing either file. Recovery uses this same lock.
         check_update_state(path, backup, previous.is_some())?;
@@ -258,11 +269,7 @@ impl Store {
             staged_backup.replace(backup, "replace registry backup")?;
             // Persist the backup's directory entry before replacing the primary.
             directory.sync_all().map_err(|source| {
-                io_error(
-                    &self.home,
-                    "sync registry home after replacing backup",
-                    source,
-                )
+                io_error(home, "sync registry home after replacing backup", source)
             })?;
         }
 

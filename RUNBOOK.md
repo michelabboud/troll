@@ -18,8 +18,9 @@ path. The replacement retains other supported settings. A service already
 running keeps the settings it loaded at launch, so editing `config.toml` —
 `registry_home` included — reaches that service only on its next start. What
 *is* re-read while it runs is the filesystem under the path it already holds:
-every registry access resolves that path again, so a symlink repointed along
-it redirects a later sweep with no configuration change at all (see the
+each registry operation resolves that path once, when the operation starts,
+and a symlink repointed along it redirects the next operation, a later sweep
+included, with no configuration change (see the
 [sweep note](#activate-a-systemd-user-service)).
 The wizard's unit question is **Background service — write a systemd user unit
 for troll serve?**, and it reads the same whether or not a unit is already
@@ -213,9 +214,8 @@ For a restart, also verify the running target using the
 
 **Sweeping is not a one-off at launch:** the service keeps sweeping on its
 configured interval, the first one a full interval after startup. Each
-registry access resolves the configured path again rather than holding the
-directory opened at startup, so that path must stay stable for the service's
-lifetime.
+registry operation resolves the configured path once, when the operation
+starts, rather than holding the directory opened at startup.
 
 ### Stop a systemd user service
 
@@ -303,11 +303,9 @@ page source and request headers.
    `http://127.0.0.1:<port>/` from the status file. A `--port` override can
    make it different from `service_port` in `config.toml`.
 
-The canonical path in `serve.status` is sampled at startup. The store reopens
-the configured path on each access. Mutations and automatic sweeps depend on
-that path still resolving to the intended registry, including through any
-symlinks. Verify that the configured path is stable before making changes or
-leaving the automatic sweep running.
+The canonical path in `serve.status` is sampled at startup. Each store
+operation resolves the configured path once when it starts, following any
+symlinks, and uses the resolved directory for the rest of that operation.
 
 If any check is inconclusive or the registry differs, ask the operator which
 instance serves your registry. Independent instances require distinct state

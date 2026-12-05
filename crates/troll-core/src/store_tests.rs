@@ -689,7 +689,7 @@ fn independent_handle_times_out_then_succeeds_after_release() {
     let home = TestHome::new();
     let first = home.store();
     let second = home.store().with_lock_timeout(SHORT_TIMEOUT);
-    let lock = first.acquire_lock().unwrap();
+    let lock = first.acquire_lock(&home.0).unwrap();
     let start = Instant::now();
     let result = second.update::<(), Infallible>(|_| panic!("lock contention reached closure"));
     let elapsed = start.elapsed();
@@ -1069,6 +1069,66 @@ mod unix {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
     use super::*;
+
+    #[test]
+    fn repointed_home_does_not_redirect_update_after_change() {
+        assert_repointed_home_does_not_redirect_update(TestPoint::AfterChange);
+    }
+
+    #[test]
+    fn repointed_home_does_not_redirect_update_after_registry_staged() {
+        assert_repointed_home_does_not_redirect_update(TestPoint::AfterRegistryStaged);
+    }
+
+    fn assert_repointed_home_does_not_redirect_update(point: TestPoint) {
+        let original = TestHome::new();
+        original.seed(INITIAL_REGISTRY.as_bytes());
+        let other = TestHome::new();
+        other.seed(b"schema = 2\n");
+        let other_registry = fs::read(other.registry()).unwrap();
+        let other_backup = fs::read(other.backup()).unwrap();
+
+        let parent = TestHome::new();
+        let link = parent.0.join("registry-home");
+        symlink(&original.0, &link).unwrap();
+        let replacement = parent.0.join("replacement");
+        symlink(&other.0, &replacement).unwrap();
+
+        let mut store = Store::new(&link);
+        let (entered, release) = pause_at(&mut store, point);
+        let result = thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                store.update(|registry| {
+                    registry.permanent[0].service = "updated service".into();
+                    Ok::<_, Infallible>(())
+                })
+            });
+            entered.recv_timeout(LOCK_TEST_LIMIT).unwrap();
+            let repoint = fs::rename(&replacement, &link);
+            release.send(()).unwrap();
+            let result = writer.join().unwrap();
+            repoint.unwrap();
+            result
+        });
+
+        let registry_unchanged = fs::read(other.registry()).unwrap() == other_registry;
+        let backup_unchanged = fs::read(other.backup()).unwrap() == other_backup;
+        assert!(
+            registry_unchanged && backup_unchanged,
+            "{point:?} changed the second home's bytes (registry unchanged: {registry_unchanged}, \
+             backup unchanged: {backup_unchanged}). Update result: {result:?}"
+        );
+        if result.is_ok() {
+            assert_eq!(
+                original.store().load().unwrap().permanent[0].service,
+                "updated service"
+            );
+            assert_eq!(
+                fs::read(original.backup()).unwrap(),
+                INITIAL_REGISTRY.as_bytes()
+            );
+        }
+    }
 
     #[test]
     fn missing_registry_with_a_dangling_backup_symlink_refuses_access() {
