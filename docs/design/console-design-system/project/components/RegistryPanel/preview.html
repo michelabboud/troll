@@ -1,99 +1,290 @@
-<!-- @dsCard group="Data" height=400 width=940 subtitle="An app group: header, port rows, empty state" -->
-<div style="padding:14px">
-  <div class="panels">
-    <article class="panel" aria-label="stagecoach">
-      <header class="group-head">
-        <div class="group-title">
-          <h3>stagecoach</h3>
-          <span class="small">3 ports · 2 listening</span>
-        </div>
-        <div class="actions">
-          <button class="button" type="button">Add components</button>
-          <button class="button danger" type="button">Release app</button>
-        </div>
-      </header>
-      <div class="table-scroll" role="region" aria-label="stagecoach component ports" tabindex="0">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Component</th>
-              <th scope="col">Port / bind</th>
-              <th scope="col">Listener</th>
-              <th scope="col">Web page / dependencies</th>
-              <th scope="col" class="row-actions">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row">web
-                <span class="row-note">stagecoach-web · App</span>
-                <span class="row-note">Claimed by the build account</span>
-              </th>
-              <td><span class="port">10420</span><code class="bind">127.0.0.1</code></td>
-              <td>
-                <div class="state-line"><span class="state live">Listening</span></div>
-                <span class="row-note">node · PID 24918</span>
-              </td>
-              <td>
-                <a class="web-link" href="#">Open web &#8599;</a>
-                <code class="link-target">http://127.0.0.1:10420/</code>
-              </td>
-              <td class="row-actions">
-                <details class="menu"><summary aria-label="Actions for web on port 10420">Actions &#9662;</summary>
-                  <div class="menu-items">
-                    <button class="button" type="button">Edit</button>
-                    <button class="button danger" type="button">Remove component</button>
-                  </div>
-                </details>
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">api
-                <span class="row-note">stagecoach-api · Service</span>
-                <span class="row-note">Claimed by the build account</span>
-              </th>
-              <td><span class="port">10421</span><code class="bind">0.0.0.0</code></td>
-              <td>
-                <div class="state-line">
-                  <span class="state live">Listening</span>
-                  <span class="state conflict">Zone conflict</span>
-                </div>
-                <span class="row-note">bun · PID 24931</span>
-                <a class="row-note" href="#">reserved-low</a>
-              </td>
-              <td><span class="row-note">Used by web</span></td>
-              <td class="row-actions">
-                <details class="menu"><summary aria-label="Actions for api on port 10421">Actions &#9662;</summary>
-                  <div class="menu-items">
-                    <button class="button" type="button">Edit</button>
-                    <button class="button danger" type="button">Remove component</button>
-                  </div>
-                </details>
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">worker
-                <span class="row-note">stagecoach-worker · Service</span>
-                <span class="row-note">Claimed by the build account</span>
-              </th>
-              <td><span class="port">10422</span><code class="bind">127.0.0.1</code></td>
-              <td>
-                <div class="state-line"><span class="state quiet">Silent</span></div>
-              </td>
-              <td><span class="muted">&#8212;</span></td>
-              <td class="row-actions">
-                <details class="menu"><summary aria-label="Actions for worker on port 10422">Actions &#9662;</summary>
-                  <div class="menu-items">
-                    <button class="button" type="button">Edit</button>
-                    <button class="button danger" type="button">Remove component</button>
-                  </div>
-                </details>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </article>
-    <p class="panel empty">No red zones. Add a zone to block allocation in its ranges.</p>
+<!-- @dsCard group="Data" height=2560 width=1100 subtitle="Entries and groups, in Cards and in List, with the same content" -->
+<link rel="stylesheet" href="../bundle.css">
+<main class="wrap">
+<section aria-label="Cards layout">
+  <div class="toolbar">
+    <div class="segmented" role="group" aria-label="Layout">
+      <button class="button" type="button" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M2.3 2.3h5v5h-5z"/><path d="M8.7 2.3h5v5h-5z"/><path d="M2.3 8.7h5v5h-5z"/><path d="M8.7 8.7h5v5h-5z"/></svg>Cards</button>
+      <button class="button" type="button" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M2.6 4h10.8"/><path d="M2.6 8h10.8"/><path d="M2.6 12h10.8"/></svg>List</button>
+    </div>
   </div>
-</div>
+  <div>
+  <section class="registry-section">
+    <header class="section-head"><h2>Claims</h2></header>
+    <section class="registry-group">
+      <header class="section-head"><h3>Apps</h3><button class="button primary" type="button">Reserve app</button></header>
+      <div class="panels">
+        <article class="group" aria-label="orchard">
+  <header class="group-head">
+    <div class="group-title"><h4><bdi class="isolated-text" dir="auto">orchard</bdi></h4><span class="small">3 ports · 1 listening</span></div>
+    <div class="actions">
+      <a class="button" href="#" aria-label="Show in Apps: orchard">Show in Apps</a>
+      <button class="button icon-action" type="button" aria-label="Add components to orchard"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button>
+      <button class="button icon-action danger" type="button" aria-label="Release app orchard"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release app</span></button>
+    </div>
+  </header>
+  <div class="entries">
+    <article class="entry" aria-label="web on port 41010">
+  <div class="entry-port"><span class="chip port">41010</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">web</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Orchard web</bdi> · App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">fixture-user</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state live">Listening</span></div><span class="row-note"><bdi class="isolated-text" dir="auto">orchard-web</bdi> · PID 4100</span><code class="link-target">http://127.0.0.1:41010/</code></div>
+  <div class="entry-actions"><a class="button icon-action open-link" href="#" rel="noopener noreferrer" aria-label="Open web on port 41010 (opens in a new tab)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a><button class="button icon-action" type="button" aria-label="Edit orchard component web on port 41010"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action danger" type="button" aria-label="Remove component orchard component web on port 41010"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Remove</span></button></div>
+</article>
+    <article class="entry" aria-label="worker on port 41011">
+  <div class="entry-port"><span class="chip port">41011</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">worker</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Orchard worker</bdi> · App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">fixture-user</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"><button class="button icon-action" type="button" aria-label="Edit orchard component worker on port 41011"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action danger" type="button" aria-label="Remove component orchard component worker on port 41011"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Remove</span></button></div>
+</article>
+    <article class="entry" aria-label="api on port 41012">
+  <div class="entry-port"><span class="chip port">41012</span><code class="bind">::1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">api</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Orchard API</bdi> · App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">fixture-user</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state quiet">Listener unknown</span></div><code class="link-target">https://[::1]:41012/v1</code></div>
+  <div class="entry-actions"><a class="button icon-action open-link" href="#" rel="noopener noreferrer" aria-label="Open api on port 41012 (opens in a new tab)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a><button class="button icon-action" type="button" aria-label="Edit orchard component api on port 41012"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action danger" type="button" aria-label="Remove component orchard component api on port 41012"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Remove</span></button></div>
+</article>
+  </div>
+</article>
+      </div>
+    </section>
+    <section class="registry-group">
+      <header class="section-head"><h3>Services and single claims</h3><button class="button" type="button">Claim port</button></header>
+      <div class="panels"><div class="entries">
+        <article class="entry" aria-label="beacon on port 41020">
+  <div class="entry-port"><span class="chip port">41020</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">beacon</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Beacon dashboard</bdi> · App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">fixture-user</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state live">Listening</span><span class="state conflict">Zone conflict</span></div><a class="row-note" href="#"><bdi class="isolated-text" dir="auto">legacy-range</bdi></a><code class="link-target">http://127.0.0.1:41020/</code></div>
+  <div class="entry-actions"><a class="button icon-action open-link" href="#" rel="noopener noreferrer" aria-label="Open beacon on port 41020 (opens in a new tab)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a><button class="button icon-action" type="button" aria-label="Add components to beacon"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button><button class="button icon-action" type="button" aria-label="Edit beacon on port 41020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action danger" type="button" aria-label="Release beacon on port 41020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button></div>
+</article>
+      </div></div>
+    </section>
+  </section>
+  <section class="registry-section">
+    <header class="section-head"><h2>Leases</h2>
+      <div class="actions"><button class="button" type="button">Take lease</button><button class="button" type="button">Take stack</button></div>
+    </header>
+    <div class="panels">
+      <article class="group" aria-label="beacon">
+  <header class="group-head">
+    <div class="group-title"><h3><bdi class="isolated-text" dir="auto">beacon</bdi></h3><span class="small"><bdi class="isolated-text" dir="auto">beacon-preview</bdi></span></div>
+    <div class="actions">
+      <a class="button" href="#" aria-label="Show in Apps: stack beacon-preview">Show in Apps</a>
+      <button class="button icon-action" type="button" aria-label="Renew stack beacon-preview"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew stack</span></button>
+      <button class="button icon-action danger" type="button" aria-label="Release stack beacon-preview"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release stack</span></button>
+    </div>
+  </header>
+  <div class="entries">
+    <article class="entry" aria-label="frontend on port 42020">
+  <div class="entry-port"><span class="chip port">42020</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">frontend</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Beacon preview</bdi></span><span class="row-note"><bdi class="isolated-text" dir="auto">fixture-lane</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state warning">Expires within 5 minutes</span></div><span class="relative-expiry">in 4 minutes</span><meter class="lease-meter warm" min="0" max="3540" value="240" aria-label="Time remaining on lease on port 42020" aria-valuetext="in 4 minutes">7% of the lease remains</meter><time class="row-note" datetime="2026-01-01T12:04:00Z">2026-01-01T12:04:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"><button class="button icon-action" type="button" aria-label="Edit lease on port 42020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action" type="button" aria-label="Renew lease on port 42020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew</span></button><button class="button icon-action danger" type="button" aria-label="Release lease on port 42020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button></div>
+</article>
+    <article class="entry" aria-label="backend on port 42021">
+  <div class="entry-port"><span class="chip port">42021</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">backend</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Beacon preview</bdi></span><span class="row-note"><bdi class="isolated-text" dir="auto">fixture-lane</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state warning">Expiring soon</span></div><span class="relative-expiry">in 30 minutes</span><meter class="lease-meter" min="0" max="3600" value="1800" aria-label="Time remaining on lease on port 42021" aria-valuetext="in 30 minutes">50% of the lease remains</meter><time class="row-note" datetime="2026-01-01T12:30:00Z">2026-01-01T12:30:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"><button class="button icon-action" type="button" aria-label="Edit lease on port 42021"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action" type="button" aria-label="Renew lease on port 42021"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew</span></button><button class="button icon-action danger" type="button" aria-label="Release lease on port 42021"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button></div>
+</article>
+  </div>
+</article>
+    </div>
+  </section>
+  <section class="registry-section">
+    <header class="section-head"><h2>Listening with no claim</h2></header>
+    <div class="panels"><div class="entries">
+      <article class="entry" aria-label="Unregistered listener on port 43010">
+  <div class="entry-port"><span class="chip port">43010</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">scratch-server</bdi></p>
+    <p class="entry-notes"><span class="row-note">Process kind · Third-party</span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state live">Listening</span></div><span class="row-note"><bdi class="isolated-text" dir="auto">scratch-server</bdi> · PID 48213</span></div>
+  <div class="entry-actions"><button class="button icon-action primary" type="button" aria-label="Claim unregistered port 43010 on 127.0.0.1"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M4 13.6V2.6"/><path d="M4 3h7.6L10 5.7l1.6 2.7H4"/></svg><span class="action-label">Claim</span></button></div>
+</article>
+    </div></div>
+  </section>
+  <section class="registry-section">
+    <header class="section-head"><h2>Red zones</h2><button class="button" type="button">Add zone</button></header>
+    <div class="panels"><div class="entries">
+      <article class="entry zone-entry" aria-label="zone legacy-range">
+  <div class="entry-port"><code class="zone-ranges">41020, 42000-42009</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">legacy-range</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Old CI runners</bdi></span></p>
+  </div>
+  <div class="entry-facts">
+    <div class="state-line"><span class="state warning">Enabled</span></div>
+    <ul class="zone-conflicts"><li><a href="#">Port 41020 · <bdi class="isolated-text" dir="auto">beacon</bdi> claim</a></li></ul>
+  </div>
+  <div class="entry-actions">
+    <button class="button icon-action" type="button" aria-label="Edit zone legacy-range"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+    <button class="button icon-action danger" type="button" aria-label="Disable zone legacy-range"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M4 12 12 4"/></svg><span class="action-label">Disable</span></button>
+    <button class="button icon-action danger" type="button" aria-label="Remove zone legacy-range"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M3 4.5h10"/><path d="M6.2 4.5V3h3.6v1.5"/><path d="M4.5 4.5l.7 8.5h5.6l.7-8.5"/></svg><span class="action-label">Remove</span></button>
+  </div>
+</article>
+    </div></div>
+  </section>
+  </div>
+</section>
+<section aria-label="List layout">
+  <div class="toolbar">
+    <div class="segmented" role="group" aria-label="Layout">
+      <button class="button" type="button" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M2.3 2.3h5v5h-5z"/><path d="M8.7 2.3h5v5h-5z"/><path d="M2.3 8.7h5v5h-5z"/><path d="M8.7 8.7h5v5h-5z"/></svg>Cards</button>
+      <button class="button" type="button" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M2.6 4h10.8"/><path d="M2.6 8h10.8"/><path d="M2.6 12h10.8"/></svg>List</button>
+    </div>
+  </div>
+  <div class="list-view">
+  <section class="registry-section">
+    <header class="section-head"><h2>Claims</h2></header>
+    <section class="registry-group">
+      <header class="section-head"><h3>Apps</h3><button class="button primary" type="button">Reserve app</button></header>
+      <div class="panels">
+        <article class="group" aria-label="orchard">
+  <header class="group-head">
+    <div class="group-title"><h4><bdi class="isolated-text" dir="auto">orchard</bdi></h4><span class="small">3 ports · 1 listening</span></div>
+    <div class="actions">
+      <a class="button" href="#" aria-label="Show in Apps: orchard">Show in Apps</a>
+      <button class="button icon-action" type="button" aria-label="Add components to orchard"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button>
+      <button class="button icon-action danger" type="button" aria-label="Release app orchard"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release app</span></button>
+    </div>
+  </header>
+  <div class="entries">
+    <article class="entry" aria-label="web on port 41010">
+  <div class="entry-port"><span class="chip port">41010</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">web</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Orchard web</bdi> · App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">fixture-user</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state live">Listening</span></div><span class="row-note"><bdi class="isolated-text" dir="auto">orchard-web</bdi> · PID 4100</span><code class="link-target">http://127.0.0.1:41010/</code></div>
+  <div class="entry-actions"><a class="button icon-action open-link" href="#" rel="noopener noreferrer" aria-label="Open web on port 41010 (opens in a new tab)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a><button class="button icon-action" type="button" aria-label="Edit orchard component web on port 41010"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action danger" type="button" aria-label="Remove component orchard component web on port 41010"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Remove</span></button></div>
+</article>
+    <article class="entry" aria-label="worker on port 41011">
+  <div class="entry-port"><span class="chip port">41011</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">worker</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Orchard worker</bdi> · App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">fixture-user</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"><button class="button icon-action" type="button" aria-label="Edit orchard component worker on port 41011"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action danger" type="button" aria-label="Remove component orchard component worker on port 41011"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Remove</span></button></div>
+</article>
+    <article class="entry" aria-label="api on port 41012">
+  <div class="entry-port"><span class="chip port">41012</span><code class="bind">::1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">api</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Orchard API</bdi> · App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">fixture-user</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state quiet">Listener unknown</span></div><code class="link-target">https://[::1]:41012/v1</code></div>
+  <div class="entry-actions"><a class="button icon-action open-link" href="#" rel="noopener noreferrer" aria-label="Open api on port 41012 (opens in a new tab)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a><button class="button icon-action" type="button" aria-label="Edit orchard component api on port 41012"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action danger" type="button" aria-label="Remove component orchard component api on port 41012"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Remove</span></button></div>
+</article>
+  </div>
+</article>
+      </div>
+    </section>
+    <section class="registry-group">
+      <header class="section-head"><h3>Services and single claims</h3><button class="button" type="button">Claim port</button></header>
+      <div class="panels"><div class="entries">
+        <article class="entry" aria-label="beacon on port 41020">
+  <div class="entry-port"><span class="chip port">41020</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">beacon</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Beacon dashboard</bdi> · App</span><span class="row-note">Claimed by <bdi class="isolated-text" dir="auto">fixture-user</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state live">Listening</span><span class="state conflict">Zone conflict</span></div><a class="row-note" href="#"><bdi class="isolated-text" dir="auto">legacy-range</bdi></a><code class="link-target">http://127.0.0.1:41020/</code></div>
+  <div class="entry-actions"><a class="button icon-action open-link" href="#" rel="noopener noreferrer" aria-label="Open beacon on port 41020 (opens in a new tab)"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M9.3 2.7h4v4"/><path d="M13.3 2.7 7.6 8.4"/><path d="M11.4 9.8v2.9a1.1 1.1 0 0 1-1.1 1.1H3.4a1.1 1.1 0 0 1-1.1-1.1V5.8a1.1 1.1 0 0 1 1.1-1.1h2.9"/></svg><span class="action-label">Open</span></a><button class="button icon-action" type="button" aria-label="Add components to beacon"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 3.2v9.6"/><path d="M3.2 8h9.6"/></svg><span class="action-label">Add components</span></button><button class="button icon-action" type="button" aria-label="Edit beacon on port 41020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action danger" type="button" aria-label="Release beacon on port 41020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button></div>
+</article>
+      </div></div>
+    </section>
+  </section>
+  <section class="registry-section">
+    <header class="section-head"><h2>Leases</h2>
+      <div class="actions"><button class="button" type="button">Take lease</button><button class="button" type="button">Take stack</button></div>
+    </header>
+    <div class="panels">
+      <article class="group" aria-label="beacon">
+  <header class="group-head">
+    <div class="group-title"><h3><bdi class="isolated-text" dir="auto">beacon</bdi></h3><span class="small"><bdi class="isolated-text" dir="auto">beacon-preview</bdi></span></div>
+    <div class="actions">
+      <a class="button" href="#" aria-label="Show in Apps: stack beacon-preview">Show in Apps</a>
+      <button class="button icon-action" type="button" aria-label="Renew stack beacon-preview"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew stack</span></button>
+      <button class="button icon-action danger" type="button" aria-label="Release stack beacon-preview"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release stack</span></button>
+    </div>
+  </header>
+  <div class="entries">
+    <article class="entry" aria-label="frontend on port 42020">
+  <div class="entry-port"><span class="chip port">42020</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">frontend</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Beacon preview</bdi></span><span class="row-note"><bdi class="isolated-text" dir="auto">fixture-lane</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state warning">Expires within 5 minutes</span></div><span class="relative-expiry">in 4 minutes</span><meter class="lease-meter warm" min="0" max="3540" value="240" aria-label="Time remaining on lease on port 42020" aria-valuetext="in 4 minutes">7% of the lease remains</meter><time class="row-note" datetime="2026-01-01T12:04:00Z">2026-01-01T12:04:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"><button class="button icon-action" type="button" aria-label="Edit lease on port 42020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action" type="button" aria-label="Renew lease on port 42020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew</span></button><button class="button icon-action danger" type="button" aria-label="Release lease on port 42020"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button></div>
+</article>
+    <article class="entry" aria-label="backend on port 42021">
+  <div class="entry-port"><span class="chip port">42021</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">backend</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Beacon preview</bdi></span><span class="row-note"><bdi class="isolated-text" dir="auto">fixture-lane</bdi></span></p>
+  </div>
+  <div class="entry-facts"><div class="expiry"><div class="state-line"><span class="state warning">Expiring soon</span></div><span class="relative-expiry">in 30 minutes</span><meter class="lease-meter" min="0" max="3600" value="1800" aria-label="Time remaining on lease on port 42021" aria-valuetext="in 30 minutes">50% of the lease remains</meter><time class="row-note" datetime="2026-01-01T12:30:00Z">2026-01-01T12:30:00Z</time></div><div class="state-line"><span class="state quiet">Silent</span></div></div>
+  <div class="entry-actions"><button class="button icon-action" type="button" aria-label="Edit lease on port 42021"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button><button class="button icon-action" type="button" aria-label="Renew lease on port 42021"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M8 4.6V8l2.6 1.6"/><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.6V5h2.4"/></svg><span class="action-label">Renew</span></button><button class="button icon-action danger" type="button" aria-label="Release lease on port 42021"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M5.4 8h5.2"/></svg><span class="action-label">Release</span></button></div>
+</article>
+  </div>
+</article>
+    </div>
+  </section>
+  <section class="registry-section">
+    <header class="section-head"><h2>Listening with no claim</h2></header>
+    <div class="panels"><div class="entries">
+      <article class="entry" aria-label="Unregistered listener on port 43010">
+  <div class="entry-port"><span class="chip port">43010</span><code class="bind">127.0.0.1</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">scratch-server</bdi></p>
+    <p class="entry-notes"><span class="row-note">Process kind · Third-party</span></p>
+  </div>
+  <div class="entry-facts"><div class="state-line"><span class="state live">Listening</span></div><span class="row-note"><bdi class="isolated-text" dir="auto">scratch-server</bdi> · PID 48213</span></div>
+  <div class="entry-actions"><button class="button icon-action primary" type="button" aria-label="Claim unregistered port 43010 on 127.0.0.1"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M4 13.6V2.6"/><path d="M4 3h7.6L10 5.7l1.6 2.7H4"/></svg><span class="action-label">Claim</span></button></div>
+</article>
+    </div></div>
+  </section>
+  <section class="registry-section">
+    <header class="section-head"><h2>Red zones</h2><button class="button" type="button">Add zone</button></header>
+    <div class="panels"><div class="entries">
+      <article class="entry zone-entry" aria-label="zone legacy-range">
+  <div class="entry-port"><code class="zone-ranges">41020, 42000-42009</code></div>
+  <div class="entry-title">
+    <p class="entry-name"><bdi class="isolated-text" dir="auto">legacy-range</bdi></p>
+    <p class="entry-notes"><span class="row-note"><bdi class="isolated-text" dir="auto">Old CI runners</bdi></span></p>
+  </div>
+  <div class="entry-facts">
+    <div class="state-line"><span class="state warning">Enabled</span></div>
+    <ul class="zone-conflicts"><li><a href="#">Port 41020 · <bdi class="isolated-text" dir="auto">beacon</bdi> claim</a></li></ul>
+  </div>
+  <div class="entry-actions">
+    <button class="button icon-action" type="button" aria-label="Edit zone legacy-range"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M10.6 2.9l2.5 2.5L6 12.5l-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg><span class="action-label">Edit</span></button>
+    <button class="button icon-action danger" type="button" aria-label="Disable zone legacy-range"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M13.6 8A5.6 5.6 0 1 1 2.4 8A5.6 5.6 0 1 1 13.6 8"/><path d="M4 12 12 4"/></svg><span class="action-label">Disable</span></button>
+    <button class="button icon-action danger" type="button" aria-label="Remove zone legacy-range"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="icon"><path d="M3 4.5h10"/><path d="M6.2 4.5V3h3.6v1.5"/><path d="M4.5 4.5l.7 8.5h5.6l.7-8.5"/></svg><span class="action-label">Remove</span></button>
+  </div>
+</article>
+    </div></div>
+  </section>
+  </div>
+</section>
+</main>

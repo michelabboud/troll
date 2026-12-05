@@ -1,21 +1,79 @@
-<!-- @dsCard group="Data" height=170 width=940 subtitle="Summary counts that double as filters" -->
-<div style="padding:14px">
-  <div class="summary" role="group" aria-label="Filter by registry summary">
-    <button class="metric" type="button" aria-pressed="true">
-      <span class="metric-label">Listening unclaimed</span>
-      <strong class="count">44</strong>
-    </button>
-    <button class="metric" type="button" aria-pressed="false">
-      <span class="metric-label">Claimed silent</span>
-      <strong class="count">72</strong>
-    </button>
-    <button class="metric" type="button" aria-pressed="false">
-      <span class="metric-label">Leases expiring within 2 h</span>
-      <strong class="count expire-ink">3</strong>
-    </button>
-    <button class="metric" type="button" aria-pressed="false">
-      <span class="metric-label">Zone conflicts</span>
-      <strong class="count conflict-ink">1</strong>
-    </button>
+<!-- @dsCard group="Data" height=660 width=1100 subtitle="Real summary counts, drift filters, claims rack" -->
+<link rel="stylesheet" href="../bundle.css">
+<main class="wrap">
+  <section class="registry-section">
+    <p class="small muted">Busy registry: Listening unclaimed is pressed; the expiring and conflict counts are above zero.</p>
+    <div class="summary" role="group" aria-label="Registry summary and filters: busy registry">
+  <div class="stat">
+    <p class="stat-label">Claims held</p>
+    <p class="stat-value"><strong class="count">11</strong></p>
+    <div class="rack-frame" aria-hidden="true"><span class="rack"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+    <button class="metric" type="button" data-drift="claimed_silent" aria-pressed="false"><span class="metric-label">Claimed silent</span><strong class="count" data-count>4</strong></button>
+  </div>
+  <div class="stat">
+    <p class="stat-label">Leases held</p>
+    <p class="stat-value"><strong class="count">6</strong></p>
+    <p class="stat-note urgent">2 leases expire within five minutes</p>
+    <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false"><span class="metric-label">Leases expiring within 2 h</span><strong class="count expire-ink" data-count>3</strong></button>
+  </div>
+  <div class="stat">
+    <p class="stat-label">Listening now</p>
+    <p class="stat-value"><strong class="count">7</strong></p>
+    <button class="metric" type="button" data-drift="listening_unclaimed" aria-pressed="true"><span class="metric-label">Listening unclaimed</span><strong class="count" data-count>2</strong></button>
+  </div>
+  <div class="stat stat-drift">
+    <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false"><span class="metric-label">Zone conflicts</span><strong class="count conflict-ink" data-count>1</strong></button>
   </div>
 </div>
+  </section>
+  <section class="registry-section">
+    <p class="small muted">Calm registry: every drift count is zero, so none takes ink.</p>
+    <div class="summary" role="group" aria-label="Registry summary and filters: calm registry">
+  <div class="stat">
+    <p class="stat-label">Claims held</p>
+    <p class="stat-value"><strong class="count">8</strong></p>
+    <div class="rack-frame" aria-hidden="true"><span class="rack"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+    <button class="metric" type="button" data-drift="claimed_silent" aria-pressed="false"><span class="metric-label">Claimed silent</span><strong class="count" data-count>0</strong></button>
+  </div>
+  <div class="stat">
+    <p class="stat-label">Leases held</p>
+    <p class="stat-value"><strong class="count">3</strong></p>
+    <p class="stat-note">No lease expires within five minutes</p>
+    <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false"><span class="metric-label">Leases expiring within 2 h</span><strong class="count" data-count>0</strong></button>
+  </div>
+  <div class="stat">
+    <p class="stat-label">Listening now</p>
+    <p class="stat-value"><strong class="count">8</strong></p>
+    <button class="metric" type="button" data-drift="listening_unclaimed" aria-pressed="false"><span class="metric-label">Listening unclaimed</span><strong class="count" data-count>0</strong></button>
+  </div>
+  <div class="stat stat-drift">
+    <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false"><span class="metric-label">Zone conflicts</span><strong class="count" data-count>0</strong></button>
+  </div>
+</div>
+  </section>
+  <section class="registry-section">
+    <p class="small muted">Before the first snapshot: a dash for every count and the four filters disabled.</p>
+    <div class="summary" role="group" aria-label="Registry summary and filters: before the first snapshot">
+  <div class="stat">
+    <p class="stat-label">Claims held</p>
+    <p class="stat-value"><strong class="count">—</strong></p>
+    <div class="rack-frame" aria-hidden="true"><span class="rack"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+    <button class="metric" type="button" data-drift="claimed_silent" aria-pressed="false" disabled><span class="metric-label">Claimed silent</span><strong class="count" data-count>—</strong></button>
+  </div>
+  <div class="stat">
+    <p class="stat-label">Leases held</p>
+    <p class="stat-value"><strong class="count">—</strong></p>
+    <p class="stat-note"></p>
+    <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled><span class="metric-label">Leases expiring within 2 h</span><strong class="count" data-count>—</strong></button>
+  </div>
+  <div class="stat">
+    <p class="stat-label">Listening now</p>
+    <p class="stat-value"><strong class="count">—</strong></p>
+    <button class="metric" type="button" data-drift="listening_unclaimed" aria-pressed="false" disabled><span class="metric-label">Listening unclaimed</span><strong class="count" data-count>—</strong></button>
+  </div>
+  <div class="stat stat-drift">
+    <button class="metric" type="button" data-drift="zone_conflicts" aria-pressed="false" disabled><span class="metric-label">Zone conflicts</span><strong class="count" data-count>—</strong></button>
+  </div>
+</div>
+  </section>
+</main>
