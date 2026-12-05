@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.90 — 2026-12-05
+
+### Documentation
+
+- Plan row 4.1 records the timing check built at 0.0.89 (planner patch).
+
 ## 0.0.89 — 2026-12-05
 
 Release review (gate G2) finding 4: the 1,000-entry timing check the
