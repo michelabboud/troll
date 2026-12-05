@@ -327,6 +327,7 @@ class PaletteTests(ConsoleTestCase):
 
             await self.check_page_controls(page, picker, checks)
             await self.check_counts(page, checks, positive=False)
+            await self.check_calm_lease_note(page, claim, responses, checks)
             responses.update(palette_responses(claim, positive=True))
             await page.clock.set_fixed_time(REFRESH_TIME)
             async with page.expect_request(f"{self.troll.origin}{DRIFT}") as read:
@@ -415,6 +416,19 @@ class PaletteTests(ConsoleTestCase):
         await take("Screen link edge / canvas", other, "outer edge", ink="control")
         await keyboard_focus(page, other)
         await take("Screen link focus / canvas", other, "focus")
+
+    async def check_calm_lease_note(self, page, claim, responses, checks):
+        # The summary note's ordinary state: no lease expires within five minutes.
+        calm = palette_responses(claim)
+        calm[PORTS]["leases"] = calm[PORTS]["leases"][:1]
+        responses.update(calm)
+        async with page.expect_request(f"{self.troll.origin}{DRIFT}"):
+            await page.get_by_role("button", name="Refresh now").click()
+        note = page.locator("#leases-urgent")
+        await expect(note).to_have_text("No lease expires within five minutes")
+        await expect(note).to_have_class("stat-note")
+        await page.mouse.move(0, 0)
+        await checks.take("Lease calm note / tile", note, ink="muted", ground="surface")
 
     async def check_counts(self, page, checks, *, positive):
         take = checks.take
