@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.85 — 2026-12-05
+
+### Changed
+
+- **The two console screenshots are recaptured** with the 2026-12-05 palette,
+  against a throwaway registry seeded with demo data and inside a private
+  network namespace, so every claim, lease, listener and count in them is
+  synthetic. `docs/assets/README.md` records how they were made and their
+  hashes. This closes the screenshot part of gate G2's fifth finding.
+
 ## 0.0.84 — 2026-12-05
 
 Gate G2's third finding is fixed. It is not ruled until the gate re-runs.
