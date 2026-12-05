@@ -277,15 +277,24 @@ impl Server {
     }
 
     fn mutate(&self, method: &str, path: &str, body: &str) -> Reply {
+        self.mutate_with_tag(method, path, body, None)
+    }
+
+    fn mutate_with_tag(&self, method: &str, path: &str, body: &str, tag: Option<&str>) -> Reply {
+        let origin = format!("http://{}", self.address);
+        let mut headers = vec![
+            ("X-Troll-Token", self.token.as_str()),
+            ("Origin", origin.as_str()),
+            ("Content-Type", "application/json"),
+        ];
+        if let Some(tag) = tag {
+            headers.push(("If-Match", tag));
+        }
         self.request(
             method,
             path,
             Some(&self.address.to_string()),
-            &[
-                ("X-Troll-Token", &self.token),
-                ("Origin", &format!("http://{}", self.address)),
-                ("Content-Type", "application/json"),
-            ],
+            &headers,
             body,
         )
     }
@@ -667,6 +676,110 @@ fn live_serve_refuses_stale_lease_mutations_and_preserves_the_lease() {
     server
         .mutate("DELETE", &format!("{release}?leased_at={leased_at}"), "")
         .success(200);
+    server.stop();
+}
+
+#[test]
+fn live_serve_lease_release_checks_the_reviewed_entry_tag() {
+    let fixture = Fixture::new("");
+    let server = fixture.start(false);
+    let created = server
+        .mutate(
+            "POST",
+            LEASES,
+            r#"{"project":"demo","purpose":"reviewed preview"}"#,
+        )
+        .success(201);
+    let port = created["port"].as_u64().unwrap();
+    let check_path = format!("{PORTS}/{port}");
+    let lease_path = format!("{LEASES}/{port}");
+    let read = server.get(&check_path).success(200);
+    let reviewed_tag = read["lease"][0]["tag"].as_str().unwrap();
+    let leased_at = read["lease"][0]["leased_at"].as_str().unwrap();
+    let release_path = format!("{lease_path}?leased_at={leased_at}");
+
+    let mut edited = server
+        .mutate_with_tag(
+            "PATCH",
+            &lease_path,
+            r#"{"purpose":"retasked preview"}"#,
+            Some(reviewed_tag),
+        )
+        .success(200);
+    let tag = edited["tag"].as_str().unwrap().to_owned();
+    assert_eq!(edited["leased_at"], leased_at);
+    assert_ne!(tag, reviewed_tag);
+    edited.as_object_mut().unwrap().remove("schema");
+
+    server
+        .mutate_with_tag("DELETE", &release_path, "", Some(reviewed_tag))
+        .error(412, "Stale", 3);
+    assert_eq!(
+        server.get(&check_path).success(200)["lease"],
+        json!([edited])
+    );
+
+    let released = server
+        .mutate_with_tag("DELETE", &release_path, "", Some(&format!("\"{tag}\"")))
+        .success(200);
+    assert_eq!(released["purpose"], "retasked preview");
+    assert_eq!(server.get(&check_path).success(200)["lease"], json!([]));
+    server.stop();
+}
+
+#[test]
+fn live_serve_group_release_checks_the_reviewed_membership_tag() {
+    let fixture = Fixture::new("");
+    let server = fixture.start(false);
+    let store = troll_core::Store::new(fixture.0.path().join("registry"));
+    let created = server
+        .mutate(
+            "POST",
+            LEASES,
+            r#"{"project":"demo","purpose":"stack preview","group":["web","db"]}"#,
+        )
+        .success(201);
+    let group = created["group"].as_str().unwrap();
+    let group_path = format!("/api/v1/lease-groups/{group}");
+    assert!(created["group_tag"].is_string());
+    let renewed = server
+        .mutate(
+            "POST",
+            &format!("{group_path}/renew"),
+            r#"{"duration":"30m"}"#,
+        )
+        .success(200);
+
+    let list = server.get(PORTS).success(200);
+    let members = list["leases"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    let reviewed_tag = members[0]["group_tag"].as_str().unwrap();
+    assert_eq!(members[1]["group_tag"], reviewed_tag);
+    assert_eq!(renewed["group_tag"], reviewed_tag);
+    assert_ne!(created["group_tag"], reviewed_tag);
+
+    let removed_port = members[0]["port"].as_u64().unwrap();
+    server
+        .mutate("DELETE", &format!("{LEASES}/{removed_port}"), "")
+        .success(200);
+    let before = store.load().unwrap().lease;
+    let list = server.get(PORTS).success(200);
+    let current = list["leases"].as_array().unwrap();
+    assert_eq!(current.len(), 1);
+    let current_tag = current[0]["group_tag"].as_str().unwrap();
+    assert_ne!(current_tag, reviewed_tag);
+
+    server
+        .mutate_with_tag("DELETE", &group_path, "", Some(reviewed_tag))
+        .error(412, "Stale", 3);
+    assert_eq!(store.load().unwrap().lease, before);
+
+    let released = server
+        .mutate_with_tag("DELETE", &group_path, "", Some(current_tag))
+        .success(200);
+    let removed: Vec<Lease> = serde_json::from_value(released["leases"].clone()).unwrap();
+    assert_eq!(removed, before);
+    assert!(store.load().unwrap().lease.is_empty());
     server.stop();
 }
 

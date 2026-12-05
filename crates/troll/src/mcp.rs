@@ -564,12 +564,12 @@ impl TrollServer {
         match (input.port, input.leased_at, input.group, input.claim) {
             (Some(port), Some(leased_at), None, None) => {
                 run_tool(move |context| {
-                    registry::build_release_lease(context, port.get(), Some(leased_at))
+                    registry::build_release_lease(context, port.get(), Some(leased_at), None)
                 })
                 .await
             }
             (None, None, Some(group), None) => {
-                run_tool(move |context| registry::build_release_group(context, group)).await
+                run_tool(move |context| registry::build_release_group(context, group, None)).await
             }
             (None, None, None, Some(JsonObject(claim))) => {
                 run_tool(move |context| {

@@ -247,14 +247,16 @@ impl CliError {
                         Refused::ServiceHasDependents { .. } => "ServiceHasDependents",
                         Refused::NotFound { .. } => "NotFound",
                         Refused::Changed { .. } => "Changed",
-                        Refused::Stale { .. } => "Stale",
+                        Refused::Stale { .. }
+                        | Refused::StaleZone { .. }
+                        | Refused::StaleApp { .. }
+                        | Refused::StaleGroup { .. } => "Stale",
                         Refused::DurationTooLong { .. } => "DurationTooLong",
                         Refused::Ambiguous { .. } => "Ambiguous",
                         Refused::AllocationExhausted { .. } => "AllocationExhausted",
                         Refused::InZone { .. } => "InZone",
                         Refused::ZoneExists { .. } => "ZoneExists",
                         Refused::ZoneNotFound { .. } => "ZoneNotFound",
-                        Refused::StaleZone { .. } | Refused::StaleApp { .. } => "Stale",
                         Refused::AppAlreadyExists { .. } => "AppAlreadyExists",
                         Refused::AppNotFound { .. } => "AppNotFound",
                         Refused::ComponentNotFound { .. } => "ComponentNotFound",

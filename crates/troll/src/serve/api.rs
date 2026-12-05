@@ -517,11 +517,13 @@ async fn release(
     State(context): State<Arc<Context>>,
     port: Result<Path<u16>, PathRejection>,
     uri: Uri,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let tag = optional_if_match(&headers)?;
     let port = path_port(port)?;
     let leased_at = release_leased_at(uri.query())?;
     let result = blocking(context, move |context| {
-        registry::build_release_lease(context, port, leased_at)
+        registry::build_release_lease(context, port, leased_at, tag.as_deref())
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -550,10 +552,12 @@ async fn renew_group(
 async fn release_group(
     State(context): State<Arc<Context>>,
     group: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let tag = optional_if_match(&headers)?;
     let group = path_value(group)?;
     let result = blocking(context, move |context| {
-        registry::build_release_group(context, group)
+        registry::build_release_group(context, group, tag.as_deref())
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -2484,6 +2488,9 @@ mod tests {
             .call(Method::GET, "/ports", None, None, StatusCode::OK)
             .await;
         assert_eq!(list["leases"][0]["tag"], tag);
+        let group_tag = list["leases"][0]["group_tag"].as_str().unwrap();
+        assert_eq!(list["leases"][1]["group_tag"], group_tag);
+        assert_eq!(created["group_tag"], group_tag);
         let edited = console
             .call(
                 Method::PATCH,
@@ -2512,6 +2519,15 @@ mod tests {
             stale["error"]["message"],
             format!("entry tag for port {port} is stale")
         );
+        let leased_at = edited["leased_at"].as_str().unwrap();
+        console
+            .stale_delete(
+                &fixture,
+                &format!("{lease_path}?leased_at={leased_at}"),
+                tag,
+            )
+            .await;
+        console.stale_delete(&fixture, &group_path, group_tag).await;
         console
             .call(
                 Method::PATCH,
@@ -2543,6 +2559,12 @@ mod tests {
             .await;
         let upper_bound = OffsetDateTime::now_utc() + troll_core::DEFAULT_LEASE_MAX;
         assert_eq!(renewed["group"], group);
+        assert_ne!(renewed["group_tag"], group_tag);
+        let list = console
+            .call(Method::GET, "/ports", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(list["leases"][0]["group_tag"], renewed["group_tag"]);
+        assert_eq!(list["leases"][1]["group_tag"], renewed["group_tag"]);
         assert_eq!(renewed["leases"][0]["purpose"], "New purpose");
         assert_eq!(renewed["leases"][1]["purpose"], "Stack preview");
         assert_eq!(
@@ -2557,7 +2579,13 @@ mod tests {
         assert!((lower_bound..=upper_bound).contains(&expiry));
 
         let released = console
-            .call(Method::DELETE, &group_path, None, None, StatusCode::OK)
+            .call(
+                Method::DELETE,
+                &group_path,
+                None,
+                Some(renewed["group_tag"].as_str().unwrap()),
+                StatusCode::OK,
+            )
             .await;
         for lease in renewed["leases"].as_array_mut().unwrap() {
             let tag = lease.as_object_mut().unwrap().remove("tag").unwrap();
@@ -2730,6 +2758,7 @@ mod tests {
                     "/api/v1/leases/20000?leased_at={}",
                     offset.replace('+', "%2B")
                 ))
+                .header(header::IF_MATCH, body["tag"].as_str().unwrap())
                 .body(Body::empty())
                 .unwrap(),
         ));

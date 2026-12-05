@@ -382,8 +382,40 @@ pub fn release_group(
     holder: &str,
     expected: Option<&[(u16, OffsetDateTime)]>,
 ) -> Result<Vec<Lease>, UpdateError<OperationError>> {
+    release_group_matching(store, group, holder, expected, None)
+}
+
+/// Release the whole group if its current member tags match the expected tag.
+pub fn release_group_with_tag(
+    store: &Store,
+    group: &str,
+    holder: &str,
+    expected_tag: &str,
+) -> Result<Vec<Lease>, UpdateError<OperationError>> {
+    release_group_matching(store, group, holder, None, Some(expected_tag))
+}
+
+fn release_group_matching(
+    store: &Store,
+    group: &str,
+    holder: &str,
+    expected: Option<&[(u16, OffsetDateTime)]>,
+    expected_tag: Option<&str>,
+) -> Result<Vec<Lease>, UpdateError<OperationError>> {
     let expected = expected.map(|pairs| pairs.iter().copied().collect::<HashSet<_>>());
     store.update(|registry| {
+        if let Some(expected_tag) = expected_tag {
+            let members = registry
+                .lease
+                .iter()
+                .filter(|lease| lease.group.as_deref() == Some(group));
+            if expected_tag != Registry::group_tag(members.map(Lease::entry_tag)) {
+                return Err(Refused::StaleGroup {
+                    group: group.into(),
+                }
+                .into());
+            }
+        }
         check_group(registry, group, holder)?;
         Ok(registry
             .lease

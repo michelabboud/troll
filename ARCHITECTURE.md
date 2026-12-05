@@ -73,9 +73,12 @@ replacement. The service emits no cross-origin resource sharing headers.
 
 Handlers use the CLI's result builders and JSON types. They share one
 configuration, store and probe, and dispatch registry and probe work to
-Tokio's blocking pool. Lease deletion only searches leases. The background
-sweep uses the same builder, removes only reclaimable leases and leaves all
-processes running. It waits one configured interval before its first run.
+Tokio's blocking pool. Lease deletion only searches leases. Single-lease and
+stack deletions accept optional tags in `If-Match`. The locked update
+compares the lease tag or the tag of all current group members and refuses a
+mismatch with `412 Stale`. The background sweep uses the same builder,
+removes only reclaimable leases and leaves all processes running. It waits
+one configured interval before its first run.
 On SIGINT or SIGTERM the service stops accepting connections and allows up to
 ten seconds for active requests and any sweep in progress to finish.
 
@@ -96,12 +99,13 @@ process names as text. The console can create and edit claims, apps, leases and
 red zones, release entries, and preview and run a sweep of reclaimable leases.
 A stack can be renewed or released as a group; an edit targets one lease member.
 Claim, component, app and zone actions that release or disable send the reviewed
-entry or app tag. Single-lease release sends the confirmed creation timestamp.
-Group release sends the confirmed group ID and checks the holder. The browser
-sweep sends the reviewed port, bind and creation timestamp for each lease and
-removes only matches that remain reclaimable. Releasing or sweeping entries
-leaves processes running. Mutations use the session token header and a
-matching origin. [Service reference](docs/guides/json-output.md#service)
+entry or app tag. Single-lease release sends the reviewed entry tag and
+creation timestamp. Group release sends the reviewed group ID and
+`group_tag` from the ports response. Troll checks the holder on every
+group member. The browser sweep sends the reviewed port, bind and creation
+timestamp for each lease and removes only matches that remain reclaimable.
+Releasing or sweeping entries leaves processes running. Mutations use the
+session token header and a matching origin. [Service reference](docs/guides/json-output.md#service)
 
 ## Invariants
 

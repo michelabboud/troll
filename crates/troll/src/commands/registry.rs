@@ -6,7 +6,8 @@ use std::{
 
 use time::{OffsetDateTime, SignedDuration};
 use troll_core::{
-    ClaimRequest, Lease, LeaseGroupRequest, LeaseRequest, Released, SystemClock, component_env_name,
+    ClaimRequest, Lease, LeaseGroupRequest, LeaseRequest, Registry, Released, SystemClock,
+    component_env_name,
 };
 
 use crate::{
@@ -109,11 +110,13 @@ pub(crate) fn build_lease_group(
             components,
         },
     )?;
+    let leases: Vec<TaggedLease> = result.leases.into_iter().map(Into::into).collect();
     Ok(LeaseGroupOutput {
         schema: SCHEMA,
         group: result.group,
+        group_tag: Registry::group_tag(leases.iter().map(|lease| lease.tag.as_str())),
         contiguous: result.contiguous,
-        leases: result.leases.into_iter().map(Into::into).collect(),
+        leases,
     })
 }
 
@@ -181,10 +184,14 @@ pub(crate) fn build_renew_group(
         &holder(),
         duration,
     )?;
+    let leases: Vec<TaggedLease> = leases.into_iter().map(Into::into).collect();
     Ok(LeaseGroupChangeOutput {
         schema: SCHEMA,
         group,
-        leases: leases.into_iter().map(Into::into).collect(),
+        group_tag: Some(Registry::group_tag(
+            leases.iter().map(|lease| lease.tag.as_str()),
+        )),
+        leases,
     })
 }
 
@@ -250,9 +257,11 @@ pub(crate) fn build_release_lease(
     context: &Context,
     port: u16,
     expected_leased_at: Option<OffsetDateTime>,
+    expected_tag: Option<&str>,
 ) -> Result<ReleaseOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry = troll_core::release_lease(&context.store, port, None, expected_leased_at)?;
+    let entry =
+        troll_core::release_lease(&context.store, port, None, expected_leased_at, expected_tag)?;
     Ok(ReleaseOutput {
         schema: SCHEMA,
         entry: ReleasedEntry::Lease(entry),
@@ -262,12 +271,18 @@ pub(crate) fn build_release_lease(
 pub(crate) fn build_release_group(
     context: &Context,
     group: String,
+    expected_tag: Option<&str>,
 ) -> Result<LeaseGroupChangeOutput<Lease>, CliError> {
     context.ensure_registry_home()?;
-    let leases = troll_core::release_group(&context.store, &group, &holder(), None)?;
+    let holder = holder();
+    let leases = match expected_tag {
+        Some(tag) => troll_core::release_group_with_tag(&context.store, &group, &holder, tag)?,
+        None => troll_core::release_group(&context.store, &group, &holder, None)?,
+    };
     Ok(LeaseGroupChangeOutput {
         schema: SCHEMA,
         group,
+        group_tag: None,
         leases,
     })
 }
@@ -283,7 +298,7 @@ pub(super) fn release(
         if_tag,
     } = target;
     if let Some(group) = target.group {
-        let result = build_release_group(context, group)?;
+        let result = build_release_group(context, group, None)?;
         return output::write(json, &result, |out| {
             writeln!(
                 out,
@@ -298,7 +313,7 @@ pub(super) fn release(
     let result = if let Some(tag) = if_tag.as_deref() {
         build_release_claim(context, port, force_shared, Some(tag))?
     } else if let Some(leased_at) = target.leased_at {
-        build_release_lease(context, port, Some(leased_at))?
+        build_release_lease(context, port, Some(leased_at), None)?
     } else {
         build_release(context, port, force_shared)?
     };

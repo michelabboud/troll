@@ -5,7 +5,9 @@ use std::{
 };
 
 use time::OffsetDateTime;
-use troll_core::{Clock, ListenerCheck, ProbeError, Role, SystemClock, binds_overlap, lease_state};
+use troll_core::{
+    Clock, ListenerCheck, ProbeError, Registry, Role, SystemClock, binds_overlap, lease_state,
+};
 use troll_probe::{Kind, LinuxProbe, Listener, ListenerProbe};
 
 use crate::{
@@ -185,6 +187,21 @@ pub(crate) fn build_list(
         });
     }
     if role.is_none() {
+        // Hash the complete membership from this snapshot before filtering lease rows.
+        let mut members = BTreeMap::<_, Vec<_>>::new();
+        for entry in &registry.lease {
+            if let Some(group) = &entry.group {
+                members
+                    .entry(group.clone())
+                    .or_default()
+                    .push(entry.entry_tag());
+            }
+        }
+        let group_tags: BTreeMap<_, _> = members
+            .into_iter()
+            .map(|(group, tags)| (group, Registry::group_tag(tags.into_iter())))
+            .collect();
+
         let now = SystemClock.now();
         for entry in registry.lease {
             let listeners = observed.attach(entry.port, entry.bind, kind);
@@ -193,6 +210,11 @@ pub(crate) fn build_list(
             }
             let state = lease_state(&entry, &observed, probe, now);
             result.leases.push(LeaseRow {
+                group_tag: entry
+                    .group
+                    .as_ref()
+                    .and_then(|group| group_tags.get(group))
+                    .cloned(),
                 state: output::lease_state_name(state),
                 status: observed.bind_status(entry.port, &listeners),
                 lease: entry.into(),

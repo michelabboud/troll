@@ -248,8 +248,9 @@ person or agent. An empty variable is treated as unset.
 
 Returns the new lease and its `tag` at the top level. In human mode the
 output for a single lease is the port and a newline, suitable for command
-substitution. With `--group`, JSON instead returns `group`, `contiguous`
-and a `leases` array of tagged entries.
+substitution. With `--group`, JSON instead returns `group`, `group_tag`,
+`contiguous` and a `leases` array of tagged entries. The `group_tag`
+covers all member entry tags and is independent of their order.
 
 Keep the `leased_at` from your own `troll lease --json` or MCP lease reply.
 A port lookup shows the current lease, which may belong to someone else.
@@ -264,7 +265,8 @@ or releasing it.
 
 Returns the updated lease and its `tag` at the top level. `leased_at` records the original
 creation time. `expires_at` is reset from the current time, with the requested
-duration capped at `lease_max`.
+duration capped at `lease_max`. A group renewal returns `group`,
+`group_tag` and `leases` with the updated member tags.
 
 Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
 to renew only that lease. The timestamp uses the same [format](#json-endpoints)
@@ -402,6 +404,8 @@ include a `link`. See [Entry tags and web links](#entry-tags-and-web-links).
 - `services` and `apps` contain permanent entries by role. Each row adds
   `status` and `listeners` to the entry fields.
 - `leases` contains lease entries with `status`, `listeners` and `state`.
+  Each stack member also includes `group_tag`, computed from every member
+  in the registry snapshot before filters are applied.
 - `unregistered` contains listener objects for sockets that overlap no
   registry entry. Every socket in this section is listening.
 
@@ -734,8 +738,8 @@ unscoped behavior below. Durations are strings
 such as `"30m"` or `"1h"`. API replies are JSON with `schema: 1`.
 
 Every `PATCH` requires one `If-Match` header with the tag from the last
-read. Claim, component, app and zone deletions accept the same header
-optionally. Use the app tag from `GET /api/v1/apps/{app}` or
+read. Claim, component, app, lease, lease group and zone deletions accept
+the same header optionally. Use the app tag from `GET /api/v1/apps/{app}` or
 `GET /api/v1/apps` to confirm the entire app. Send a bare tag or enclose
 it in double quotes. Weak tags, wildcards, lists and repeated headers
 return 400. An absent tag on `PATCH` returns 428. A stale tag returns 412.
@@ -800,12 +804,12 @@ the same `PATCH` route to edit a component.
 
 | Method and path | Request | Successful reply |
 |---|---|---|
-| `POST /api/v1/leases` | Strings `project` and `purpose`. Optional string `duration`, positive integer `pid`, IP address string `bind`, and `group` (array of component names). | 201, the [lease](#lease) object, or `group`, `contiguous` and tagged `leases` for a stack. |
+| `POST /api/v1/leases` | Strings `project` and `purpose`. Optional string `duration`, positive integer `pid`, IP address string `bind`, and `group` (array of component names). | 201, the [lease](#lease) object, or `group`, `group_tag`, `contiguous` and tagged `leases` for a stack. |
 | `PATCH /api/v1/leases/{port}` | Optional strings `purpose` and `duration`. A supplied duration resets expiry from now and is capped at `lease_max`. Omit it to retain the expiry. | 200, the updated lease with `tag`. |
 | `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at`. | 200, the [renew](#renew) object. |
-| `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter. | 200, the [release](#release) object with `tier: "lease"`. |
-| `POST /api/v1/lease-groups/{group}/renew` | Optional string `duration`. Omit for the configured default. Renew caps durations at `lease_max`. | 200, `group` and the renewed, tagged `leases`. |
-| `DELETE /api/v1/lease-groups/{group}` | Group ID in the path. | 200, `group` and the removed `leases`. |
+| `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter and optional `If-Match` with the lease's `tag`. | 200, the [release](#release) object with `tier: "lease"`. |
+| `POST /api/v1/lease-groups/{group}/renew` | Optional string `duration`. Omit for the configured default. Renew caps durations at `lease_max`. | 200, `group`, `group_tag` and the renewed, tagged `leases`. |
+| `DELETE /api/v1/lease-groups/{group}` | Group ID in the path and optional `If-Match` with the stack's `group_tag`. | 200, `group` and the removed `leases`. |
 
 Lease creation uses the service process's nonempty `TROLL_HOLDER`, then
 `USER`, then `unknown`. Group renew and release check that holder on
@@ -819,15 +823,24 @@ or releasing it. For group release, start with the group ID from your
 own stack reply and compare its members with `GET /api/v1/ports`. The
 service's current holder must match the stack's original holder. Deleting a
 lease or group leaves permanent claims, other leases and processes in place.
+
+For single-lease deletion, troll compares a supplied `If-Match` with the
+lease's current `tag` before checking any supplied `leased_at`. For stack
+deletion, troll compares a supplied `If-Match` with the current
+`group_tag`. Read the lease tag from `GET /api/v1/ports/{port}` and the
+group tag from any member row in `GET /api/v1/ports`. The group tag changes
+when a member tag changes or a member is added or removed. Troll compares
+tags under the registry lock. If the supplied tag differs, troll returns
+`412 Stale` and removes no leases.
+
 Renew takes an RFC 3339 string in the JSON body. Delete takes it in
 the query string, with `+` in a numeric offset encoded as `%2B`. The
 timestamp may have a fractional second with 1–9 digits. Seconds must be
 `00`–`59`, and the offset must be `Z`, `z`, or a numeric offset in `±hh:mm`
 form. Every `leased_at` emitted by troll qualifies. If a renew or delete
 request omits `leased_at`, the server targets whichever lease currently
-occupies the port. A malformed timestamp returns 400. A timestamp that differs
-from the current lease's `leased_at` returns 409 `Changed` and leaves the lease
-untouched.
+occupies the port. A malformed timestamp returns 400. A mismatch in the
+start-time check returns `409 Changed`.
 
 #### Set aside ports with red zones
 

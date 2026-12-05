@@ -1,12 +1,12 @@
 mod common;
 
-use std::{cell::Cell, collections::HashSet, fs};
+use std::{cell::Cell, collections::HashSet, convert::Infallible, fs};
 
 use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc3339};
 use troll_core::{
-    Clock, LeaseGroup, LeaseGroupRequest, LeaseRequest, ListenerCheck, OperationError, Policy,
-    ProbeError, Refused, Store, UpdateError, Zone, lease, lease_group, release_group, renew,
-    renew_group, validate,
+    Clock, Lease, LeaseGroup, LeaseGroupRequest, LeaseRequest, ListenerCheck, OperationError,
+    Policy, ProbeError, Refused, Registry, Store, UpdateError, Zone, lease, lease_group,
+    release_group, release_group_with_tag, release_lease, renew, renew_group, validate,
 };
 
 use common::TestHome;
@@ -195,6 +195,84 @@ fn renews_at_the_same_expiry_as_a_single_lease_and_releases_only_that_group() {
             Err(UpdateError::Operation(OperationError::Refused(Refused::GroupNotFound { group: id }))) if id == group.group
         ));
     }
+}
+
+#[test]
+fn tagged_group_release_accepts_members_in_any_order() {
+    let home = TestHome::new();
+    let store = home.store();
+    let group = allocate(&store, &clock());
+    let other = allocate(&store, &clock());
+    let member_tags = || group.leases.iter().rev().map(Lease::entry_tag);
+    let tag = Registry::group_tag(member_tags());
+    assert_ne!(tag, Registry::app_tag(member_tags()));
+
+    assert_eq!(
+        release_group_with_tag(&store, &group.group, HOLDER, &tag).unwrap(),
+        group.leases
+    );
+    assert_eq!(store.load().unwrap().lease, other.leases);
+}
+
+#[test]
+fn tagged_group_release_refuses_an_added_member() {
+    let home = TestHome::new();
+    let store = home.store();
+    let group = allocate(&store, &clock());
+    let tag = Registry::group_tag(group.leases.iter().map(Lease::entry_tag));
+    let added = lease(
+        &store,
+        &Policy::default(),
+        &Silent,
+        &clock(),
+        request().lease,
+    )
+    .unwrap();
+    store
+        .update(|registry| {
+            let member = registry
+                .lease
+                .iter_mut()
+                .find(|lease| lease.port == added.port)
+                .unwrap();
+            member.group = Some(group.group.clone());
+            member.component = Some("cache".into());
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+
+    let current = store.load().unwrap();
+    assert_eq!(current.lease.len(), 3);
+    assert!(matches!(
+        release_group_with_tag(&store, &group.group, HOLDER, &tag),
+        Err(UpdateError::Operation(OperationError::Refused(Refused::StaleGroup { group: id }))) if id == group.group
+    ));
+    assert_eq!(store.load().unwrap().lease, current.lease);
+    assert_eq!(
+        release_group(&store, &group.group, HOLDER, None).unwrap(),
+        current.lease
+    );
+    assert!(store.load().unwrap().lease.is_empty());
+}
+
+#[test]
+fn tagged_group_release_refuses_a_removed_member() {
+    let home = TestHome::new();
+    let store = home.store();
+    let group = allocate(&store, &clock());
+    let other = allocate(&store, &clock());
+    let tag = Registry::group_tag(group.leases.iter().map(Lease::entry_tag));
+
+    for member in &group.leases {
+        release_lease(&store, member.port, None, None, None).unwrap();
+        let current = store.load().unwrap();
+        assert!(matches!(
+            release_group_with_tag(&store, &group.group, HOLDER, &tag),
+            Err(UpdateError::Operation(OperationError::Refused(Refused::StaleGroup { group: id }))) if id == group.group
+        ));
+        assert_eq!(store.load().unwrap().lease, current.lease);
+    }
+    assert_eq!(store.load().unwrap().lease, other.leases);
 }
 
 #[test]
