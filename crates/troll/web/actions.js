@@ -6,6 +6,12 @@ const AMBIGUOUS_PORT = Symbol("ambiguous port");
 const SINGLE_PORT_RELEASE_EFFECT = " Anything listening on this port keeps running. Troll never stops or signals it.";
 const LISTED_PORTS_RELEASE_EFFECT = " Anything listening on any of the listed ports keeps running. Troll never stops or signals it.";
 
+function showActionResult(message, state) {
+  const result = byId("action-result");
+  result.className = state ? `banner ${state}` : "banner";
+  setContent(result, message);
+}
+
 async function startAction(opener, open, target) {
   if (active || opener.disabled || !canWrite()) return;
   const returnFocus = captureRowFocus(opener) ?? {
@@ -17,7 +23,7 @@ async function startAction(opener, open, target) {
     }
     if (!active && canWrite()) open(returnFocus, target);
   } catch (error) {
-    setText(byId("action-result"), error.message);
+    showActionResult(error.message, "error");
     restoreFocus(returnFocus);
   }
 }
@@ -35,7 +41,8 @@ function openAction(opener, spec) {
 
   renderActionTitle(session);
   setContent(byId("dialog-description"), spec.description ?? "");
-  setText(byId("action-result"), "");
+  dialog.setAttribute("aria-describedby", spec.scope && !spec.description ? "dialog-scope-summary" : "dialog-description");
+  showActionResult("");
   showDialogError("");
   showDialogStatus("");
   showCurrent(null);
@@ -124,11 +131,9 @@ function renderScope(session) {
   node.replaceChildren();
   node.hidden = !session.spec.scope;
   if (!session.spec.scope) return;
-  if (session.scope) {
-    appendScope(node, session.spec.describeScope(session.scope));
-  } else {
-    node.append(element("p", "The target is gone. Your draft is still available."));
-  }
+  const description = session.scope ? session.spec.describeScope(session.scope) :
+    { text: "The target is gone. Your draft is still available." };
+  appendScope(node, description).id = "dialog-scope-summary";
   if (session.scopeChanged && session.reviewedScope && !session.spec.review) {
     const previous = element("details", undefined, "previous-scope");
     previous.append(element("summary", "Previously reviewed details"));
@@ -138,12 +143,14 @@ function renderScope(session) {
 }
 
 function appendScope(node, { text, items }) {
-  node.append(element("p", text));
+  const summary = element("p", text);
+  node.append(summary);
   if (items?.length) {
     const list = element("ul");
     for (const item of items) list.append(element("li", item));
     node.append(list);
   }
+  return summary;
 }
 
 function updateOpenScope() {
@@ -222,7 +229,7 @@ async function submitAction(event) {
     const message = spec.result(result, options.body);
     if (spec.editFocus) session.opener.key = spec.editFocus(result);
     closeAction();
-    setContent(byId("action-result"), message);
+    showActionResult(message, "success");
   } catch (error) {
     if (mutationSent && error.kind === "CommittedNotDurable") {
       const notice = "The change was saved but may not be durable yet.";
@@ -230,7 +237,7 @@ async function submitAction(event) {
       const refreshed = await refresh({ fresh: true });
       closeAction();
       const registryStatus = refreshed ? "The registry has been refreshed." : "The registry could not be refreshed.";
-      setContent(byId("action-result"), [isolatedText(error.message), ` ${notice} ${registryStatus}`]);
+      showActionResult([isolatedText(error.message), ` ${notice} ${registryStatus}`], "error");
     } else {
       session.sending = false;
       showDialogError(error.message);

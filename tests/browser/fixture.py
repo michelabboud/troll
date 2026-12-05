@@ -16,6 +16,13 @@ LOOPBACK = "127.0.0.1"
 CLAIM_PORT = 47911
 CLAIM_PROJECT = "browser-sample"
 CLAIM_SERVICE = "Browser sample service"
+RELEASE_APP = "browser-app"
+RELEASE_COMPONENT = "frontend"
+SHARED_PORT = CLAIM_PORT + 1
+SHARED_PROJECT = "browser-shared"
+SHARED_SERVICE = "Browser shared service"
+LEASE_PROJECT = "browser-lease"
+STACK_PROJECT = "browser-stack"
 REGISTRY_HOME = "../../registry"
 CONFIG = f"registry_home = '{REGISTRY_HOME}'\n"
 XDG_DIRS = {
@@ -69,6 +76,29 @@ class TrollFixture:
             "claim", str(CLAIM_PORT), "--project", CLAIM_PROJECT,
             "--service", CLAIM_SERVICE, "--bind", LOOPBACK,
         )
+
+    def seed_release_targets(self) -> None:
+        self.cli(
+            "claim", str(SHARED_PORT), "--project", SHARED_PROJECT, "--service", SHARED_SERVICE,
+            "--role", "service", "--used-by", CLAIM_PROJECT, "--bind", LOOPBACK,
+        )
+        self.cli(
+            "app", "reserve", RELEASE_APP, "--components", f"{RELEASE_COMPONENT},backend",
+            "--bind", LOOPBACK,
+        )
+        self.cli(
+            "lease", "--project", LEASE_PROJECT, "--purpose", "Browser standalone lease",
+            "--for", "1h", "--bind", LOOPBACK,
+        )
+        self.cli(
+            "lease", "--project", STACK_PROJECT, "--purpose", "Browser stack lease",
+            "--group", "frontend,backend", "--for", "1h", "--bind", LOOPBACK,
+        )
+
+    def registry_bytes(self) -> bytes:
+        path = self.config.parent / REGISTRY_HOME / "registry.toml"
+        self._require_inside(path, "registry.toml")
+        return path.read_bytes()
 
     def command(self, *args: str) -> list[str]:
         self._validate_paths()

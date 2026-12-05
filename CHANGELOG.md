@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The checked console palette table is in
+  [the design system's accessibility reference](docs/design/console-design-system/project/accessibility.md)
+  (2026-12-05).
+
 ## 0.0.86 — 2026-12-05
 
 The three blocking findings of the console redesign's batch R1 deep review

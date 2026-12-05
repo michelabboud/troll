@@ -31,6 +31,10 @@ service, stops its own child, and removes its temporary directory at teardown.
 
 `LiveConsoleTests` uses un-intercepted requests to verify the HTTP guards, CSP,
 and cancellation and confirmation of a seeded claim's release.
+`LiveReleaseTests` also seeds app components, a shared service, a lease and a
+stack through the CLI. It checks each dialog's visible and accessible scope,
+registry bytes after cancellation, and the live app, lease and stack releases.
+It adds a dependent through the CLI while the shared-service dialog is open.
 `RouteControlledConsoleTests` holds or fails reads through Playwright and
 advances the page clock through polling ticks. Successful preflight reads and
 the confirmed release in these timing tests reach the fixture service. The
