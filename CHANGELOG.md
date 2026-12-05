@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.0.79 — 2026-12-05
+
+The first two console-redesign tasks land in the v0.1.0 candidate, at the
+maintainer's instruction.
+
+### Added
+
+- **Six colour palettes in the shipped console** — three dark, three light —
+  behind a `data-theme` attribute on the root element
+  (`crates/troll/web/style.css`). With no explicit choice, the stylesheet
+  selects a dark palette under `@media (prefers-color-scheme: dark)` for
+  `:root:not([data-theme])` and a light one otherwise. There is no picker in
+  the page yet; where an explicit choice is stored is ADR 0015.
+- **A test module that measures every palette** (`mod palettes` in
+  `crates/troll/src/serve/web.rs`, ADR 0016). It parses the embedded
+  stylesheet's blocks, computes WCAG 2.x contrast for every text and
+  operable-boundary pair in all six palettes, and checks that the measurement
+  table published in `docs/design/console-redesign/README.md` still matches the
+  stylesheet. It supersedes the single-palette test, which parsed the sheet
+  with `split_once(":root {")` — a form that holds only while there is one
+  light root and one dark media block.
+
+### Changed
+
+- **Every release confirmation in the console names what it removes**, and
+  states that anything listening on the affected port keeps running
+  (`crates/troll/web/actions.js`). Decision 7 forbids troll from stopping or
+  signalling a process, and the word "Release" implies otherwise to a reader
+  who does not know that. Interpolated values go through the existing
+  `isolatedText` helper.
+- The saved design system's `tokens.json`, `accessibility.md`, `bundle.css` and
+  `ActionDialog` component are kept in step with the above.
+
+### Decided
+
+- **ADR 0018** records the maintainer's instruction to merge console tasks 8.2
+  and 8.3 into the v0.1.0 candidate, against the coordinator's recommendation
+  to hold them. It supersedes only the sentence in ADR 0017 that excluded an
+  early partial merge; ADR 0017's release order stands for every remaining
+  redesign task. The accepted ADR itself is not rewritten.
+
+### Known gaps this introduces
+
+- `docs/assets/console/console-light.png` and `console-dark.png`, published in
+  `docs/guides/console.md`, were captured on 2026-12-04, before the palette
+  change. Recapturing them needs `troll serve` against a fixture registry, so
+  it is a task of its own, recorded in `BACKLOG.md`.
+- Batch R1 is open and unruled with these two tasks in it. Neither was reviewed
+  before landing; both owe their task-level deep review, and the batch owes its
+  mechanical and deep review.
+
+Gate: 26 suites, 541 passed, 0 failed, exit 0 — 537 before, and the four are
+the five new palette tests minus the one superseded. Links: 202 local across
+105 files, 0 broken. Measured before the build: load 0.85 on 28 cores.
+
 ## 0.0.78 — 2026-12-05
 
 Documentation only. The release gate's verdict, the design canvas, and a

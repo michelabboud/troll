@@ -18,4 +18,5 @@
 | [0014](0014-init-offers-the-well-known-zone.md) | Init offers the well-known zone with a default based on existing allocations | accepted 2026-12-04 |
 | [0015](0015-console-display-preferences.md) | Keep theme and Cards / List preferences in the browser | accepted 2026-12-05 |
 | [0016](0016-verify-the-shipped-console-palettes.md) | Check six shipped palettes and their rendered states | accepted 2026-12-05 |
-| [0017](0017-console-redesign-release-order.md) | Choose the first release with the redesigned console | accepted 2026-12-05 (v0.1.0 ships the current console first) |
+| [0017](0017-console-redesign-release-order.md) | Choose the first release with the redesigned console | accepted 2026-12-05 (v0.1.0 ships the current console first); partly superseded by 0018 |
+| [0018](0018-land-the-first-redesign-tasks-before-the-release.md) | Land the first two redesign tasks before the v0.1.0 release | accepted 2026-12-05 |

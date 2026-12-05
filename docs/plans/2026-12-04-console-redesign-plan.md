@@ -73,6 +73,15 @@ In the task tables, **W** means `crates/troll/web/`, **Web tests** means `crates
 
 **Batch R1 = 8.1–8.5** (five tasks). Start 8.1 and 8.2 independently. 8.3 is a third disjoint line when capacity permits. The coordinator integrates and tests the combined result before 8.4.
 
+**Status, 2026-12-05 (0.0.79).** Batch R1 is **open and unruled on `main`**. Tasks **8.2** and **8.3** are merged into the v0.1.0 candidate at the maintainer's instruction, against the coordinator's recommendation to hold them until after the release; ADR 0018 records that decision and supersedes only ADR 0017's sentence excluding an early partial merge. Tasks **8.1**, **8.4** and **8.5** have not started, and 8.1 is where this batch's browser tooling lives.
+
+What that leaves owed, stated rather than assumed:
+
+- **No review has read 8.2 or 8.3.** The batch owes its mechanical and deep review, and 8.2's own acceptance line calls for a task-level deep review of the deletion paths. Neither ran before the merge.
+- **8.2 and 8.3 landed on the repository's `just ci` alone.** The browser evidence both tasks reference depends on 8.1's tooling, which does not exist yet, so every browser-level assertion in their acceptance columns is **unverified**, not met. What is verified: the embedded-asset and palette checks in `crates/troll/src/serve/web.rs` and `crates/troll/tests/serve.rs`, at 26 suites and 541 tests, exit 0.
+- **The two published console screenshots predate the palette change** and are recorded in `BACKLOG.md` for recapture.
+- `redesign/r1` and both lane branches remain cut at `307bcfa`. The remaining phase-8 tasks need a line cut from the current `main`.
+
 | Task and owner | Dependencies and file boundary | Evidence that closes the task | Next |
 |---|---|---|---|
 | **8.1 Characterise the ruled E behaviour. Strong, browser-test lane.** | E and chosen release baseline. New `B/README.md`, `B/requirements.txt`, `B/fixture.py`, `B/test_console.py` and `docs/reports/console-browser-test-tooling.md`. Existing `crates/troll/tests/serve.rs` for the live embedded asset check, including `/actions.js`. Use the Playwright/Chromium method from 4.12 as contributor-only tooling. Vet and pin the test dependency before adding it. | Document setup and a reproducible host command. At action open, repeat the E sequences of 1, 3, 4 and 12 Refresh now clicks with a pending read, including eventual success and genuine failure/Retry. At submit, hold or fail the preflight, exercise automatic polling and scope changes while the masthead is inert. Cover both original consumers of `refreshForAction`, `startAction` and `readForAction`. Verify a false preflight error never survives success, and a failed read or changed scope sends no mutation. Check three listener states, missing/unfamiliar status and the endpoint join with different socket IDs. Preserve live Host, Origin, token and CSP assertions. | 8.4 once 8.2–8.3 are ready |

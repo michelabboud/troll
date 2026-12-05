@@ -26,3 +26,5 @@ Record the chosen order, date and release boundary when the maintainer approves 
 ## Status
 
 Accepted 2026-12-05 — the maintainer chose **v0.1.0 first** when he approved the plan. [Execution plan](../plans/2026-12-04-console-redesign-plan.md)
+
+Partly superseded 2026-12-05 by [ADR 0018](0018-land-the-first-redesign-tasks-before-the-release.md), which records the maintainer's instruction to merge tasks 8.2 and 8.3 into the v0.1.0 candidate. The order above stands for every remaining redesign task.

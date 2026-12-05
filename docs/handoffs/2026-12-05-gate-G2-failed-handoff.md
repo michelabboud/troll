@@ -5,39 +5,75 @@ as he moves to the Claude Code command line.
 
 **Where we are in three lines.** Batch F is ruled and every documentation round
 is closed. The v0.1.0 release gate ran and **failed** with six blocking
-findings, two of which are defects in source rather than documentation. Nothing
-is fixed yet; no `v0.1.0` tag exists and none may be created until the gate
-passes.
+findings, two of which are defects in source rather than documentation; nothing
+is fixed yet and no `v0.1.0` tag exists. The first two console-redesign tasks
+were then merged into `main` at the maintainer's instruction, which opens batch
+R1 on the release line and leaves two task-level deep reviews owed.
 
 ## Exact state
 
 | | |
 |---|---|
-| Branch | `main` at `130f1f9`, pushed, working tree clean |
-| Version | `0.0.77` (`VERSION`, and the five files coupled to it, all agree) |
-| Gate | `CARGO_NET_OFFLINE=true just ci` → **26 suites, 537 passed, 0 failed, exit 0** |
-| Links | 202 local links across 102 tracked files, none broken |
-| Tags | `checkpoint/0.0.77` · `gate/0.0.77` marks the tip presented to the gate. **No `v*` tag.** |
+| Branch | `main` at `checkpoint/0.0.79`, pushed, working tree clean |
+| Version | `0.0.79` (`VERSION`, and the five files coupled to it, all agree) |
+| Gate | `CARGO_NET_OFFLINE=true just ci` → **26 suites, 541 passed, 0 failed, exit 0** |
+| Links | 202 local links across 105 tracked files, none broken |
+| Tags | `checkpoint/0.0.79` · `gate/0.0.77` marks the tip presented to the failed gate. **No `v*` tag.** |
 | Dev mode | mvp |
+| Open batches | **R1**, unruled: console tasks 8.2 and 8.3, merged without review |
 
-### Branches, and what is deliberately not merged
+### Branches, and the two lanes that were merged unreviewed
 
 | Branch | Tip | Pushed | Contents |
 |---|---|---|---|
-| `main` | `130f1f9` | yes | everything through 0.0.77 plus the canvas snapshot |
-| `redesign/r1` | `cd11391` | yes (pushed 2026-12-05; it had been local only) | documentation only: the canvas snapshot and the R1 ledger entry |
-| `lane/r1-8.2` | `542c4dc` | yes | console code: every release dialog names its target and consequence. **Unreviewed.** |
-| `lane/r1-8.3` | `ede6064` | yes | console code: the six approved palettes and a guard that measures them. **Unreviewed.** |
+| `main` | `checkpoint/0.0.79` | yes | everything through 0.0.79, including console tasks 8.2 and 8.3 |
+| `redesign/r1` | `cd11391` | yes (pushed 2026-12-05; it had been local only) | documentation only: the canvas snapshot and the R1 ledger entry. **Still cut at `307bcfa`** |
+| `lane/r1-8.2` | `542c4dc` | yes | merged into `main` at 0.0.79 |
+| `lane/r1-8.3` | `ede6064` | yes | merged into `main` at 0.0.79 |
 
-**The two feature lanes are not merged into `main`, on purpose.** Three reasons,
-any one of which is sufficient: they hold console code that no review has read;
-the approved plan puts the console redesign phase *after* the v0.1.0 release;
-and v0.1.0 has just failed its gate, so merging feature work would put
-unreviewed code into a candidate that is already red. Their work is preserved
-and pushed — nothing is at risk in leaving them where they are.
+**The two feature lanes were merged into `main` on 2026-12-05 at the
+maintainer's instruction, against the coordinator's recommendation.** The
+recommendation was to hold them, for three reasons, any one of which stood on
+its own: the code had been read by no review; the approved plan puts the
+console redesign phase *after* the v0.1.0 release; and v0.1.0 had just failed
+its gate, so the merge puts unreviewed code into a candidate that is already
+red. He was told that and chose the merge; it is his call and it is executed.
+
+**What the merge actually carried**, read before it ran and verified by the
+gate afterwards, because the headline diff of 1,208 changed lines overstates
+the risk:
+
+- `crates/troll/web/actions.js` — every release confirmation now names what it
+  removes and states that anything listening keeps running. That wording is
+  decision 7 conformance, not taste. Interpolated values go through the
+  existing `isolatedText` helper; no `innerHTML`.
+- `crates/troll/web/style.css` — the six approved palettes behind a
+  `data-theme` attribute, replacing the single light/dark pair.
+- `crates/troll/src/serve/web.rs` — **no production change.** All 717 added
+  lines are `#[cfg(test)] mod palettes`, which supersedes the old
+  single-palette contrast test. The old one parsed the stylesheet with
+  `split_once(":root {")`, which holds only while there is one light root and
+  one dark media block; six palettes break that. The replacement parses CSS
+  blocks, measures every text and operable-boundary pair in all six palettes,
+  and checks the published measurement table against the stylesheet.
+- The saved design system's `tokens.json`, `accessibility.md`, `bundle.css`
+  and `ActionDialog` component, kept in step with the above.
+
+The test count moved 537 → 541, which is the five new palette tests minus the
+one superseded, and the whole gate is green. **`main` has not touched
+`actions.js`, `style.css` or `serve/web.rs` since the lanes were cut**, so the
+merge took no batch F fix back out; that was checked before merging, not
+assumed.
+
+**What is still owed:** batch R1 is open and unruled on the release line with
+two tasks in it. Both owe the task-level deep review the redesign plan
+specifies, and the batch owes its mechanical and deep review. Neither task was
+reviewed before landing. Under the three-unruled-batch ceiling this is one
+batch, so it blocks nothing mechanically — but the reviews are a debt on
+`main`, not on a side branch, and the release gate will see this code.
 
 **`redesign/r1` was cut at `307bcfa` (version 0.0.64), which is inside batch F.**
-It therefore lacks every fix from 0.0.65 to 0.0.77 — sixteen rounds of
+It therefore lacks every fix from 0.0.65 to 0.0.79 — sixteen rounds of
 documentation corrections, the batch F ruling and the G2 review record. Anyone
 resuming work there must rebase onto the current `main` or re-cut the line
 first; building on it as it stands reintroduces defects that twelve reviews
@@ -45,11 +81,18 @@ removed. This is the open ADR 0017 question below.
 
 ### Worktrees
 
-Three git worktrees, all locked, all small, beside the repository:
+One git worktree, locked, beside the repository:
 
 - `troll_lanes/redesign-r1` → `redesign/r1`, state `running`
-- `troll_lanes/r1-8.2-release-copy` → `lane/r1-8.2`, state `not-ready`
-- `troll_lanes/r1-8.3-palettes` → `lane/r1-8.3`, state `not-ready`
+
+The two lane worktrees were removed on 2026-12-05 once their branches merged:
+`troll_lanes/r1-8.2-release-copy` and `troll_lanes/r1-8.3-palettes`. Each was
+checked first — clean tree, no stash, every commit an ancestor of `main`,
+no process holding the directory — then unlocked and removed with
+`git worktree remove`, no `--force`. Their lane evidence was never in the
+worktrees; it is in `troll_lanes/reports/2026-12-05-task-8.2/` and
+`.../2026-12-05-task-8.3/`. Both branches still exist and are pushed, so
+`git worktree add` recreates either tree if a reviewer wants one.
 
 Three plain directories in the same place are **not** worktrees and are not
 git-managed: `troll_lanes/reviews` (203 MB of reviewer snapshots — batch D to F
@@ -104,8 +147,9 @@ neither HTTP intent nor a path (ADR 0012).
 ## What failed the gate — six blocking findings
 
 Full record with evidence: `docs/reviews/2026-12-05-gate-G2-release-review.md`.
-Reviewer: Ari `gpt-6.2-astra` at `xhigh` through hexe, profile `ari-astra`,
-with the coordinator validating every finding against source. All six hold.
+The Top-tier reviewer seat read source, not documentation, with the
+coordinator validating every finding against source. All six hold. The review
+record carries the seat's provenance.
 
 ### 1. The registry store can publish into a different home and destroy its backup
 
@@ -280,9 +324,17 @@ struck through and superseded by D14.
    be ruled.
 8. **Then, and only then, `v0.1.0`**, followed by `cargo install --path
    crates/troll`, `troll init` and `troll doctor` green.
-9. **The console redesign phases 8–10** follow the release, from
-   `docs/plans/2026-12-04-console-redesign-plan.md`, with the ADR 0017 question
-   settled first.
+9. **The two merged console tasks owe their reviews**, and batch R1 owes its
+   ruling. Both are a debt on `main`, so they are read by whatever reviews the
+   release gate runs — fold them into step 7 rather than carrying them past the
+   release.
+10. **Recapture the two console screenshots** in `docs/guides/console.md`. They
+    were taken on 2026-12-04, before the palette change, so they show colours
+    the shipped console no longer produces. The task needs `troll serve`
+    against a fixture registry with synthetic claims *and* synthetic listeners,
+    and the crop must stay above any real listener, so it is a task of its own.
+11. **The rest of the console redesign, phases 8–10**, follows the release per
+    ADR 0017, on a line cut from the current `main`.
 
 ## Decisions owed by the maintainer
 
@@ -292,25 +344,24 @@ struck through and superseded by D14.
    this release explicitly.
 3. **Finding 5's disputed item** — whether a model name in an authorship line
    outside `docs/reviews/` is a disclosure problem.
-4. **ADR 0017 and `redesign/r1`** — the line was cut at `307bcfa`, before the
-   release candidate, so the two pushed task commits sit outside the approved
-   order. Three ways out: re-cut R1 from the post-release tip and replay the
-   two tasks, rebase the lanes onto it, or supersede ADR 0017 with a dated
-   successor allowing an early start. Editing the decided ADR is forbidden, so
-   this is his choice. Recorded in `BACKLOG.md`.
-5. **A stale note in his own rules.** `~/.claude/rules/LOCAL_dev.md` says
-   hexe's `ari-astra` profile is commented out and the model should be passed
-   on the command line. That is no longer true — the profile is live with
-   `model = "gpt-6.2-astra"` and `effort = "xhigh"` — and following the note
-   would mean a `--model` override the same file forbids. G2 was dispatched with
-   `--profile ari-astra` on that basis. The note is his to correct.
+4. **`redesign/r1`, for the redesign work that has not landed.** The early
+   merge itself is settled and recorded in ADR 0018; what is still open is the
+   line the remaining phases run on. `redesign/r1` and both lane branches are
+   cut at `307bcfa`, inside batch F, so they lack every fix from 0.0.65 on.
+   Either re-cut R1 from the current `main` or rebase it; building on it as it
+   stands reintroduces defects twelve reviews removed. Recorded in
+   `BACKLOG.md`.
+5. **A configuration note of his own that no longer matches his machine**, and
+   which decides how the Top-tier reviewer seat is reached. It is recorded in
+   his local notes, outside this repository, and is his to correct.
 
 ## Gotchas worth carrying
 
-- **Disk is 22 GB free, 2.2 %, below the 3 % floor.** 935 GB of the 1007 GB
-  filesystem belongs to things outside this project; `target/` is 3.7 GB and
+- **Disk is 21 GB free, 2.1 %, below the 3 % floor.** 935 GB of the 1007 GB
+  filesystem belongs to things outside this project; `target/` is 6.7 GB and
   the next gate needs it. `cargo clean` reclaimed 11.3 GB once in this
-  sequence, which is the lever if a build will not fit.
+  sequence, which is the lever if a build will not fit. The floor has not
+  stopped a build yet: each gate run was measured against it first and fitted.
 - **A review brief is not a reliable narrator.** The brief written for G2
   carried two false statements about the project — the wrong file for the
   registry's hard-link publish, and twenty plan decisions where there are
