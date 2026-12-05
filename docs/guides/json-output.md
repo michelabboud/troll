@@ -105,16 +105,14 @@ skipped when it matches. So check the five resolved paths against each other as
 well as against the directory around them.
 
 What the run preserves depends on where those five paths resolve to, so
-establish that before forcing one. Setup renames each file into the parent
-directory of its destination, and the operating system resolves that
-directory through every symlink on the way: a symlinked parent — the plugin
-directory itself, `troll/`, or any directory above it — puts the five writes
-inside whatever installation the link leads to, under the same five names.
+establish that before forcing one. A symlinked parent — the plugin directory
+itself, `troll/`, or any directory above it — redirects the destinations
+beneath it into whatever installation the link leads to, under the same names.
 Resolve each of the five destinations fully, confirm that every one lands
-inside the package you intend, and inspect any link you find. Once that
-holds, identical files, files outside this list, the other host's
-marketplace, host configuration and running services stay in place. Until it
-holds, those files are not established as being outside the run's reach.
+inside the package you intend, and inspect any link you find. Once that holds,
+identical files, files outside this list, the other host's marketplace, host
+configuration and running services stay in place. Until it holds, those files
+are not established as being outside the run's reach.
 
 Before using the printed host commands, check the target host and account, and
 verify that the marketplace `troll-local` and plugin `troll@troll-local` refer

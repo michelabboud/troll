@@ -156,7 +156,7 @@ Instructions for the orchestrator:
 > batch D was ruled on 2026-12-04 and merged at `0.0.53`. Gate G3, the
 > maintainer's approval of the page design, was given on 2026-12-04. Step 4 is
 > the only live one, and `PROGRESS.md` and `HANDOFF.md` carry its current
-> state: task 5.1 is done, batch F is unruled and in its sixth review round,
+> state: task 5.1 is done, batch F is unruled and still in review,
 > letter 4.4 is awaiting a response and 4.5 is in its verification window, and
 > gate 5.2 / G2 and `v0.1.0` follow the ruling. Read those two files for where
 > things stand, not this list.
@@ -249,8 +249,10 @@ Instructions for the orchestrator:
 > branch, every tag and every other local branch are untouched. The reflog and
 > the configuration are the parts worth noticing: if you need the branch's own
 > record of commits it moved away from, read `git reflog <branch>` first, and
-> if you may recreate the branch, note its settings from
-> `git config --get-regexp "^branch\.<name>\."` before deleting it.
+> if you may recreate the branch, note its settings before deleting it —
+> `git config --get branch.<name>.remote` and `.merge`, by exact key, because
+> a branch name can contain characters a pattern match would treat as regular
+> expression syntax.
 >
 > **Read a refusal for what it is.** `git branch -d` refuses when the branch
 > is not merged into its upstream — the one that configuration names, when it

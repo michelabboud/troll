@@ -1,32 +1,88 @@
 # Changelog
 
+## 0.0.70 — 2026-12-05
+
+Documentation only. The eighth batch F review's findings, except one class held
+for the maintainer's decision (below).
+
+- **Machine-specific detail had entered a tracked file.** `HANDOFF.md` carried
+  a hexe profile name with its configured model and effort, and a rule from the
+  maintainer's private notes. The project's own `CLAUDE.md` forbids that, and
+  the coordinator put it there at `d61504d`. It is gone; the milestone it was
+  attached to stays, pointing at the local notes without quoting them.
+- **The wizard description is structural now, not a count.** Interactive init
+  asks nine questions, five of them conditional, and the unit and activation
+  questions come before the configuration-replacement one — so the README's and
+  runbook's "four questions, in this order" was wrong twice. Both now say what
+  actually matters: every answer is a plan until the final summary
+  confirmation, which gates the whole run, and the one thing an earlier step
+  leaves behind is `registry.lock`, created by reading an existing registry.
+- **An automatic unit upgrade needs an exact byte match**, in a regular file,
+  to a rendering troll recognises. A unit that merely lacks one `Environment=`
+  assignment is refused with `UnitExists`, not upgraded.
+- **The token and status files are replaced only by a start that launches a new
+  process.** Starting an already-active unit writes neither, and a launch that
+  fails before it binds never reaches either write.
+- **Both plugin guides contradicted themselves**, stating the skip, hard-link
+  and rename rule and then keeping an older sentence that called publication a
+  rename. The older sentences are gone.
+- The console handoff's branch-cleanup note looked up a branch's settings with
+  a pattern match, which misses its own keys for a branch name containing
+  regular-expression characters. It reads the exact keys now.
+- `PLAN.md`, `PROGRESS.md`, `HANDOFF.md` and the console handoff's historical
+  note disagreed with each other about which review round was current. They
+  describe the state rather than counting rounds now, which is what kept going
+  stale.
+- The 0.0.69 entry is corrected on four points, and 0.0.67 and 0.0.68 on one
+  more each.
+
+**Held, not fixed:** the eighth review's remaining findings are all cases where
+troll's documentation restates systemd, git or kernel semantics rather than
+citing them — a stock fragment acquiring a `Wants=` relation from a `.wants/`
+directory, another unit's `Conflicts=`, what `enable` reloads. Three review
+rounds running have found that class of sentence wrong, and the review's own
+advice is to replace those passages with pointers to `systemctl(1)`,
+`systemd.unit(5)`, `systemd.service(5)`, `git branch`, `git config` and
+`path_resolution(7)`, keeping only what troll itself decides. That is a
+maintainer's call and it is open.
+
 ## 0.0.69 — 2026-12-05
 
 Documentation only. The seven source contradictions the seventh batch F review
 found, every one of them an imprecision in 0.0.67's or 0.0.68's own fixes.
 
-- **`troll init` asks a fourth question, and it gates every write.** After the
-  configuration, unit and activation answers comes **Summary — apply these
-  settings?**, and a no there cancels init with nothing written. 0.0.67's
-  README counted three questions and 0.0.68's runbook followed it. Both now
-  count four, and both say that a unit already matching the current template is
-  kept **unchanged** rather than rewritten.
+- **Nothing interactive init plans is written until its final confirmation.**
+  **Summary — apply these settings?** gates the whole run, and a no there
+  cancels it. 0.0.67's README and 0.0.68's runbook had both missed that
+  question. Both also now say that a unit already matching the current template
+  is kept **unchanged** rather than rewritten. This entry first said init asks
+  four questions, in an order beginning with the configuration replacement; it
+  asks nine, five of them conditional, and the unit and activation questions
+  come *before* the replacement one. 0.0.70 describes the structure instead of
+  counting, and adds that a pre-summary registry read can create
+  `registry.lock`.
 - **`PartOf=` does not propagate start**, only stop and restart, and an
   `[Install] Also=` *can* change another unit's enablement rather than making
   it so — the units it names may already be in the state `enable` would put
   them in. 0.0.68 stated both too strongly. The runbook also no longer lets the
   customized-unit paragraph run into the stock template's `start` guarantee.
 - **The stock unit's two `Environment=` assignments are not optional.** A unit
-  troll generates today always carries both; a unit with one or neither is one
-  of the older renderings it recognises when it offers an upgrade. The runbook
-  called them optional in the current template.
+  troll generates today always carries both, and the runbook had called them
+  optional in the current template. The replacement went too far the other way:
+  it said a unit with one assignment or neither is one of the renderings troll
+  recognises for upgrade. Missing an assignment is not what makes a unit
+  eligible — troll offers an upgrade only for a regular file whose bytes
+  exactly match a known rendering, and refuses anything else with
+  `UnitExists`. 0.0.70 says that.
 - **Plugin publication was described wrong three ways.** Setup skips every
   destination whose contents already match, so the five paths are the ones it
   *may* write rather than the ones it will; a path that does not exist yet is
   published by hard link and only a replacement by rename; and each parent is
   resolved on its own, so a symlinked directory redirects the paths beneath it
-  and no others. Both guides and both plugin READMEs say so now, and the
-  "writes the link's target too" case is conditional on that target differing.
+  and no others. Both plugin READMEs say so. Both guides stated the new rule
+  and kept an older sentence describing publication as a rename, which
+  contradicted it; 0.0.70 removed those. The "writes the link's target too"
+  case is conditional on that target differing.
 - **`git branch -d` removes the branch's `branch.<name>` configuration section**
   as well as the ref and the reflog, and its refusal tests the upstream its
   configuration names when that resolves. The console handoff said "and nothing
@@ -37,9 +93,9 @@ found, every one of them an imprecision in 0.0.67's or 0.0.68's own fixes.
 - Both bundled skills told an agent to send a tag for a zone edit on either
   surface. `troll zone edit` takes no tag; only MCP, HTTP and the console
   carry one on an edit.
-- Three `BACKLOG.md` rows named their sites loosely, and the sixth review's
+- Two `BACKLOG.md` rows named their sites loosely, and the sixth review's
   finding about staging a plugin package before inspecting it had no row at
-  all. Corrected, and the row added.
+  all. Both corrected, and the row added. This entry first said three rows.
 
 ## 0.0.68 — 2026-12-05
 

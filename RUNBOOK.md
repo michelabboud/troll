@@ -20,13 +20,15 @@ installed, so work through the
 answer it rather than waiting to be told an existing unit is there. Answering
 no means no unit is written or upgraded. The separate **Enable the service
 now** question governs only enablement and startup, so answering no there does
-not spare the unit file. A fourth question, **Summary — apply these
-settings?**, comes last and gates every write: no there cancels init and
-nothing is written. A yes to the unit and a yes to the summary leaves the unit
-written, upgraded, or kept unchanged, the last when the installed unit already
-matches the current template; init reports which. Decline activation, then use
-the preflight below before starting in a dedicated terminal or
-[as a systemd user service](#activate-a-systemd-user-service).
+not spare the unit file. Every answer is a plan until the final
+**Summary — apply these settings?** confirmation, which gates all of it: no
+there and nothing is written, no claim is made and no unit is installed. The
+one thing an earlier step leaves behind is `registry.lock`, created by reading
+an existing registry. A yes to the unit and a yes to the summary leaves the
+unit written, upgraded, or kept unchanged — unchanged when the installed unit
+already matches what troll generates now — and init reports which. Decline
+activation, then use the preflight below before starting in a dedicated
+terminal or [as a systemd user service](#activate-a-systemd-user-service).
 
 ### Startup preflight
 
@@ -117,9 +119,13 @@ Establish the unit's full effect before enabling or starting it, because
 whose template is the whole of its `[Service]` and `[Install]`: one
 `ExecStart` running the Troll binary with `serve`, `Restart=on-failure`, an
 `Environment=` assignment for each of `XDG_CONFIG_HOME` and `XDG_STATE_HOME`
-— a unit troll generates today always carries both, and a unit with one or
-neither is one of the older renderings troll recognises when it offers an
-upgrade — and `WantedBy=default.target`. It
+— a unit troll generates today always carries both — and
+`WantedBy=default.target`. Some of the older renderings troll can recognise
+carry one assignment or neither, but that is not what makes a unit eligible
+for an automatic upgrade: troll offers one only for a **regular file whose
+bytes exactly match** one of those renderings. A unit that merely resembles
+one, or a symlink, is refused with `UnitExists` unless you force the
+replacement. It
 declares no `ExecStartPre=`, `ExecStartPost=`, `ExecReload=`, `ExecStop=` or
 `ExecStopPost=` hook, no `Requires=`, `Wants=`, `BindsTo=` or `PartOf=`
 relation of its own, and no `[Install] Also=`. Compare the properties printed
@@ -154,12 +160,15 @@ customized unit, write down what its own additions enable, start and touch,
 and treat that as the scope of these two commands rather than the two
 sentences above.
 
-**Starting it does replace two state files:** the launched
-process generates a fresh session token and overwrites the token file, and it
-overwrites `serve.status`. Any token a previously running instance handed out
-stops working, so close an open console page and read the new token from the
-new file rather than reusing the old one. Keep the verified paths and
-effective configuration stable
+**A start that actually launches a new process replaces two state files:**
+having bound its listener, the process generates a fresh session token and
+overwrites the token file, then overwrites `serve.status`. Any token a
+previously running instance handed out stops working, so close an open console
+page and read the new token from the new file rather than reusing the old one.
+Neither file changes when there is no new process to write them — starting an
+already-active unit does nothing, and a launch that fails before it binds
+never reaches either write. Keep the verified paths and effective
+configuration stable
 for future automatic launches, including after reboot or a service failure.
 Check them again before changing the settings of an enabled unit or starting
 it manually. For a restart, also verify the running target using the

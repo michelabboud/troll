@@ -120,27 +120,34 @@ both targets first. The
 [startup preflight](RUNBOOK.md#startup-preflight) resolves which
 `config.toml` init will read and write, and the
 [unit file review](docs/guides/json-output.md#setup-service) resolves the unit
-entry, including symlinked parents. Init then asks four separate questions,
-and each one governs a different thing:
+entry, including symlinked parents.
 
-- **Replace existing `config.toml`**, shown with a line-by-line preview of the
-  replacement. No here cancels init and leaves the file byte for byte. The
-  question appears at all only when the lease range, the service port or an
-  explicit app range changes; otherwise init keeps the file.
-- **Background service — write a systemd user unit for troll serve?** No here
-  means no unit is written or upgraded. This is the question that governs the
-  unit file.
-- **Enable the service now**, asked only if you said yes to the unit. It
-  governs enablement and startup, not the file: **answering no here does not
-  spare the unit file.**
-- **Summary — apply these settings?** This is the last question and it gates
-  every write: no here cancels init and nothing is written at all. Until you
-  answer it, the previous three answers are only a plan.
+**Interactive init decides nothing until the end.** It asks a series of
+questions — the registry home, the lease range, the service port, and
+conditionally an app range, a well-known-ports zone, whether to write a
+systemd user unit, whether to enable it, and whether to replace an existing
+`config.toml` — and every answer is only a plan until the final
+**Summary — apply these settings?** confirmation. Declining the summary
+abandons all of it: no configuration is written, no claim is made and no unit
+is installed. The one thing an earlier step can leave behind is
+`registry.lock`, which reading an existing registry creates.
 
-So a yes to the unit question followed by a no to activation and a yes to the
-summary leaves the unit **written, upgraded, or kept unchanged** — unchanged is
-what you get when the installed unit already matches the current template, and
-init reports which of the three happened.
+Three of those questions decide what happens to your files, and they are worth
+separating:
+
+- **Background service — write a systemd user unit for troll serve?** This is
+  the question that governs the unit. No here means no unit is written or
+  upgraded.
+- **Enable the service now**, asked only after a yes to the unit. It governs
+  enablement and startup, not the file, so **answering no here does not spare
+  the unit file.**
+- **Replace existing `config.toml`**, shown with a line-by-line preview and
+  asked only when the lease range, the service port or an explicit app range
+  changes. No here abandons the run.
+
+So a yes to the unit, a no to activation and a yes to the summary leaves the
+unit **written, upgraded, or kept unchanged** — unchanged when the installed
+unit already matches what troll generates now — and init reports which.
 
 Whatever it writes, the
 registry's permanent claims, active, overdue and unknown leases, other unit
