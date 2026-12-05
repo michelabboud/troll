@@ -73,6 +73,10 @@ let paused = false;
 let driftFilter = null;
 let tokenRejected = null;
 let active = null;
+// The page route serves both screens; the query selects one and the fragment
+// names an entry or group to focus once it is rendered.
+let screen = "console";
+let pendingTarget = null;
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -401,10 +405,19 @@ function listenerKinds(listeners) {
   return listeners.length ? [...new Set(listeners.map(listener => listener.kind))] : ["unknown"];
 }
 
+// The headings of the sections around a node, nearest first.
+function sectionHeadings(node) {
+  const headings = [];
+  for (let section = node.closest("section[aria-labelledby]"); section;
+    section = section.parentElement?.closest("section[aria-labelledby]")) {
+    headings.push(section.getAttribute("aria-labelledby"));
+  }
+  return headings;
+}
+
 function captureRowFocus(node) {
   if (!registryRows.contains(node)) return null;
-  const section = node.closest("section");
-  return { node, key: node.dataset.focusKey, heading: section?.getAttribute("aria-labelledby") };
+  return { node, key: node.dataset.focusKey, headings: sectionHeadings(node) };
 }
 
 function restoreFocus(target) {
@@ -414,9 +427,10 @@ function restoreFocus(target) {
   const next = target.node.isConnected ? target.node : replacement;
   if (next && !next.disabled) {
     next.focus({ preventScroll: true });
-  } else if (target.heading) {
-    byId(target.heading).focus({ preventScroll: true });
+    return;
   }
+  const heading = target.headings.map(byId).find(node => node?.isConnected && !node.closest("[hidden]"));
+  heading?.focus({ preventScroll: true });
 }
 
 function renderRegistry(now = Date.now()) {
@@ -433,6 +447,19 @@ function renderRegistry(now = Date.now()) {
 
   const focused = captureRowFocus(document.activeElement);
   const match = matchingRows(now);
+  if (screen === "apps") renderApps(match);
+  else renderConsole(match);
+
+  renderAccess();
+  if (!active) restoreFocus(focused);
+  revealPendingTarget();
+}
+
+const CONSOLE_PANELS = ["app-groups", "single-claim-rows", "lease-rows", "unregistered-rows", "zone-rows"];
+const APPS_PANELS = ["project-rows", "no-claim-rows"];
+
+function renderConsole(match) {
+  for (const id of APPS_PANELS) byId(id).replaceChildren();
   const { appGroups, singles, stacks, ports, zones } = snapshot;
   const apps = appGroups.filter(rows => rows.some(row => match.matches("permanent", row)))
     .map(rows => appPanel(rows, match));
@@ -456,9 +483,88 @@ function renderRegistry(now = Date.now()) {
     "No unregistered listeners.");
   panels("zone-rows", zoneEntries.length ? [entryList(zoneEntries)] : [], match,
     "No red zones. Add a zone to block allocation in its ranges.");
+}
 
-  renderAccess();
-  if (!active) restoreFocus(focused);
+// One section per project from the same /ports rows the Console shows: its
+// permanent entries, joined to /apps membership by projectMembership, and its
+// leases. App-wide actions use the /apps member set and tag, which hold only
+// permanent entries.
+function renderApps(match) {
+  for (const id of CONSOLE_PANELS) byId(id).replaceChildren();
+  const { projects, ports } = snapshot;
+  const leases = groupBy(ports.leases, "project");
+  const names = [...new Set([...projects.keys(), ...leases.keys()])].sort();
+  const sections = names.map(project =>
+    projectSection(project, projects.get(project) ?? [], leases.get(project) ?? [], match)).filter(Boolean);
+  panels("project-rows", sections, match, "No projects. Claim a port, reserve an app or take a lease to add one.");
+  const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerEntry);
+  panels("no-claim-rows", unregistered.length ? [entryList(unregistered)] : [], match,
+    "No unregistered listeners.");
+}
+
+function projectId(project) {
+  return `project-${project}`;
+}
+
+function counted(count, singular, plural) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function projectSection(project, permanent, leases, match) {
+  // A matching member keeps the whole project in view as its context.
+  if (!permanent.some(row => match.matches("permanent", row)) &&
+      !leases.some(row => match.matches("lease", row))) return null;
+  const id = projectId(project);
+  const section = element("section", undefined, "group project");
+  section.setAttribute("aria-labelledby", id);
+  const heading = element("h3", [isolatedText(project)]);
+  heading.id = id;
+  heading.tabIndex = -1;
+  const mark = element("span", [...project][0]?.toUpperCase() ?? "", "chip project-mark");
+  mark.ariaHidden = "true";
+  const listening = [...permanent, ...leases].filter(row => row.status === "listening").length;
+  const details = [];
+  if (permanent.length) details.push(counted(permanent.length, "claim", "claims"));
+  if (leases.length) details.push(counted(leases.length, "lease", "leases"));
+  details.push(`${listening} listening`);
+  const identity = element("div", undefined, "group-title");
+  identity.append(mark, heading, element("span", details.join(" · "), "small"));
+  const controls = element("div", undefined, "actions");
+  if (permanent.length) {
+    controls.append(writeButton("Add components", `Add components to ${project}`, `add-${id}`,
+      openAppAllocation, project, { icon: "add" }));
+    // Release app removes the server's member set. A project with only leases
+    // has none, and its leases are never part of it.
+    if (snapshot.appDetails.has(project)) {
+      controls.append(writeButton("Release app", `Release app ${project}`, `release-${id}`,
+        openAppRelease, project, { icon: "release", danger: true }));
+    }
+  }
+  const header = element("header", undefined, "group-head");
+  header.append(identity, controls);
+  section.append(header);
+  if (permanent.length) {
+    section.append(projectPart(`claims-of-${id}`, "Claims",
+      [entryList(permanent.map(row => permanentEntry(row, true, match)))]));
+  }
+  if (leases.length) {
+    const parts = [...groupBy(leases.filter(row => row.group), "group").values()]
+      .map(rows => stackPanel(rows, match, true));
+    const solo = leases.filter(row => !row.group).map(row => leaseEntry(row, true, match));
+    if (solo.length) parts.push(entryList(solo));
+    section.append(projectPart(`leases-of-${id}`, "Leases", parts));
+  }
+  return section;
+}
+
+function projectPart(id, label, children) {
+  const part = element("section", undefined, "project-part");
+  part.setAttribute("aria-labelledby", id);
+  const heading = element("h4", label);
+  heading.id = id;
+  heading.tabIndex = -1;
+  part.append(heading, element("div", children, "panels"));
+  return part;
 }
 
 function panels(id, children, match, empty) {
@@ -494,6 +600,7 @@ function groupPanel(title, details, actions, entries, id, level) {
   const header = element("header", undefined, "group-head");
   const heading = element(level, [isolatedText(title)]);
   heading.id = id;
+  heading.tabIndex = -1;
   panel.ariaLabel = title;
   const identity = element("div", undefined, "group-title");
   identity.append(heading, element("span", details, "small"));
@@ -510,6 +617,7 @@ function appPanel(rows, match) {
   const listening = rows.filter(row => row.status === "listening").length;
   const count = rows.length === 1 ? "1 port" : `${rows.length} ports`;
   return groupPanel(project, `${count} · ${listening} listening`, [
+    screenLink(project, "apps", projectId(project), id),
     writeButton("Add components", `Add components to ${project}`, `add-${id}`, openAppAllocation, project,
       { icon: "add" }),
     writeButton("Release app", `Release app ${project}`, `release-${id}`, openAppRelease, project,
@@ -517,14 +625,25 @@ function appPanel(rows, match) {
   ], rows.map(row => permanentEntry(row, true, match)), id, "h4");
 }
 
-function stackPanel(rows, match) {
+function stackPanel(rows, match, inProject = false) {
   const { project, group } = rows[0];
   const id = `stack-group-${group}`;
-  return groupPanel(project, [isolatedText(group)], [
+  // Inside a project section the stack is named by its group ID.
+  const [title, details] = inProject ? [group, `Stack · ${counted(rows.length, "lease", "leases")}`] :
+    [project, [isolatedText(group)]];
+  return groupPanel(title, details, [
+    ...(inProject ? [] : [screenLink(`stack ${group}`, "apps", id, id)]),
     writeButton("Renew stack", `Renew stack ${group}`, `renew-${id}`, openStackRenew, group, { icon: "renew" }),
     writeButton("Release stack", `Release stack ${group}`, `release-${id}`, openStackRelease, group,
       { icon: "release", danger: true }),
-  ], rows.map(row => leaseEntry(row, true, match)), id, "h3");
+  ], rows.map(row => leaseEntry(row, true, match)), id, inProject ? "h5" : "h3");
+}
+
+// A link from a Console group to the same identity on the Apps screen.
+function screenLink(name, target, id, originId) {
+  const link = jumpLink("Show in Apps", id, originId, "button", target);
+  link.ariaLabel = `Show ${name} in Apps and local ports`;
+  return link;
 }
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -592,7 +711,8 @@ function listenerFacts(tier, row) {
   if (zones.length) status.append(pill("Zone conflict", "conflict"));
   return [
     status, ...ownerNotes(row.listeners),
-    ...zones.map(zone => jumpLink([isolatedText(zone.label)], zoneId(zone), rowId(tier, row), "row-note")),
+    // Red zones are listed on the Console only.
+    ...zones.map(zone => jumpLink([isolatedText(zone.label)], zoneId(zone), rowId(tier, row), "row-note", "console")),
   ];
 }
 
@@ -675,8 +795,10 @@ function leaseEntry(row, grouped, match) {
   const holder = [isolatedText(row.holder)];
   if (row.holder_pid) holder.push(` · PID ${row.holder_pid}`);
   const matched = grouped && match.filtered && match.matches("lease", row);
-  const notes = matchNotes([note([isolatedText(row.purpose)]), note(holder)], matched);
-  const name = grouped ? row.component : row.project;
+  // A lease outside a stack in a project section is named by its purpose.
+  const named = grouped && !row.component;
+  const notes = matchNotes(named ? [note(holder)] : [note([isolatedText(row.purpose)]), note(holder)], matched);
+  const name = grouped ? (row.component || row.purpose) : row.project;
   const target = `lease on port ${row.port}`;
   return entry(id, {
     label: `${name} ${target}`, port: portBlock(row), name: [isolatedText(name)], notes,
@@ -763,23 +885,84 @@ function listenerEntry(row) {
   });
 }
 
-function jumpLink(label, id, originId, className) {
+function jumpLink(label, id, originId, className, target = screen) {
   const link = element("a", label, className);
-  link.href = "#" + encodeURIComponent(id);
+  link.href = screenHref(target, id);
   link.dataset.focusKey = JSON.stringify(["jump", originId, id]);
   link.addEventListener("click", event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (!byId(id)) {
-      driftFilter = null;
-      kindSelect.value = "all";
-      listenerSelect.value = "all";
-      renderRegistry();
-    }
-    const target = byId(id);
-    target?.scrollIntoView({ block: "nearest" });
-    target?.focus({ preventScroll: true });
+    if (target === screen) revealTarget(id);
+    else navigate(link.getAttribute("href"));
   });
   return link;
+}
+
+const SCREENS = new Map([
+  ["console", { href: "/", heading: "Port registry", title: "Troll console" }],
+  ["apps", { href: "/?screen=apps", heading: "Apps and local ports", title: "Apps and local ports · Troll console" }],
+]);
+
+function screenHref(name, id) {
+  return SCREENS.get(name).href + (id ? "#" + encodeURIComponent(id) : "");
+}
+
+function locationScreen() {
+  return new URLSearchParams(window.location.search).get("screen") === "apps" ? "apps" : "console";
+}
+
+function locationTarget() {
+  try {
+    return decodeURIComponent(window.location.hash.slice(1)) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Read the screen and target from the address. Called at startup, on
+// popstate (Back, Forward and fragment changes) and after an in-page link.
+function applyLocation() {
+  screen = locationScreen();
+  const { heading, title } = SCREENS.get(screen);
+  setText(byId("screen-title"), heading);
+  document.title = title;
+  for (const link of document.querySelectorAll("#screen-nav [data-screen]")) {
+    if (link.dataset.screen === screen) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  byId("console-screen").hidden = screen !== "console";
+  byId("sweep").hidden = screen !== "console";
+  byId("apps-screen").hidden = screen !== "apps";
+  pendingTarget = locationTarget();
+  renderRegistry();
+}
+
+function navigate(href) {
+  const url = new URL(href, window.location.href);
+  if (url.href !== window.location.href) window.history.pushState(null, "", url);
+  applyLocation();
+}
+
+function revealPendingTarget() {
+  if (!pendingTarget || active) return;
+  const id = pendingTarget;
+  pendingTarget = null;
+  revealTarget(id);
+}
+
+// Focus a rendered entry or group heading, clearing filters that hide it.
+function revealTarget(id) {
+  const shown = node => registryRows.contains(node) && !node.closest("[hidden]");
+  if (!shown(byId(id))) {
+    driftFilter = null;
+    kindSelect.value = "all";
+    listenerSelect.value = "all";
+    renderRegistry();
+  }
+  const target = byId(id);
+  if (!shown(target)) return;
+  target.scrollIntoView({ block: "nearest" });
+  target.focus({ preventScroll: true });
 }
 
 function zoneEntry(zone) {
@@ -794,7 +977,7 @@ function zoneEntry(zone) {
       const type = tier === "permanent" ? "claim" : "lease";
       const item = element("li");
       const label = [`Port ${allocation.port} · `, isolatedText(allocation.project), ` ${type}`];
-      item.append(jumpLink(label, rowId(tier, allocation), id));
+      item.append(jumpLink(label, rowId(tier, allocation), id, undefined, "console"));
       list.append(item);
     }
     facts.push(list);

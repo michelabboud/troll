@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The console has a second screen, **Apps and local ports**, at
+  `/?screen=apps` on the same page route, with Console and Apps links above
+  the heading. It shows one section per project, holding the project's claims
+  and its leases, with stacks grouped by their ID, and a **No claim** section
+  for unregistered listeners. **Release app** appears only on a project in the
+  `/api/v1/apps` member set and confirms that set; a project with only leases
+  has no app-wide action. Back and Forward switch screens, and a URL fragment
+  names an entry or group heading to focus. Console app and stack groups have
+  a **Show in Apps** link to the same group.
 - Correction to 0.0.79 (2026-12-05): the palette test checks the table in
   [`docs/design/console-design-system/project/accessibility.md`](docs/design/console-design-system/project/accessibility.md),
   not `docs/design/console-redesign/README.md`.
