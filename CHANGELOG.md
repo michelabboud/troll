@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.0.65 — 2026-12-05
+
+Documentation only; no code and no pixel changes. Batch F's fourth fix round,
+split by file between the coordinator and a lane so each file had one writer.
+
+- **Activation establishes where the registry actually is.** troll resolves
+  its configuration and state from an XDG base only when that base is
+  absolute, and otherwise from the launched process's own absolute `HOME`,
+  failing outright when neither is. The runbook had told the reader to assume
+  the service user's home defaults. The operator now establishes the effective
+  environment of the launched process and leaves activation pending when they
+  cannot, because the automatic sweep acts on the registry that process opens.
+- **Stop and disable are bounded to the unit troll generates**, whose template
+  has no stop hook and no `Also=` entry. A unit the operator did not generate,
+  or one carrying drop-ins or other processes in its control group, has a scope
+  the procedure cannot establish by reading, and the runbook now says so
+  instead of promising it.
+- **Teardown matches the whole service-claim identity.** troll recognises its
+  own claim by four fields and the bind is one of them; the runbook listed
+  three and misnamed one.
+- The printed activation commands are labelled as troll's output rather than
+  restated as a procedure, every startup path routes through the runbook's
+  preflight, and `--force` says what it replaces: a forced unit replacement
+  renames over the reviewed entry so an existing symlink target survives, and
+  plugin setup can replace several differing files in one run.
+- Port advice agrees across the README, both agent guides, the console and
+  command-line guides and the ideas note: enabled zones, the configured lease
+  range, the operating system's own ephemeral range, and a live listener check
+  where the operator picks the port.
+- The console design record and the plan state the shipped
+  Content-Security-Policy, which starts `default-src 'none'` and grants each
+  source on its own. Both had said `default-src 'self'`.
+- **2,482 citations in the review records were dead links** — a `tree/` prefix
+  into reviewers' lane worktrees that were never committed, or a `:line`
+  suffix no path resolver accepts. None had ever resolved. Each is now plain
+  text naming the same file and line. Fenced code samples and all 191 external
+  links are unchanged, and the tracked tree now has no broken local link.
+- Measured details of one machine left the plan, the archived README, the
+  console handoff and two review records. Every review record whose text
+  changed says what changed and that no finding did.
+- **Five changelog entries claimed more than their version shipped**, each
+  checked against its commit: 0.0.60 documented six failure modes, not seven;
+  the zone-label check landed at 0.0.62, not 0.0.61; 0.0.64 fixed the full
+  agent guide's MCP fallback, not scoped-sweep guidance in both guides, which
+  the short guide and that guide's own command-line section already carried at
+  0.0.63; 0.0.53 gave MCP three of the page's abilities rather than parity,
+  since its zone disable took only a label and there was no MCP sweep tool,
+  which is still true; and 0.0.63's own entry overstated what it had removed
+  from the plan and the archived README.
+- One dated note in the console handoff now supersedes every cleanup
+  instruction in that file rather than only the command beneath it, and
+  worktree removal requires preserving ignored files that are not regenerable
+  build output first, because `git worktree remove` deletes them silently.
+
+Still open: the runbook's systemd procedures are verified by reading only —
+nothing was enabled, started or stopped, because the only unit available is
+the maintainer's own running service. The setup binary still introduces its
+printed commands with "To start the service, run". Both are in `BACKLOG.md`.
+Batch F's fifth focused review has not run, so the batch is not ruled.
+
 ## 0.0.64 — 2026-12-05
 
 Documentation only; no code and no pixel changes. The third round of batch F
