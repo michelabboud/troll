@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.84 — 2026-12-05
+
+Gate G2's third finding is fixed. It is not ruled until the gate re-runs.
+
+### Fixed
+
+- **`troll import-legacy` reports old claims inside the lease range whose
+  port has a listener**, as decision D6 requires. The classifier receives the
+  configured lease range and the listener probe and checks each lease-range
+  port once. Two new report categories: `live_lease_range_claims` (human:
+  "Live listeners in the lease range") and `unknown_lease_range_claims`
+  ("Unknown listener state in the lease range"), the second carrying the
+  probe's error in `listener_check_error`. Each entry names the claim's source,
+  port and project. Allocation still excludes those ports; no claim is moved or
+  dropped. Documented in the command-line, JSON and both LLM guides.
+
 ## 0.0.83 — 2026-12-05
 
 The troll plan is revised where gate G2 found it wrong about the code.

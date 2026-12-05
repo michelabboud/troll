@@ -40,3 +40,4 @@
 | 5 release | G2-2 MCP nested fields accept only JSON objects (gate G2 finding 2) | done 2026-12-05; fixed, not ruled until the gate re-runs | `checkpoint/0.0.81` |
 | 5 release | G2-5/6 published claims and disclosure (gate G2 findings 5 confirmed items, 6) | done 2026-12-05; fixed, not ruled until the gate re-runs | `checkpoint/0.0.82` |
 | 5 release | plan revision after gate G2 (planner patch) | done 2026-12-05 | `checkpoint/0.0.83` |
+| 5 release | G2-3 importer reports live claims in the lease range (gate G2 finding 3) | done 2026-12-05; fixed, not ruled until the gate re-runs | `checkpoint/0.0.84` |
