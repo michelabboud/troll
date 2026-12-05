@@ -25,10 +25,13 @@ Instructions for the orchestrator:
   own worktree under `../troll_lanes/<name>`, locked with owner, task, date
   and state. Every brief names every file the change forces (see Gotchas)
   and ends with the lane's gate commands.
-- Start at "Next steps" step 1 below. Run tasks back to back; stop only at the
-  gates the plan keeps (a deep review on a security-floor task, gate G3 for
-  the page design, a blocking finding, anything on the maintainer's approval
-  list).
+- Do **not** start at "Next steps" step 1 below: steps 1 to 3 are historical,
+  as the note on that section says, and step 4 is the only live one. Read
+  `PROGRESS.md` and `HANDOFF.md` for where the work actually stands and start
+  from there. Then run tasks back to back; stop only at the gates the plan
+  keeps (a deep review on a security-floor task, a blocking finding, anything
+  on the maintainer's approval list). Gate G3, the page design, was approved on
+  2026-12-04.
 - Never stop or signal a process from troll's code, never add a dependency
   without a vetting note, never put platform code in `troll-core`, never put
   anything machine-specific or private in tracked files.
@@ -240,15 +243,19 @@ Instructions for the orchestrator:
 > Before deleting the branch, separately resolve the exact `refs/heads/` ref,
 > confirm its tip and commits are reachable from another local branch or tag,
 > and check that no worktree uses it. Then `git branch -d` removes that one
-> local ref and its reflog, and nothing more: the commits stay reachable
-> through whatever else names them, and the remote's own branch, every tag and
-> every other local branch are untouched. The reflog is the part worth
-> noticing — if you need the branch's own record of commits it moved away
-> from, read `git reflog <branch>` before deleting it.
+> local ref, its reflog, and the local `branch.<name>` configuration section
+> if the branch has one — its upstream, merge and rebase settings. The commits
+> stay reachable through whatever else names them, and the remote's own
+> branch, every tag and every other local branch are untouched. The reflog and
+> the configuration are the parts worth noticing: if you need the branch's own
+> record of commits it moved away from, read `git reflog <branch>` first, and
+> if you may recreate the branch, note its settings from
+> `git config --get-regexp "^branch\.<name>\."` before deleting it.
 >
 > **Read a refusal for what it is.** `git branch -d` refuses when the branch
-> is not merged into its upstream, or into `HEAD` when it has no upstream —
-> which is not the same question as whether the work survives. A tag or
+> is not merged into its upstream — the one that configuration names, when it
+> resolves — or into `HEAD` when there is no resolvable upstream. That is not
+> the same question as whether the work survives. A tag or
 > another branch can hold every commit and `-d` will still refuse, and a
 > pushed branch its upstream merged will be deleted even though the default
 > branch never took it. So establish reachability yourself with

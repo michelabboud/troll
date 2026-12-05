@@ -89,12 +89,20 @@ the files and symlinks you need before proceeding.
 | Skill | `integrations/claude-code/skills/troll/SKILL.md` | `integrations/codex/skills/troll/SKILL.md` |
 | README | `integrations/claude-code/README.md` | `integrations/codex/README.md` |
 
-One forced run can replace several differing package files. A differing
-symlink at one of those paths is replaced at that path, and *that rename*
-leaves its target intact. The run as a whole is a different question: if the
-link points at another of the five destinations, the same run writes that
-destination directly, so the target does not survive. Check the five paths
-against each other, not only against the directory around them.
+The five paths above are the destinations setup *may* write, not the ones it
+will. Setup compares each one's contents with what it would write and skips
+every path that already matches, so a run touches only the differing ones; a
+forced run can replace several of them. A path that does not exist yet is
+published by hard link, and only a path being replaced is published by rename.
+Each destination's parent is resolved on its own, so a symlinked directory
+redirects the paths beneath it and no others.
+
+A differing symlink at one of those paths is replaced at that path, and *that*
+write leaves its target intact. Whether the target survives the run is a
+separate question: if the link points at another of the five destinations, that
+destination is written too when it differs from what setup would put there, and
+skipped when it matches. So check the five resolved paths against each other as
+well as against the directory around them.
 
 What the run preserves depends on where those five paths resolve to, so
 establish that before forcing one. Setup renames each file into the parent

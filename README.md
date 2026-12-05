@@ -120,7 +120,7 @@ both targets first. The
 [startup preflight](RUNBOOK.md#startup-preflight) resolves which
 `config.toml` init will read and write, and the
 [unit file review](docs/guides/json-output.md#setup-service) resolves the unit
-entry, including symlinked parents. Init then asks three separate questions,
+entry, including symlinked parents. Init then asks four separate questions,
 and each one governs a different thing:
 
 - **Replace existing `config.toml`**, shown with a line-by-line preview of the
@@ -130,10 +130,17 @@ and each one governs a different thing:
 - **Background service — write a systemd user unit for troll serve?** No here
   means no unit is written or upgraded. This is the question that governs the
   unit file.
-- **Enable the service now.** This one is asked only after you said yes to the
-  unit, and it governs enablement and startup, not the file: **answering no
-  here still leaves the unit written or upgraded**, just not enabled and not
-  started.
+- **Enable the service now**, asked only if you said yes to the unit. It
+  governs enablement and startup, not the file: **answering no here does not
+  spare the unit file.**
+- **Summary — apply these settings?** This is the last question and it gates
+  every write: no here cancels init and nothing is written at all. Until you
+  answer it, the previous three answers are only a plan.
+
+So a yes to the unit question followed by a no to activation and a yes to the
+summary leaves the unit **written, upgraded, or kept unchanged** — unchanged is
+what you get when the installed unit already matches the current template, and
+init reports which of the three happened.
 
 Whatever it writes, the
 registry's permanent claims, active, overdue and unknown leases, other unit

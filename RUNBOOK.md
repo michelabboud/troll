@@ -19,9 +19,13 @@ installed, so work through the
 [unit file review](docs/guides/json-output.md#setup-service) *before* you
 answer it rather than waiting to be told an existing unit is there. Answering
 no means no unit is written or upgraded. The separate **Enable the service
-now** question governs only enablement and startup: answering no there still
-leaves the unit written or upgraded. Decline that one, then use the preflight
-below before starting in a dedicated terminal or
+now** question governs only enablement and startup, so answering no there does
+not spare the unit file. A fourth question, **Summary — apply these
+settings?**, comes last and gates every write: no there cancels init and
+nothing is written. A yes to the unit and a yes to the summary leaves the unit
+written, upgraded, or kept unchanged, the last when the installed unit already
+matches the current template; init reports which. Decline activation, then use
+the preflight below before starting in a dedicated terminal or
 [as a systemd user service](#activate-a-systemd-user-service).
 
 ### Startup preflight
@@ -111,8 +115,11 @@ Establish the unit's full effect before enabling or starting it, because
 `enable` and `start` run whatever the loaded unit declares, not only its
 `ExecStart`. The commands below are written for the unit Troll generates,
 whose template is the whole of its `[Service]` and `[Install]`: one
-`ExecStart` running the Troll binary with `serve`, `Restart=on-failure`, the
-two optional `Environment=` assignments, and `WantedBy=default.target`. It
+`ExecStart` running the Troll binary with `serve`, `Restart=on-failure`, an
+`Environment=` assignment for each of `XDG_CONFIG_HOME` and `XDG_STATE_HOME`
+— a unit troll generates today always carries both, and a unit with one or
+neither is one of the older renderings troll recognises when it offers an
+upgrade — and `WantedBy=default.target`. It
 declares no `ExecStartPre=`, `ExecStartPost=`, `ExecReload=`, `ExecStop=` or
 `ExecStopPost=` hook, no `Requires=`, `Wants=`, `BindsTo=` or `PartOf=`
 relation of its own, and no `[Install] Also=`. Compare the properties printed
@@ -130,19 +137,24 @@ For a unit that matches the stock template, use
 unit. On the stock template, enabling creates the symlink that
 `WantedBy=default.target` asks for and starts nothing; it leaves other units'
 enablement, the unit file and drop-ins, Troll's configuration and registry,
-and every running process as they are.
+and every running process as they are. Recheck the loaded unit and launch
+settings, then `systemctl --user start troll.service` launches this unit only
+and leaves other units, the configuration and the registry's own contents
+alone.
 
-**Those guarantees are the stock template's, not systemd's.** On a unit that
-adds anything, they do not carry over: an `[Install] Also=` makes `enable`
-change another unit's enablement, and a start hook or a `Requires=`,
-`Wants=`, `BindsTo=` or `PartOf=` relation makes `start` reach other units.
-Accounting for an addition tells you what it does; it does not make it
-harmless. So for a customized unit, write down what its own additions enable,
-start and touch, and treat that as the scope of these two commands rather than
-the paragraph above. Recheck the loaded unit and launch
-settings before running `systemctl --user start troll.service`, which launches
-this unit only and leaves other units, the configuration and the registry's
-own contents alone. **Starting it does replace two state files:** the launched
+**Both of those are the stock template's scope, not systemd's.** On a unit
+that adds anything, neither carries over, and the effect depends on what was
+added. An `[Install] Also=` makes `enable` process the units it names, which
+*can* change their enablement — it does not if they are already in the state
+`enable` would put them in. A `Requires=`, `Wants=` or `BindsTo=` relation can
+pull other units into the start transaction. A `PartOf=` relation does not:
+it propagates stop and restart, not start. A hook does whatever its own
+command does, and nothing but reading that command establishes it. So for a
+customized unit, write down what its own additions enable, start and touch,
+and treat that as the scope of these two commands rather than the two
+sentences above.
+
+**Starting it does replace two state files:** the launched
 process generates a fresh session token and overwrites the token file, and it
 overwrites `serve.status`. Any token a previously running instance handed out
 stops working, so close an open console page and read the new token from the

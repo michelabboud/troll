@@ -1,12 +1,55 @@
 # Changelog
 
+## 0.0.69 — 2026-12-05
+
+Documentation only. The seven source contradictions the seventh batch F review
+found, every one of them an imprecision in 0.0.67's or 0.0.68's own fixes.
+
+- **`troll init` asks a fourth question, and it gates every write.** After the
+  configuration, unit and activation answers comes **Summary — apply these
+  settings?**, and a no there cancels init with nothing written. 0.0.67's
+  README counted three questions and 0.0.68's runbook followed it. Both now
+  count four, and both say that a unit already matching the current template is
+  kept **unchanged** rather than rewritten.
+- **`PartOf=` does not propagate start**, only stop and restart, and an
+  `[Install] Also=` *can* change another unit's enablement rather than making
+  it so — the units it names may already be in the state `enable` would put
+  them in. 0.0.68 stated both too strongly. The runbook also no longer lets the
+  customized-unit paragraph run into the stock template's `start` guarantee.
+- **The stock unit's two `Environment=` assignments are not optional.** A unit
+  troll generates today always carries both; a unit with one or neither is one
+  of the older renderings it recognises when it offers an upgrade. The runbook
+  called them optional in the current template.
+- **Plugin publication was described wrong three ways.** Setup skips every
+  destination whose contents already match, so the five paths are the ones it
+  *may* write rather than the ones it will; a path that does not exist yet is
+  published by hard link and only a replacement by rename; and each parent is
+  resolved on its own, so a symlinked directory redirects the paths beneath it
+  and no others. Both guides and both plugin READMEs say so now, and the
+  "writes the link's target too" case is conditional on that target differing.
+- **`git branch -d` removes the branch's `branch.<name>` configuration section**
+  as well as the ref and the reflog, and its refusal tests the upstream its
+  configuration names when that resolves. The console handoff said "and nothing
+  more".
+- **The console handoff still dispatched from a historical step.** Its opening
+  instructions to the orchestrator said to start at "Next steps" step 1; 0.0.68
+  marked that step historical but left the instruction pointing at it.
+- Both bundled skills told an agent to send a tag for a zone edit on either
+  surface. `troll zone edit` takes no tag; only MCP, HTTP and the console
+  carry one on an edit.
+- Three `BACKLOG.md` rows named their sites loosely, and the sixth review's
+  finding about staging a plugin package before inspecting it had no row at
+  all. Corrected, and the row added.
+
 ## 0.0.68 — 2026-12-05
 
-Documentation only. Every remaining source contradiction the sixth batch F
-review found, validated against source first. The maintainer ruled on
-2026-12-05 that batch F rules on source contradictions, with the review's
-instruction-shape findings recorded in `BACKLOG.md` rather than fixed; eight
-such findings are recorded there.
+Documentation only. The source contradictions the sixth batch F review found,
+validated against source first. The maintainer ruled on 2026-12-05 that batch F
+rules on source contradictions, with the review's instruction-shape findings
+recorded in `BACKLOG.md` rather than fixed; eight such findings are recorded
+there. This entry first said it closed *every* remaining source contradiction.
+The seventh review found seven more, all of them imprecisions in these very
+fixes, and 0.0.69 closed those.
 
 - **A tagged zone toggle does not exist outside the page and the HTTP API.**
   0.0.66's D14 note said an agent needing one must use the command line.
@@ -18,31 +61,39 @@ such findings are recorded there.
 - **The runbook conflated the wizard's two systemd questions**, as the README
   did before 0.0.67. The unit question reads the same whether or not a unit is
   installed, so the unit-file review belongs *before* answering it; and
-  declining **Enable the service now** still leaves the unit written or
-  upgraded.
+  declining **Enable the service now** does not spare the unit file. That last
+  clause was still too strong: a fourth question, the final summary, gates
+  every write, and a unit already matching the template is kept unchanged.
+  0.0.69 says so.
 - **The activation guarantees were the stock template's, stated as though they
-  were systemd's.** On a unit that adds anything, an `[Install] Also=` makes
-  `enable` change another unit's enablement, and a start hook or a `Requires=`,
-  `Wants=`, `BindsTo=` or `PartOf=` relation makes `start` reach other units.
-  Accounting for an addition says what it does; it does not make it harmless,
-  and the runbook no longer implies otherwise.
+  were systemd's.** On a unit that adds anything they do not carry over, and
+  the runbook no longer implies otherwise. Two of the effects this entry listed
+  were wrong: `[Install] Also=` *can* change another unit's enablement rather
+  than making it so, and `PartOf=` propagates stop and restart, not start.
+  0.0.69 corrected both.
 - **The symlink-target claim held for one rename, not for the run.** Replacing
   a link at one of the five plugin destinations leaves its target intact at
-  that step — but if the link points at another of the five, the same run
-  writes that one directly. The JSON guide and the full agent guide now say to
-  check the five paths against each other, not only against the directory
+  that step — but if the link points at another of the five, that destination
+  is written too *when it differs from what setup would put there*. This entry
+  dropped that condition, and the guides needed two more corrections besides;
+  0.0.69 has them. The JSON guide and the full agent guide say to check the
+  five resolved paths against each other, not only against the directory
   around them.
 - **`git branch -d` was described wrongly** in the console handoff, by 0.0.66.
   It refuses when the branch is not merged into its upstream, or into `HEAD`
   when it has none — which is not the question of whether the work survives: a
   tag can hold every commit and `-d` will still refuse. The note now has the
   reader establish reachability themselves and says the deletion takes the
-  branch's reflog with it.
+  branch's reflog with it — and, as 0.0.69 adds, its `branch.<name>`
+  configuration section too.
 - **The console handoff's "Next steps, in order" still dispatched a finished
   task.** Steps 1 to 3 are marked historical: task 4.6 landed at 0.0.44, its
   blocking finding was fixed at 0.0.45, tasks 4.7 to 4.13 are done, batch D was
   ruled on 2026-12-04, and gate G3 was approved the same day. The note points
-  at `PROGRESS.md` and `HANDOFF.md` for the live state.
+  at `PROGRESS.md` and `HANDOFF.md` for the live state — which those two files
+  did not yet carry when this version shipped; `d61504d` brought them up to
+  date. The handoff's own opening instructions still dispatched from step 1,
+  which 0.0.69 fixed.
 - The app-pin example in the command-line guide pinned a literal `8300` one
   sentence after telling the reader to use the port their own check cleared.
 
@@ -53,8 +104,10 @@ source, two of them errors 0.0.66 introduced.
 
 - **The README gave the wrong effect for init's activation answer.** The wizard
   asks whether to write the unit *first*, and only then whether to enable it,
-  so answering no to **Enable the service now** still leaves the unit written
-  or upgraded. 0.0.66 said answering no to either prompt left the file
+  so answering no to **Enable the service now** does not spare the unit file.
+  That replacement was itself incomplete — a fourth question, the final
+  summary, gates every write, and a unit matching the current template is kept
+  unchanged — which 0.0.69 corrected. 0.0.66 said answering no to either prompt left the file
   untouched. The README now separates all three questions and says which thing
   each one governs.
 - **Starting the stock unit does not leave the verified state alone.** The
