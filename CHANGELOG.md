@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.81 — 2026-12-05
+
+Gate G2's second finding is fixed. It is not ruled until the gate re-runs.
+
+### Fixed
+
+- **Three nested MCP fields accept only a JSON object**, as their published
+  input schemas already said: `troll_release`'s `claim`, `troll_edit`'s
+  `changes`, and the `changes` of `troll_app`'s edit action
+  (`crates/troll/src/mcp.rs`). A derived Serde struct also deserializes from a
+  JSON array, so before this change a client could send these fields
+  positionally, `force_shared` and `clear_used_by` included. The call now
+  returns `InvalidRequest` with exit code 2 and leaves the registry and its
+  backup unchanged. The error message does not repeat the submitted
+  arguments. The published schemas are byte-identical.
+- The HTTP API's object-only wrapper moved to `crates/troll/src/json_object.rs`
+  and serves both surfaces; HTTP behaviour is unchanged.
+
 ## 0.0.80 — 2026-12-05
 
 Gate G2's first finding is fixed. It is not ruled until the gate re-runs.
