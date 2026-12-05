@@ -87,9 +87,8 @@ served console.
 
 - A skip link becomes visible on focus. Section headings and registry
   entries can receive focus from jump links.
-- Summary tiles and the Cards / List buttons use `aria-pressed`. Each registry
-  entry is an article whose name includes its port. Errors and status lines have
-  live-region roles.
+- Summary tiles and the Cards / List buttons use `aria-pressed`. Errors and
+  status lines have live-region roles.
 - Icon actions carry a target-specific accessible name. In List the visible
   word appears on hover and keyboard focus. Lease time remaining is a labelled
   native meter, and the expiry text states urgency in words.

@@ -3,11 +3,13 @@
 import json
 import re
 import unittest
+from collections import Counter
 
-from playwright.async_api import expect
+from playwright.async_api import async_playwright, expect
 
 from scale_fixture import (
     DENSE,
+    DENSITY_AREA_PX,
     DENSITY_VIEWPORT,
     DRIFT,
     LAYOUTS,
@@ -16,6 +18,7 @@ from scale_fixture import (
     SMALL,
     STATE_LABELS,
     ZONES,
+    measure_density,
     measure_entry_density,
     open_scale_console,
     running_scale_troll,
@@ -43,9 +46,7 @@ READ_ROWS = """containers => Object.fromEntries(Object.entries(containers).map((
     zoneLinks: [...entry.querySelectorAll("a.row-note")].map(link => link.textContent),
     conflictItems: entry.querySelectorAll(".zone-conflicts li").length,
   }))]))"""
-# Bidirectional isolate characters are removed from both sides of a text comparison, so that
-# the check does not depend on whether the renderer or the fixture carries them.
-ISOLATES = dict.fromkeys(range(0x2066, 0x206A))
+ENTRY_NAMES = "() => [...document.querySelectorAll('#registry-rows .entry')].map(node => node.getAttribute('aria-label'))"
 
 
 def registered(expected):
@@ -99,6 +100,10 @@ class ScaleChecks:
             shown = await page.evaluate(READ_ROWS, ROW_CONTAINERS)
             for section in SECTIONS:
                 self.assertEqual(len(shown[section]), expected["sections"][section]["entries"], section)
+                for row in shown[section]:
+                    self.assertEqual(row["focusKey"], row["id"])
+            names = Counter(await page.evaluate(ENTRY_NAMES))
+            self.assertEqual([name for name, count in names.items() if count > 1], [])
             for section in ("apps", "services_and_singles", "leases", "unclaimed"):
                 want = {(str(e["port"]), e["bind"], STATE_LABELS[e["state"]])
                         for e in expected["entries"].values() if e["section"] == section}
@@ -125,7 +130,7 @@ class ScaleChecks:
             for label, zone in expected["zones"].items():
                 row = by_id[f"zone-row-{label}"]
                 self.assertIn("Enabled" if zone["enabled"] else "Disabled", row["text"])
-                self.assertIn(zone["reason"].translate(ISOLATES), row["text"].translate(ISOLATES))
+                self.assertIn(zone["reason"], row["text"])
                 self.assertEqual(row["conflictItems"], len(zone["conflicts"]), label)
             overlap = set(expected["named"]["overlapping_zone_ports"])
             overlapped = [row for section in ("apps", "services_and_singles") for row in shown[section]
@@ -142,7 +147,7 @@ class ScaleChecks:
                         continue
                     row, = (r for r in shown[entry["section"]]
                             if r["port"] == str(entry["port"]) and r["bind"] == entry["bind"])
-                    self.assertIn(entry["text"].translate(ISOLATES), row["text"].translate(ISOLATES), key)
+                    self.assertIn(entry["text"], row["text"], key)
             self.assertEqual(await page.locator(
                 "#registry-rows :is(img, script, style, b, iframe), #registry-rows a[href*='example.invalid']").count(), 0)
             self.assertEqual(dialogs, [])
@@ -152,13 +157,22 @@ class ScaleChecks:
         async with self.console_page() as page:
             await page.set_viewport_size(DENSITY_VIEWPORT)
             await open_scale_console(page, self.troll, expected)
-            density = await measure_entry_density(page)
-            for section, figures in density.items():
-                self.assertEqual(figures["entries"], expected["sections"][section]["entries"], section)
-                self.assertGreater(figures["row_height_median"], 0, section)
-                self.assertGreaterEqual(figures["fit_at_median_height"], 1, section)
-                self.assertLessEqual(figures["fit_from_section_top"], figures["fit_rows_only"], section)
-                self.assertLessEqual(figures["fit_rows_only"], figures["entries"], section)
+            for layout in ("Cards", "List"):
+                await page.get_by_role("button", name=layout, exact=True).click()
+                density = await measure_entry_density(page)
+                for section, figures in density.items():
+                    with self.subTest(layout=layout, section=section):
+                        self.assertEqual(figures["entries"], expected["sections"][section]["entries"])
+                        self.assertGreater(figures["row_height_median"], 0)
+                        self.assertLessEqual(figures["fit_from_section_top"], figures["fit_rows_only"])
+                        self.assertLessEqual(figures["fit_rows_only"], figures["entries"])
+                        if layout == "List":
+                            self.assertEqual(figures["max_entries_per_row"], 1)
+                        if figures["max_entries_per_row"] == 1:
+                            self.assertEqual(figures["fit_at_median_height"],
+                                             int(DENSITY_AREA_PX // figures["row_height_median"]))
+                        else:
+                            self.assertIsNone(figures["fit_at_median_height"])
 
 
 class SmallCaseTests(ScaleChecks, ConsoleTestCase):
@@ -180,6 +194,67 @@ class DenseCaseTests(ScaleChecks, ConsoleTestCase):
         self.assertGreaterEqual(sections["zones"]["entries"], 4)
         self.assertGreaterEqual(len(self.expected["named"]["one_member_stacks"]), 2)
         self.assertGreaterEqual(sum(1 for z in self.expected["zones"].values() if not z["enabled"]), 1)
+
+
+# Fixed geometry for `measure_density`: a 60 px heading over the entries, a
+# 16 px / 20 px lead line, and no transforms. Every figure below follows from it.
+GEOMETRY_PAGE = """<!doctype html><style>
+  body, p { margin: 0; }
+  body { font: 16px/20px sans-serif; }
+  h2 { margin: 0; height: 60px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 200px); row-gap: 40px; align-items: start; }
+  .entry { margin: 0; }
+  .grid .entry { height: 160px; }
+  .grid .entry.tall { height: 200px; }
+  .column .entry { height: 130px; }
+  .column .entry + .entry { margin-top: 20px; }
+</style>
+<section id="grid"><h2>Grid</h2><div class="grid">
+  <article class="entry"><p class="entry-name">a</p></article><article class="entry"></article><article class="entry"></article>
+  <article class="entry"></article><article class="entry tall"></article><article class="entry"></article>
+  <article class="entry"></article><article class="entry"></article><article class="entry"></article>
+  <article class="entry"></article>
+</div></section>
+<section id="column"><h2>Column</h2><div class="column">
+  <article class="entry"><p class="entry-name">a</p></article><article class="entry"></article>
+  <article class="entry"></article><article class="entry"></article><article class="entry"></article>
+</div></section>"""
+
+
+class DensityMeasurementGeometryTests(unittest.IsolatedAsyncioTestCase):
+    """`measure_density` returns exact figures for a known grid and a known single column."""
+
+    async def test_exact_figures_for_a_grid_and_a_single_column(self):
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch()
+            try:
+                page = await browser.new_page(viewport=DENSITY_VIEWPORT)
+                await page.set_content(GEOMETRY_PAGE)
+                # Rows of 3, 3, 3 and 1 entries, 160 px high except the second
+                # (200 px, its tall entry), 40 px apart, below the 60 px heading.
+                self.assertEqual(await measure_density(page, "#grid", ".entry"), {
+                    "entries": 10,
+                    "fit_from_section_top": 6,   # row bottoms at 220, 460, 660 and 860
+                    "fit_rows_only": 9,          # 160 + 200 + 160 = 520; + 160 > 600
+                    "max_entries_per_row": 3,
+                    "fit_at_median_height": None,
+                    "row_height_min": 160, "row_height_median": 160, "row_height_max": 200,
+                    "line_height": 20, "median_row_lines": 8,
+                    "section_height": 60 + 160 + 40 + 200 + 40 + 160 + 40 + 160,
+                })
+                # Five 130 px entries, 20 px apart, below the 60 px heading.
+                self.assertEqual(await measure_density(page, "#column", ".entry"), {
+                    "entries": 5,
+                    "fit_from_section_top": 3,   # bottoms at 190, 340, 490, 640 and 790
+                    "fit_rows_only": 4,          # 4 x 130 = 520; 5 x 130 > 600
+                    "max_entries_per_row": 1,
+                    "fit_at_median_height": 4,   # 600 // 130
+                    "row_height_min": 130, "row_height_median": 130, "row_height_max": 130,
+                    "line_height": 20, "median_row_lines": 6.5,
+                    "section_height": 60 + 5 * 130 + 4 * 20,
+                })
+            finally:
+                await browser.close()
 
 
 class SeedingIsDeterministicTests(unittest.TestCase):

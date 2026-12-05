@@ -365,7 +365,15 @@ function registrySnapshot(ports, drift, apps, zones) {
   const stacks = groupBy(ports.leases.filter(row => row.group), "group");
   const conflicts = zoneConflicts(zones, permanent, ports.leases);
   const appDetails = new Map(apps.apps.map(app => [app.app, app]));
-  return { ports, drift, zones: zones.zones, permanent, projects, appGroups, appDetails, singles, stacks, ...conflicts };
+  const portCounts = new Map();
+  for (const row of [...permanent, ...ports.leases, ...ports.unregistered]) {
+    portCounts.set(row.port, (portCounts.get(row.port) ?? 0) + 1);
+  }
+  const sharedPorts = new Set([...portCounts].filter(([, count]) => count > 1).map(([port]) => port));
+  return {
+    ports, drift, zones: zones.zones, permanent, projects, appGroups, appDetails, singles, stacks, sharedPorts,
+    ...conflicts,
+  };
 }
 
 function matchingRows(now) {
@@ -582,8 +590,8 @@ function entryList(entries) {
   return element("div", entries, "entries");
 }
 
-function entry(id, { label, port, name, notes, facts, actions, matched = false }) {
-  const node = element("article", undefined, matched ? "entry match" : "entry");
+function entry(id, { label, port, name, notes, facts, actions, matched = false, kind }) {
+  const node = element("article", undefined, ["entry", kind, matched && "match"].filter(Boolean).join(" "));
   node.id = id;
   node.dataset.focusKey = id;
   node.tabIndex = -1;
@@ -697,6 +705,11 @@ function writeButton(label, name, key, open, target, { icon: glyph, danger = fal
   return node;
 }
 
+// An entry's name gives its bind when another entry has the same port.
+function onPort(row) {
+  return snapshot.sharedPorts.has(row.port) ? `on port ${row.port} on ${row.bind}` : `on port ${row.port}`;
+}
+
 function portBlock(row) {
   return [element("span", row.port, "chip port"), element("code", row.bind, "bind")];
 }
@@ -705,7 +718,9 @@ function pill(label, style) {
   return element("span", label, `state ${style}`);
 }
 
-function listenerFacts(tier, row) {
+// A lease's expiry block follows the listener state, ahead of owners and zone
+// links, so List's one-line ellipsis cannot clip its urgency text.
+function listenerFacts(tier, row, expiry) {
   const status = element("div", undefined, "state-line");
   if (row.status === "listening") status.append(pill("Listening", "live"));
   else if (row.status === "silent") status.append(pill("Silent", "quiet"));
@@ -714,7 +729,7 @@ function listenerFacts(tier, row) {
   const zones = snapshot.zonesByRow.get(rowKey(tier, row)) ?? [];
   if (zones.length) status.append(pill("Zone conflict", "conflict"));
   return [
-    status, ...ownerNotes(row.listeners),
+    status, ...(expiry ? [expiry] : []), ...ownerNotes(row.listeners),
     // Red zones are listed on the Console only.
     ...zones.map(zone => jumpLink([isolatedText(zone.label)], zoneId(zone), rowId(tier, row), "row-note", "console")),
   ];
@@ -789,7 +804,7 @@ function permanentEntry(row, grouped, match) {
       `release-${id}`, openClaimRelease, row, { icon: "release", danger: true }),
   );
   return entry(id, {
-    label: `${name} on port ${row.port}`, port: portBlock(row), name: [isolatedText(name)], notes,
+    label: `${name} ${onPort(row)}`, port: portBlock(row), name: [isolatedText(name)], notes,
     facts: [...listenerFacts("permanent", row), ...permanentDetails(row, href)], actions, matched,
   });
 }
@@ -805,8 +820,8 @@ function leaseEntry(row, grouped, match) {
   const name = grouped ? (row.component || row.purpose) : row.project;
   const target = `lease on port ${row.port}`;
   return entry(id, {
-    label: `${name} ${target}`, port: portBlock(row), name: [isolatedText(name)], notes,
-    facts: [...listenerFacts("lease", row), expiryFacts(row, match.now)],
+    label: `${name} lease ${onPort(row)}`, port: portBlock(row), name: [isolatedText(name)], notes,
+    facts: listenerFacts("lease", row, expiryFacts(row, match.now)),
     actions: [
       writeButton("Edit", `Edit ${target}`, `edit-${id}`, openLeaseEdit, row, { icon: "edit" }),
       writeButton("Renew", `Renew ${target}`, `renew-${id}`, openLeaseRenew, row, { icon: "renew" }),
@@ -845,8 +860,6 @@ function expiryFacts(row, now) {
   if (row.state === "overdue") status.append(pill("Overdue", "warning"));
   else if (row.state === "reclaimable") status.append(pill("Reclaimable", "conflict"));
   else if (row.state === "unknown") status.append(pill("Lease state unknown", "quiet"));
-  // An unknown lease still gets the time pills: the drift count of leases
-  // expiring within two hours includes leases in every state.
   if (warm) status.append(pill("Expires within 5 minutes", "warning"));
   else if (!settled && seconds > 0 && seconds <= EXPIRING_WINDOW_SECONDS) {
     status.append(pill("Expiring soon", "warning"));
@@ -880,7 +893,7 @@ function listenerEntry(row) {
   const owners = ownerNotes([row]);
   const names = [...new Set(row.owners.map(owner => owner.name || "Unknown process"))];
   return entry(id, {
-    label: `Unregistered listener on port ${row.port}`, port: portBlock(row),
+    label: `Unregistered listener ${onPort(row)}`, port: portBlock(row),
     name: names.length ? isolatedNames(names) : "Unknown process",
     notes: [note(`Process kind · ${PROCESS_KINDS.get(row.kind) ?? "Unknown"}`)],
     facts: [element("div", [pill("Listening", "live")], "state-line"), ...owners],
@@ -1014,7 +1027,7 @@ function zoneEntry(zone) {
   return entry(id, {
     label: `zone ${zone.label}`, port: [element("code", zone.ports.join(", "), "zone-ranges")],
     name: [isolatedText(zone.label)], notes: zone.reason ? [note([isolatedText(zone.reason)])] : [],
-    facts, actions,
+    facts, actions, kind: "zone-entry",
   });
 }
 

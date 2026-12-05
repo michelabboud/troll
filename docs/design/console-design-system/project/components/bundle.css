@@ -186,6 +186,8 @@ button, select, summary { cursor: pointer; }
   font-size: 15px;
 }
 .zone-ranges { font-size: 12px; overflow-wrap: anywhere; }
+/* A zone's range list takes its own line, so a long list cannot narrow the name. */
+.zone-entry { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "port" "facts" "actions"; }
 .expiry { display: grid; justify-items: start; gap: .25rem; font-variant-numeric: tabular-nums; }
 .lease-meter {
   appearance: none;
@@ -227,6 +229,9 @@ button, select, summary { cursor: pointer; }
   border-radius: .6rem;
 }
 .list-view .entry {
+  /* A List row keeps one height when it is focused: the port chip over the
+   * bind, or two lines of name and notes, plus padding and the rule above. */
+  block-size: calc(max(1.85rem + 12px * 1.35, 2.9rem) + .9rem + 1px);
   grid-template-columns: 6.5rem minmax(0, 1.6fr) minmax(0, 3fr) auto;
   grid-template-areas: "port title facts actions";
   align-items: start;
@@ -242,7 +247,8 @@ button, select, summary { cursor: pointer; }
 .list-view .entry:first-child { border-start-start-radius: .6rem; border-start-end-radius: .6rem; }
 .list-view .entry:last-child { border-end-start-radius: .6rem; border-end-end-radius: .6rem; }
 .list-view .chip { min-width: 3.4rem; min-height: 1.55rem; padding-inline: .4rem; border-radius: .45rem; font-size: 13px; }
-.list-view :is(.entry-name, .entry-notes, .entry-facts) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list-view :is(.entry-name, .entry-notes, .entry-facts, .bind, .zone-ranges) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list-view :is(.bind, .zone-ranges) { max-inline-size: 100%; }
 .list-view .entry-notes .row-note { display: inline; }
 .list-view .entry-notes .row-note + .row-note::before { content: " · "; }
 .list-view .entry-facts { display: block; }
@@ -256,7 +262,23 @@ button, select, summary { cursor: pointer; }
 .list-view .zone-conflicts { padding: 0; margin: 0; list-style: none; }
 .list-view .lease-meter { inline-size: 4rem; }
 .list-view .relative-expiry { font-size: 12px; }
-.list-view .entry:focus-within :is(.entry-name, .entry-notes, .entry-facts) { white-space: normal; overflow: visible; }
+/* Focus discloses the clipped values over the rows below, behind a panel the
+ * row's own colour; the row's height and every other row stay in place. */
+.list-view .entry:focus-within { position: relative; z-index: 2; }
+.list-view .entry:focus-within :is(.entry-name, .entry-notes, .entry-facts, .bind, .zone-ranges) { white-space: normal; overflow: visible; }
+.list-view .entry:focus-within > :is(.entry-port, .entry-title, .entry-facts) { z-index: 1; }
+.list-view .entry:focus-within::before {
+  content: "";
+  grid-area: 1 / 1 / 2 / 4;
+  align-self: stretch;
+  margin: -.45rem -.45rem -.45rem -.75rem;
+  background: inherit;
+  border: 1px solid var(--rule);
+  border-block-start: 0;
+  border-end-start-radius: .6rem;
+  border-end-end-radius: .6rem;
+  box-shadow: 0 16px 24px -16px rgb(0 0 0 / 50%);
+}
 .list-view .entry-actions { flex-wrap: nowrap; padding: 0; border: 0; }
 .list-view .entry-actions .icon-action { position: relative; min-width: 2.2rem; padding-inline: .45rem; }
 .list-view .entry-actions .action-label { display: none; }
@@ -315,7 +337,10 @@ input[type="checkbox"] { inline-size: 1.12rem; block-size: 1.12rem; margin: 0; a
 
 @media (max-width: 47rem) {
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .list-view .entry { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "port title" "facts facts" "actions actions"; }
+  .list-view .entry { block-size: auto; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "port title" "facts facts" "actions actions"; }
+  /* Narrow List rows show their whole values, so focus has nothing to disclose. */
+  .list-view :is(.entry-name, .entry-notes, .entry-facts, .bind, .zone-ranges) { white-space: normal; overflow: visible; }
+  .list-view .entry:focus-within::before { content: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .entry, .entry:hover { transform: none; transition: none; }
@@ -343,7 +368,7 @@ h1, h2, h3, h4, h5, dd, .banner, dialog { overflow-wrap: anywhere; }
 .banner.error { background: var(--danger-bg); color: var(--danger); }
 .banner.warning, .inset.warning { background: var(--warning-bg); color: var(--warning); }
 .banner.success { border-inline-start: .23rem solid var(--live); }
-.stale :is(.panel, .group, .entry, .entries) { border-style: dashed; }
+.stale :is(.panel, .group, .entry), .stale.list-view .entries { border-style: dashed; }
 .empty { padding: .65rem .85rem; color: var(--muted); }
 .match { background: var(--accent-soft); }
 .match .row-note { color: var(--text); }
