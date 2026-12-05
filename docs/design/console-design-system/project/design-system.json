@@ -13,7 +13,7 @@
   "lastChange": {
     "by": "Michel",
     "via": "Claude Code",
-    "at": "2026-12-04T14:24:33Z",
-    "note": "Built from crates/troll/web/style.css at v0.0.53 and verified against the console running on 127.0.0.1:7201."
+    "at": "2026-12-06T00:00:00Z",
+    "note": "Reconciled with crates/troll/web/ at revision f4261ae (VERSION 0.0.86): six palettes, the Cards and List layouts, eleven component cards."
   }
 }

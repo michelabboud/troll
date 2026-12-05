@@ -80,8 +80,9 @@ whole stylesheet for palette definitions and scoped assignments. The same
 inventory generates this table with `cargo test --offline
 palette_meets_contrast_minimums -- --nocapture`. The saved table and colour
 tokens are compared with the embedded stylesheet by the offline Rust tests.
-Task 8.5 checks computed colours for focus, hover and pressed states on the
-served console.
+`test_shipped_palettes` in `tests/browser/test_palettes.py` reads computed
+colours for focus, hover and pressed states from the served console in
+Chromium, for the six palettes and both system schemes.
 
 ## Beyond contrast
 

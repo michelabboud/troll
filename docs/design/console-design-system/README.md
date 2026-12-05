@@ -1,84 +1,106 @@
 # Console design system — saved copy
 
-The troll console's design system, first published to a private artifact of the
-maintainer's on 2026-12-04 and saved here so it lives in version control rather
-than only there. This copy is the public record; the artifact's address is in
-the maintainer's own notes, since it is private and a link in a public
-repository is not.
+The troll console's design system, saved in this repository so it lives in
+version control. **This folder is the record.** A Design System artifact on the
+design tool was first published from these files on 2026-12-04; that artifact
+is not part of the repository, its address is not in it, and nothing here checks
+that the artifact matches this copy.
 
-- **Built from:** `crates/troll/web/style.css`, `index.html` and `app.js` at
-  v0.0.53, and verified against the console running on this machine
-- **Companion:** the 4.11 design brief in `../2026-12-04-console-design.md` and
-  its mockup. That brief is the *intent*; this is the *record of what shipped*.
+- **Source revision:** this copy describes `crates/troll/web/` (`style.css`,
+  `index.html`, `app.js`, `actions.js`) at commit `f4261ae`, `VERSION` 0.0.86 —
+  the redesigned console, with the component cards written for it.
+- **Companions:** the 4.11 design brief in `../2026-12-04-console-design.md` and
+  its mockup are the intent of the first console. `../console-redesign/README.md`
+  holds the approved direction of the redesign, its canvas files and the measured
+  palettes, and says where the implementation is. This folder is the **record of
+  what ships**.
 
-## This describes the current console — it is not a redesign
+## What it describes
 
-Everything here documents the console as built in task 4.12 and ruled in batch D.
-It contains no new visual direction. The modern/card/3D redesign the maintainer
-asked for on 2026-12-04 is a separate, later phase and is not in these files.
+The console as redesigned: two screens (Console, and Apps and local ports), six
+named colour palettes behind a theme picker, a Cards / List switch, summary
+tiles, entries with named icon actions, and one action dialog.
 
 ## What is here
 
-`project/` is the artifact's exact file layout, so this folder can be restored
-to a Design System artifact unchanged.
+`project/` is the artifact's file layout, so this folder can be restored to a
+Design System artifact.
 
 | Path | What |
 |---|---|
 | `project/README.md` | the brand book: principles, voice, foundations, iconography, usage rules, open questions |
-| `project/accessibility.md` | measured WCAG contrast for every pair the console uses, in both themes |
-| `project/tokens.json` | the tokens — 22 colours × 2 themes, type scale, spacing, radius, each with a usage note |
-| `project/components/bundle.css` | the component stylesheet |
+| `project/accessibility.md` | measured WCAG contrast for every pair the console uses, in the six palettes |
+| `project/tokens.json` | the tokens — 37 colours in six palettes, the type styles, spacing and radius, each with a usage note |
+| `project/components/bundle.css` | the component stylesheet for the previews, with a header comment that says what is shipped and what is bridge |
 | `project/components/<Name>/` | eleven component cards: guidelines plus a live preview |
 | `project/design-system.json` | the artifact's own index |
+
+### The eleven component cards
+
+Each card folder has a `preview.html`; every folder except `Cover` also has a
+`README.md`. The *Shows* column is the subtitle in the preview's first line.
+
+| Card | Group | Shows |
+|---|---|---|
+| `Masthead` | Shell | Cube wordmark, address, theme, refresh and pause |
+| `MetricTile` | Data | Real summary counts, drift filters, claims rack |
+| `RegistryPanel` | Data | Entries and groups, in Cards and in List, with the same content |
+| `StateBadge` | Data | State pills, lease urgency text and the lease meter |
+| `Button` | Controls | Primary, secondary, danger, link, icon action, disabled, pressed |
+| `ActionsMenu` | Controls | Entry actions: Cards with labels, List icon-only |
+| `Banner` | Feedback | Page-level: loading, stale, scan, access, action result |
+| `Inset` | Feedback | Dialog notices: error, access, status, current values, changes |
+| `Field` | Forms | Label, control, hint; read-only, disabled, checkbox, repeating rows |
+| `ActionDialog` | Overlays | Release app: the effect, the targets, the typed confirmation |
+| `Cover` | none | The product cover: the cube wordmark and a slab of numbered slots, drawn as SVG. Preview only |
+
+`ActionsMenu` keeps its name from the first console. There is no menu in the
+shipped page; the card describes the named buttons that replaced it.
 
 ## Relationship to `crates/troll/web/style.css`
 
 **The shipped stylesheet is the source of truth. These files are derived from
 it, and must not be fed back into the binary unchanged.**
 
-`project/components/bundle.css` is `style.css` from its first component rule
-(line 56) onward, byte for byte — verified by diff on 2026-12-04. The `:root`
-blocks that open `style.css` are not in it, because the design system holds
-those values in `tokens.json` instead.
+`project/components/bundle.css` is `style.css` from the universal-selector
+`box-sizing` rule to the end of the file, byte for byte. Everything above that
+rule in `bundle.css` is a preview bridge, and its header comment lists it: the
+root font and `--mono`, and a `color-scheme` per palette. The palette blocks
+that open `style.css` are not in `bundle.css`, because the design system holds
+those values in `tokens.json`.
 
-That split is the one real difference, and it matters:
-
-- `style.css` carries its two themes as a light `:root` plus an
-  `@media (prefers-color-scheme: dark)` override. The console has no theme
-  switch and follows the operating system.
-- A design system compiles `tokens.json` into a `tokens.css` keyed on
-  `[data-theme="…"]`, so the artifact's theme toggle can work.
-
-So `bundle.css` plus a generated `tokens.css` **would not theme the console
-correctly** — the dark theme would never apply. `bundle.css` also carries three
-bridge lines at the top (`--mono`, the root font, and per-theme
-`color-scheme`) that exist only to replace what `style.css`'s `:root` blocks
-also carried.
+So `bundle.css` plus palettes generated from `tokens.json` **would not theme
+the console correctly** as shipped. `style.css` follows the operating system's
+colour scheme when no theme is chosen (a light `:root` that is Daylight, and a
+dark `@media (prefers-color-scheme: dark)` block that is Slate), and the
+bridge has no such rule.
 
 To change a colour, edit `crates/troll/web/style.css` and update
-`project/tokens.json` to match. Nothing generates one from the other today; if
-that drift becomes a problem, generating `style.css` from `tokens.json` at
-build time is the fix, and it is a backlog item, not a thing this folder does.
+`project/tokens.json` and the table in `project/accessibility.md` to match.
+Nothing generates one from the other today; generating `style.css` from
+`tokens.json` at build time is a backlog item, not something this folder does.
 
-## Issues recorded here
+## What is checked, and what is not
 
-Building this turned up five things the stylesheet had not settled. Three were
-defects and were fixed in 0.0.55 — the `--control` contrast failure, the
-`.field .small` rule that matched no element, and the zero count that still
-took its state ink. These files describe the console **after** those fixes.
+The offline Rust tests in `crates/troll/src/serve/web.rs` read three of these
+files and compare them with the embedded stylesheet:
 
-Two remain open, both cosmetic: `radius-md` and `radius-button` differ by
-0.01rem, and `accent` and `accent-fill` hold the same value in both themes.
+- `palette_meets_contrast_minimums` reads the six palettes out of the
+  stylesheet and fails if any pair in its inventory is below its minimum. Run
+  with `--nocapture`, it prints the table.
+- `published_palette_record_matches_stylesheet` fails if the table in
+  `project/accessibility.md` differs from that printed table, if any of the 37
+  colours in `project/tokens.json` differs from the stylesheet's value in any of
+  the six palettes, or if `project/components/bundle.css` differs from
+  `style.css` from the `box-sizing` rule onward.
+- `tests/browser/test_palettes.py` reads computed colours from the served page.
 
-## Keeping this in step with the code
+Nothing checks the type, spacing and radius tokens, the card guidelines, the
+previews or the prose. When a colour, a radius or a component rule changes in
+`crates/troll/web/`, update the matching file here in the same commit.
 
-There is no generator. When a colour, a radius or a component rule changes in
-`crates/troll/web/`, update `project/tokens.json` or
-`project/components/bundle.css` in the same commit, and republish the artifact
-from these files.
+## Open items
 
-One thing does guard the most important half: `palette_meets_contrast_minimums`
-in `crates/troll/src/serve/web.rs` reads the colours out of the shipped
-stylesheet and fails the build if any pair listed in
-`project/accessibility.md` drops below its minimum, in either theme. The
-contrast table cannot quietly become a lie; the rest of these files still can.
+The brand book's *Open questions* lists what the stylesheet has not settled:
+`radius-md` against `radius-button`, tokens that hold the same value in every
+palette, and five tokens that no rule reads.

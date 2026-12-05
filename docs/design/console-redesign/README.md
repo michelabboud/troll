@@ -1,8 +1,9 @@
 # The console redesign — approved direction, 2026-12-04
 
 The maintainer approved the direction of this redesign on 2026-12-04. It is the
-intended look and behaviour of the web console; it has **not** been applied to
-`crates/troll/web/` yet.
+intended look and behaviour of the web console. When it was approved it had not
+been applied to `crates/troll/web/`; the *Implementation reference* below, dated
+2026-12-06, says where it is now.
 
 The source of truth is a canvas in Claude Design. Its artboards are copied here
 so the direction survives in version control and can be read without the
@@ -28,6 +29,44 @@ folder's own README.
 
 The 2026-12-05 snapshot was re-read from the live canvas on 2026-12-05 and is
 byte-identical to the committed copy, so it is current rather than stale.
+
+## Implementation reference — 2026-12-06
+
+The redesign is implemented in the shipped console. This section was written on
+2026-12-06 against commit `f4261ae` (`VERSION` 0.0.86); the files named here are
+the ones to read, and they win over this document where they differ.
+
+| What | Where |
+|---|---|
+| The page | `crates/troll/web/index.html` (markup, the theme picker `#theme-picker`, the Cards / List buttons in `#density`, the listener filter `#listener-filter`, the action dialog) |
+| The six palettes and every component rule | `crates/troll/web/style.css` |
+| Reads, rendering, theme and layout persistence | `crates/troll/web/app.js` |
+| The action dialog, the refresh controls and the release confirmation text | `crates/troll/web/actions.js` |
+| The decisions that fixed the open questions | `docs/adr/0015-console-display-preferences.md` and `docs/adr/0016-verify-the-shipped-console-palettes.md` |
+| The plan that applied the design | `docs/plans/2026-12-04-console-redesign-plan.md` |
+| The saved design system for the shipped console | `docs/design/console-design-system/` |
+| The palette guard and the saved-record checks | `palette_meets_contrast_minimums` and `published_palette_record_matches_stylesheet` in `crates/troll/src/serve/web.rs` |
+| The browser tests | `tests/browser/` |
+
+The review records that cover the implementation are the
+`docs/reviews/2026-12-05-console-redesign-*` files:
+
+| Record | Covers |
+|---|---|
+| [`2026-12-05-console-redesign-R1.md`](../../reviews/2026-12-05-console-redesign-R1.md) | batch R1: tasks 8.1 to 8.5 |
+| [`2026-12-05-console-redesign-R2a.md`](../../reviews/2026-12-05-console-redesign-R2a.md) | batch R2a: tasks 9.1 and 9.2 |
+| [`2026-12-05-console-redesign-R2b.md`](../../reviews/2026-12-05-console-redesign-R2b.md) | batch R2b: task 9.3 and the R2a fixes |
+| [`2026-12-05-console-redesign-R2c.md`](../../reviews/2026-12-05-console-redesign-R2c.md) | batch R2c: task 9.4 |
+| [`2026-12-05-console-redesign-R2d.md`](../../reviews/2026-12-05-console-redesign-R2d.md) | batch R2d: task 9.5 |
+| [`2026-12-05-console-redesign-browser-check.md`](../../reviews/2026-12-05-console-redesign-browser-check.md) | the browser check of the integrated binary |
+
+Two elements of the canvas do not ship, as
+[`canvas-2026-12-05/README.md`](canvas-2026-12-05/README.md) records: the
+**Rescan sockets** button and **Open** on an unclaimed listener. The two details
+under *Two details that are plan conformance* are in the shipped page: the
+release confirmation sentences are the constants `SINGLE_PORT_RELEASE_EFFECT`
+and `LISTED_PORTS_RELEASE_EFFECT` in `actions.js`, and the listener filter has
+the three states Listening, Silent and Listener unknown.
 
 ## What the redesign is
 
@@ -111,11 +150,11 @@ palettes translate directly, because they are already custom properties: the
 mockup sets them on one root element, and the page can set them in `style.css`
 under a `data-theme` attribute.
 
-## Still open
+## Open when approved, decided 2026-12-05
 
-Choosing a theme is a new kind of state for this page: the shipped console
-follows `prefers-color-scheme` and stores nothing. Where an explicit choice
-lives — the browser only, or troll's own configuration so every browser on the
-machine agrees — is a decision for the plan that applies this design, along with
-how `palette_meets_contrast_minimums` grows to cover six palettes instead of
-one.
+Choosing a theme was a new kind of state for this page: the console followed
+`prefers-color-scheme` and stored nothing. The decision is
+[ADR 0015](../../adr/0015-console-display-preferences.md): the choice and the
+layout are kept in the browser's `localStorage`. How
+`palette_meets_contrast_minimums` grows to cover six palettes is
+[ADR 0016](../../adr/0016-verify-the-shipped-console-palettes.md).

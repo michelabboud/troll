@@ -1,21 +1,24 @@
 # Troll Console
 
 The design system of the troll port-manager console: one page, served by one
-Rust binary, that shows who is listening where on a single machine.
+Rust binary, that shows who is listening where on a single machine. It has two
+screens, **Console** and **Apps and local ports**, and two layouts for the
+entries on both, **Cards** and **List**.
 
 This is a record of what ships, not a proposal. Every value here was read from
-`crates/troll/web/style.css` at v0.0.53 and then verified against the console
-running on the maintainer's machine — the palette, the root font size and the
-rendered weights were all read back out of the live page, not estimated. Where
-the shipped code and a prettier idea disagreed, the shipped code won and the
-disagreement is written down under *Open questions*.
+`crates/troll/web/` at revision `f4261ae` (`VERSION` 0.0.86) — the stylesheet,
+`index.html` and the two scripts — and is checked against it as described in
+the folder's top-level `README.md`. Where the shipped code and a prettier idea
+disagreed, the shipped code won and the disagreement is written down under
+*Open questions*.
 
 ## What this interface is for
 
 Someone opens this page because a port is behaving unexpectedly. They are
 mid-task, mildly annoyed, and want one fact: who holds 4760, and is anything
-actually on it. The console is a reference table, not a dashboard — so it is
-dense, it refreshes itself, and it never animates.
+actually on it. The console answers with a summary row of four tiles, a search
+box and filters, and then the registry itself: every claim, lease and listening
+port as its own card in Cards, or as one row in List.
 
 Three principles follow, and every rule further down is one of them applied.
 
@@ -29,10 +32,10 @@ PIDs are set in `mono` with tabular figures. A person scanning a column of
 ports is pattern-matching digits, and proportional figures break that. It also
 marks, without a word of explanation, which text can be copied into a shell.
 
-**Nothing moves on its own.** The page refreshes on a timer and can be paused,
-but no row slides, fades or animates. There is no transition anywhere in the
-stylesheet, and that is deliberate: a table that re-sorts under the cursor is
-worse than a stale one.
+**Nothing moves under the pointer.** The page refreshes on a five-second timer
+and can be paused. A card's hover changes its shadow; the card and the controls
+inside it keep their position. Under `prefers-reduced-motion: reduce` the
+cards, tiles, cube and rack have no transform and no transition.
 
 ## Voice
 
@@ -50,91 +53,110 @@ says the window rather than "soon".
 
 ### Colour
 
-Twenty-two tokens, in two themes that are complete mirrors of each other — no
-token exists in one theme only. The structure is four grounds, two text ranks,
-two line weights, five accents and four states.
+Thirty-seven tokens in six palettes: three dark (Slate, Graphite, Harbor) and
+three light (Daylight, Meridian, Parchment). No token exists in one palette
+only. With no explicit choice the console follows the operating system, which
+gives Daylight in a light scheme and Slate in a dark one; the theme picker in
+the masthead sets one of the six by name.
 
-The four grounds step quietly: `canvas` holds the page, `surface` holds
-everything you read, `band` is one step off surface for table heads and panel
-headers, and `soft` is the hover fill. The steps are small on purpose. Depth
-here comes from a 1px border, never from a shadow — the system defines no
-shadow at all.
+The tokens group by job:
 
-The four states are the heart of it. `live` means a socket is genuinely
-listening; `quiet` means claimed but silent, or a listener Troll cannot
-identify; `warning` means something will lapse; `danger` means a conflict.
-Each is an ink and a ground used together as a pill, and each pill carries a
-dot in `currentColor` — so the four states differ in lightness and shape
-position, not hue alone, and survive being printed or read by someone who does
-not separate red from green.
+- **Grounds.** `canvas` holds the page. `surface` holds cards, the masthead,
+  the dialog, inputs and banners. `band` is one step off surface, for groups,
+  insets and the lease meter's track. `soft` is the neutral hover and disabled
+  ground, and `button` the resting ground of a secondary button. `highlight` is
+  the bright top edge of a card's shadow.
+- **Text and lines.** `text` and `muted` are the two text ranks. `rule` is the
+  decorative divider; `control` is the boundary of anything you can operate.
+- **Accent.** `accent` is the link and brand colour; `accent-text`,
+  `accent-fill`, `accent-hover` and `accent-soft` are the primary action and the
+  pressed and matched states; `focus` is the outline.
+- **States.** `live` means a socket is genuinely listening; `quiet` means
+  claimed but silent, or a listener troll cannot identify; `warning` means
+  something will lapse; `danger` means a conflict or an error. Each is an ink
+  with a ground, used together as a pill.
+- **Destructive fill.** `dFill` and `dFillInk`, used only by the committing
+  button of a destructive dialog.
+- **Decoration.** `chip-*` colour the port chips and project marks; `mark-top`,
+  `mark-front` and `mark-side` colour the cube wordmark and the claims rack.
 
-`danger` is ink only. A destructive button is red lettering on the ordinary
-surface, never a red fill, so *Release app* can sit in every panel header
-without the page looking alarmed.
+Depth is a shadow and a tilt. Each card in Cards sits on a shared
+`perspective: 1600px`, is turned by `rotateX(2deg)`, and carries a `box-shadow`
+made of a `highlight` inset edge and a soft drop shadow; hover changes the
+shadow. List removes the shadow, the tilt and the transition.
+
+Each pill carries a dot in `currentColor` beside its words.
+
+`danger` is ink on the ordinary button: *Release*, *Remove* and *Release app*
+are red lettering on the button ground. The one filled red button is the dialog's
+committing button of a destructive action.
 
 ### Type
 
 Two system stacks: `system-ui` for everything, `ui-monospace` for machine text.
-No font files ship, and that is the right call for a tool that must start
-instantly off localhost.
+No font files ship.
 
 The one thing to know: **the root font-size is 14px, not 16px**, set by
 `font: 14px/1.45` on `:root`. Every `rem` in this system is therefore 14px —
-`0.85rem` of cell padding is 11.9px, and a `1.6rem` brand mark is 22.4px. Read
-every spacing and radius token with that in mind.
+`.85rem` of group-header padding is 11.9px, and the `1.4rem` cube is 19.6px.
+Read every spacing and radius token with that in mind.
 
-Weights are variable-font values rather than the usual 400/700: 550 on a tile
-label, 650 on buttons and field labels, 690 inside a state pill, 700 on a port
-number, 720 on a tile count. The ladder is deliberate — small text has to get
-heavier to hold its rank against large text.
+Weights are variable-font values rather than the usual 400/700: 550 on a
+summary button's label, 650 on buttons, field labels and tile headings, 690
+inside a state pill, 700 on a port number, 720 on a count. The ladder is
+deliberate: small text has to get heavier to hold its rank against large text.
 
 ### Space
 
-The stylesheet publishes no spacing variables, so the ten tokens here are a
-record of what is in use rather than a scale that was designed up front. They
+The stylesheet publishes no spacing variables, so the thirteen tokens here are
+a record of what is in use rather than a scale that was designed up front. They
 are not a geometric series and do not pretend to be. `space-085` (11.9px) is
-the one to reach for first: it is the inline padding of a table cell and of a
-panel header, and it sets the page's horizontal rhythm.
+the one to reach for first: it is the inline padding of a group header and the
+block padding of a card.
 
 ### Shape
 
-Seven radii for seven roles, from the 4.2px state pill to the 7.7px dialog —
-larger container, larger radius, consistently. Borders are 1px `rule` for
-structure and 1px `control` for anything you can operate. The only heavy edge
-in the system is the 3px `accent` line across the top of the masthead, and the
-0.23rem leading rules on a success banner and an error inset.
+Eleven radii, from the 2px face of the cube to the 999px lease meter, with the
+card at 10.5px and the dialog at 7.7px. Borders are 1px `rule` for structure
+and 1px `control` for anything you can operate. The heavy edges are the 3px
+`accent` line across the top of the masthead, and the `.23rem` leading rules on
+a success banner and an error inset.
 
 ## Iconography
 
-**There are no icon files, and no logo file.** This is worth stating plainly
-rather than leaving someone to search for an asset folder that does not exist.
+**The console ships no icon file and no logo file.** This is worth stating
+plainly rather than leaving someone to search for an asset folder that does not
+exist.
 
-The mark is geometry: a 22.4px rounded tile in `accent-soft` holding an 8px
-square rotated 45°, drawn as a 2px `accent` border on a `::before`
-pseudo-element. A diamond — a port on a map. It scales with the root font size
-and costs no request.
+The mark is the **cube wordmark**: `.cube`, three `<i>` faces filled from
+`mark-top`, `mark-front` and `mark-side`, turned with `rotateX(-22deg)
+rotateY(-34deg)` and `aria-hidden`. The claims rack on the first summary tile
+is eight `<i>` slabs in the same way. Both are CSS, scale with the root font
+size and cost no request. Under `prefers-reduced-motion: reduce` the cube
+shows its front face only and the rack's slabs sit side by side.
 
-The only other glyphs are two literal characters in the markup: `↗` on a link
-that opens a new tab, and `▾` on an actions menu. Both are text, both inherit
-colour, neither needs a file. If a third symbol is ever needed, the first
-question is whether a word would do.
+The glyphs on buttons are fixed inline SVG paths in the `ICONS` map in
+`app.js`, 16 by 16, drawn with `stroke: currentColor` and built with
+`createElementNS`; the **Button** card lists them. Registry text never reaches
+an SVG attribute.
 
 ## Using the tokens
 
-- Text goes on `surface`, `band`, `canvas` or `accent-soft`. Those four grounds
-  are contrast-checked against `text` and `muted` in both themes; nothing else
-  is.
-- Secondary text is `muted`, never `text` at reduced opacity. The system has no
-  opacity scale, and faking one breaks the contrast guarantees.
-- A border you can operate is `control`. A border that only divides is `rule`.
-  Never swap them: `rule` is a 1.3:1 hairline and is invisible as an affordance.
-- A state is always a pill — ink, ground and dot together. Never colour a row,
-  and never use a state ink as body text.
-- Focus is `focus`, 2px, offset 3px, and it is never removed. The console is
-  used by people who arrive by keyboard from a terminal.
-- A destructive action is `danger` ink on a normal button. It never gets a
-  fill, and it is never the primary button in a dialog unless the dialog exists
-  only to destroy something.
+- A pair of text over a ground is held to 4.5:1 when it appears in
+  `accessibility.md`, in all six palettes. A pair that is not in that table is
+  not checked.
+- Secondary text is `muted`, never `text` at reduced opacity. The stylesheet
+  sets `opacity` once, on the search placeholder, and it is `1`.
+- A border you can operate is `control`. A border that only divides is `rule`,
+  and `rule` is not contrast-checked. Never swap them.
+- A state on a port or a lease is a pill: ink, ground and dot together. No row
+  is tinted by state; the one entry-level tint is `.match`, which means "matches
+  your search".
+- Focus is the `focus` colour, 2px, offset 3px, on every `:focus-visible`
+  element, and the stylesheet never sets `outline` to nothing.
+- A destructive action is `danger` ink on a normal button. The dialog's
+  committing button for a destructive action is filled with `dFill`; no other
+  button is.
 
 ## Open questions
 
@@ -143,33 +165,37 @@ design system that hides its own loose ends is just a screenshot.
 
 1. **`radius-md` is 0.35rem and `radius-button` is 0.36rem.** A 0.14px
    difference nobody chose. One of them should go.
-2. **`accent` and `accent-fill` are the same value in both themes.** Either the
-   split is real and they should diverge, or it is not and one should go.
+2. **Several tokens hold the same value in all six palettes.** `accent`,
+   `accent-text` and `focus`; `accent-fill` and `accent-soft`; `press` and
+   `accent-hover`; `muted` and `quiet`; `band`, `soft`, `quiet-bg` and
+   `warning-bg`. They are separate names in the stylesheet and in the
+   `tokens.json` list, and none has been merged.
+3. **Five tokens are defined in every palette and read by no rule:** `press`,
+   `accent-line`, `live-line`, `danger-line` and `chip-b`. They come from the
+   approved canvas.
 
-### Settled in 0.0.55
+### Settled
 
-Three more were open when this system was first written. All three are fixed,
-and the first is now enforced by a test.
+Three defects found when this system was first written, fixed in 0.0.55:
 
-- **`control` fell below the non-text minimum.** It was `#8794a9`: 2.84:1 on
-  `canvas`, where 3:1 is required. It is `#7a8699` now, and
-  `palette_meets_contrast_minimums` fails the build if any pair on the
-  Accessibility page regresses.
-- **Field hints rendered at label weight.** `.field .small` matched no element,
-  because the dialog builds hints as bare `<small>`. The selector is
-  `.field :is(.small, small)` now; a hint computes to weight 400 in `muted`.
-- **A zero count took its state ink.** The ink is applied by script now, only
-  when the count is above zero.
+- `control` measured below the 3:1 non-text minimum against the page in the
+  original single palette. The `control` pairs are in `accessibility.md` now,
+  and `palette_meets_contrast_minimums` fails the build if one drops below its
+  minimum.
+- Field hints rendered at label weight, because `.field .small` matched no
+  element. The selector is `.field :is(.small, small)`.
+- A zero count took its state ink. The ink is applied by script, only when the
+  count is above zero.
 
 ## How to read the rest of this system
 
 The **Colors**, **Typography**, **Spacing** and **Shape** sections hold the
 tokens with a usage note on each. The **Components** section has eleven cards,
 each one live and themed — `Masthead`, `MetricTile`, `RegistryPanel`,
-`StateBadge`, `Button`, `ActionsMenu`, `Banner`, `Inset`, `Field` and
-`ActionDialog`. Their stylesheet is the shipped one, loaded unmodified, so what
-you see on a card is what the console does.
+`StateBadge`, `Button`, `ActionsMenu`, `Banner`, `Inset`, `Field`,
+`ActionDialog` and `Cover`. Ten have a guideline and a preview; `Cover` is a
+preview only. Their stylesheet is `components/bundle.css`, whose component rules
+are the shipped ones, byte for byte; the file's header comment says what else it
+holds.
 
-The sample data in every preview is invented. The real registry on the
-maintainer's machine names real projects and real process IDs, and none of that
-belongs in a page that can be shared.
+The sample data in every preview is invented.
