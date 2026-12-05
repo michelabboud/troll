@@ -75,6 +75,10 @@ impl Fixture {
             Err(error) => panic!("reading registry: {error}"),
         }
     }
+
+    fn registry_backup(&self) -> Vec<u8> {
+        fs::read(self.0.path().join("config/troll/registry.toml.bak")).unwrap()
+    }
 }
 
 struct Client {
@@ -271,6 +275,241 @@ fn assert_error(value: &Value, kind: &str, exit_code: u8) {
     assert_eq!(value["error"]["kind"], kind, "{value}");
     assert_eq!(value["error"]["exit_code"], exit_code, "{value}");
     assert!(!value["error"]["message"].as_str().unwrap().is_empty());
+}
+
+fn claim_shared_component(client: &mut Client) -> Value {
+    client.call(
+        "troll_claim",
+        json!({"port": CLAIM_PORT + 1, "project": "consumer", "service": "api"}),
+        false,
+    );
+    client.call(
+        "troll_claim",
+        json!({
+            "port": CLAIM_PORT, "project": "demo", "service": "web", "role": "service",
+            "component": "web", "used_by": ["consumer"]
+        }),
+        false,
+    )
+}
+
+fn positional_clear_used_by() -> Value {
+    // The fifth slot of the full EditFields sequence was clear_used_by.
+    json!([
+        null, null, null, null, true, null, null, null, false, null, false
+    ])
+}
+
+#[test]
+fn release_rejects_array_claim() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let claim = claim_shared_component(&mut client);
+    let primary = fixture.registry().unwrap();
+    let backup = fixture.registry_backup();
+
+    let error = client.call(
+        "troll_release",
+        json!({"claim": [CLAIM_PORT, true, claim["tag"]]}),
+        true,
+    );
+    assert_error(&error, "InvalidRequest", 2);
+    assert_eq!(fixture.registry().unwrap(), primary);
+    assert_eq!(fixture.registry_backup(), backup);
+
+    let released = client.call(
+        "troll_release",
+        json!({"claim": {"port": CLAIM_PORT, "force_shared": true, "tag": claim["tag"]}}),
+        false,
+    );
+    assert_eq!(released["port"], CLAIM_PORT);
+    assert_eq!(fixture.check(CLAIM_PORT)["permanent"], json!([]));
+    client.finish();
+}
+
+#[test]
+fn edit_rejects_array_changes() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let claim = claim_shared_component(&mut client);
+    let primary = fixture.registry().unwrap();
+    let backup = fixture.registry_backup();
+
+    let error = client.call(
+        "troll_edit",
+        json!({"port": CLAIM_PORT, "tag": claim["tag"], "changes": positional_clear_used_by()}),
+        true,
+    );
+    assert_error(&error, "InvalidRequest", 2);
+    assert_eq!(fixture.registry().unwrap(), primary);
+    assert_eq!(fixture.registry_backup(), backup);
+
+    let edited = client.call(
+        "troll_edit",
+        json!({"port": CLAIM_PORT, "tag": claim["tag"], "changes": {"clear_used_by": true}}),
+        false,
+    );
+    assert!(edited.get("used_by").is_none(), "{edited}");
+    assert_ne!(edited["tag"], claim["tag"]);
+    client.finish();
+}
+
+#[test]
+fn app_edit_rejects_array_changes() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let claim = claim_shared_component(&mut client);
+    let primary = fixture.registry().unwrap();
+    let backup = fixture.registry_backup();
+
+    let error = client.call(
+        "troll_app",
+        json!({
+            "action": "edit", "app": "demo", "component": "web", "tag": claim["tag"],
+            "changes": positional_clear_used_by()
+        }),
+        true,
+    );
+    assert_error(&error, "InvalidRequest", 2);
+    assert_eq!(fixture.registry().unwrap(), primary);
+    assert_eq!(fixture.registry_backup(), backup);
+
+    let edited = client.call(
+        "troll_app",
+        json!({
+            "action": "edit", "app": "demo", "component": "web", "tag": claim["tag"],
+            "changes": {"clear_used_by": true}
+        }),
+        false,
+    );
+    assert!(edited.get("used_by").is_none(), "{edited}");
+    assert_ne!(edited["tag"], claim["tag"]);
+    client.finish();
+}
+
+#[test]
+fn nested_object_errors_do_not_echo_submitted_values() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let submitted = "private-nested-value";
+    for (tool, arguments) in [
+        ("troll_release", json!({"claim": submitted})),
+        ("troll_release", json!({"claim": {"port": submitted}})),
+        (
+            "troll_edit",
+            json!({"port": CLAIM_PORT, "tag": "unused", "changes": submitted}),
+        ),
+        (
+            "troll_app",
+            json!({
+                "action": "edit", "app": "demo", "component": "web", "tag": "unused",
+                "changes": {"clear_used_by": submitted}
+            }),
+        ),
+    ] {
+        let error = client.call(tool, arguments, true);
+        assert_error(&error, "InvalidRequest", 2);
+        assert!(
+            !error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(submitted),
+            "{tool}: {error}"
+        );
+    }
+    client.finish();
+}
+
+#[test]
+fn nested_object_schemas_match_the_original_bytes() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let reply = client.request("tools/list", json!({}));
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    let schema =
+        |name: &str| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"];
+    let release = schema("troll_release");
+    let edit = schema("troll_edit");
+    let app = schema("troll_app");
+    let app_edit = app["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["properties"]["action"]["const"] == "edit")
+        .unwrap();
+
+    // Snapshots from tools/list before adding the object-only deserializer.
+    let claim =
+        json!({"$ref": "#/$defs/ReleaseClaimInput", "description": "Release a permanent claim."});
+    let release_defs = json!({
+        "ReleaseClaimInput": {
+            "additionalProperties": false,
+            "properties": {
+                "force_shared": {
+                    "default": false,
+                    "description": "Permit release of a service with dependent projects.",
+                    "type": "boolean"
+                },
+                "port": {"format": "uint16", "maximum": 65535, "minimum": 1, "type": "integer"},
+                "tag": {
+                    "description": "Optional tag returned by troll_check for the confirmed claim.",
+                    "type": ["string", "null"]
+                }
+            },
+            "required": ["port"],
+            "type": "object"
+        }
+    });
+    let changes = json!({"$ref": "#/$defs/EditFields"});
+    let edit_defs = json!({
+        "EditFields": {
+            "additionalProperties": false,
+            "properties": {
+                "bind": {"format": "ip", "type": ["string", "null"]},
+                "clear_used_by": {"default": false, "type": "boolean"},
+                "component": {"type": ["string", "null"]},
+                "container": {
+                    "default": null,
+                    "description": "Set the container name or pass null to clear it.",
+                    "type": ["string", "null"]
+                },
+                "no_component": {"default": false, "type": "boolean"},
+                "no_web": {"default": false, "type": "boolean"},
+                "role": {"anyOf": [{"$ref": "#/$defs/PortRole"}, {"type": "null"}]},
+                "service": {"type": ["string", "null"]},
+                "used_by": {"items": {"type": "string"}, "type": ["array", "null"]},
+                "web": {"description": "Local web path, such as /admin.", "type": ["string", "null"]},
+                "web_scheme": {"anyOf": [{"$ref": "#/$defs/WebScheme"}, {"type": "null"}]}
+            },
+            "type": "object"
+        },
+        "PortRole": {"enum": ["app", "service"], "type": "string"},
+        "WebScheme": {"enum": ["http", "https"], "type": "string"}
+    });
+    for (field, actual, expected) in [
+        (
+            "troll_release.claim",
+            [&release["properties"]["claim"], &release["$defs"]],
+            [&claim, &release_defs],
+        ),
+        (
+            "troll_edit.changes",
+            [&edit["properties"]["changes"], &edit["$defs"]],
+            [&changes, &edit_defs],
+        ),
+        (
+            "troll_app.edit.changes",
+            [&app_edit["properties"]["changes"], &app["$defs"]],
+            [&changes, &edit_defs],
+        ),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&actual).unwrap(),
+            serde_json::to_string(&expected).unwrap(),
+            "{field}"
+        );
+    }
+    client.finish();
 }
 
 #[test]

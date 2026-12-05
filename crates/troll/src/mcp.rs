@@ -34,6 +34,7 @@ use crate::{
         zone,
     },
     error::{CliError, ErrorOutput},
+    json_object::JsonObject,
 };
 
 const PRIMARY_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;
@@ -158,9 +159,9 @@ struct ReleaseInput {
     #[schemars(with = "String")]
     group: Option<String>,
     /// Release a permanent claim.
-    #[serde(default, deserialize_with = "deserialize_present")]
+    #[serde(default, deserialize_with = "deserialize_release_claim")]
     #[schemars(with = "ReleaseClaimInput")]
-    claim: Option<ReleaseClaimInput>,
+    claim: Option<JsonObject<ReleaseClaimInput>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -205,7 +206,9 @@ struct EditInput {
     port: NonZeroU16,
     /// The entry tag returned by troll_check.
     tag: String,
-    changes: EditFields,
+    #[serde(deserialize_with = "deserialize_edit_fields")]
+    #[schemars(with = "EditFields")]
+    changes: JsonObject<EditFields>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -352,7 +355,9 @@ enum AppInput {
         component: String,
         /// The component's entry tag returned by troll_check.
         tag: String,
-        changes: EditFields,
+        #[serde(deserialize_with = "deserialize_edit_fields")]
+        #[schemars(with = "EditFields")]
+        changes: JsonObject<EditFields>,
     },
     Release {
         app: String,
@@ -411,6 +416,23 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(deserializer).map(Some)
+}
+
+// Serde errors can contain fragments of the submitted arguments.
+fn deserialize_release_claim<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<JsonObject<ReleaseClaimInput>>, D::Error> {
+    deserialize_present(deserializer).map_err(|_| {
+        serde::de::Error::custom("invalid claim: expected an object matching the input schema")
+    })
+}
+
+fn deserialize_edit_fields<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<JsonObject<EditFields>, D::Error> {
+    JsonObject::deserialize(deserializer).map_err(|_| {
+        serde::de::Error::custom("invalid changes: expected an object matching the input schema")
+    })
 }
 
 fn deserialize_target_port<'de, D: Deserializer<'de>>(
@@ -549,7 +571,7 @@ impl TrollServer {
             (None, None, Some(group), None) => {
                 run_tool(move |context| registry::build_release_group(context, group)).await
             }
-            (None, None, None, Some(claim)) => {
+            (None, None, None, Some(JsonObject(claim))) => {
                 run_tool(move |context| {
                     registry::build_release_claim(
                         context,
@@ -610,12 +632,13 @@ impl TrollServer {
         &self,
         Parameters(input): Parameters<EditInput>,
     ) -> Result<CallToolResult, ErrorData> {
+        let JsonObject(changes) = input.changes;
         run_tool(move |context| {
             edit::build_edit(
                 context,
                 input.port.get(),
                 Some(&input.tag),
-                input.changes.try_into()?,
+                changes.try_into()?,
             )
         })
         .await
@@ -742,7 +765,7 @@ impl TrollServer {
                 app,
                 component,
                 tag,
-                changes,
+                changes: JsonObject(changes),
             } => {
                 run_tool(move |context| {
                     app::build_app_edit(context, &app, &component, Some(&tag), changes.try_into()?)
