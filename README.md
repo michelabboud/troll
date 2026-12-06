@@ -238,8 +238,8 @@ These are troll's promises:
 | --- | --- |
 | 0.0.x | Early development. |
 | 0.1.0 | Initial Linux release (`v0.1.0`). |
-| 0.2.x | Console redesign, styled human/plain CLI, 30-day history & restore, passive service/file inspection, named pools, `troll explain`, `/api/v1/snapshot`, and cross-platform macOS & Windows probes, service installers, and 3-OS CI/QA workflows (current). |
-| 0.3.0 | Cross-platform release with Linux, macOS (arm64 + x86_64), and Windows (x86_64) prebuilt binaries. |
+| 0.2.x | Console redesign, styled human/plain CLI, 30-day history & restore, passive service/file inspection, named pools, `troll explain`, `/api/v1/snapshot`, console version badge, case-preserving red zone labels, and cross-platform refactor & QA. |
+| 0.3.0 | Cross-platform release supporting Linux, macOS (arm64 + x86_64), and Windows (x86_64) with zero-`unsafe` OS probes, `launchd` and Task Scheduler service installers, Windows `netsh` excluded port range enforcement, live 3-OS CI QA, and 4-target prebuilt GitHub Release binaries (current). |
 
 ## Quick start
 

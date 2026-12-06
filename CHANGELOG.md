@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0 — 2026-12-06
+
+Cross-platform minor release over `0.2.8`, shipping full Linux, macOS, and
+Windows support (`0.2.1`–`0.2.8`):
+
+- **macOS & Windows support:** separated per-OS platform modules (`unix.rs`,
+  `linux.rs`, `macos.rs`, `windows.rs`, `unsupported.rs`), zero-`unsafe` and
+  zero-new-dependency `MacosProbe` (`lsof`/`sysctl`/`ps`/`id`) and
+  `WindowsProbe` (`netstat`/`netsh`/PowerShell CIM with `CREATE_NO_WINDOW`),
+  `launchd` user agent plist (`~/Library/LaunchAgents/io.troll.serve.plist`)
+  and Windows Task Scheduler XML (`troll-serve-task.xml` via `schtasks`), and
+  first-class Windows OS-excluded TCP port range handling (`OsExcluded`,
+  `troll explain`, `troll doctor`).
+- **Console & red zone polish:** running version badge in the console masthead
+  (`0.2.1`), case-preserving red zone labels with lowercase canonical keys
+  (`0.2.2`), and `troll.exe --help` house-help support on Windows (`0.2.6`).
+- **3-OS CI, live platform QA & prebuilt releases:** GitHub Actions CI +
+  live end-to-end platform QA (`platform_qa.rs`, `live_bind.rs`) verified
+  across `ubuntu-latest`, `macos-latest`, and `windows-latest`, plus automated
+  4-target `v*` binary releases (`x86_64-linux`, `aarch64-macos`,
+  `x86_64-macos`, `x86_64-windows` with `SHA256SUMS.txt`).
+
 ## 0.2.8 — 2026-12-06
 
 ### Added

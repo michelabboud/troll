@@ -62,3 +62,4 @@
 | cross-platform | Windows `troll.exe --help` fix + remaining macOS/Windows test portability (`TestHome` canonical paths, BSD `script`, per-OS `classify` defaults) | done 2026-12-06 | `checkpoint/0.2.6` |
 | cross-platform | Align Windows `classify` default assertion; full 3-OS CI verification | done 2026-12-06 | `checkpoint/0.2.7` |
 | cross-platform | Live end-to-end platform QA suite (`platform_qa.rs` + CI QA step) and `release.yml` `--repo` fix | done 2026-12-06 | `checkpoint/0.2.8` |
+| release | **v0.3.0 released** (Linux, macOS, Windows): cross-platform release with 4-target prebuilt binaries | done 2026-12-06 | `v0.3.0` |
