@@ -245,24 +245,47 @@ These are troll's promises:
 
 ## Quick start
 
-Linux, macOS, and Windows are supported.
+Linux (`x86_64`), macOS (`arm64` Apple Silicon & `x86_64` Intel), and Windows (`x86_64`) are supported.
 
-### Prebuilt binaries
+### Shell installer (Linux & macOS)
 
-Download the archive for your platform from [GitHub Releases](https://github.com/michelabboud/troll/releases/latest)
-(`x86_64-linux`, `aarch64-macos`, `x86_64-macos`, or `x86_64-windows` + `SHA256SUMS.txt`),
-verify its checksum, extract `troll` (`troll.exe` on Windows), and place it on
-your `PATH`.
+Downloads the release archive and verifies its SHA-256 checksum against `SHA256SUMS.txt` before installing to `~/.local/bin/troll` (override with `TROLL_INSTALL_DIR` or `TROLL_VERSION`):
 
-> **macOS note:** If you downloaded the archive with a browser, macOS sets a
-> quarantine attribute on unsigned binaries. Clear it before running:
-> `xattr -d com.apple.quarantine ./troll` (or build from source with Cargo).
+```sh
+curl -fsSL https://raw.githubusercontent.com/michelabboud/troll/main/scripts/install.sh | sh
+```
 
-### Install from crates.io
+### PowerShell installer (Windows)
+
+Downloads `x86_64-windows.zip`, verifies its SHA-256 checksum, installs to `%LOCALAPPDATA%\Programs\troll\troll.exe`, and adds it to your user `PATH`:
+
+```powershell
+irm https://raw.githubusercontent.com/michelabboud/troll/main/scripts/install.ps1 | iex
+```
+
+### Homebrew (macOS & Linux)
+
+```sh
+brew tap michelabboud/troll https://github.com/michelabboud/troll
+brew install michelabboud/troll/troll
+```
+
+### Install from crates.io (Linux, macOS, Windows)
 
 ```sh
 cargo install troll --locked
 ```
+
+### Prebuilt binaries & Winget manifests
+
+Download the archive for your platform directly from [GitHub Releases](https://github.com/michelabboud/troll/releases/latest)
+(`x86_64-linux`, `aarch64-macos`, `x86_64-macos`, or `x86_64-windows` + `SHA256SUMS.txt`),
+verify its checksum, extract `troll` (`troll.exe` on Windows), and place it on
+your `PATH`. WinGet 1.6 manifests live in [`packaging/winget/`](packaging/winget/README.md) (`winget install --manifest packaging/winget`).
+
+> **macOS note:** `scripts/install.sh` and Homebrew clear macOS quarantine
+> automatically. If you download a `.tar.gz` manually in a browser, clear it
+> with `xattr -d com.apple.quarantine ./troll`.
 
 ### Build from checkout with Cargo
 

@@ -48,6 +48,34 @@ jobs:
           cargo test --locked -p troll-probe --test live_bind -- --nocapture
           cargo test --locked -p troll --test platform_qa -- --nocapture
 
+      - name: Verify shell installer (Linux & macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n scripts/install.sh
+          TMP_BIN="$(mktemp -d)"
+          trap 'rm -rf "$TMP_BIN"' EXIT
+          TROLL_INSTALL_DIR="$TMP_BIN" TROLL_VERSION=v0.3.2 sh scripts/install.sh
+          "$TMP_BIN/troll" --version | grep -q "^troll 0\.3\.2$"
+
+      - name: Verify PowerShell installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("troll-ci-install-" + [System.Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          try {
+            $env:TROLL_INSTALL_DIR = $tmp
+            $env:TROLL_VERSION = 'v0.3.2'
+            $env:TROLL_NO_PATH_MODIFY = '1'
+            & ./scripts/install.ps1
+            $ver = & (Join-Path $tmp 'troll.exe') --version
+            if ($ver.Trim() -ne 'troll 0.3.2') { throw "Unexpected version: $ver" }
+          } finally {
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Console JS syntax check
         if: matrix.fmt
         run: |

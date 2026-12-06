@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **One-liner installers and package manifests** (`scripts/install.sh`,
+  `scripts/install.ps1`, `Formula/troll.rb`, `packaging/winget/`):
+  - SHA-256-verified POSIX shell installer for Linux (`x86_64`) and macOS
+    (`arm64` / `x86_64`, clearing quarantine automatically).
+  - SHA-256-verified PowerShell installer for Windows (`x86_64`).
+  - Homebrew formula (`Formula/troll.rb`) supporting macOS arm64, macOS x86_64,
+    and Linux x86_64, plus WinGet 1.6 portable manifests in `packaging/winget/`.
+  - Live installer verification steps in `.github/workflows/ci.yml` across all
+    three OS runners.
+
 ## 0.3.2 — 2026-12-06
 
 ### Changed

@@ -6,11 +6,32 @@ The port manager for one machine: permanent claims, expiring leases, and a live 
 
 ## Install
 
+- **Cargo (Linux, macOS, Windows):**
+
 ```sh
 cargo install troll --locked
 ```
 
-Prebuilt archives (`x86_64-linux`, `aarch64-macos`, `x86_64-macos`, `x86_64-windows` + `SHA256SUMS.txt`) are also published on [GitHub Releases](https://github.com/michelabboud/troll/releases/latest).
+- **Shell installer (Linux & macOS, SHA-256 verified):**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/michelabboud/troll/main/scripts/install.sh | sh
+```
+
+- **PowerShell installer (Windows, SHA-256 verified):**
+
+```powershell
+irm https://raw.githubusercontent.com/michelabboud/troll/main/scripts/install.ps1 | iex
+```
+
+- **Homebrew (macOS & Linux):**
+
+```sh
+brew tap michelabboud/troll https://github.com/michelabboud/troll
+brew install michelabboud/troll/troll
+```
+
+Prebuilt archives (`x86_64-linux`, `aarch64-macos`, `x86_64-macos`, `x86_64-windows` + `SHA256SUMS.txt`) are also published on [GitHub Releases](https://github.com/michelabboud/troll/releases/latest), and WinGet manifests live in [`packaging/winget/`](https://github.com/michelabboud/troll/tree/main/packaging/winget).
 
 ## Quick start
 
