@@ -17,10 +17,10 @@ use std::{
 
 use serde::Serialize;
 use troll_core::{
-    ClaimRequest, Config, ConfigError, Permanent, ProbeError, Registry, Role, Store, SystemClock,
+    ClaimRequest, Config, ConfigError, Permanent, ProbeError, Registry, Role, SystemClock,
     UpdateError, Zone, ZoneResult,
 };
-use troll_probe::{LinuxProbe, ListenerProbe};
+use troll_probe::{ListenerProbe, SystemProbe};
 
 use crate::{
     cli::Color,
@@ -77,7 +77,7 @@ pub(crate) fn run(yes: bool, service: bool, json: bool, color: Color) -> Result<
 struct Init<'a> {
     config_home: PathBuf,
     state_home: PathBuf,
-    probe: LinuxProbe,
+    probe: SystemProbe,
     read_range: &'a dyn Fn() -> Result<EphemeralRange, ProbeError>,
     yes: bool,
     service: bool,
@@ -122,7 +122,7 @@ impl Init<'_> {
             return Ok(result.cancelled());
         }
 
-        let registry = Store::new(&config.registry_home).load()?;
+        let registry = platform::open_store(&config.registry_home).load()?;
         let choices = self.service_ports(&config, &registry, ephemeral.as_ref())?;
         let Some(port) = self.choose_service_port(&choices, config.service_port, prompter)? else {
             return Ok(result.cancelled());
@@ -295,7 +295,7 @@ impl Init<'_> {
             Err(_) if legacy.is_none() => return Ok(()),
             Err(error) => return Err(error),
         };
-        let store = Store::new(config.registry_home);
+        let store = platform::open_store(config.registry_home);
         if let Some((service, error)) = legacy
             && (config.service_port.is_none_or(|port| port == service.port)
                 || service.has_claim(&store.load()?))
@@ -471,7 +471,7 @@ impl Init<'_> {
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
         let home = &config.registry_home;
         fs::create_dir_all(home).map_err(|error| CliError::RegistryHome(home.clone(), error))?;
-        let (claim, zone) = Store::new(home)
+        let (claim, zone) = platform::open_store(home)
             .update(|registry| -> Result<_, CliError> {
                 let zone = self.stage_well_known_zone(registry, changes.zone)?;
                 let ports = self.service_ports(config, registry, ephemeral.as_ref())?;

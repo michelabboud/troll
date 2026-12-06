@@ -1,7 +1,7 @@
 use std::{fs, io, path::Path};
 
 use troll_core::{Config, ProbeError, Store};
-use troll_probe::{ClassifierConfig, LinuxProbe};
+use troll_probe::{ClassifierConfig, SystemProbe};
 
 use crate::{
     cli::{Color, Command, Integration},
@@ -24,7 +24,7 @@ pub(crate) mod zone;
 pub(crate) struct Context {
     pub(crate) config: Config,
     store: Store,
-    probe: LinuxProbe,
+    probe: SystemProbe,
     range_error: Option<ProbeError>,
 }
 
@@ -33,15 +33,18 @@ impl Context {
         Self::load_from(&platform::config_home()?, platform::proc_probe())
     }
 
-    pub(crate) fn load_from(config_home: &Path, probe: LinuxProbe) -> Result<Self, CliError> {
+    pub(crate) fn load_from(config_home: &Path, probe: SystemProbe) -> Result<Self, CliError> {
         let path = config_home.join("config.toml");
         let text = read_config(&path)?;
         let (range, range_error) = match probe.ephemeral_range() {
             Ok(range) => (range, None),
             Err(error) => (None, Some(error)),
         };
-        let config = Config::parse(config_home, &text, range)
+        let mut config = Config::parse(config_home, &text, range)
             .map_err(|error| CliError::Config(path, error))?;
+        if let Ok(excluded) = probe.excluded_ranges() {
+            config.policy.excluded_ranges = excluded;
+        }
         if range_error.is_none()
             && let Some(notice) = config.app_range_notice()
         {
@@ -52,10 +55,10 @@ impl Context {
 
     pub(crate) fn from_config(
         config: Config,
-        probe: LinuxProbe,
+        probe: SystemProbe,
         range_error: Option<ProbeError>,
     ) -> Self {
-        let store = Store::new(&config.registry_home);
+        let store = platform::open_store(&config.registry_home);
         Self {
             config,
             store,
@@ -77,7 +80,7 @@ impl Context {
         }
     }
 
-    fn probe(&self) -> Result<&LinuxProbe, ProbeError> {
+    fn probe(&self) -> Result<&SystemProbe, ProbeError> {
         platform::require_listener_probe(&self.probe)?;
         Ok(&self.probe)
     }
@@ -87,7 +90,7 @@ impl Context {
         fs::create_dir_all(home).map_err(|error| CliError::RegistryHome(home.clone(), error))
     }
 
-    fn classifier(&self, probe: &LinuxProbe) -> Result<ClassifierConfig, ProbeError> {
+    fn classifier(&self, probe: &SystemProbe) -> Result<ClassifierConfig, ProbeError> {
         let mut classifier = ClassifierConfig::new(probe.current_uid()?);
         if let Some(roots) = &self.config.project_roots {
             classifier.project_roots.clone_from(roots);

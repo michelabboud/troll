@@ -34,6 +34,7 @@ static TEMP_FILE_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 pub struct Store {
     home: PathBuf,
     lock_timeout: Duration,
+    sync_directories: bool,
     #[cfg(test)]
     write_fault: Option<WriteFault>,
     #[cfg(test)]
@@ -78,11 +79,20 @@ impl Store {
         Self {
             home: home.into(),
             lock_timeout: DEFAULT_LOCK_TIMEOUT,
+            sync_directories: true,
             #[cfg(test)]
             write_fault: None,
             #[cfg(test)]
             test_hook: None,
         }
+    }
+
+    /// Disable directory-handle fsync for filesystems where opening or flushing
+    /// a directory handle is unsupported for unprivileged users (such as Windows).
+    /// Individual staged files are still synced before rename/hard-link.
+    pub fn without_dir_sync(mut self) -> Self {
+        self.sync_directories = false;
+        self
     }
 
     /// Set how long to wait for the registry lock. Zero makes a single attempt.
@@ -194,7 +204,7 @@ impl Store {
                     history.entry.push(entry);
                 }
             }
-            write_history_file(&home, &history_path, &history)?;
+            write_history_file(&home, &history_path, &history, self.sync_directories)?;
         }
         Ok(result)
     }
@@ -219,7 +229,7 @@ impl Store {
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
         self.write(&home, &path, &backup, &registry, previous.as_ref())?;
         prune_expired(&mut history, now);
-        write_history_file(&home, &history_path, &history)?;
+        write_history_file(&home, &history_path, &history, self.sync_directories)?;
         Ok(result)
     }
 
@@ -327,8 +337,14 @@ impl Store {
 
         let text = format!("{HEADER}{body}");
         check_update_state(path, backup, previous.is_some())?;
-        let directory = File::open(home)
-            .map_err(|source| io_error(home, "open registry home for sync", source))?;
+        let directory = if self.sync_directories {
+            Some(
+                File::open(home)
+                    .map_err(|source| io_error(home, "open registry home for sync", source))?,
+            )
+        } else {
+            None
+        };
         let permissions = previous.map(|previous| &previous.permissions);
         let next = write_temp(home, text.as_bytes(), permissions)?;
 
@@ -346,9 +362,11 @@ impl Store {
         if let Some(staged_backup) = staged_backup {
             staged_backup.replace(backup, "replace registry backup")?;
             // Persist the backup's directory entry before replacing the primary.
-            directory.sync_all().map_err(|source| {
-                io_error(home, "sync registry home after replacing backup", source)
-            })?;
+            if let Some(directory) = &directory {
+                directory.sync_all().map_err(|source| {
+                    io_error(home, "sync registry home after replacing backup", source)
+                })?;
+            }
         }
 
         #[cfg(test)]
@@ -361,7 +379,7 @@ impl Store {
             self.at_test_point(TestPoint::BeforeFirstInstall);
             next.install(path)?;
         }
-        self.sync_after_replace(&directory)
+        self.sync_after_replace(directory.as_ref())
             .map_err(|source| StoreError::CommittedNotDurable {
                 path: path.to_owned(),
                 source,
@@ -387,14 +405,17 @@ impl Store {
         Ok(())
     }
 
-    fn sync_after_replace(&self, directory: &File) -> io::Result<()> {
+    fn sync_after_replace(&self, directory: Option<&File>) -> io::Result<()> {
         #[cfg(test)]
         self.at_test_point(TestPoint::BeforeDirectorySync);
         #[cfg(test)]
         if self.write_fault == Some(WriteFault::FinalDirectorySync) {
             return Err(io::Error::other("simulated final directory sync failure"));
         }
-        directory.sync_all()
+        if let Some(directory) = directory {
+            directory.sync_all()?;
+        }
+        Ok(())
     }
 }
 
@@ -582,7 +603,12 @@ fn read_history_file(path: &Path) -> Result<HistoryFile, StoreError> {
     Ok(history)
 }
 
-fn write_history_file(home: &Path, path: &Path, history: &HistoryFile) -> Result<(), StoreError> {
+fn write_history_file(
+    home: &Path,
+    path: &Path,
+    history: &HistoryFile,
+    sync_directories: bool,
+) -> Result<(), StoreError> {
     let body = toml::to_string(history).map_err(|source| StoreError::Serialize {
         path: path.to_owned(),
         source,
@@ -591,11 +617,14 @@ fn write_history_file(home: &Path, path: &Path, history: &HistoryFile) -> Result
     let permissions = regular_file_metadata(path)?.map(|meta| meta.permissions());
     let staged = write_temp(home, text.as_bytes(), permissions.as_ref())?;
     staged.replace(path, "replace history")?;
-    let directory = File::open(home)
-        .map_err(|source| io_error(home, "open registry home for history sync", source))?;
-    directory
-        .sync_all()
-        .map_err(|source| io_error(home, "sync registry home after replacing history", source))
+    if sync_directories {
+        let directory = File::open(home)
+            .map_err(|source| io_error(home, "open registry home for history sync", source))?;
+        directory.sync_all().map_err(|source| {
+            io_error(home, "sync registry home after replacing history", source)
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

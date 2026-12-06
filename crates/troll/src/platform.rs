@@ -1,9 +1,7 @@
 use std::{
-    env,
-    ffi::OsStr,
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, IsTerminal, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::{self, Child},
     sync::atomic::{AtomicU64, Ordering},
     thread,
@@ -11,9 +9,51 @@ use std::{
 };
 
 use troll_core::ProbeError;
-use troll_probe::LinuxProbe;
+use troll_probe::SystemProbe;
 
-use crate::{cli::Color, error::CliError};
+use crate::cli::Color;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(unix)]
+mod unix;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+mod unsupported;
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[cfg(target_os = "linux")]
+pub use linux::{
+    config_home, data_home, proc_probe, require_listener_probe, setup_ephemeral_range, state_home,
+};
+#[cfg(target_os = "macos")]
+pub use macos::{
+    config_home, data_home, proc_probe, require_listener_probe, setup_ephemeral_range, state_home,
+};
+#[cfg(unix)]
+use unix::{create_private_file, set_private_file_permissions};
+#[cfg(unix)]
+pub use unix::{
+    lock_setup_dir, open_store, private_state_dir, service_log_writer, service_shutdown,
+};
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub use unsupported::{
+    config_home, data_home, lock_setup_dir, open_store, private_state_dir, proc_probe,
+    require_listener_probe, service_log_writer, service_shutdown, setup_ephemeral_range,
+    state_home,
+};
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+use unsupported::{create_private_file, set_private_file_permissions};
+#[cfg(target_os = "windows")]
+pub use windows::{
+    config_home, data_home, lock_setup_dir, open_store, private_state_dir, proc_probe,
+    require_listener_probe, service_log_writer, service_shutdown, setup_ephemeral_range,
+    state_home,
+};
+#[cfg(target_os = "windows")]
+use windows::{create_private_file, set_private_file_permissions};
 
 const SERVICE_LOCK_FILE: &str = "serve.lock";
 const SERVICE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
@@ -26,7 +66,7 @@ pub fn use_color(choice: Color) -> bool {
 
 // no-color.org specifies that an empty NO_COLOR does not disable colour.
 #[cfg(test)]
-fn color_decision(choice: Color, terminal: bool, no_color: Option<&OsStr>) -> bool {
+fn color_decision(choice: Color, terminal: bool, no_color: Option<&std::ffi::OsStr>) -> bool {
     crate::style::Style::decide(
         crate::style::TerminalFacts {
             is_terminal: terminal,
@@ -39,122 +79,9 @@ fn color_decision(choice: Color, terminal: bool, no_color: Option<&OsStr>) -> bo
     .has_color()
 }
 
-pub fn config_home() -> Result<PathBuf, CliError> {
-    troll_home(
-        env::var_os("XDG_CONFIG_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-        ".config",
-    )
-    .ok_or(CliError::MissingConfigHome)
-}
-
-pub fn data_home() -> Result<PathBuf, CliError> {
-    troll_home(
-        env::var_os("XDG_DATA_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-        ".local/share",
-    )
-    .ok_or(CliError::MissingDataHome)
-}
-
-pub fn state_home() -> Result<PathBuf, CliError> {
-    troll_home(
-        env::var_os("XDG_STATE_HOME").as_deref(),
-        env::var_os("HOME").as_deref(),
-        ".local/state",
-    )
-    .ok_or(CliError::MissingStateHome)
-}
-
-fn troll_home(xdg: Option<&OsStr>, home: Option<&OsStr>, fallback: &str) -> Option<PathBuf> {
-    xdg.map(Path::new)
-        .filter(|path| path.is_absolute())
-        .map(Path::to_path_buf)
-        .or_else(|| {
-            home.map(Path::new)
-                .filter(|path| path.is_absolute())
-                .map(|path| path.join(fallback))
-        })
-        .map(|base| base.join("troll"))
-}
-
-pub fn private_state_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::{
-            fs::{self, DirBuilder},
-            os::unix::fs::{DirBuilderExt, PermissionsExt},
-        };
-
-        DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "expected a private state directory with no group or other access",
-            ));
-        }
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "private state directory setup is unsupported on this platform",
-        ))
-    }
-}
-
-fn create_private_file(path: &Path) -> io::Result<File> {
-    #[cfg(unix)]
-    {
-        use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
-
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "private file creation is unsupported on this platform",
-        ))
-    }
-}
-
 pub fn write_private_state_file(dir: &Path, name: &str, contents: &[u8]) -> io::Result<()> {
     private_state_dir(dir)?;
     publish_private_file(dir, name, contents, true)
-}
-
-/// Create missing user configuration directories privately, leaving existing
-/// directory modes alone. Hold the directory lock across read and install.
-pub fn lock_setup_dir(dir: &Path) -> io::Result<File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-        let directory = File::open(dir)?;
-        directory.lock()?;
-        Ok(directory)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "setup directory locking is unsupported on this platform",
-        ))
-    }
 }
 
 /// Use the same private staging as state files. A first install publishes
@@ -174,11 +101,7 @@ fn publish_private_file(dir: &Path, name: &str, contents: &[u8], replace: bool) 
         }
     };
     let result = (|| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
+        set_private_file_permissions(&file)?;
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
@@ -206,7 +129,7 @@ pub fn acquire_service_lock(state_dir: &Path) -> io::Result<Option<File>> {
     };
     // Integration tests can observe the first contention before releasing their lock.
     #[cfg(debug_assertions)]
-    let mut report_contention = env::var_os("TROLL_TEST_SERVICE_LOCK_RETRY").is_some();
+    let mut report_contention = std::env::var_os("TROLL_TEST_SERVICE_LOCK_RETRY").is_some();
     let deadline = Instant::now() + SERVICE_LOCK_STARTUP_WINDOW;
     loop {
         match file.try_lock() {
@@ -236,82 +159,10 @@ fn open_service_lock(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).write(true).open(path)
 }
 
-pub fn service_log_writer() -> io::Result<File> {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsFd;
-
-        // Keep the writer off the process-wide Stderr mutex, even during a stalled write.
-        io::stderr().as_fd().try_clone_to_owned().map(File::from)
-    }
-    #[cfg(not(unix))]
-    {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "service logging is unsupported on this platform",
-        ))
-    }
-}
-
-#[cfg(unix)]
-pub fn service_shutdown() -> io::Result<impl Future<Output = ()>> {
-    use tokio::signal::unix::{SignalKind, signal};
-
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
-    Ok(async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-    })
-}
-
-#[cfg(not(unix))]
-pub fn service_shutdown() -> io::Result<impl Future<Output = ()>> {
-    Err::<std::future::Pending<()>, _>(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "service shutdown is unsupported on this platform",
-    ))
-}
-
-pub fn probe() -> Result<LinuxProbe, ProbeError> {
+pub fn probe() -> Result<SystemProbe, ProbeError> {
     let probe = proc_probe();
     require_listener_probe(&probe)?;
     Ok(probe)
-}
-
-// Allocation and sweep treat indeterminate probe results conservatively.
-// Fail explicitly on unsupported platforms before running either operation.
-pub fn require_listener_probe(probe: &LinuxProbe) -> Result<(), ProbeError> {
-    #[cfg(not(target_os = "linux"))]
-    troll_probe::ListenerProbe::report(probe)?;
-    #[cfg(target_os = "linux")]
-    let _ = probe;
-    Ok(())
-}
-
-pub fn setup_ephemeral_range() -> Result<Option<std::ops::RangeInclusive<u16>>, ProbeError> {
-    #[cfg(all(target_os = "linux", debug_assertions))]
-    if let Some(probe) = fixture_probe() {
-        return probe.ephemeral_range();
-    }
-    troll_probe::ephemeral_range()
-}
-
-#[cfg(all(target_os = "linux", debug_assertions))]
-fn fixture_probe() -> Option<LinuxProbe> {
-    env::var_os("TROLL_TEST_PROC_ROOT").map(|path| LinuxProbe::with_proc_root(PathBuf::from(path)))
-}
-
-pub fn proc_probe() -> LinuxProbe {
-    // CLI integration tests use an isolated procfs fixture. Release builds
-    // always read the real kernel tables and ephemeral port range.
-    #[cfg(all(target_os = "linux", debug_assertions))]
-    if let Some(probe) = fixture_probe() {
-        return probe;
-    }
-    LinuxProbe::new()
 }
 
 #[derive(Clone, Copy)]
@@ -396,6 +247,8 @@ pub fn forward_stop_signal_to_own_child(child: &mut Child, received: StopSignal)
 #[cfg(test)]
 mod color_tests {
     use super::*;
+    use std::ffi::OsStr;
+
     #[test]
     fn all_color_choices_terminals_and_environment_values() {
         for terminal in [false, true] {
@@ -417,7 +270,8 @@ mod color_tests {
 
 #[cfg(all(test, unix))]
 mod state_home_tests {
-    use super::*;
+    use super::unix::troll_home;
+    use std::{ffi::OsStr, path::PathBuf};
 
     #[test]
     fn state_home_uses_absolute_xdg_or_falls_back_to_absolute_home() {

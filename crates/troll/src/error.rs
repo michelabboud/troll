@@ -30,12 +30,16 @@ pub enum CliError {
     InitZoneConflictsChanged,
     ServicePortListening(u16),
     OtherRegistryServicePort(u16),
-    ServiceIdentityUnknown { port: u16, pid: u32 },
+    ServiceIdentityUnknown {
+        port: u16,
+        pid: u32,
+    },
     NoServicePort(u16),
     SetupIo(&'static str, PathBuf, io::Error),
     UnitExists(PathBuf),
     InvalidExecutablePath(PathBuf),
     PluginExists(PathBuf, &'static str),
+    #[allow(dead_code)] // Constructed on platforms where a subcommand is unsupported.
     Unsupported(&'static str),
     Json(serde_json::Error),
     Output(io::Error),
@@ -265,6 +269,7 @@ impl CliError {
                         Refused::GroupNotFound { .. } => "GroupNotFound",
                         Refused::HistoryNotFound { .. } => "HistoryNotFound",
                         Refused::PoolNotFound { .. } => "PoolNotFound",
+                        Refused::OsExcluded { .. } => "OsExcluded",
                     };
                     (kind, 3)
                 }

@@ -8,13 +8,6 @@ use crate::{Listener, Owner};
 const DEFAULT_PROJECT_ROOT: &str = "projects";
 // Match Git's gitfile size limit when inspecting another process's directory.
 const MAX_GITFILE_BYTES: u64 = 1024 * 1024;
-const DEFAULT_THIRD_PARTY: &[&str] = &[
-    "docker-proxy",
-    "com.docker.*",
-    "wslrelay",
-    "qemu-system-*",
-    "adb",
-];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
@@ -42,12 +35,13 @@ impl ClassifierConfig {
     pub fn new(current_uid: u32) -> Self {
         let project_roots = std::env::var_os("HOME")
             .filter(|home| !home.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|home| !home.is_empty()))
             .map(|home| PathBuf::from(home).join(DEFAULT_PROJECT_ROOT))
             .into_iter()
             .collect();
         Self {
             project_roots,
-            third_party: DEFAULT_THIRD_PARTY
+            third_party: crate::default_third_party()
                 .iter()
                 .map(|&name| name.to_owned())
                 .collect(),

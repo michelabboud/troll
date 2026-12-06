@@ -11,7 +11,7 @@ use troll_core::{
     binds_overlap, drift, lease_state, list_history,
 };
 use troll_probe::{
-    Kind, LinuxProbe, Listener, ListenerProbe, Owner, OwnerDetails, identify_service,
+    Kind, Listener, ListenerProbe, Owner, OwnerDetails, SystemProbe, identify_service,
 };
 
 use crate::{
@@ -27,13 +27,13 @@ use crate::{
 use super::Context;
 
 /// Capture the occupied TCP ports once. An incomplete scan cannot prove a port is free.
-pub(super) fn allocation_snapshot(probe: &LinuxProbe) -> Result<HashSet<u16>, ProbeError> {
+pub(super) fn allocation_snapshot(probe: &SystemProbe) -> Result<HashSet<u16>, ProbeError> {
     probe.listening_ports()
 }
 
 pub(super) fn observe(
     context: &Context,
-    probe: &LinuxProbe,
+    probe: &SystemProbe,
     mut listeners: Vec<Listener>,
     port: Option<u16>,
 ) -> Result<Vec<ListenerOutput>, CliError> {
@@ -60,7 +60,7 @@ pub(super) fn observe(
         .collect())
 }
 
-fn live_troll_service_pid(probe: &LinuxProbe) -> Option<u32> {
+fn live_troll_service_pid(probe: &SystemProbe) -> Option<u32> {
     let state_dir = crate::platform::state_home().ok()?;
     let status =
         crate::serve::status::ServiceStatus::read(&state_dir.join(crate::serve::status::FILE_NAME))
@@ -615,7 +615,7 @@ fn assemble_list(
     unparsed_listening_ports: Vec<u16>,
     unreadable_rows: usize,
     skipped_rows: usize,
-    probe: &LinuxProbe,
+    probe: &SystemProbe,
     now: OffsetDateTime,
     kind: Option<Kind>,
     role: Option<Role>,

@@ -1104,3 +1104,21 @@ fn duration_parser_rejects_zero_overflow_and_invalid_syntax() {
         );
     }
 }
+
+#[test]
+fn lease_and_store_respect_os_excluded_ranges_and_without_dir_sync() {
+    let home = TestHome::new();
+    let store = Store::new(home.path()).without_dir_sync();
+    let policy = Policy {
+        lease_range: 20100..=20104,
+        excluded_ranges: vec![20100..=20101, 20104..=20104],
+        ..Policy::default()
+    };
+    let listeners = Listeners::default();
+    let leased = lease(&store, &policy, &listeners, &clock(), lease_request()).unwrap();
+    assert_eq!(leased.port, 20102);
+
+    let reloaded = store.load().unwrap();
+    assert_eq!(reloaded.lease.len(), 1);
+    assert_eq!(reloaded.lease[0].port, 20102);
+}

@@ -11,7 +11,6 @@ use std::{
 use crate::{Owner, is_git_top_level};
 
 const MAX_PACKAGE_JSON_BYTES: u64 = 64 * 1024;
-const MAX_CGROUP_BYTES: u64 = 4 * 1024;
 const MAX_FILES: usize = 12;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,7 +118,7 @@ const FRONTEND_DEPS: &[(&str, &str)] = &[
 /// Inspect safe, non-secret project manifests and cgroup unit info for a process owner.
 pub fn inspect_owner_details(owner: &Owner) -> OwnerDetails {
     let mut details = OwnerDetails {
-        unit: read_cgroup_unit(owner.pid),
+        unit: crate::read_service_unit(owner.pid),
         ..OwnerDetails::default()
     };
     let Some(cwd) = owner.cwd.as_deref() else {
@@ -217,22 +216,7 @@ fn extract_json_string_field(text: &str, key: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
-#[cfg(target_os = "linux")]
-fn read_cgroup_unit(pid: u32) -> Option<String> {
-    let path = PathBuf::from(format!("/proc/{pid}/cgroup"));
-    let mut bytes = Vec::new();
-    let file = fs::File::open(path).ok()?;
-    file.take(MAX_CGROUP_BYTES).read_to_end(&mut bytes).ok()?;
-    let text = std::str::from_utf8(&bytes).ok()?;
-    parse_cgroup_unit(text)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn read_cgroup_unit(_pid: u32) -> Option<String> {
-    None
-}
-
-fn parse_cgroup_unit(text: &str) -> Option<String> {
+pub(crate) fn parse_cgroup_unit(text: &str) -> Option<String> {
     for line in text.lines() {
         let Some((_, path)) = line.rsplit_once(':') else {
             continue;

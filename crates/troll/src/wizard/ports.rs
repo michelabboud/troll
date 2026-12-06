@@ -3,7 +3,7 @@ use std::{ops::RangeInclusive, path::Path};
 use troll_core::{
     Config, DEFAULT_BIND, OperationError, Permanent, Policy, ProbeError, Refused, Registry, Role,
 };
-use troll_probe::{LinuxProbe, ListenerProbe, ProbeReport};
+use troll_probe::{ListenerProbe, ProbeReport, SystemProbe};
 
 use crate::{
     error::CliError,
@@ -81,7 +81,7 @@ impl RunningService {
     pub(super) fn read(
         state_home: &Path,
         registry_home: &Path,
-        probe: &LinuxProbe,
+        probe: &SystemProbe,
     ) -> Option<Self> {
         let status = ServiceStatus::read(&state_home.join(FILE_NAME))
             .ok()
@@ -136,7 +136,7 @@ impl<'a> Ports<'a> {
         config: &'a Config,
         ephemeral: Option<&'a RangeInclusive<u16>>,
         state_home: &Path,
-        probe: &LinuxProbe,
+        probe: &SystemProbe,
     ) -> Result<Self, CliError> {
         let report = probe.report()?;
         let running_service = RunningService::read(state_home, &config.registry_home, probe)

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.3 — 2026-12-06
+
+### Changed
+
+- **Cross-platform architecture refactor (Milestone 1):**
+  - Separated OS-specific code into dedicated per-OS modules:
+    `crates/troll/src/platform/{unix,linux,macos,windows,unsupported}.rs` and
+    `crates/troll/src/setup/systemd.rs`, keeping `platform.rs` as the thin
+    facade holding ADR 0004's signal boundary.
+  - Replaced `LinuxProbe` with platform-selected `SystemProbe` across the CLI,
+    moved Linux `/proc/<pid>/cgroup` inspection out of `service.rs` into
+    `troll-probe/src/linux.rs`, and moved `third_party` defaults per OS.
+  - Added `Store::without_dir_sync` (so Windows avoids unsupported directory
+    `FlushFileBuffers` without adding any `#[cfg]` code to `troll-core`) and
+    `Policy::excluded_ranges` / `Refused::OsExcluded` for OS-reserved TCP port
+    blocks.
+
 ## 0.2.2 — 2026-12-06
 
 ### Changed

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::RangeInclusive;
 use std::os::unix::ffi::OsStrExt;
@@ -14,6 +14,24 @@ use crate::{Listener, ListenerProbe, Owner, ProbeReport};
 const PROC_ROOT: &str = "/proc";
 const TCP_LISTEN: u8 = 0x0a;
 const EPHEMERAL_RANGE_PATH: &str = "sys/net/ipv4/ip_local_port_range";
+const MAX_CGROUP_BYTES: u64 = 16 * 1024;
+
+pub(crate) const DEFAULT_THIRD_PARTY: &[&str] = &[
+    "docker-proxy",
+    "com.docker.*",
+    "wslrelay",
+    "qemu-system-*",
+    "adb",
+];
+
+pub(crate) fn service_unit(pid: u32) -> Option<String> {
+    let path = PathBuf::from(format!("/proc/{pid}/cgroup"));
+    let mut bytes = Vec::new();
+    let file = fs::File::open(path).ok()?;
+    file.take(MAX_CGROUP_BYTES).read_to_end(&mut bytes).ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    crate::service::parse_cgroup_unit(text)
+}
 
 fn ephemeral_range(proc_root: &Path) -> Result<RangeInclusive<u16>, ProbeError> {
     let path = proc_root.join(EPHEMERAL_RANGE_PATH);
@@ -64,6 +82,11 @@ impl LinuxProbe {
     /// Read the kernel's inclusive ephemeral port range from this procfs root.
     pub fn ephemeral_range(&self) -> Result<Option<RangeInclusive<u16>>, ProbeError> {
         ephemeral_range(&self.proc_root).map(Some)
+    }
+
+    /// Linux does not maintain separate OS excluded TCP ranges outside the ephemeral range.
+    pub fn excluded_ranges(&self) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+        Ok(Vec::new())
     }
 
     /// Snapshot the listening TCP ports with one pass over the socket tables.

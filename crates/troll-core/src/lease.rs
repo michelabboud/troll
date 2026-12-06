@@ -31,6 +31,8 @@ pub struct Policy {
     pub lease_max: SignedDuration,
     pub lease_range: RangeInclusive<u16>,
     pub app_range: RangeInclusive<u16>,
+    /// Operating-system reserved port blocks (e.g. Windows WinNAT/Hyper-V excluded ranges).
+    pub excluded_ranges: Vec<RangeInclusive<u16>>,
 }
 
 impl Default for Policy {
@@ -40,6 +42,7 @@ impl Default for Policy {
             lease_max: DEFAULT_LEASE_MAX,
             lease_range: DEFAULT_LEASE_RANGE,
             app_range: DEFAULT_APP_RANGE,
+            excluded_ranges: Vec::new(),
         }
     }
 }
@@ -78,6 +81,13 @@ impl fmt::Display for PolicyError {
 impl std::error::Error for PolicyError {}
 
 impl Policy {
+    /// Return the first operating-system excluded range containing `port`, if any.
+    pub fn excluded_range_for(&self, port: u16) -> Option<&RangeInclusive<u16>> {
+        self.excluded_ranges
+            .iter()
+            .find(|range| range.contains(&port))
+    }
+
     /// Check allocation settings and, when supplied, separation from the OS range.
     pub fn validate(&self, os_ephemeral: Option<RangeInclusive<u16>>) -> Result<(), PolicyError> {
         if self.lease_range.is_empty() {
@@ -166,6 +176,7 @@ impl LeaseRequest {
 pub(crate) fn allocate_ports(
     registry: &Registry,
     range: &RangeInclusive<u16>,
+    excluded: &[RangeInclusive<u16>],
     wanted: usize,
     scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
     chosen: &HashSet<u16>,
@@ -185,6 +196,7 @@ pub(crate) fn allocate_ports(
         let free = !held.contains(&port)
             && !chosen.contains(&port)
             && !zones.iter().any(|zone| zone.contains(&port))
+            && !excluded.iter().any(|ex| ex.contains(&port))
             && !listening.contains(&port);
         if !free {
             run_start = None;
@@ -237,7 +249,11 @@ pub fn lease(
         let port = policy
             .lease_range
             .clone()
-            .filter(|port| !held.contains(port) && !zones.iter().any(|zone| zone.contains(port)))
+            .filter(|port| {
+                !held.contains(port)
+                    && !zones.iter().any(|zone| zone.contains(port))
+                    && policy.excluded_range_for(*port).is_none()
+            })
             .find(|&port| match listeners.is_listening(port) {
                 Ok(listening) => !listening,
                 Err(error) => {
@@ -296,6 +312,7 @@ pub fn lease_group(
         let (ports, contiguous) = allocate_ports(
             registry,
             &policy.lease_range,
+            &policy.excluded_ranges,
             request.components.len(),
             scan_listeners,
             &HashSet::new(),

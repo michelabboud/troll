@@ -90,6 +90,10 @@ pub enum Refused {
     PoolNotFound {
         pool: String,
     },
+    OsExcluded {
+        port: u16,
+        range: RangeInclusive<u16>,
+    },
 }
 
 impl fmt::Display for Refused {
@@ -154,6 +158,12 @@ impl fmt::Display for Refused {
             Self::PoolNotFound { pool } => {
                 write!(f, "no configured lease pool matches {pool:?}")
             }
+            Self::OsExcluded { port, range } => write!(
+                f,
+                "port {port} is inside an operating-system excluded port range {}–{}",
+                range.start(),
+                range.end()
+            ),
         }
     }
 }

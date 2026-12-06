@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use troll_core::ProbeError;
-use troll_probe::LinuxProbe;
+use troll_probe::SystemProbe;
 
 use crate::{output::SCHEMA, platform};
 
@@ -62,7 +62,7 @@ impl ServiceStatus {
         Ok(Some(status))
     }
 
-    pub(crate) fn live_port(&self, probe: &LinuxProbe) -> Result<Option<u16>, ProbeError> {
+    pub(crate) fn live_port(&self, probe: &SystemProbe) -> Result<Option<u16>, ProbeError> {
         let matches = probe.boot_id()? == self.boot_id
             && probe.process_start_time(self.pid)? == Some(self.start_time);
         Ok(matches.then_some(self.port))
@@ -116,7 +116,7 @@ impl PublishedStatus {
     /// Publish while holding the service lock and keep the guard until the listener stops.
     pub(super) fn write(dir: &Path, port: u16, registry_home: &Path) -> io::Result<Self> {
         let pid = process::id();
-        let probe = LinuxProbe::new();
+        let probe = SystemProbe::new();
         let start_time = probe
             .current_process_start_time()
             .map_err(io::Error::other)?;
@@ -164,7 +164,7 @@ mod tests {
         let registry_home = fixture.path().join("missing/registry");
         let guard = PublishedStatus::write(&dir, 8123, &registry_home).unwrap();
         let pid = process::id();
-        let probe = LinuxProbe::new();
+        let probe = SystemProbe::new();
         let start_time = probe.process_start_time(pid).unwrap().unwrap();
         let boot_id = probe.boot_id().unwrap();
         let current: Value = serde_json::from_reader(fs::File::open(&path).unwrap()).unwrap();

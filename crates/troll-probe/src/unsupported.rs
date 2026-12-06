@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 
 use troll_core::{ListenerCheck, ProbeError, ProcessCheck};
 
@@ -7,18 +8,35 @@ use crate::{ListenerProbe, ProbeReport};
 const LISTENER_UNSUPPORTED: &str = "listener probing is not supported on this platform yet";
 const PROCESS_UNSUPPORTED: &str = "process probing is not supported on this platform yet";
 
-/// The Linux probe is unavailable on other operating systems.
-#[derive(Clone, Debug, Default)]
-pub struct LinuxProbe;
+pub(crate) const DEFAULT_THIRD_PARTY: &[&str] = &[
+    "docker-proxy",
+    "com.docker.*",
+    "wslrelay",
+    "qemu-system-*",
+    "adb",
+];
 
-impl LinuxProbe {
+pub(crate) fn service_unit(_pid: u32) -> Option<String> {
+    None
+}
+
+/// Fallback probe used on operating systems without a native implementation yet.
+#[derive(Clone, Debug, Default)]
+pub struct UnsupportedProbe;
+
+impl UnsupportedProbe {
     pub fn new() -> Self {
         Self
     }
 
     /// This probe cannot read an ephemeral port range on this platform.
-    pub fn ephemeral_range(&self) -> Result<Option<std::ops::RangeInclusive<u16>>, ProbeError> {
+    pub fn ephemeral_range(&self) -> Result<Option<RangeInclusive<u16>>, ProbeError> {
         Ok(None)
+    }
+
+    /// No OS-excluded port ranges are known on an unsupported platform.
+    pub fn excluded_ranges(&self) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+        Ok(Vec::new())
     }
 
     /// This probe cannot read a listening port snapshot on this platform.
@@ -48,19 +66,19 @@ impl LinuxProbe {
     }
 }
 
-impl ListenerProbe for LinuxProbe {
+impl ListenerProbe for UnsupportedProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError> {
         Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
 }
 
-impl ListenerCheck for LinuxProbe {
+impl ListenerCheck for UnsupportedProbe {
     fn is_listening(&self, _port: u16) -> Result<bool, ProbeError> {
         Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
 }
 
-impl ProcessCheck for LinuxProbe {
+impl ProcessCheck for UnsupportedProbe {
     fn is_alive(&self, _pid: u32) -> Result<bool, ProbeError> {
         Err(ProbeError::new(PROCESS_UNSUPPORTED))
     }

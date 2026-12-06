@@ -7,7 +7,7 @@ use std::{
 
 use serde::Serialize;
 use time::OffsetDateTime;
-use troll_core::{Config, ConfigError, DriftCounts, Store, StoreError, drift, duplicate_ports};
+use troll_core::{Config, ConfigError, DriftCounts, StoreError, drift, duplicate_ports};
 use troll_probe::ListenerProbe;
 
 use crate::{
@@ -123,7 +123,7 @@ fn build_report() -> (DoctorOutput, i32) {
                 "registry home does not exist yet",
             ));
         } else {
-            match Store::new(home).load() {
+            match platform::open_store(home).load() {
                 Ok(r) => {
                     let detail = if home.join("registry.toml").exists() {
                         "registry loaded and validated"

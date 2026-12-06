@@ -13,7 +13,8 @@ use std::{
 };
 
 use troll_core::{
-    Clock, DEFAULT_BIND, DEFAULT_LEASE_RANGE, Lease, OperationError, Refused, add_zone, claim,
+    Clock, DEFAULT_BIND, DEFAULT_LEASE_RANGE, Lease, OperationError, Refused, Store, add_zone,
+    claim,
 };
 
 use crate::test_support::TempDir;
@@ -58,7 +59,7 @@ impl Fixture {
         Init {
             config_home: self.home(),
             state_home: self.state(),
-            probe: LinuxProbe::with_proc_root(self.dir.path().join("proc")),
+            probe: SystemProbe::with_proc_root(self.dir.path().join("proc")),
             read_range: &|| Ok(Some(32768..=60999)),
             yes: false,
             service: false,

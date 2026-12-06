@@ -242,6 +242,13 @@ fn allocate_components(
             }
             .into());
         }
+        if let Some(range) = policy.excluded_range_for(port) {
+            return Err(Refused::OsExcluded {
+                port,
+                range: range.clone(),
+            }
+            .into());
+        }
         check_port_unheld(registry, port)?;
         if !pinned.insert(port) {
             return Err(Refused::PortTaken {
@@ -252,8 +259,14 @@ fn allocate_components(
         }
     }
 
-    let (ports, contiguous) =
-        allocate_ports(registry, &policy.app_range, wanted, scan_listeners, &pinned)?;
+    let (ports, contiguous) = allocate_ports(
+        registry,
+        &policy.app_range,
+        &policy.excluded_ranges,
+        wanted,
+        scan_listeners,
+        &pinned,
+    )?;
     let mut ports = ports.into_iter();
     let claimed = claim_date(clock)?;
     let bind = request.bind.unwrap_or(DEFAULT_BIND);

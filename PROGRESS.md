@@ -56,3 +56,4 @@
 | release | **v0.2.0 released** (Linux): version-only release commit over `0.1.2` | done 2026-12-06 | `v0.2.0` |
 | maintainer request | display running troll version badge in console masthead | done 2026-12-06 | `checkpoint/0.2.1` |
 | maintainer request | case-preserving red zone labels with lowercase canonical key matching | done 2026-12-06 | `checkpoint/0.2.2` |
+| cross-platform | Milestone 1: platform separation (`SystemProbe`, `platform/{unix,linux,macos,windows}`, `setup/systemd`, `Store::without_dir_sync`, `Policy::excluded_ranges`) | done 2026-12-06 | `checkpoint/0.2.3` |
