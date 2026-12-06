@@ -309,27 +309,50 @@ fn unknown_when_visible_owner_uid_is_unavailable() {
 #[test]
 fn defaults_use_home_and_documented_third_party_names() {
     let config = ClassifierConfig::new(CURRENT_UID);
-    if let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) {
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+    {
         assert_eq!(config.project_roots, [PathBuf::from(home).join("projects")]);
     } else {
         assert!(config.project_roots.is_empty());
     }
-    assert_eq!(
-        config.third_party,
-        [
-            "docker-proxy",
-            "com.docker.*",
-            "wslrelay",
-            "qemu-system-*",
-            "adb"
-        ]
-    );
+    #[cfg(target_os = "macos")]
+    let expected_third_party: &[&str] = &[
+        "docker-proxy",
+        "com.docker.*",
+        "mDNSResponder",
+        "rapportd",
+        "ControlCenter",
+        "AirPlayXPCHelper",
+        "qemu-system-*",
+        "adb",
+    ];
+    #[cfg(target_os = "windows")]
+    let expected_third_party: &[&str] = &[
+        "docker-proxy.exe",
+        "com.docker.*",
+        "wslrelay.exe",
+        "vmmem*",
+        "svchost.exe",
+        "System",
+        "adb.exe",
+    ];
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let expected_third_party: &[&str] = &[
+        "docker-proxy",
+        "com.docker.*",
+        "wslrelay",
+        "qemu-system-*",
+        "adb",
+    ];
+    assert_eq!(config.third_party, expected_third_party);
     assert_eq!(config.current_uid, CURRENT_UID);
 }
 
 #[test]
 fn no_default_project_root_when_home_is_unset() {
-    if std::env::var_os("HOME").is_none() {
+    if std::env::var_os("HOME").is_none() && std::env::var_os("USERPROFILE").is_none() {
         assert!(ClassifierConfig::new(CURRENT_UID).project_roots.is_empty());
         return;
     }
@@ -337,6 +360,7 @@ fn no_default_project_root_when_home_is_unset() {
     let child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "no_default_project_root_when_home_is_unset"])
         .env_remove("HOME")
+        .env_remove("USERPROFILE")
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&child.stdout);

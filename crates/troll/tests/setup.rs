@@ -836,11 +836,11 @@ fn plugin_setup_uses_home_when_data_home_is_relative() {
             .unwrap(),
         0,
     );
-    assert_eq!(
-        result["directory"],
-        f.home()
-            .join(".local/share/troll/plugins/claude")
-            .to_str()
-            .unwrap()
-    );
+    #[cfg(target_os = "macos")]
+    let expected = f
+        .home()
+        .join("Library/Application Support/troll/plugins/claude");
+    #[cfg(not(target_os = "macos"))]
+    let expected = f.home().join(".local/share/troll/plugins/claude");
+    assert_eq!(result["directory"], expected.to_str().unwrap());
 }

@@ -72,7 +72,7 @@ const BUILT: &[(&str, &str)] = &[
     ("init", "Configure troll and claim its service port."),
     (
         "setup",
-        "Prepare agent plugins or write the Linux user service unit.",
+        "Prepare agent plugins or write the user service definition.",
     ),
     ("import-legacy", "Preview or import legacy port claims."),
     (
@@ -260,10 +260,10 @@ pub fn help_color(args: &[std::ffi::OsString]) -> Color {
 
 pub fn is_root_help(error: &clap::Error) -> bool {
     error.kind() == clap::error::ErrorKind::DisplayHelp
-        && error
-            .to_string()
-            .lines()
-            .any(|line| line.starts_with("Usage: troll [OPTIONS]"))
+        && error.to_string().lines().any(|line| {
+            line.starts_with("Usage: troll [OPTIONS]")
+                || line.starts_with("Usage: troll.exe [OPTIONS]")
+        })
 }
 
 #[cfg(test)]

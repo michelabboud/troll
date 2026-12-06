@@ -59,3 +59,4 @@
 | cross-platform | Milestone 1: platform separation (`SystemProbe`, `platform/{unix,linux,macos,windows}`, `setup/systemd`, `Store::without_dir_sync`, `Policy::excluded_ranges`) | done 2026-12-06 | `checkpoint/0.2.3` |
 | cross-platform | Milestones 2–4: macOS probe + `launchd`, Windows probe + `netsh` excluded ranges + Task Scheduler, 3-OS CI & `v*` release workflows, docs & Windows clippy fixes | done 2026-12-06 | `checkpoint/0.2.4` |
 | cross-platform | 3-OS CI test portability fixes (`.gitattributes` LF, canonical macOS/Windows temp paths, POSIX `launchd` path validation) | done 2026-12-06 | `checkpoint/0.2.5` |
+| cross-platform | Windows `troll.exe --help` fix + remaining macOS/Windows test portability (`TestHome` canonical paths, BSD `script`, per-OS `classify` defaults) | done 2026-12-06 | `checkpoint/0.2.6` |

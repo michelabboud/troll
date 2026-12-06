@@ -19,7 +19,7 @@ impl TestHome {
             let path =
                 std::env::temp_dir().join(format!("troll-lease-test-{}-{sequence}", process::id()));
             match fs::create_dir(&path) {
-                Ok(()) => return Self(path),
+                Ok(()) => return Self(fs::canonicalize(&path).unwrap()),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => panic!("create test home '{}': {error}", path.display()),
             }

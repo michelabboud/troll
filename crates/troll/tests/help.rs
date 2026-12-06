@@ -94,14 +94,25 @@ fn guides_are_embedded_and_work_in_an_empty_directory() {
 }
 
 #[cfg(unix)]
+fn pty_help_command() -> Command {
+    let binary = env!("CARGO_BIN_EXE_troll");
+    let mut script = Command::new("script");
+    #[cfg(target_os = "macos")]
+    script.args(["-q", "/dev/null", binary, "--help"]);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let escaped = binary.replace('\'', "'\\''");
+        script.args(["-qec", &format!("'{escaped}' --help"), "/dev/null"]);
+    }
+    script
+}
+
+#[cfg(unix)]
 #[test]
 fn pty_auto_color_respects_no_color_including_empty() {
-    let binary = env!("CARGO_BIN_EXE_troll").replace('\'', "'\\''");
     for (value, colored) in [(Some("1"), false), (None, true), (Some(""), true)] {
-        let mut script = Command::new("script");
-        script
-            .args(["-qec", &format!("'{binary}' --help"), "/dev/null"])
-            .env("TERM", "xterm-256color");
+        let mut script = pty_help_command();
+        script.env("TERM", "xterm-256color");
         for marker in [
             "CLAUDECODE",
             "GEMINI_CLI",
@@ -140,9 +151,8 @@ fn pty_auto_color_respects_no_color_including_empty() {
 
     // Recognized AI agent markers and TERM=dumb switch PTY output to raw text.
     for (env_key, env_val) in [("CLAUDECODE", "1"), ("TERM", "dumb")] {
-        let mut agent = Command::new("script");
+        let mut agent = pty_help_command();
         agent
-            .args(["-qec", &format!("'{binary}' --help"), "/dev/null"])
             .env("TERM", "xterm-256color")
             .env_remove("NO_COLOR")
             .env_remove("TROLL_OUTPUT")

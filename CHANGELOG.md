@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.6 — 2026-12-06
+
+### Fixed
+
+- **Windows `troll.exe --help` house help detection** (`crates/troll/src/help.rs`):
+  `is_root_help` now matches both `Usage: troll [OPTIONS]` and
+  `Usage: troll.exe [OPTIONS]` so Windows prints the styled house help banner
+  and LLM section instead of falling back to raw clap usage.
+- **Cross-platform test suite portability (macOS & Windows):**
+  - Canonicalized `TestHome::new()` paths in `troll-core` tests so assertions
+    match `Store`'s canonicalized paths on macOS (`/private/var`) and Windows
+    (`\\?\C:\`).
+  - Added macOS BSD `script -q /dev/null` PTY invocation in `tests/help.rs`,
+    macOS `Library/Application Support` expectation in `tests/setup.rs`, and
+    per-OS `third_party` / `USERPROFILE` assertions in `troll-probe/tests/classify.rs`.
+
 ## 0.2.5 — 2026-12-06
 
 ### Fixed
