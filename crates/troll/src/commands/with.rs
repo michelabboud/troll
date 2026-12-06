@@ -11,8 +11,8 @@ use std::{
 use serde::Serialize;
 use time::{OffsetDateTime, SignedDuration};
 use troll_core::{
-    Clock, Lease, LeaseGroup, LeaseGroupRequest, LeaseRequest, OperationError, Policy, Refused,
-    Store, SystemClock, UpdateError, component_env_name,
+    Clock, Lease, LeaseGroup, LeaseGroupRequest, LeaseRequest, OperationError, Policy, Protocol,
+    Refused, Store, SystemClock, UpdateError, component_env_name,
 };
 
 use crate::{
@@ -22,7 +22,7 @@ use crate::{
     platform::{self, StopSignal},
 };
 
-use super::{Context, inspect::allocation_snapshot, registry::holder};
+use super::{Context, inspect::allocation_snapshot_proto, registry::holder};
 
 // Defaults must fit the persisted registry's project and purpose fields.
 const MAX_PROJECT_CHARS: usize = 64;
@@ -66,7 +66,9 @@ pub(super) fn run(
         // Catch startup cancellation while acquiring the lease.
         let mut signals = Signals::install()
             .map_err(|error| CliError::WithSetup("install child supervision handlers", error))?;
+        let protocol: Protocol = command.proto.into();
         let request = LeaseRequest {
+            protocol,
             project,
             purpose,
             holder: holder(),
@@ -79,7 +81,7 @@ pub(super) fn run(
             Some(components) => troll_core::lease_group(
                 &context.store,
                 &policy,
-                &|| allocation_snapshot(&probe),
+                &|| allocation_snapshot_proto(&probe, protocol),
                 &SystemClock,
                 LeaseGroupRequest {
                     lease: request,
@@ -376,11 +378,12 @@ impl Allocation {
         duration: SignedDuration,
     ) -> Result<(), UpdateError<OperationError>> {
         match self {
-            Self::Single(lease) => troll_core::renew(
+            Self::Single(lease) => troll_core::renew_proto(
                 store,
                 policy,
                 &SystemClock,
                 lease.port,
+                lease.protocol,
                 Some(&lease.holder),
                 Some(duration),
                 Some(lease.leased_at),
@@ -437,6 +440,7 @@ fn release_lease(store: &Store, lease: &Lease) -> Result<bool, CliError> {
         // and reallocation can put a different entry on the very same port.
         let Some(index) = registry.lease.iter().position(|entry| {
             entry.port == lease.port
+                && entry.protocol == lease.protocol
                 && entry.bind == lease.bind
                 && entry.holder == lease.holder
                 && entry.holder_pid == lease.holder_pid

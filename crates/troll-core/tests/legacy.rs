@@ -102,6 +102,7 @@ fn reports_lease_range_listeners_and_unknowns_without_changing_allocation() {
         &LeaseRangeListeners,
         &SystemClock,
         LeaseRequest {
+            protocol: troll_core::Protocol::Tcp,
             project: "new-preview".into(),
             purpose: "Preview".into(),
             holder: "test-holder".into(),
@@ -185,6 +186,7 @@ fn date(month: Month, day: u8) -> Date {
 fn registered(port: u16, project: &str, service: &str) -> Permanent {
     Permanent {
         port,
+        protocol: troll_core::Protocol::Tcp,
         bind: "::1".parse().unwrap(),
         project: project.into(),
         service: service.into(),
@@ -208,6 +210,7 @@ fn classifies_anonymised_legacy_shapes_and_preserves_locations() {
         ],
         lease: vec![Lease {
             port: 8137,
+            protocol: troll_core::Protocol::Tcp,
             bind: "::1".parse().unwrap(),
             project: "named".into(),
             purpose: "Listener".into(),
@@ -754,6 +757,7 @@ fn checks_start_ticks_and_release_state_before_importing_records() {
 fn request(port: u16, project: &str) -> ClaimRequest {
     ClaimRequest {
         port,
+        protocol: troll_core::Protocol::Tcp,
         bind: None,
         project: project.into(),
         service: "Test service".into(),

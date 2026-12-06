@@ -8,7 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use troll_core::{ListenerCheck, ProbeError, ProcessCheck};
+use troll_core::{ListenerCheck, ProbeError, ProcessCheck, Protocol};
 
 use crate::{
     ListenerProbe, ProbeReport,
@@ -57,11 +57,23 @@ impl WindowsProbe {
 
     /// Read Windows Hyper-V / WinNAT excluded TCP port ranges (IPv4 and IPv6).
     pub fn excluded_ranges(&self) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+        self.excluded_ranges_for_proto("protocol=tcp")
+    }
+
+    /// Read Windows Hyper-V / WinNAT excluded UDP port ranges (IPv4 and IPv6).
+    pub fn excluded_udp_ranges(&self) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+        self.excluded_ranges_for_proto("protocol=udp")
+    }
+
+    fn excluded_ranges_for_proto(
+        &self,
+        proto_arg: &str,
+    ) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
         let mut ranges = Vec::new();
         for family in ["ipv4", "ipv6"] {
             if let Ok(text) = run_hidden(
                 "netsh",
-                &["int", family, "show", "excludedportrange", "protocol=tcp"],
+                &["int", family, "show", "excludedportrange", proto_arg],
             ) {
                 ranges.extend(parse_netsh_excluded_ranges(&text));
             }
@@ -73,14 +85,40 @@ impl WindowsProbe {
 
     /// Snapshot currently listening TCP ports.
     pub fn listening_ports(&self) -> Result<HashSet<u16>, ProbeError> {
-        let report = self.report()?;
+        self.listening_ports_proto(Protocol::Tcp)
+    }
+
+    /// Snapshot currently listening TCP or bound unconnected UDP ports for `protocol`.
+    pub fn listening_ports_proto(&self, protocol: Protocol) -> Result<HashSet<u16>, ProbeError> {
+        let protos: &[&str] = match protocol {
+            Protocol::Tcp => &["TCP", "TCPv6"],
+            Protocol::Udp => &["UDP", "UDPv6"],
+        };
+        let mut combined = String::new();
+        for proto in protos {
+            if let Ok(text) = run_hidden("netstat", &["-ano", "-p", proto]) {
+                combined.push_str(&text);
+                combined.push('\n');
+            }
+        }
+        if combined.is_empty() {
+            return Err(ProbeError::new(format!(
+                "netstat returned no output for {protocol}"
+            )));
+        }
+        let report = parse_netstat_listeners(&combined);
         if report.unreadable_rows != 0 {
             return Err(ProbeError::new(format!(
                 "listener scan was incomplete ({} unreadable rows)",
                 report.unreadable_rows
             )));
         }
-        Ok(report.listeners.into_iter().map(|l| l.port).collect())
+        Ok(report
+            .listeners
+            .into_iter()
+            .filter(|l| l.protocol == protocol)
+            .map(|l| l.port)
+            .collect())
     }
 
     /// Windows uses SIDs rather than numeric POSIX UIDs; return 0 to match owner entries.
@@ -121,7 +159,7 @@ impl WindowsProbe {
 impl ListenerProbe for WindowsProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError> {
         let mut combined = String::new();
-        for proto in ["TCP", "TCPv6"] {
+        for proto in ["TCP", "TCPv6", "UDP", "UDPv6"] {
             if let Ok(text) = run_hidden("netstat", &["-ano", "-p", proto]) {
                 combined.push_str(&text);
                 combined.push('\n');
@@ -129,7 +167,7 @@ impl ListenerProbe for WindowsProbe {
         }
         if combined.is_empty() {
             return Err(ProbeError::new(
-                "netstat returned no output for TCP or TCPv6",
+                "netstat returned no output for TCP, TCPv6, UDP, or UDPv6",
             ));
         }
 
@@ -159,7 +197,11 @@ impl ListenerProbe for WindowsProbe {
 
 impl ListenerCheck for WindowsProbe {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
-        Ok(self.listening_ports()?.contains(&port))
+        self.is_listening_proto(port, Protocol::Tcp)
+    }
+
+    fn is_listening_proto(&self, port: u16, protocol: Protocol) -> Result<bool, ProbeError> {
+        Ok(self.listening_ports_proto(protocol)?.contains(&port))
     }
 }
 

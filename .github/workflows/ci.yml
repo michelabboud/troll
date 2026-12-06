@@ -81,3 +81,7 @@ jobs:
         run: |
           node --check crates/troll/web/app.js
           node --check crates/troll/web/actions.js
+
+      - name: Markdown link and anchor check
+        if: matrix.fmt
+        run: python3 scripts/check_links.py

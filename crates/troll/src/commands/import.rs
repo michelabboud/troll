@@ -317,6 +317,7 @@ pub(crate) fn apply_candidates(
             (
                 ClaimRequest {
                     port: candidate.port,
+                    protocol: troll_core::Protocol::Tcp,
                     bind: Some(candidate.bind),
                     project: candidate.project,
                     service: candidate.service,

@@ -1,6 +1,11 @@
 use std::{
+    collections::BTreeMap,
+    fs::{self, File},
     io::{self, Write},
     num::NonZeroU16,
+    path::Path,
+    process,
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use troll_core::{AppRequest, Permanent, Refused, Registry, SystemClock, parse_component_spec};
@@ -10,14 +15,14 @@ use crate::{
     error::CliError,
     output::{
         self, AppAllocationOutput, AppEntries, AppListOutput, AppOutput, EditOutput, EnvOutput,
-        SCHEMA, TaggedPermanent,
+        EnvWriteReport, SCHEMA, TaggedPermanent, format_port,
     },
 };
 
 use super::{
     Context,
     edit::{self, EditChanges},
-    inspect::allocation_snapshot,
+    inspect::allocation_snapshot_proto,
     registry::holder,
 };
 
@@ -80,14 +85,14 @@ fn build_allocation(
         components,
     };
     let allocate = if reserve {
-        troll_core::reserve_app
+        troll_core::reserve_app_proto
     } else {
-        troll_core::add_components
+        troll_core::add_components_proto
     };
     let result = allocate(
         &context.store,
         &context.config.policy,
-        &|| allocation_snapshot(probe),
+        &|proto| allocation_snapshot_proto(probe, proto),
         &SystemClock,
         request,
     )?;
@@ -175,6 +180,7 @@ pub(crate) fn build_env(context: &Context, app: &str) -> Result<EnvOutput, CliEr
     Ok(EnvOutput {
         schema: SCHEMA,
         variables: env.variables,
+        written: None,
         unlabeled: env.unlabeled.iter().map(|entry| entry.port).collect(),
     })
 }
@@ -254,20 +260,188 @@ pub(super) fn run(context: &Context, action: AppCommand, json: bool) -> Result<(
     }
 }
 
-pub(super) fn env(context: &Context, app: &str, json: bool) -> Result<(), CliError> {
-    let result = build_env(context, app)?;
+pub(super) fn env(
+    context: &Context,
+    app: &str,
+    write: Option<&Path>,
+    json: bool,
+) -> Result<(), CliError> {
+    let mut result = build_env(context, app)?;
     for port in &result.unlabeled {
         writeln!(
             io::stderr().lock(),
             "App {app:?} port {port} has no component label."
         )?;
     }
+    if let Some(path) = write {
+        result.written = Some(write_env_file(path, &result.variables)?);
+    }
     output::write(json, &result, |out| {
-        for (name, port) in &result.variables {
-            writeln!(out, "{name}={port}")?;
+        if let Some(report) = &result.written {
+            writeln!(
+                out,
+                "Updated {}: {} added, {} updated, {} unchanged.",
+                report.path,
+                report.added.len(),
+                report.updated.len(),
+                report.unchanged.len()
+            )?;
+        } else {
+            for (name, port) in &result.variables {
+                writeln!(out, "{name}={port}")?;
+            }
         }
         Ok(())
     })
+}
+
+/// Atomically update only matching `PORT_*` lines in `path`, preserving all
+/// comments, blank lines, and unrelated variables. Refuses symlinks and directories.
+pub(crate) fn write_env_file(
+    path: &Path,
+    variables: &[(String, u16)],
+) -> Result<EnvWriteReport, CliError> {
+    static ENV_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    let (existing_text, existing_perms) = match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if !meta.is_file() {
+                return Err(CliError::invalid_request(format!(
+                    "refusing to write env file '{}': target must be a regular file, not a symlink or directory",
+                    path.display()
+                )));
+            }
+            let text = fs::read_to_string(path).map_err(|e| {
+                CliError::invalid_request(format!("could not read '{}': {e}", path.display()))
+            })?;
+            (Some(text), Some(meta.permissions()))
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => (None, None),
+        Err(err) => {
+            return Err(CliError::invalid_request(format!(
+                "could not inspect '{}': {err}",
+                path.display()
+            )));
+        }
+    };
+
+    let desired: BTreeMap<&str, u16> = variables
+        .iter()
+        .map(|(name, port)| (name.as_str(), *port))
+        .collect();
+    let mut seen: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut updated = Vec::new();
+    let mut unchanged = Vec::new();
+    let mut added = Vec::new();
+
+    let mut newline = "\n";
+    let mut out_lines: Vec<String> = Vec::new();
+
+    if let Some(text) = &existing_text {
+        if text.contains("\r\n") {
+            newline = "\r\n";
+        }
+        for raw_line in text.split('\n') {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            if let Some((prefix, name, current_val)) = parse_env_assignment(line)
+                && let Some(&port) = desired.get(name)
+            {
+                let port_str = port.to_string();
+                seen.insert(name, true);
+                if current_val.trim() == port_str {
+                    unchanged.push(name.to_owned());
+                    out_lines.push(line.to_owned());
+                } else {
+                    updated.push(name.to_owned());
+                    out_lines.push(format!("{prefix}{name}={port_str}"));
+                }
+                continue;
+            }
+            out_lines.push(line.to_owned());
+        }
+        // Drop the trailing empty segment caused by a final newline so we don't duplicate it.
+        if text.ends_with('\n') && out_lines.last().is_some_and(String::is_empty) {
+            out_lines.pop();
+        }
+    }
+
+    for (name, port) in variables {
+        if !seen.contains_key(name.as_str()) {
+            added.push(name.clone());
+            out_lines.push(format!("{name}={port}"));
+        }
+    }
+
+    let mut content = out_lines.join(newline);
+    if !content.is_empty() {
+        content.push_str(newline);
+    }
+
+    // Write atomically via a unique staging file in the same directory.
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let (staged_path, mut file) = loop {
+        let seq = ENV_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".troll-env-{}-{seq}.tmp", process::id()));
+        match File::create_new(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(CliError::invalid_request(format!(
+                    "could not create staging file in '{}': {err}",
+                    parent.display()
+                )));
+            }
+        }
+    };
+    let write_res = (|| -> io::Result<()> {
+        if let Some(perms) = existing_perms {
+            file.set_permissions(perms)?;
+        }
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&staged_path, path)?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&staged_path);
+        return Err(CliError::invalid_request(format!(
+            "could not write '{}': {err}",
+            path.display()
+        )));
+    }
+
+    Ok(EnvWriteReport {
+        path: path.display().to_string(),
+        added,
+        updated,
+        unchanged,
+    })
+}
+
+fn parse_env_assignment(line: &str) -> Option<(&str, &str, &str)> {
+    let trimmed_start_len = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let rest = &line[trimmed_start_len..];
+    if rest.is_empty() || rest.starts_with('#') {
+        return None;
+    }
+    let (prefix_end, after_export) = if let Some(after) = rest.strip_prefix("export")
+        && after.starts_with([' ', '\t'])
+    {
+        let ws = after.len() - after.trim_start_matches([' ', '\t']).len();
+        (trimmed_start_len + "export".len() + ws, &after[ws..])
+    } else {
+        (trimmed_start_len, rest)
+    };
+    let (name, value) = after_export.split_once('=')?;
+    let name = name.trim_end_matches([' ', '\t']);
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    Some((&line[..prefix_end], name, value))
 }
 
 fn print_allocation(result: AppAllocationOutput, json: bool) -> Result<(), CliError> {
@@ -306,7 +480,10 @@ fn print_app(out: &mut dyn Write, app: &AppEntries) -> Result<(), CliError> {
         write!(
             out,
             "  {}  {component}  {role}  {}  {}  tag {}",
-            entry.port, entry.bind, entry.service, claim.tag
+            format_port(entry.port, entry.protocol),
+            entry.bind,
+            entry.service,
+            claim.tag
         )?;
         if let Some(link) = &claim.link {
             write!(out, "  {link}")?;

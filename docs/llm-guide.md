@@ -1,12 +1,12 @@
 # troll: agent guide
 
-troll manages TCP port claims and leases on one machine (Linux, macOS, and Windows). It also shows live listeners and their owners, and skips OS-excluded port ranges (such as Windows Hyper-V/WinNAT blocks, refusing explicit claims inside them with `OsExcluded`).
+troll manages TCP and UDP port claims and leases on one machine (Linux, macOS, and Windows). It also shows live TCP and UDP listeners, their owners (including read-only Docker/Podman container attribution when a proxy listener is present), and skips OS-excluded port ranges (such as Windows Hyper-V/WinNAT blocks, refusing explicit claims inside them with `OsExcluded`). Pass `--proto udp` on registry and inspection commands (default `tcp`), `--proto all|tcp|udp` on `list`, or `/udp` on app component specs.
 
 - **Ephemeral ports.** Tests and any throwaway server that can report its assigned port bind port 0, read back the port the OS chose, and register nothing.
 - **Leases.** Use a lease (or `troll with`) for a temporary process that needs its port number before it starts and must be reachable by a person or another process.
 - **Permanent claims.** Make a claim as a project decision for a long-lived app or shared service.
 
-For a new project that needs several permanent ports, choose an unused app name from `troll app list`, such as `agent-demo-stack`. Use `troll app reserve agent-demo-stack --components frontend,backend,db:service`, then `troll env agent-demo-stack` for `PORT_<COMPONENT>` assignments. Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stack.
+For a new project that needs several permanent ports, choose an unused app name from `troll app list`, such as `agent-demo-stack`. Use `troll app reserve agent-demo-stack --components frontend,backend,db:service` (append `/udp` for UDP components), or declare them in a project `troll.toml` and run `troll sync [--dry-run] [--write-env .env]`. Then use `troll env agent-demo-stack [--write .env]` for `PORT_<COMPONENT>` assignments. Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stack.
 
 If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 

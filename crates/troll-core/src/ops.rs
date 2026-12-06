@@ -6,8 +6,8 @@ use std::{
 use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::{
-    Clock, DEFAULT_BIND, Entry, Lease, OperationError, Permanent, Refused, Registry, Role, Store,
-    SystemClock, Tier, UpdateError, Web,
+    Clock, DEFAULT_BIND, Entry, Lease, OperationError, Permanent, Protocol, Refused, Registry,
+    Role, Store, SystemClock, Tier, UpdateError, Web,
     edit::check_tag,
     history::{HistoryReason, PendingHistory},
     validate::validate_permanent_fields,
@@ -16,6 +16,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct ClaimRequest {
     pub port: u16,
+    pub protocol: Protocol,
     pub bind: Option<IpAddr>,
     pub project: String,
     pub service: String,
@@ -99,18 +100,20 @@ fn insert_claim(
     claimed: impl FnOnce() -> Result<Date, OperationError>,
 ) -> Result<Permanent, OperationError> {
     let port = request.port;
+    let protocol = request.protocol;
     // Permanent edits cannot move the entry to another port, so only a new
     // claim needs this check.
-    if let Some(label) = registry.zone_for(port) {
+    if let Some(label) = registry.zone_for_proto(port, protocol) {
         return Err(Refused::InZone {
             port,
             label: label.to_owned(),
         }
         .into());
     }
-    check_port_unheld(registry, port)?;
+    check_port_unheld(registry, port, protocol)?;
     let permanent = Permanent {
         port,
+        protocol,
         bind: request.bind.unwrap_or(DEFAULT_BIND),
         project: request.project,
         service: request.service,
@@ -126,8 +129,15 @@ fn insert_claim(
     Ok(permanent)
 }
 
-pub(crate) fn check_port_unheld(registry: &Registry, port: u16) -> Result<(), Refused> {
-    if let Some((_, project)) = registry.allocations().find(|&(number, _)| number == port) {
+pub(crate) fn check_port_unheld(
+    registry: &Registry,
+    port: u16,
+    protocol: Protocol,
+) -> Result<(), Refused> {
+    if let Some((_, _, project)) = registry
+        .allocations()
+        .find(|&(number, proto, _)| number == port && proto == protocol)
+    {
         return Err(Refused::PortTaken {
             port,
             by: project.to_owned(),
@@ -157,12 +167,12 @@ pub(crate) fn check_claim_release(
     Ok(())
 }
 
-/// Return the sorted port numbers held by more than one registry entry.
+/// Return the sorted port numbers held by more than one registry entry on the same protocol.
 pub fn duplicate_ports(registry: &Registry) -> Vec<u16> {
     let mut seen = HashSet::new();
     let mut duplicates = BTreeSet::new();
-    for (port, _) in registry.allocations() {
-        if !seen.insert(port) {
+    for (port, protocol, _) in registry.allocations() {
+        if !seen.insert((port, protocol)) {
             duplicates.insert(port);
         }
     }
@@ -175,11 +185,22 @@ pub enum Released {
     Lease(Lease),
 }
 
-/// Release the sole registry entry for a port. A supplied holder is checked for leases.
+/// Release the sole TCP registry entry for a port. A supplied holder is checked for leases.
 /// A hand-edited registry can have multiple entries for a port, making release ambiguous.
 pub fn release(
     store: &Store,
     port: u16,
+    holder: Option<&str>,
+    force_shared: bool,
+) -> Result<Released, UpdateError<OperationError>> {
+    release_proto(store, port, Protocol::Tcp, holder, force_shared)
+}
+
+/// Release the sole registry entry for `(port, protocol)`. A supplied holder is checked for leases.
+pub fn release_proto(
+    store: &Store,
+    port: u16,
+    protocol: Protocol,
     holder: Option<&str>,
     force_shared: bool,
 ) -> Result<Released, UpdateError<OperationError>> {
@@ -188,13 +209,13 @@ pub fn release(
             .permanent
             .iter()
             .enumerate()
-            .filter(|(_, value)| value.port == port)
+            .filter(|(_, value)| value.port == port && value.protocol == protocol)
             .map(|(index, _)| (Tier::Permanent, index));
         let leases = registry
             .lease
             .iter()
             .enumerate()
-            .filter(|(_, value)| value.port == port)
+            .filter(|(_, value)| value.port == port && value.protocol == protocol)
             .map(|(index, _)| (Tier::Lease, index));
         let (tier, index) = only_match(port, permanent.chain(leases))?;
 
@@ -221,11 +242,22 @@ pub fn release(
     })
 }
 
-/// Release the sole permanent claim on a port, with confirmation for shared services.
+/// Release the sole TCP permanent claim on a port, with confirmation for shared services.
 /// A port held only by a lease returns [`Refused::NotFound`].
 pub fn release_claim(
     store: &Store,
     port: u16,
+    force_shared: bool,
+    expected_tag: Option<&str>,
+) -> Result<Permanent, UpdateError<OperationError>> {
+    release_claim_proto(store, port, Protocol::Tcp, force_shared, expected_tag)
+}
+
+/// Release the sole permanent claim on `(port, protocol)`, with confirmation for shared services.
+pub fn release_claim_proto(
+    store: &Store,
+    port: u16,
+    protocol: Protocol,
     force_shared: bool,
     expected_tag: Option<&str>,
 ) -> Result<Permanent, UpdateError<OperationError>> {
@@ -236,7 +268,7 @@ pub fn release_claim(
                 .permanent
                 .iter()
                 .enumerate()
-                .filter(|(_, claim)| claim.port == port)
+                .filter(|(_, claim)| claim.port == port && claim.protocol == protocol)
                 .map(|(index, _)| index),
         )?;
         check_claim_release(&registry.permanent[index], force_shared, expected_tag)?;
@@ -249,11 +281,30 @@ pub fn release_claim(
     })
 }
 
-/// Release the sole lease on a port after checking any supplied tag, holder and start time.
+/// Release the sole TCP lease on a port after checking any supplied tag, holder and start time.
 /// Permanent claims are excluded from the match.
 pub fn release_lease(
     store: &Store,
     port: u16,
+    holder: Option<&str>,
+    expected_leased_at: Option<OffsetDateTime>,
+    expected_tag: Option<&str>,
+) -> Result<Lease, UpdateError<OperationError>> {
+    release_lease_proto(
+        store,
+        port,
+        Protocol::Tcp,
+        holder,
+        expected_leased_at,
+        expected_tag,
+    )
+}
+
+/// Release the sole lease on `(port, protocol)` after checking any supplied tag, holder and start time.
+pub fn release_lease_proto(
+    store: &Store,
+    port: u16,
+    protocol: Protocol,
     holder: Option<&str>,
     expected_leased_at: Option<OffsetDateTime>,
     expected_tag: Option<&str>,
@@ -265,7 +316,7 @@ pub fn release_lease(
                 .lease
                 .iter()
                 .enumerate()
-                .filter(|(_, lease)| lease.port == port)
+                .filter(|(_, lease)| lease.port == port && lease.protocol == protocol)
                 .map(|(index, _)| index),
         )?;
         let lease = &registry.lease[index];

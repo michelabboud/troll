@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install troll (Linux x86_64, macOS arm64 / x86_64) from GitHub Releases
+# Install troll (Linux x86_64 / arm64, macOS arm64 / x86_64) from GitHub Releases
 # with mandatory SHA-256 verification.
 #
 # Usage:
@@ -31,6 +31,9 @@ ARCH="$(uname -m)"
 case "${OS}:${ARCH}" in
     Linux:x86_64|Linux:amd64)
         ASSET="x86_64-linux"
+        ;;
+    Linux:aarch64|Linux:arm64)
+        ASSET="aarch64-linux"
         ;;
     Darwin:arm64|Darwin:aarch64)
         ASSET="aarch64-macos"

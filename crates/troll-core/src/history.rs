@@ -254,15 +254,15 @@ fn apply_restore(
             }
         }
         for entry in &record.permanent {
-            if let Some(label) = registry.zone_for(entry.port) {
+            if let Some(label) = registry.zone_for_proto(entry.port, entry.protocol) {
                 return Err(Refused::InZone {
                     port: entry.port,
                     label: label.to_owned(),
                 }
                 .into());
             }
-            check_port_unheld(registry, entry.port)?;
-            if !seen_ports.insert(entry.port) {
+            check_port_unheld(registry, entry.port, entry.protocol)?;
+            if !seen_ports.insert((entry.port, entry.protocol)) {
                 return Err(Refused::PortTaken {
                     port: entry.port,
                     by: entry.project.clone(),
@@ -286,15 +286,15 @@ fn apply_restore(
         let mut restored = Vec::with_capacity(record.lease.len());
         let mut seen_ports = HashSet::new();
         for entry in &record.lease {
-            if let Some(label) = registry.zone_for(entry.port) {
+            if let Some(label) = registry.zone_for_proto(entry.port, entry.protocol) {
                 return Err(Refused::InZone {
                     port: entry.port,
                     label: label.to_owned(),
                 }
                 .into());
             }
-            check_port_unheld(registry, entry.port)?;
-            if !seen_ports.insert(entry.port) {
+            check_port_unheld(registry, entry.port, entry.protocol)?;
+            if !seen_ports.insert((entry.port, entry.protocol)) {
                 return Err(Refused::PortTaken {
                     port: entry.port,
                     by: entry.project.clone(),
@@ -337,8 +337,8 @@ mod tests {
 
     use crate::{
         AppRequest, ClaimRequest, ComponentSpec, LeaseGroupRequest, LeaseRequest, ListenerCheck,
-        ProbeError, ProcessCheck, Role, Web, Zone, add_zone, claim, lease, lease_group, release,
-        release_app, release_group, remove_component, reserve_app, sweep,
+        ProbeError, ProcessCheck, Protocol, Role, Web, Zone, add_zone, claim, lease, lease_group,
+        release, release_app, release_group, remove_component, reserve_app, sweep,
     };
 
     use super::*;
@@ -409,6 +409,7 @@ mod tests {
             &clock,
             ClaimRequest {
                 port: 8123,
+                protocol: Protocol::Tcp,
                 bind: None,
                 project: "notes".into(),
                 service: "Notes UI".into(),
@@ -454,11 +455,13 @@ mod tests {
                     ComponentSpec {
                         name: "web".into(),
                         role: Role::App,
+                        protocol: Protocol::Tcp,
                         pinned_port: Some(11001),
                     },
                     ComponentSpec {
                         name: "api".into(),
                         role: Role::App,
+                        protocol: Protocol::Tcp,
                         pinned_port: Some(11002),
                     },
                 ],
@@ -489,6 +492,7 @@ mod tests {
             &Quiet,
             &clock,
             LeaseRequest {
+                protocol: Protocol::Tcp,
                 project: "temp".into(),
                 purpose: "preview".into(),
                 holder: "tester".into(),
@@ -515,6 +519,7 @@ mod tests {
                 label: "blocked".into(),
                 reason: None,
                 ports: vec![leased.port.to_string()],
+                protocol: None,
                 enabled: true,
             },
         )
@@ -550,6 +555,7 @@ mod tests {
             &clock,
             LeaseGroupRequest {
                 lease: LeaseRequest {
+                    protocol: Protocol::Tcp,
                     project: "stack-app".into(),
                     purpose: "e2e".into(),
                     holder: "tester".into(),

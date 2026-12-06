@@ -36,6 +36,7 @@ fn clock() -> FixedClock {
 fn request() -> LeaseGroupRequest {
     LeaseGroupRequest {
         lease: LeaseRequest {
+            protocol: troll_core::Protocol::Tcp,
             project: "notes".into(),
             purpose: "preview".into(),
             holder: HOLDER.into(),
@@ -72,6 +73,7 @@ fn allocates_groups_with_distinct_ids_and_skips_enabled_zones() {
                 label: "protected".into(),
                 reason: None,
                 ports: vec!["20001".into()],
+                protocol: None,
                 enabled: true,
             });
             Ok(())

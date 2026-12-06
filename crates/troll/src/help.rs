@@ -58,7 +58,11 @@ const BUILT: &[(&str, &str)] = &[
     ("app", "Reserve and manage an app's ports."),
     (
         "env",
-        "Print an app's component ports as environment assignments.",
+        "Print an app's component ports as environment assignments, or update a .env file.",
+    ),
+    (
+        "sync",
+        "Sync declarative component ports from a troll.toml manifest.",
     ),
     ("with", "Run a child with a leased port."),
     ("check", "Check a port and its listeners."),

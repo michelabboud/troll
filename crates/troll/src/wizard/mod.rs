@@ -322,6 +322,7 @@ impl Init<'_> {
             label: WELL_KNOWN_LABEL.into(),
             reason: Some("system ports".into()),
             ports: vec![WELL_KNOWN_PORTS.into()],
+            protocol: None,
             enabled: true,
         };
         let conflicts = zone.conflicts(registry);
@@ -569,6 +570,7 @@ fn service_claim_request(port: u16) -> ClaimRequest {
         .unwrap_or_else(|| "unknown".into());
     ClaimRequest {
         port,
+        protocol: troll_core::Protocol::Tcp,
         bind: None,
         project: ports::PROJECT.into(),
         service: ports::SERVICE.into(),

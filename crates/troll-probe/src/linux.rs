@@ -7,12 +7,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use troll_core::{ListenerCheck, ProbeError, ProcessCheck};
+use troll_core::{ListenerCheck, ProbeError, ProcessCheck, Protocol};
 
 use crate::{Listener, ListenerProbe, Owner, ProbeReport};
 
 const PROC_ROOT: &str = "/proc";
 const TCP_LISTEN: u8 = 0x0a;
+const UDP_UNCONNECTED: u8 = 0x07;
 const EPHEMERAL_RANGE_PATH: &str = "sys/net/ipv4/ip_local_port_range";
 const MAX_CGROUP_BYTES: u64 = 16 * 1024;
 
@@ -89,18 +90,32 @@ impl LinuxProbe {
         Ok(Vec::new())
     }
 
+    /// Linux does not maintain separate OS excluded UDP ranges outside the ephemeral range.
+    pub fn excluded_udp_ranges(&self) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+        Ok(Vec::new())
+    }
+
     /// Snapshot the listening TCP ports with one pass over the socket tables.
     ///
     /// Process owners are never enumerated. Rows with a readable listening
     /// state and local port count even when other fields are malformed.
     /// Returns an error if the scan cannot establish that every other port is silent.
     pub fn listening_ports(&self) -> Result<HashSet<u16>, ProbeError> {
+        self.listening_ports_proto(Protocol::Tcp)
+    }
+
+    /// Snapshot listening TCP or bound unconnected UDP ports for `protocol`.
+    pub fn listening_ports_proto(&self, protocol: Protocol) -> Result<HashSet<u16>, ProbeError> {
         let mut ports = HashSet::new();
-        let diagnostics = self.scan_tables(|listener| {
-            ports.insert(listener.port);
-        })?;
+        let diagnostics =
+            self.scan_protocol_tables(protocol, protocol == Protocol::Udp, |listener| {
+                ports.insert(listener.port);
+            })?;
         diagnostics.require_complete()?;
-        ports.extend(diagnostics.unparsed_listening_ports);
+        match protocol {
+            Protocol::Tcp => ports.extend(diagnostics.unparsed_listening_ports),
+            Protocol::Udp => ports.extend(diagnostics.unparsed_udp_listening_ports),
+        }
         Ok(ports)
     }
 
@@ -190,33 +205,68 @@ impl LinuxProbe {
         }
     }
 
-    fn scan_tables(&self, mut visit: impl FnMut(Listener)) -> Result<ScanDiagnostics, ProbeError> {
+    fn scan_protocol_tables(
+        &self,
+        protocol: Protocol,
+        allow_missing_v4: bool,
+        mut visit: impl FnMut(Listener),
+    ) -> Result<ScanDiagnostics, ProbeError> {
         let mut diagnostics = ScanDiagnostics::default();
-        for (table, family) in [("net/tcp", Family::V4), ("net/tcp6", Family::V6)] {
+        let tables = match protocol {
+            Protocol::Tcp => [("net/tcp", Family::V4), ("net/tcp6", Family::V6)],
+            Protocol::Udp => [("net/udp", Family::V4), ("net/udp6", Family::V6)],
+        };
+        for (table, family) in tables {
             let path = self.proc_root.join(table);
             let bytes = match fs::read(&path) {
                 Ok(bytes) => bytes,
-                Err(err) if family == Family::V6 && err.kind() == ErrorKind::NotFound => continue,
+                Err(err)
+                    if (family == Family::V6 || allow_missing_v4)
+                        && err.kind() == ErrorKind::NotFound =>
+                {
+                    continue;
+                }
                 Err(err) => return Err(read_error(&path, err)),
             };
 
             let mut lines = bytes.split_inclusive(|&byte| byte == b'\n');
-            if !lines.next().is_some_and(|line| is_tcp_header(line, family)) {
+            if !lines
+                .next()
+                .is_some_and(|line| is_socket_header(line, family, protocol))
+            {
+                let kind = match protocol {
+                    Protocol::Tcp => "TCP",
+                    Protocol::Udp => "UDP",
+                };
                 return Err(ProbeError::new(format!(
-                    "missing or invalid TCP table header in {}",
+                    "missing or invalid {kind} table header in {}",
                     path.display()
                 )));
             }
             for line in lines {
                 let line = line.strip_suffix(b"\n").unwrap_or(line);
-                match parse_row(line, family) {
-                    Some((TCP_LISTEN, listener)) => visit(listener),
-                    Some(_) => {}
+                match parse_row(line, family, protocol) {
+                    Some((state, rem_unconnected, listener)) => match protocol {
+                        Protocol::Tcp if state == TCP_LISTEN => visit(listener),
+                        Protocol::Udp
+                            if state == UDP_UNCONNECTED
+                                && rem_unconnected
+                                && listener.port != 0 =>
+                        {
+                            visit(listener)
+                        }
+                        _ => {}
+                    },
                     None => {
                         diagnostics.skipped_rows += 1;
-                        match parse_port_and_state(line) {
-                            Some((port, TCP_LISTEN)) => {
+                        match parse_port_remote_and_state(line) {
+                            Some((port, _rem_zero, TCP_LISTEN)) if protocol == Protocol::Tcp => {
                                 diagnostics.unparsed_listening_ports.push(port)
+                            }
+                            Some((port, true, UDP_UNCONNECTED))
+                                if protocol == Protocol::Udp && port != 0 =>
+                            {
+                                diagnostics.unparsed_udp_listening_ports.push(port)
                             }
                             Some(_) => {}
                             None => diagnostics.unreadable_rows += 1,
@@ -324,13 +374,13 @@ enum PidVisibility {
     Unknown,
 }
 
-fn is_tcp_header(line: &[u8], family: Family) -> bool {
+fn is_socket_header(line: &[u8], family: Family, protocol: Protocol) -> bool {
     let remote_address: &[u8] = match family {
         Family::V4 => b"rem_address",
         Family::V6 => b"remote_address",
     };
-    let columns = [
-        b"sl".as_slice(),
+    let base: [&[u8]; 12] = [
+        b"sl",
         b"local_address",
         remote_address,
         b"st",
@@ -343,17 +393,34 @@ fn is_tcp_header(line: &[u8], family: Family) -> bool {
         b"timeout",
         b"inode",
     ];
-    line.ends_with(b"\n")
-        && line
-            .split(u8::is_ascii_whitespace)
-            .filter(|field| !field.is_empty())
-            .eq(columns)
+    if !line.ends_with(b"\n") {
+        return false;
+    }
+    let fields = line
+        .split(u8::is_ascii_whitespace)
+        .filter(|field| !field.is_empty());
+    match protocol {
+        Protocol::Tcp => fields.eq(base),
+        Protocol::Udp => fields.eq(base.into_iter().chain([
+            b"ref".as_slice(),
+            b"pointer".as_slice(),
+            b"drops".as_slice(),
+        ])),
+    }
 }
 
 impl ListenerProbe for LinuxProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError> {
         let mut listeners = Vec::new();
-        let mut diagnostics = self.scan_tables(|listener| listeners.push(listener))?;
+        let mut diagnostics =
+            self.scan_protocol_tables(Protocol::Tcp, false, |listener| listeners.push(listener))?;
+        let udp_diagnostics =
+            self.scan_protocol_tables(Protocol::Udp, true, |listener| listeners.push(listener))?;
+        diagnostics.skipped_rows += udp_diagnostics.skipped_rows;
+        diagnostics.unreadable_rows += udp_diagnostics.unreadable_rows;
+        diagnostics
+            .unparsed_udp_listening_ports
+            .extend(udp_diagnostics.unparsed_udp_listening_ports);
         if !listeners.is_empty() {
             let owners = self.socket_owners(&listeners)?;
             for listener in &mut listeners {
@@ -364,20 +431,34 @@ impl ListenerProbe for LinuxProbe {
         }
         diagnostics.unparsed_listening_ports.sort_unstable();
         diagnostics.unparsed_listening_ports.dedup();
+        diagnostics.unparsed_udp_listening_ports.sort_unstable();
+        diagnostics.unparsed_udp_listening_ports.dedup();
         Ok(ProbeReport {
             listeners,
             skipped_rows: diagnostics.skipped_rows,
             unreadable_rows: diagnostics.unreadable_rows,
             unparsed_listening_ports: diagnostics.unparsed_listening_ports,
+            unparsed_udp_listening_ports: diagnostics.unparsed_udp_listening_ports,
         })
     }
 }
 
 impl ListenerCheck for LinuxProbe {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
+        self.is_listening_proto(port, Protocol::Tcp)
+    }
+
+    fn is_listening_proto(&self, port: u16, protocol: Protocol) -> Result<bool, ProbeError> {
         let mut found = false;
-        let diagnostics = self.scan_tables(|listener| found |= listener.port == port)?;
-        if found || diagnostics.unparsed_listening_ports.contains(&port) {
+        let diagnostics =
+            self.scan_protocol_tables(protocol, protocol == Protocol::Udp, |listener| {
+                found |= listener.port == port
+            })?;
+        let unparsed = match protocol {
+            Protocol::Tcp => &diagnostics.unparsed_listening_ports,
+            Protocol::Udp => &diagnostics.unparsed_udp_listening_ports,
+        };
+        if found || unparsed.contains(&port) {
             return Ok(true);
         }
         diagnostics.require_complete()?;
@@ -508,6 +589,7 @@ struct ScanDiagnostics {
     skipped_rows: usize,
     unreadable_rows: usize,
     unparsed_listening_ports: Vec<u16>,
+    unparsed_udp_listening_ports: Vec<u16>,
 }
 
 impl ScanDiagnostics {
@@ -528,10 +610,11 @@ enum Family {
     V6,
 }
 
-fn parse_row(line: &[u8], family: Family) -> Option<(u8, Listener)> {
+fn parse_row(line: &[u8], family: Family, protocol: Protocol) -> Option<(u8, bool, Listener)> {
     let mut fields = std::str::from_utf8(line).ok()?.split_ascii_whitespace();
     let (address, port) = fields.nth(1)?.split_once(':')?;
-    let state = fields.nth(1)?;
+    let remote = fields.next()?;
+    let state = fields.next()?;
     // The unused queue, timer and retransmit fields precede uid.
     let uid = parse_decimal(fields.nth(3)?)?;
     let inode = parse_decimal(fields.nth(1)?)?;
@@ -540,32 +623,52 @@ fn parse_row(line: &[u8], family: Family) -> Option<(u8, Listener)> {
         return None;
     }
 
+    let rem_unconnected = match protocol {
+        Protocol::Tcp => true,
+        Protocol::Udp => {
+            let (rem_address, rem_port) = remote.split_once(':')?;
+            if !is_hex(rem_port, 4) {
+                return None;
+            }
+            let rem_addr =
+                parse_address(rem_address.as_bytes(), family, cfg!(target_endian = "big"))?;
+            let rem_port = u16::from_str_radix(rem_port, 16).ok()?;
+            rem_port == 0 && rem_addr.is_unspecified()
+        }
+    };
+
     Some((
         u8::from_str_radix(state, 16).ok()?,
+        rem_unconnected,
         Listener {
             addr: parse_address(address.as_bytes(), family, cfg!(target_endian = "big"))?,
             port: u16::from_str_radix(port, 16).ok()?,
+            protocol,
             inode,
             uid,
             owners: Vec::new(),
+            container: None,
         },
     ))
 }
 
-fn parse_port_and_state(line: &[u8]) -> Option<(u16, u8)> {
-    // The two fields can still be read even if other bytes in the row aren't UTF-8.
+fn parse_port_remote_and_state(line: &[u8]) -> Option<(u16, bool, u8)> {
+    // The fields can still be read even if other bytes in the row aren't UTF-8.
     let mut fields = line
         .split(u8::is_ascii_whitespace)
         .filter(|field| !field.is_empty());
     let local = fields.nth(1)?;
+    let remote = fields.next()?;
     let colon = local.iter().rposition(|&byte| byte == b':')?;
     let port = std::str::from_utf8(&local[colon + 1..]).ok()?;
-    let state = std::str::from_utf8(fields.nth(1)?).ok()?;
+    let state = std::str::from_utf8(fields.next()?).ok()?;
     if !is_hex(port, 4) || !is_hex(state, 2) {
         return None;
     }
+    let rem_zero = remote == b"00000000:0000" || remote == b"00000000000000000000000000000000:0000";
     Some((
         u16::from_str_radix(port, 16).ok()?,
+        rem_zero,
         u8::from_str_radix(state, 16).ok()?,
     ))
 }
@@ -860,5 +963,49 @@ mod tests {
         for malformed in ["", "20", "10 20 30", "10 70000", "0 20", "20 10", "x 20"] {
             assert_eq!(parse_ephemeral_range(malformed), None, "{malformed:?}");
         }
+    }
+
+    #[test]
+    fn parses_proc_net_udp_and_udp6_unconnected_sockets_only() {
+        let fixture = Fixture::new();
+        let net = fixture.path().join("net");
+        fs::create_dir(&net).unwrap();
+        fs::write(
+            net.join("tcp"),
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n",
+        )
+        .unwrap();
+        fs::write(
+            net.join("udp"),
+            concat!(
+                "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n",
+                " 10: 0100007F:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000 1000 0 11111 2 0000000000000000 0\n",
+                " 11: 0100007F:D903 08080808:0035 01 00000000:00000000 00:00000000 00000000 1000 0 22222 2 0000000000000000 0\n",
+                " 12: 00000000:0000 00000000:0000 07 00000000:00000000 00:00000000 00000000 1000 0 33333 2 0000000000000000 0\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            net.join("udp6"),
+            concat!(
+                "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n",
+                " 20: 00000000000000000000000001000000:14E9 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000 1000 0 44444 2 0000000000000000 0\n",
+            ),
+        )
+        .unwrap();
+
+        let probe = LinuxProbe::with_proc_root(fixture.path());
+        assert!(!probe.is_listening(5353).unwrap());
+        assert!(probe.is_listening_proto(5353, Protocol::Udp).unwrap());
+        assert!(!probe.is_listening_proto(55555, Protocol::Udp).unwrap());
+
+        let report = probe.report().unwrap();
+        assert_eq!(report.listeners.len(), 2);
+        assert!(
+            report
+                .listeners
+                .iter()
+                .all(|l| l.protocol == Protocol::Udp && l.port == 5353)
+        );
     }
 }

@@ -11,13 +11,13 @@ use time::{OffsetDateTime, SignedDuration};
 
 use crate::{
     Clock, DEFAULT_BIND, Entry, Lease, ListenerCheck, OperationError, ProbeError, ProcessCheck,
-    Refused, Registry, Store, SystemClock, Tier, UpdateError,
+    Protocol, Refused, Registry, Store, SystemClock, Tier, UpdateError,
     app::validate_component_list,
     history::{HistoryReason, PendingHistory},
     model::utc_timestamp::in_utc,
     ops::{check_holder, check_lease_identity, only_match},
     validate::validate_lease_fields,
-    zone::enabled_zone_ranges,
+    zone::enabled_zone_ranges_for,
 };
 
 pub const DEFAULT_LEASE_DURATION: SignedDuration = SignedDuration::hours(24);
@@ -31,8 +31,10 @@ pub struct Policy {
     pub lease_max: SignedDuration,
     pub lease_range: RangeInclusive<u16>,
     pub app_range: RangeInclusive<u16>,
-    /// Operating-system reserved port blocks (e.g. Windows WinNAT/Hyper-V excluded ranges).
+    /// Operating-system reserved TCP port blocks (e.g. Windows WinNAT/Hyper-V excluded ranges).
     pub excluded_ranges: Vec<RangeInclusive<u16>>,
+    /// Operating-system reserved UDP port blocks (e.g. Windows WinNAT/Hyper-V excluded ranges).
+    pub excluded_udp_ranges: Vec<RangeInclusive<u16>>,
 }
 
 impl Default for Policy {
@@ -43,6 +45,7 @@ impl Default for Policy {
             lease_range: DEFAULT_LEASE_RANGE,
             app_range: DEFAULT_APP_RANGE,
             excluded_ranges: Vec::new(),
+            excluded_udp_ranges: Vec::new(),
         }
     }
 }
@@ -81,9 +84,26 @@ impl fmt::Display for PolicyError {
 impl std::error::Error for PolicyError {}
 
 impl Policy {
-    /// Return the first operating-system excluded range containing `port`, if any.
+    /// Return the operating-system excluded port blocks for `protocol`.
+    pub fn excluded_ranges_for(&self, protocol: Protocol) -> &[RangeInclusive<u16>] {
+        match protocol {
+            Protocol::Tcp => &self.excluded_ranges,
+            Protocol::Udp => &self.excluded_udp_ranges,
+        }
+    }
+
+    /// Return the first operating-system excluded TCP range containing `port`, if any.
     pub fn excluded_range_for(&self, port: u16) -> Option<&RangeInclusive<u16>> {
-        self.excluded_ranges
+        self.excluded_range_for_proto(port, Protocol::Tcp)
+    }
+
+    /// Return the first operating-system excluded range containing `(port, protocol)`, if any.
+    pub fn excluded_range_for_proto(
+        &self,
+        port: u16,
+        protocol: Protocol,
+    ) -> Option<&RangeInclusive<u16>> {
+        self.excluded_ranges_for(protocol)
             .iter()
             .find(|range| range.contains(&port))
     }
@@ -131,6 +151,7 @@ fn ranges_overlap(left: &RangeInclusive<u16>, right: &RangeInclusive<u16>) -> bo
 
 #[derive(Clone, Debug)]
 pub struct LeaseRequest {
+    pub protocol: Protocol,
     pub project: String,
     pub purpose: String,
     pub holder: String,
@@ -143,6 +164,7 @@ impl LeaseRequest {
     fn into_lease(self, port: u16, leased_at: OffsetDateTime, expires_at: OffsetDateTime) -> Lease {
         Lease {
             port,
+            protocol: self.protocol,
             bind: self.bind.unwrap_or(DEFAULT_BIND),
             project: self.project,
             purpose: self.purpose,
@@ -171,10 +193,11 @@ impl LeaseRequest {
     }
 }
 
-/// Find the lowest run of free ports, or the lowest free numbers if no run fits.
-/// Call while holding the registry lock. `chosen` holds pending pins.
+/// Find the lowest run of free ports for `protocol`, or the lowest free numbers if no run fits.
+/// Call while holding the registry lock. `chosen` holds pending pins for `protocol`.
 pub(crate) fn allocate_ports(
     registry: &Registry,
+    protocol: Protocol,
     range: &RangeInclusive<u16>,
     excluded: &[RangeInclusive<u16>],
     wanted: usize,
@@ -186,8 +209,12 @@ pub(crate) fn allocate_ports(
     }
 
     let listening = scan_listeners().map_err(|error| OperationError::Probe(error.to_string()))?;
-    let held: HashSet<_> = registry.allocations().map(|(port, _)| port).collect();
-    let zones: Vec<_> = enabled_zone_ranges(registry)
+    let held: HashSet<_> = registry
+        .allocations()
+        .filter(|&(_, proto, _)| proto == protocol)
+        .map(|(port, _, _)| port)
+        .collect();
+    let zones: Vec<_> = enabled_zone_ranges_for(registry, protocol)
         .map(|(range, _)| range)
         .collect();
     let mut first_free = Vec::new();
@@ -241,8 +268,13 @@ pub fn lease(
             .into());
         }
 
-        let held: HashSet<_> = registry.allocations().map(|(port, _)| port).collect();
-        let zones: Vec<_> = enabled_zone_ranges(registry)
+        let protocol = request.protocol;
+        let held: HashSet<_> = registry
+            .allocations()
+            .filter(|&(_, proto, _)| proto == protocol)
+            .map(|(port, _, _)| port)
+            .collect();
+        let zones: Vec<_> = enabled_zone_ranges_for(registry, protocol)
             .map(|(range, _)| range)
             .collect();
         let mut first_probe_error = None;
@@ -252,9 +284,9 @@ pub fn lease(
             .filter(|port| {
                 !held.contains(port)
                     && !zones.iter().any(|zone| zone.contains(port))
-                    && policy.excluded_range_for(*port).is_none()
+                    && policy.excluded_range_for_proto(*port, protocol).is_none()
             })
-            .find(|&port| match listeners.is_listening(port) {
+            .find(|&port| match listeners.is_listening_proto(port, protocol) {
                 Ok(listening) => !listening,
                 Err(error) => {
                     first_probe_error.get_or_insert(error);
@@ -309,10 +341,12 @@ pub fn lease_group(
             }
             .into());
         }
+        let protocol = request.lease.protocol;
         let (ports, contiguous) = allocate_ports(
             registry,
+            protocol,
             &policy.lease_range,
-            &policy.excluded_ranges,
+            policy.excluded_ranges_for(protocol),
             request.components.len(),
             scan_listeners,
             &HashSet::new(),
@@ -469,7 +503,7 @@ fn check_group(registry: &Registry, group: &str, holder: &str) -> Result<(), Ref
         .try_for_each(|lease| check_holder(lease, Some(holder)))
 }
 
-/// Reset a lease's expiry from the current time, capping the duration at the policy maximum.
+/// Reset a TCP lease's expiry from the current time, capping the duration at the policy maximum.
 /// Check any supplied start time before renewing. Multiple leases on the same port are ambiguous.
 pub fn renew(
     store: &Store,
@@ -480,10 +514,37 @@ pub fn renew(
     duration: Option<SignedDuration>,
     expected_leased_at: Option<OffsetDateTime>,
 ) -> Result<Lease, UpdateError<OperationError>> {
+    renew_proto(
+        store,
+        policy,
+        clock,
+        port,
+        Protocol::Tcp,
+        holder,
+        duration,
+        expected_leased_at,
+    )
+}
+
+/// Reset a lease's expiry for `(port, protocol)` from the current time, capping the duration at the policy maximum.
+#[allow(clippy::too_many_arguments)]
+pub fn renew_proto(
+    store: &Store,
+    policy: &Policy,
+    clock: &dyn Clock,
+    port: u16,
+    protocol: Protocol,
+    holder: Option<&str>,
+    duration: Option<SignedDuration>,
+    expected_leased_at: Option<OffsetDateTime>,
+) -> Result<Lease, UpdateError<OperationError>> {
     store.update(|registry| {
         let lease = only_match(
             port,
-            registry.lease.iter_mut().filter(|lease| lease.port == port),
+            registry
+                .lease
+                .iter_mut()
+                .filter(|lease| lease.port == port && lease.protocol == protocol),
         )?;
         check_lease_identity(lease, expected_leased_at)?;
         check_holder(lease, holder)?;
@@ -555,7 +616,7 @@ pub fn lease_state(
         }
     }
 
-    match listeners.is_listening(lease.port) {
+    match listeners.is_listening_proto(lease.port, lease.protocol) {
         Ok(false) => LeaseState::Reclaimable,
         Ok(true) if expired => LeaseState::Overdue,
         Ok(true) => LeaseState::Active,

@@ -42,6 +42,7 @@ fn assign(store: &Store, bind: Option<IpAddr>) -> Lease {
         &Silent,
         &SystemClock,
         LeaseRequest {
+            protocol: troll_core::Protocol::Tcp,
             project: "concurrent".into(),
             purpose: "concurrency test".into(),
             holder: "test-worker".into(),

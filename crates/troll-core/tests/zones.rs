@@ -28,6 +28,7 @@ fn zone(label: &str, ports: &[&str], enabled: bool) -> Zone {
         label: label.into(),
         reason: None,
         ports: ports.iter().map(|&range| range.into()).collect(),
+        protocol: None,
         enabled,
     }
 }
@@ -35,6 +36,7 @@ fn zone(label: &str, ports: &[&str], enabled: bool) -> Zone {
 fn claim_request(port: u16) -> ClaimRequest {
     ClaimRequest {
         port,
+        protocol: troll_core::Protocol::Tcp,
         bind: None,
         project: "backend".into(),
         service: "web".into(),
@@ -61,6 +63,7 @@ fn lease_in(
         listeners,
         &SystemClock,
         LeaseRequest {
+            protocol: troll_core::Protocol::Tcp,
             project: "frontend".into(),
             purpose: "preview".into(),
             holder: "test".into(),
@@ -137,6 +140,7 @@ fn enabling_reports_a_live_claim_and_only_changes_the_enabled_flag() {
         [ZoneConflict {
             label: "system".into(),
             port: entry.port,
+            protocol: troll_core::Protocol::Tcp,
             tier: Tier::Permanent,
             project: entry.project,
         }]
@@ -275,6 +279,7 @@ fn zone_operations_report_conflicts_and_refusals_leave_both_files_intact() {
         ZoneChanges {
             reason: Some(Some("system use".into())),
             ports: Some(vec!["20001".into()]),
+            protocol: None,
         },
     )
     .unwrap();
@@ -286,6 +291,7 @@ fn zone_operations_report_conflicts_and_refusals_leave_both_files_intact() {
         ZoneChanges {
             reason: Some(None),
             ports: None,
+            protocol: None,
         },
     )
     .unwrap();
@@ -310,6 +316,7 @@ fn zone_removal_refuses_a_range_widened_after_reading_its_tag_without_writing() 
         ZoneChanges {
             ports: Some(vec!["8123-8130".into()]),
             reason: None,
+            protocol: None,
         },
     )
     .unwrap();
@@ -354,6 +361,7 @@ fn zone_labels_preserve_case_and_match_case_insensitively() {
         ZoneChanges {
             reason: Some(Some("Docker ports".into())),
             ports: None,
+            protocol: None,
         },
     )
     .unwrap();

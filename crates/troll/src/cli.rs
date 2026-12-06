@@ -4,7 +4,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum, value_parser};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use time::{OffsetDateTime, SignedDuration};
-use troll_core::{Role, Web, parse_duration};
+use troll_core::{Protocol, Role, Web, parse_duration};
 use troll_probe::Kind;
 
 use crate::commands::timestamp::parse_leased_at;
@@ -52,6 +52,9 @@ pub struct Cli {
 
 #[derive(Args)]
 pub struct WithCommand {
+    /// Transport protocol for the leased port(s)
+    #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
+    pub proto: ProtocolArg,
     /// Lease a temporary stack for comma-separated component names
     #[arg(long, value_name = "COMPONENTS", value_delimiter = ',')]
     pub group: Option<Vec<String>>,
@@ -92,6 +95,9 @@ pub enum Command {
     Edit {
         #[arg(value_parser = value_parser!(u16).range(1..))]
         port: u16,
+        /// Transport protocol of the claim to edit
+        #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
+        proto: ProtocolArg,
         #[command(flatten)]
         changes: EditArgs,
     },
@@ -107,6 +113,9 @@ pub enum Command {
     LeaseEdit {
         #[arg(value_parser = value_parser!(u16).range(1..))]
         port: u16,
+        /// Transport protocol of the lease to edit
+        #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
+        proto: ProtocolArg,
         /// Require this entry tag. If omitted, read the current tag and edit that version.
         #[arg(long)]
         tag: Option<String>,
@@ -149,7 +158,24 @@ pub enum Command {
         action: AppCommand,
     },
     /// Print an app's component ports as environment assignments
-    Env { app: String },
+    Env {
+        app: String,
+        /// Atomically update matching PORT_* lines in an existing or new .env file
+        #[arg(long, value_name = "PATH")]
+        write: Option<PathBuf>,
+    },
+    /// Sync declarative component ports from a troll.toml manifest
+    Sync {
+        /// Path to the manifest file
+        #[arg(short = 'f', long, default_value = "troll.toml", value_name = "PATH")]
+        file: PathBuf,
+        /// Preview changes without modifying the registry or writing .env
+        #[arg(long)]
+        dry_run: bool,
+        /// Atomically update PORT_* lines in this .env file after syncing
+        #[arg(long, value_name = "PATH")]
+        write_env: Option<PathBuf>,
+    },
     /// Run a command with a leased port
     With {
         #[arg(long)]
@@ -163,11 +189,17 @@ pub enum Command {
     Check {
         #[arg(value_parser = value_parser!(u16).range(1..))]
         port: u16,
+        /// Transport protocol to inspect
+        #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
+        proto: ProtocolArg,
     },
     /// Explain a port's registry state, listeners, red zones, and 30-day history
     Explain {
         #[arg(value_parser = value_parser!(u16).range(1..))]
         port: u16,
+        /// Transport protocol to explain
+        #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
+        proto: ProtocolArg,
     },
     /// List the registry entries and live listeners
     List {
@@ -175,6 +207,12 @@ pub enum Command {
         kind: Option<KindArg>,
         #[arg(long, value_enum)]
         role: Option<RoleArg>,
+        /// Filter by transport protocol
+        #[arg(long = "proto", alias = "protocol", value_enum, default_value = "all")]
+        proto: ProtoFilterArg,
+        /// Include unregistered UDP sockets inside the OS ephemeral range
+        #[arg(long)]
+        include_ephemeral_udp: bool,
         /// Show divergence between registry entries and live listeners
         #[arg(long)]
         drift: bool,
@@ -213,6 +251,9 @@ pub enum Command {
 pub struct ClaimArgs {
     #[arg(value_parser = value_parser!(u16).range(1..))]
     pub port: u16,
+    /// Transport protocol for this claim
+    #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
+    pub proto: ProtocolArg,
     #[arg(long)]
     pub project: String,
     #[arg(long)]
@@ -262,7 +303,7 @@ impl WebArgs {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, JsonSchema, ValueEnum)]
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum WebScheme {
     Http,
@@ -304,6 +345,9 @@ pub struct EditArgs {
 
 #[derive(Args)]
 pub struct LeaseArgs {
+    /// Transport protocol for the leased port(s)
+    #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
+    pub proto: ProtocolArg,
     #[arg(long)]
     pub project: String,
     #[arg(long)]
@@ -324,6 +368,14 @@ pub struct LeaseArgs {
 pub struct LeaseTargetArgs {
     #[arg(required_unless_present = "group", value_parser = value_parser!(u16).range(1..))]
     pub port: Option<u16>,
+    /// Transport protocol of the target port (defaults to tcp)
+    #[arg(
+        long = "proto",
+        alias = "protocol",
+        value_enum,
+        conflicts_with = "group"
+    )]
+    pub proto: Option<ProtocolArg>,
     /// Target a lease group by its ID
     #[arg(long, conflicts_with = "port", value_name = "ID")]
     pub group: Option<String>,
@@ -360,6 +412,9 @@ pub enum ZoneCommand {
         ports: Vec<String>,
         #[arg(long)]
         reason: Option<String>,
+        /// Restrict this zone to one protocol (omit to cover both TCP and UDP)
+        #[arg(long = "proto", alias = "protocol", value_enum)]
+        proto: Option<ProtocolArg>,
         #[arg(long)]
         disabled: bool,
     },
@@ -378,6 +433,12 @@ pub enum ZoneCommand {
         reason: Option<String>,
         #[arg(long, conflicts_with = "reason")]
         no_reason: bool,
+        /// Restrict this zone to one protocol
+        #[arg(long = "proto", alias = "protocol", value_enum)]
+        proto: Option<ProtocolArg>,
+        /// Clear the protocol restriction so the zone covers both TCP and UDP
+        #[arg(long, conflicts_with = "proto")]
+        any_proto: bool,
     },
     /// Remove a zone
     Remove {
@@ -470,6 +531,51 @@ pub enum Integration {
     },
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Eq, JsonSchema, PartialEq, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum ProtocolArg {
+    #[default]
+    Tcp,
+    Udp,
+}
+
+impl From<ProtocolArg> for Protocol {
+    fn from(proto: ProtocolArg) -> Self {
+        match proto {
+            ProtocolArg::Tcp => Self::Tcp,
+            ProtocolArg::Udp => Self::Udp,
+        }
+    }
+}
+
+impl From<Protocol> for ProtocolArg {
+    fn from(proto: Protocol) -> Self {
+        match proto {
+            Protocol::Tcp => Self::Tcp,
+            Protocol::Udp => Self::Udp,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Eq, JsonSchema, PartialEq, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum ProtoFilterArg {
+    #[default]
+    All,
+    Tcp,
+    Udp,
+}
+
+impl ProtoFilterArg {
+    pub fn into_option(self) -> Option<Protocol> {
+        match self {
+            Self::All => None,
+            Self::Tcp => Some(Protocol::Tcp),
+            Self::Udp => Some(Protocol::Udp),
+        }
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub enum RoleArg {
     App,
@@ -524,7 +630,7 @@ mod tests {
             "--no-component",
         ])
         .unwrap();
-        let Some(Command::Edit { port, changes }) = cli.command else {
+        let Some(Command::Edit { port, changes, .. }) = cli.command else {
             panic!("expected edit")
         };
         assert_eq!(port, 8100);

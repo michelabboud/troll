@@ -97,6 +97,7 @@ pub(super) fn run(context: &Context, action: ZoneCommand, json: bool) -> Result<
             label,
             ports,
             reason,
+            proto,
             disabled,
         } => (
             "Added",
@@ -106,6 +107,7 @@ pub(super) fn run(context: &Context, action: ZoneCommand, json: bool) -> Result<
                     label,
                     reason,
                     ports,
+                    protocol: proto.map(Into::into),
                     enabled: !disabled,
                 },
             )?,
@@ -137,6 +139,8 @@ pub(super) fn run(context: &Context, action: ZoneCommand, json: bool) -> Result<
             ports,
             reason,
             no_reason,
+            proto,
+            any_proto,
         } => (
             "Edited",
             build_zone_edit(
@@ -148,6 +152,11 @@ pub(super) fn run(context: &Context, action: ZoneCommand, json: bool) -> Result<
                         Some(None)
                     } else {
                         reason.map(Some)
+                    },
+                    protocol: if any_proto {
+                        Some(None)
+                    } else {
+                        proto.map(|p| Some(p.into()))
                     },
                 },
             )?,
@@ -166,7 +175,15 @@ pub(super) fn run(context: &Context, action: ZoneCommand, json: bool) -> Result<
 
 fn print_zone(out: &mut dyn Write, zone: &Zone) -> Result<(), CliError> {
     let state = if zone.enabled { "enabled" } else { "disabled" };
-    write!(out, "{} ({state})  {}", zone.label, zone.ports.join(", "))?;
+    match zone.protocol {
+        Some(proto) => write!(
+            out,
+            "{} ({state}, {proto})  {}",
+            zone.label,
+            zone.ports.join(", ")
+        )?,
+        None => write!(out, "{} ({state})  {}", zone.label, zone.ports.join(", "))?,
+    }
     if let Some(reason) = &zone.reason {
         write!(out, "  {reason}")?;
     }

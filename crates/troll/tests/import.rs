@@ -96,6 +96,7 @@ impl Fixture {
                 &SystemClock,
                 troll_core::ClaimRequest {
                     port,
+                    protocol: troll_core::Protocol::Tcp,
                     bind: Some("::1".parse().unwrap()),
                     project: project.into(),
                     service: service.into(),

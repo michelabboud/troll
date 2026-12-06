@@ -32,9 +32,11 @@ fn listener(owners: Vec<Owner>) -> Listener {
     Listener {
         addr: Ipv4Addr::LOCALHOST.into(),
         port: 8080,
+        protocol: troll_core::Protocol::Tcp,
         inode: 123,
         uid: CURRENT_UID,
         owners,
+        container: None,
     }
 }
 

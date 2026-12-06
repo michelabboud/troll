@@ -6,8 +6,8 @@ use std::{
 
 use time::{OffsetDateTime, SignedDuration};
 use troll_core::{
-    ClaimRequest, Lease, LeaseGroupRequest, LeaseRequest, Registry, Released, SystemClock,
-    component_env_name,
+    ClaimRequest, Lease, LeaseGroupRequest, LeaseRequest, Protocol, Registry, Released,
+    SystemClock, component_env_name,
 };
 
 use crate::{
@@ -15,11 +15,11 @@ use crate::{
     error::CliError,
     output::{
         self, ClaimOutput, LeaseGroupChangeOutput, LeaseGroupOutput, LeaseIdentity, LeaseOutput,
-        ReleaseOutput, ReleasedEntry, SCHEMA, SweepOutput, TaggedLease,
+        ReleaseOutput, ReleasedEntry, SCHEMA, SweepOutput, TaggedLease, format_port,
     },
 };
 
-use super::{Context, inspect::allocation_snapshot};
+use super::{Context, inspect::allocation_snapshot_proto};
 
 pub(super) fn holder() -> String {
     env::var("TROLL_HOLDER")
@@ -33,6 +33,7 @@ pub(super) fn holder() -> String {
 pub(crate) fn build_claim(context: &Context, args: ClaimArgs) -> Result<ClaimOutput, CliError> {
     let request = ClaimRequest {
         port: args.port,
+        protocol: args.proto.into(),
         bind: args.bind,
         project: args.project,
         service: args.service,
@@ -59,7 +60,9 @@ pub(super) fn claim(context: &Context, args: ClaimArgs, json: bool) -> Result<()
         writeln!(
             out,
             "Claimed port {} ({}) for {}.",
-            entry.port, entry.bind, entry.project
+            format_port(entry.port, entry.protocol),
+            entry.bind,
+            entry.project
         )?;
         Ok(())
     })
@@ -67,6 +70,7 @@ pub(super) fn claim(context: &Context, args: ClaimArgs, json: bool) -> Result<()
 
 fn lease_request(args: LeaseArgs) -> LeaseRequest {
     LeaseRequest {
+        protocol: args.proto.into(),
         project: args.project,
         purpose: args.purpose,
         holder: holder(),
@@ -103,10 +107,11 @@ pub(crate) fn build_lease_group(
     let policy = context.config.policy_for_pool(args.pool.as_deref())?;
     let probe = context.probe()?;
     context.ensure_registry_home()?;
+    let protocol: Protocol = args.proto.into();
     let result = troll_core::lease_group(
         &context.store,
         &policy,
-        &|| allocation_snapshot(probe),
+        &|| allocation_snapshot_proto(probe, protocol),
         &SystemClock,
         LeaseGroupRequest {
             lease: lease_request(args),
@@ -154,15 +159,17 @@ pub(super) fn lease(
 pub(crate) fn build_renew(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     duration: Option<SignedDuration>,
     expected_leased_at: Option<OffsetDateTime>,
 ) -> Result<LeaseOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry = troll_core::renew(
+    let entry = troll_core::renew_proto(
         &context.store,
         &context.config.policy,
         &SystemClock,
         port,
+        protocol,
         None,
         duration,
         expected_leased_at,
@@ -218,10 +225,15 @@ pub(super) fn renew(
         });
     }
     let port = target.port.expect("clap requires a port or group");
-    let result = build_renew(context, port, duration, target.leased_at)?;
+    let protocol: Protocol = target.proto.unwrap_or_default().into();
+    let result = build_renew(context, port, protocol, duration, target.leased_at)?;
     output::write(json, &result, |out| {
         let expiry = output::timestamp(result.lease.entry.expires_at)?;
-        writeln!(out, "Renewed lease on port {port} until {expiry}.")?;
+        writeln!(
+            out,
+            "Renewed lease on port {} until {expiry}.",
+            format_port(port, protocol)
+        )?;
         Ok(())
     })
 }
@@ -229,10 +241,12 @@ pub(super) fn renew(
 pub(crate) fn build_release(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     force_shared: bool,
 ) -> Result<ReleaseOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry = match troll_core::release(&context.store, port, None, force_shared)? {
+    let entry = match troll_core::release_proto(&context.store, port, protocol, None, force_shared)?
+    {
         Released::Permanent(entry) => ReleasedEntry::Permanent(entry),
         Released::Lease(entry) => ReleasedEntry::Lease(entry),
     };
@@ -245,11 +259,18 @@ pub(crate) fn build_release(
 pub(crate) fn build_release_claim(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     force_shared: bool,
     expected_tag: Option<&str>,
 ) -> Result<ReleaseOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry = troll_core::release_claim(&context.store, port, force_shared, expected_tag)?;
+    let entry = troll_core::release_claim_proto(
+        &context.store,
+        port,
+        protocol,
+        force_shared,
+        expected_tag,
+    )?;
     Ok(ReleaseOutput {
         schema: SCHEMA,
         entry: ReleasedEntry::Permanent(entry),
@@ -259,12 +280,19 @@ pub(crate) fn build_release_claim(
 pub(crate) fn build_release_lease(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     expected_leased_at: Option<OffsetDateTime>,
     expected_tag: Option<&str>,
 ) -> Result<ReleaseOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry =
-        troll_core::release_lease(&context.store, port, None, expected_leased_at, expected_tag)?;
+    let entry = troll_core::release_lease_proto(
+        &context.store,
+        port,
+        protocol,
+        None,
+        expected_leased_at,
+        expected_tag,
+    )?;
     Ok(ReleaseOutput {
         schema: SCHEMA,
         entry: ReleasedEntry::Lease(entry),
@@ -313,24 +341,29 @@ pub(super) fn release(
         });
     }
     let port = target.port.expect("clap requires a port or group");
+    let protocol: Protocol = target.proto.unwrap_or_default().into();
     let result = if let Some(tag) = if_tag.as_deref() {
-        build_release_claim(context, port, force_shared, Some(tag))?
+        build_release_claim(context, port, protocol, force_shared, Some(tag))?
     } else if let Some(leased_at) = target.leased_at {
-        build_release_lease(context, port, Some(leased_at), None)?
+        build_release_lease(context, port, protocol, Some(leased_at), None)?
     } else {
-        build_release(context, port, force_shared)?
+        build_release(context, port, protocol, force_shared)?
     };
     output::write(json, &result, |out| {
         match &result.entry {
             ReleasedEntry::Permanent(entry) => writeln!(
                 out,
-                "Released claim on port {port} ({}) for {}.",
-                entry.bind, entry.project
+                "Released claim on port {} ({}) for {}.",
+                format_port(port, protocol),
+                entry.bind,
+                entry.project
             )?,
             ReleasedEntry::Lease(entry) => writeln!(
                 out,
-                "Released lease on port {port} ({}) for {}.",
-                entry.bind, entry.project
+                "Released lease on port {} ({}) for {}.",
+                format_port(port, protocol),
+                entry.bind,
+                entry.project
             )?,
         }
         Ok(())
@@ -395,7 +428,13 @@ pub(super) fn sweep(context: &Context, dry_run: bool, json: bool) -> Result<(), 
 fn report_ports(out: &mut dyn Write, label: &str, leases: &[Lease]) -> Result<(), CliError> {
     writeln!(out, "{label} ({})", leases.len())?;
     for entry in leases {
-        writeln!(out, "  {}  {}  {}", entry.port, entry.bind, entry.project)?;
+        writeln!(
+            out,
+            "  {}  {}  {}",
+            format_port(entry.port, entry.protocol),
+            entry.bind,
+            entry.project
+        )?;
     }
     Ok(())
 }

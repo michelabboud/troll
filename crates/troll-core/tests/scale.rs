@@ -138,12 +138,14 @@ fn sample_registry(leased_at: OffsetDateTime) -> Registry {
             label: "well-known".into(),
             reason: Some("Well-known ports".into()),
             ports: vec!["0-1023".into()],
+            protocol: None,
             enabled: true,
         },
         Zone {
             label: "maintenance".into(),
             reason: None,
             ports: vec!["24000-24099".into()],
+            protocol: None,
             enabled: false,
         },
     ];
@@ -153,6 +155,7 @@ fn sample_registry(leased_at: OffsetDateTime) -> Registry {
 fn sample_claim(port: u16, project: String, service: &str, role: Role, claimed: Date) -> Permanent {
     Permanent {
         port,
+        protocol: troll_core::Protocol::Tcp,
         bind: DEFAULT_BIND,
         project,
         service: service.into(),
@@ -169,6 +172,7 @@ fn sample_claim(port: u16, project: String, service: &str, role: Role, claimed: 
 fn sample_lease(port: u16, project: String, leased_at: OffsetDateTime) -> Lease {
     Lease {
         port,
+        protocol: troll_core::Protocol::Tcp,
         bind: DEFAULT_BIND,
         project,
         purpose: "preview".into(),

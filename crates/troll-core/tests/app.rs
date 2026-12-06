@@ -67,6 +67,7 @@ fn request(app: &str, components: &[&str]) -> AppRequest {
 fn claim_request(app: &str, port: u16) -> ClaimRequest {
     ClaimRequest {
         port,
+        protocol: troll_core::Protocol::Tcp,
         project: app.into(),
         service: "existing".into(),
         claimed_by: "test-agent".into(),
@@ -183,6 +184,7 @@ fn allocation_skips_claims_leases_listeners_and_enabled_zones_and_falls_back() {
         &Listeners::default(),
         &FixedClock,
         LeaseRequest {
+            protocol: troll_core::Protocol::Tcp,
             project: "other".into(),
             purpose: "fixture".into(),
             holder: "test-agent".into(),
@@ -199,12 +201,14 @@ fn allocation_skips_claims_leases_listeners_and_enabled_zones_and_falls_back() {
                     label: "enabled".into(),
                     reason: None,
                     ports: vec!["10006-10007".into()],
+                    protocol: None,
                     enabled: true,
                 },
                 Zone {
                     label: "disabled".into(),
                     reason: None,
                     ports: vec!["10002".into()],
+                    protocol: None,
                     enabled: false,
                 },
             ];
@@ -283,6 +287,7 @@ fn pins_name_the_enabled_zone_and_can_register_listening_ports_outside_the_range
                 label: "protected".into(),
                 reason: None,
                 ports: vec!["8100".into()],
+                protocol: None,
                 enabled: true,
             });
             Ok(())
@@ -592,6 +597,7 @@ fn parses_component_specs_and_rejects_invalid_or_duplicate_components() {
             ComponentSpec {
                 name: name.into(),
                 role,
+                protocol: troll_core::Protocol::Tcp,
                 pinned_port: None,
             }
         );

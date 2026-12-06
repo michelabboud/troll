@@ -16,11 +16,12 @@ use clap::ValueEnum;
 use serde::{Deserialize, Deserializer, Serialize};
 use time::{OffsetDateTime, SignedDuration};
 use tokio::task::spawn_blocking;
-use troll_core::{Role, Zone, ZoneChanges, parse_duration};
+use troll_core::{Protocol, Role, Zone, ZoneChanges, parse_duration};
 
 use crate::{
     cli::{
-        AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, RoleArg, WebArgs, WebScheme,
+        AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, ProtoFilterArg, ProtocolArg,
+        RoleArg, WebArgs, WebScheme,
     },
     commands::{
         Context, app, edit, history, inspect, list, registry,
@@ -298,9 +299,15 @@ struct HealthOutput {
 }
 
 async fn ports(State(context): State<Arc<Context>>, uri: Uri) -> Result<Response, ApiError> {
-    let (kind, role) = list_filters(uri.query())?;
+    let (kind, role, proto, include_ephemeral_udp) = list_filters(uri.query())?;
     let result = blocking(context, move |context| {
-        inspect::build_list(context, kind.map(Into::into), role.map(Into::into))
+        inspect::build_list(
+            context,
+            kind.map(Into::into),
+            role.map(Into::into),
+            proto.and_then(ProtoFilterArg::into_option),
+            include_ephemeral_udp,
+        )
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -309,22 +316,38 @@ async fn ports(State(context): State<Arc<Context>>, uri: Uri) -> Result<Response
 async fn check(
     State(context): State<Arc<Context>>,
     port: Result<Path<u16>, PathRejection>,
+    uri: Uri,
 ) -> Result<Response, ApiError> {
     let port = path_port(port)?;
+    let protocol = proto_query(uri.query())?;
     let result = blocking(context, move |context| {
-        inspect::build_tagged_check(context, port)
+        inspect::build_tagged_check(context, port, protocol)
     })
     .await?;
     reply(StatusCode::OK, result)
 }
 
-async fn drift(State(context): State<Arc<Context>>) -> Result<Response, ApiError> {
-    let result = blocking(context, |context| list::build_drift(context, None, None)).await?;
+async fn drift(State(context): State<Arc<Context>>, uri: Uri) -> Result<Response, ApiError> {
+    let (kind, role, proto, include_ephemeral_udp) = list_filters(uri.query())?;
+    let result = blocking(context, move |context| {
+        list::build_drift(
+            context,
+            kind.map(Into::into),
+            role.map(Into::into),
+            proto.and_then(ProtoFilterArg::into_option),
+            include_ephemeral_udp,
+        )
+    })
+    .await?;
     reply(StatusCode::OK, result)
 }
 
-async fn snapshot(State(context): State<Arc<Context>>) -> Result<Response, ApiError> {
-    let result = blocking(context, inspect::build_snapshot).await?;
+async fn snapshot(State(context): State<Arc<Context>>, uri: Uri) -> Result<Response, ApiError> {
+    let (_, _, _, include_ephemeral_udp) = list_filters(uri.query())?;
+    let result = blocking(context, move |context| {
+        inspect::build_snapshot(context, include_ephemeral_udp)
+    })
+    .await?;
     reply(StatusCode::OK, result)
 }
 
@@ -349,6 +372,8 @@ async fn history_restore(
 #[serde(deny_unknown_fields)]
 struct ClaimBody {
     port: NonZeroU16,
+    #[serde(default)]
+    protocol: Protocol,
     project: String,
     service: String,
     bind: Option<IpAddr>,
@@ -368,6 +393,7 @@ async fn claim(
     let body = json_body(body)?;
     let args = ClaimArgs {
         port: body.port.get(),
+        proto: body.protocol.into(),
         project: body.project,
         service: body.service,
         bind: body.bind,
@@ -414,11 +440,13 @@ struct ClaimEditBody {
 async fn edit_claim(
     State(context): State<Arc<Context>>,
     port: Result<Path<u16>, PathRejection>,
+    uri: Uri,
     headers: HeaderMap,
     body: Result<Json<JsonObject<ClaimEditBody>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let tag = if_match(&headers)?;
     let port = path_port(port)?;
+    let protocol = proto_query(uri.query())?;
     let body = json_body(body)?;
     let args = EditArgs {
         tag: None,
@@ -438,7 +466,7 @@ async fn edit_claim(
         no_component: body.no_component,
     };
     let result = blocking(context, move |context| {
-        edit::build_edit(context, port, Some(&tag), args.try_into()?)
+        edit::build_edit(context, port, protocol, Some(&tag), args.try_into()?)
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -452,9 +480,9 @@ async fn release_claim(
 ) -> Result<Response, ApiError> {
     let tag = optional_if_match(&headers)?;
     let port = path_port(port)?;
-    let force_shared = force_shared(uri.query())?;
+    let (force_shared, protocol) = release_claim_query(uri.query())?;
     let result = blocking(context, move |context| {
-        registry::build_release_claim(context, port, force_shared, tag.as_deref())
+        registry::build_release_claim(context, port, protocol, force_shared, tag.as_deref())
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -463,6 +491,8 @@ async fn release_claim(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LeaseBody {
+    #[serde(default)]
+    protocol: Protocol,
     project: String,
     purpose: String,
     duration: Option<String>,
@@ -478,6 +508,7 @@ async fn lease(
 ) -> Result<Response, ApiError> {
     let body = json_body(body)?;
     let args = LeaseArgs {
+        proto: body.protocol.into(),
         project: body.project,
         purpose: body.purpose,
         duration: duration(body.duration.as_deref())?,
@@ -506,15 +537,17 @@ struct LeaseEditBody {
 async fn edit_lease(
     State(context): State<Arc<Context>>,
     port: Result<Path<u16>, PathRejection>,
+    uri: Uri,
     headers: HeaderMap,
     body: Result<Json<JsonObject<LeaseEditBody>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let tag = if_match(&headers)?;
     let port = path_port(port)?;
+    let protocol = proto_query(uri.query())?;
     let body = json_body(body)?;
     let duration = duration(body.duration.as_deref())?;
     let result = blocking(context, move |context| {
-        edit::build_lease_edit(context, port, Some(&tag), body.purpose, duration)
+        edit::build_lease_edit(context, port, protocol, Some(&tag), body.purpose, duration)
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -523,6 +556,8 @@ async fn edit_lease(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenewBody {
+    #[serde(default)]
+    protocol: Option<Protocol>,
     duration: Option<String>,
     #[serde(default, deserialize_with = "deserialize_leased_at")]
     leased_at: Option<OffsetDateTime>,
@@ -531,13 +566,16 @@ struct RenewBody {
 async fn renew(
     State(context): State<Arc<Context>>,
     port: Result<Path<u16>, PathRejection>,
+    uri: Uri,
     body: Result<Json<JsonObject<RenewBody>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let port = path_port(port)?;
+    let query_proto = proto_query(uri.query())?;
     let body = json_body(body)?;
+    let protocol = body.protocol.unwrap_or(query_proto);
     let duration = duration(body.duration.as_deref())?;
     let result = blocking(context, move |context| {
-        registry::build_renew(context, port, duration, body.leased_at)
+        registry::build_renew(context, port, protocol, duration, body.leased_at)
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -551,9 +589,9 @@ async fn release(
 ) -> Result<Response, ApiError> {
     let tag = optional_if_match(&headers)?;
     let port = path_port(port)?;
-    let leased_at = release_leased_at(uri.query())?;
+    let (leased_at, protocol) = release_lease_query(uri.query())?;
     let result = blocking(context, move |context| {
-        registry::build_release_lease(context, port, leased_at, tag.as_deref())
+        registry::build_release_lease(context, port, protocol, leased_at, tag.as_deref())
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -593,12 +631,94 @@ async fn release_group(
     reply(StatusCode::OK, result)
 }
 
+#[cfg(test)]
 fn release_leased_at(query: Option<&str>) -> Result<Option<OffsetDateTime>, ApiError> {
-    release_query(query, "leased_at")?
-        .as_deref()
-        .map(parse_leased_at)
-        .transpose()
-        .map_err(ApiError::bad_request)
+    release_lease_query(query).map(|(leased_at, _)| leased_at)
+}
+
+fn release_lease_query(
+    query: Option<&str>,
+) -> Result<(Option<OffsetDateTime>, Protocol), ApiError> {
+    let mut leased_at = None;
+    let mut proto = None;
+    for field in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|field| !field.is_empty())
+    {
+        let (name, value) = field.split_once('=').unwrap_or((field, ""));
+        match decode_query(name)?.as_str() {
+            "leased_at" if leased_at.is_none() => {
+                leased_at =
+                    Some(parse_leased_at(&decode_query(value)?).map_err(ApiError::bad_request)?);
+            }
+            "proto" | "protocol" if proto.is_none() => {
+                proto = Some(parse_proto_arg(&decode_query(value)?)?);
+            }
+            _ => {
+                return Err(ApiError::bad_request(
+                    "unknown or repeated release query field",
+                ));
+            }
+        }
+    }
+    Ok((leased_at, proto.unwrap_or(Protocol::Tcp)))
+}
+
+fn release_claim_query(query: Option<&str>) -> Result<(bool, Protocol), ApiError> {
+    let mut force = None;
+    let mut proto = None;
+    for field in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|field| !field.is_empty())
+    {
+        let (name, value) = field.split_once('=').unwrap_or((field, ""));
+        match decode_query(name)?.as_str() {
+            "force_shared" if force.is_none() => {
+                force =
+                    Some(decode_query(value)?.parse::<bool>().map_err(|_| {
+                        ApiError::bad_request("force_shared must be true or false")
+                    })?);
+            }
+            "proto" | "protocol" if proto.is_none() => {
+                proto = Some(parse_proto_arg(&decode_query(value)?)?);
+            }
+            _ => {
+                return Err(ApiError::bad_request(
+                    "unknown or repeated release query field",
+                ));
+            }
+        }
+    }
+    Ok((force.unwrap_or(false), proto.unwrap_or(Protocol::Tcp)))
+}
+
+fn proto_query(query: Option<&str>) -> Result<Protocol, ApiError> {
+    let mut proto = None;
+    for field in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|field| !field.is_empty())
+    {
+        let (name, value) = field.split_once('=').unwrap_or((field, ""));
+        match decode_query(name)?.as_str() {
+            "proto" | "protocol" => {
+                if proto.is_some() {
+                    return Err(ApiError::bad_request("repeated proto query field"));
+                }
+                proto = Some(parse_proto_arg(&decode_query(value)?)?);
+            }
+            _ => {}
+        }
+    }
+    Ok(proto.unwrap_or(Protocol::Tcp))
+}
+
+fn parse_proto_arg(value: &str) -> Result<Protocol, ApiError> {
+    ProtocolArg::from_str(value, false)
+        .map(Into::into)
+        .map_err(|_| ApiError::bad_request("proto must be tcp or udp"))
 }
 
 fn release_query(query: Option<&str>, expected: &str) -> Result<Option<String>, ApiError> {
@@ -629,6 +749,7 @@ struct ZoneBody {
     label: String,
     reason: Option<String>,
     ports: Vec<String>,
+    protocol: Option<Protocol>,
     enabled: Option<bool>,
 }
 
@@ -641,10 +762,17 @@ async fn add_zone(
         label: body.label,
         reason: body.reason,
         ports: body.ports,
+        protocol: body.protocol,
         enabled: body.enabled.unwrap_or(true),
     };
     let result = blocking(context, move |context| zone::build_zone_add(context, zone)).await?;
     reply(StatusCode::CREATED, result)
+}
+
+fn deserialize_nullable_protocol<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<Protocol>>, D::Error> {
+    Option::<Protocol>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -653,6 +781,8 @@ struct ZoneEditBody {
     #[serde(default, deserialize_with = "edit::deserialize_nullable_string")]
     reason: Option<Option<String>>,
     ports: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_protocol")]
+    protocol: Option<Option<Protocol>>,
     enabled: Option<bool>,
 }
 
@@ -668,6 +798,7 @@ async fn edit_zone(
     let changes = ZoneChanges {
         reason: body.reason,
         ports: body.ports,
+        protocol: body.protocol,
     };
     let result = blocking(context, move |context| {
         zone::build_zone_edit_if_match(context, &label, &tag, changes, body.enabled)
@@ -936,9 +1067,18 @@ fn duration(input: Option<&str>) -> Result<Option<SignedDuration>, ApiError> {
         .map_err(|error| ApiError::bad_request(format!("invalid duration: {error}")))
 }
 
-fn list_filters(query: Option<&str>) -> Result<(Option<KindArg>, Option<RoleArg>), ApiError> {
+type ListFilterTuple = (
+    Option<KindArg>,
+    Option<RoleArg>,
+    Option<ProtoFilterArg>,
+    bool,
+);
+
+fn list_filters(query: Option<&str>) -> Result<ListFilterTuple, ApiError> {
     let mut kind = None;
     let mut role = None;
+    let mut proto = None;
+    let mut include_ephemeral_udp = None;
     for field in query
         .unwrap_or_default()
         .split('&')
@@ -959,6 +1099,18 @@ fn list_filters(query: Option<&str>) -> Result<(Option<KindArg>, Option<RoleArg>
                         .map_err(|_| ApiError::bad_request("role must be app or service"))?,
                 );
             }
+            "proto" | "protocol" if proto.is_none() => {
+                proto = Some(
+                    ProtoFilterArg::from_str(&decode_query(value)?, false)
+                        .map_err(|_| ApiError::bad_request("proto must be all, tcp or udp"))?,
+                );
+            }
+            "include_ephemeral_udp" if include_ephemeral_udp.is_none() => {
+                include_ephemeral_udp =
+                    Some(decode_query(value)?.parse::<bool>().map_err(|_| {
+                        ApiError::bad_request("include_ephemeral_udp must be true or false")
+                    })?);
+            }
             _ => {
                 return Err(ApiError::bad_request(
                     "unknown or repeated list query field",
@@ -966,7 +1118,7 @@ fn list_filters(query: Option<&str>) -> Result<(Option<KindArg>, Option<RoleArg>
             }
         }
     }
-    Ok((kind, role))
+    Ok((kind, role, proto, include_ephemeral_udp.unwrap_or(false)))
 }
 
 fn decode_query(input: &str) -> Result<String, ApiError> {
@@ -2391,6 +2543,7 @@ mod tests {
         let store = crate::platform::open_store(fixture.path());
         let lease = |port| Lease {
             port,
+            protocol: Protocol::Tcp,
             bind: troll_core::DEFAULT_BIND,
             project: "demo".into(),
             purpose: "preview".into(),
@@ -2943,9 +3096,14 @@ mod tests {
 
     #[test]
     fn list_query_uses_cli_filter_values() {
-        let (kind, role) = list_filters(Some("kind=third%2Dparty&role=%73ervice")).unwrap();
+        let (kind, role, proto, include_ephemeral_udp) = list_filters(Some(
+            "kind=third%2Dparty&role=%73ervice&proto=udp&include_ephemeral_udp=true",
+        ))
+        .unwrap();
         assert!(matches!(kind, Some(KindArg::ThirdParty)));
         assert!(matches!(role, Some(RoleArg::Service)));
+        assert!(matches!(proto, Some(ProtoFilterArg::Udp)));
+        assert!(include_ephemeral_udp);
         for query in [
             "kind=unknown",
             "role=invalid",

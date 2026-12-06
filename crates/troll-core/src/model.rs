@@ -1,11 +1,66 @@
-use std::net::{IpAddr, Ipv4Addr};
+use std::{
+    fmt,
+    net::{IpAddr, Ipv4Addr},
+    str::FromStr,
+};
 
 use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
+pub(crate) const SCHEMA_VERSION_2: u32 = 2;
 pub(crate) const LEGACY_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_BIND: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+/// Transport protocol for a port allocation or zone.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Tcp,
+    Udp,
+}
+
+impl Protocol {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+        }
+    }
+
+    pub const fn is_tcp(&self) -> bool {
+        matches!(self, Self::Tcp)
+    }
+
+    pub const fn is_udp(&self) -> bool {
+        matches!(self, Self::Udp)
+    }
+}
+
+impl fmt::Display for Protocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Protocol {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if value.eq_ignore_ascii_case("tcp") {
+            Ok(Self::Tcp)
+        } else if value.eq_ignore_ascii_case("udp") {
+            Ok(Self::Udp)
+        } else {
+            Err(format!(
+                "invalid protocol {value:?}, expected \"tcp\" or \"udp\""
+            ))
+        }
+    }
+}
 
 /// Persisted allocations and zone policy. Ephemeral ports are allocated by the OS.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -32,14 +87,14 @@ impl Default for Registry {
 }
 
 impl Registry {
-    pub(crate) fn allocations(&self) -> impl Iterator<Item = (u16, &str)> {
+    pub(crate) fn allocations(&self) -> impl Iterator<Item = (u16, Protocol, &str)> {
         self.permanent
             .iter()
-            .map(|entry| (entry.port, entry.project.as_str()))
+            .map(|entry| (entry.port, entry.protocol, entry.project.as_str()))
             .chain(
                 self.lease
                     .iter()
-                    .map(|entry| (entry.port, entry.project.as_str())),
+                    .map(|entry| (entry.port, entry.protocol, entry.project.as_str())),
             )
     }
 }
@@ -48,6 +103,8 @@ impl Registry {
 #[serde(deny_unknown_fields)]
 pub struct Permanent {
     pub port: u16,
+    #[serde(default, skip_serializing_if = "Protocol::is_tcp")]
+    pub protocol: Protocol,
     #[serde(default = "default_bind")]
     pub bind: IpAddr,
     pub project: String,
@@ -97,6 +154,8 @@ pub enum Role {
 #[serde(deny_unknown_fields)]
 pub struct Lease {
     pub port: u16,
+    #[serde(default, skip_serializing_if = "Protocol::is_tcp")]
+    pub protocol: Protocol,
     #[serde(default = "default_bind")]
     pub bind: IpAddr,
     pub project: String,
@@ -121,6 +180,8 @@ pub struct Zone {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub ports: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<Protocol>,
     pub enabled: bool,
 }
 

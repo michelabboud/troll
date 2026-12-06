@@ -501,6 +501,7 @@ mod tests {
             .update::<_, OperationError>(|registry| {
                 registry.lease.push(Lease {
                     port: 20000,
+                    protocol: troll_core::Protocol::Tcp,
                     bind: DEFAULT_BIND,
                     project: "test".into(),
                     purpose: "test".into(),

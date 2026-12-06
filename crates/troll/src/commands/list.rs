@@ -1,33 +1,54 @@
 use time::OffsetDateTime;
-use troll_core::{Role, SilentEntry, drift};
+use troll_core::{Protocol, Role, SilentEntry, drift_with_protocols};
 use troll_probe::{Kind, ListenerProbe};
 
 use super::{Context, inspect};
 use crate::{
     error::CliError,
-    output::{self, DriftOutput, SCHEMA, TaggedSilentEntry},
+    output::{self, DriftOutput, SCHEMA, TaggedSilentEntry, format_port},
 };
 
 pub(crate) fn build_drift(
     context: &Context,
     kind: Option<Kind>,
     role: Option<Role>,
+    protocol: Option<Protocol>,
+    include_ephemeral_udp: bool,
 ) -> Result<DriftOutput, CliError> {
     let registry = context.store.load()?;
     let probe = context.probe()?;
     let scan = probe.report()?;
-    let listeners = inspect::observe(context, probe, scan.listeners, None)?;
-    let pairs: Vec<_> = listeners.iter().map(|s| (s.port, s.bind)).collect();
-    let mut report = drift(&registry, &pairs, OffsetDateTime::now_utc());
+    let listeners = inspect::observe(context, probe, scan.listeners, None, protocol)?;
+    let sockets: Vec<_> = listeners
+        .iter()
+        .map(|s| (s.port, s.protocol, s.bind))
+        .collect();
+    let mut report = drift_with_protocols(&registry, &sockets, OffsetDateTime::now_utc());
     report.claimed_silent.retain(|entry| match entry {
-        SilentEntry::Permanent(e) => role.is_none_or(|r| r == e.role),
-        SilentEntry::Lease(_) => true,
+        SilentEntry::Permanent(e) => {
+            protocol.is_none_or(|p| p == e.protocol) && role.is_none_or(|r| r == e.role)
+        }
+        SilentEntry::Lease(e) => protocol.is_none_or(|p| p == e.protocol),
     });
+    report
+        .leases_expiring
+        .retain(|e| protocol.is_none_or(|p| p == e.protocol));
+    report
+        .zone_conflicts
+        .retain(|c| protocol.is_none_or(|p| p == c.protocol));
     let unclaimed = listeners
         .into_iter()
         .filter(|s| {
-            report.listening_unclaimed.contains(&(s.port, s.bind))
+            report
+                .listening_unclaimed_sockets
+                .contains(&(s.port, s.protocol, s.bind))
                 && kind.is_none_or(|k| k == s.kind)
+                && !inspect::hide_ephemeral_udp(
+                    s.port,
+                    s.protocol,
+                    context.ephemeral_range.as_ref(),
+                    include_ephemeral_udp,
+                )
         })
         .collect::<Vec<_>>();
     let mut counts = report.counts();
@@ -48,10 +69,12 @@ pub(super) fn run(
     context: &Context,
     kind: Option<Kind>,
     role: Option<Role>,
+    protocol: Option<Protocol>,
+    include_ephemeral_udp: bool,
     json: bool,
     style: crate::style::Style,
 ) -> Result<(), CliError> {
-    let result = build_drift(context, kind, role)?;
+    let result = build_drift(context, kind, role, protocol, include_ephemeral_udp)?;
     output::write(json, &result, |out| {
         output::write_listener_scan_warning(out, result.skipped_rows)?;
         writeln!(out, "{}", style.heading("Listening but unclaimed"))?;
@@ -59,7 +82,7 @@ pub(super) fn run(
             writeln!(
                 out,
                 "  {} {} ({})",
-                style.accent(&s.port.to_string()),
+                style.accent(&format_port(s.port, s.protocol)),
                 style.dim(&s.bind.to_string()),
                 output::kind_name(s.kind)
             )?;
@@ -72,7 +95,7 @@ pub(super) fn run(
                     write!(
                         out,
                         "  {} {} {} (permanent)  {}",
-                        style.accent(&e.port.to_string()),
+                        style.accent(&format_port(e.port, e.protocol)),
                         style.dim(&e.bind.to_string()),
                         crate::style::display(&e.project),
                         style.dim(&format!("tag {}", claim.tag))
@@ -87,7 +110,7 @@ pub(super) fn run(
                     writeln!(
                         out,
                         "  {} {} {} (lease)  {}",
-                        style.accent(&e.port.to_string()),
+                        style.accent(&format_port(e.port, e.protocol)),
                         style.dim(&e.bind.to_string()),
                         crate::style::display(&e.project),
                         style.dim(&format!("tag {}", lease.tag))
@@ -101,7 +124,7 @@ pub(super) fn run(
             writeln!(
                 out,
                 "  {} {} {} until {}  {}",
-                style.accent(&e.port.to_string()),
+                style.accent(&format_port(e.port, e.protocol)),
                 style.dim(&e.bind.to_string()),
                 crate::style::display(&e.project),
                 output::timestamp(e.expires_at)?,

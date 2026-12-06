@@ -12,15 +12,15 @@ Read-only operating-system listener, port-range, and process-classification libr
 
 Each OS backend lives in a dedicated module behind a platform-selected `SystemProbe`:
 
-- **Linux (`linux.rs`):** reads `/proc/net/tcp*`, matches socket inodes to visible process file descriptors, and reads `/proc/<pid>/stat`, `/proc/<pid>/cgroup`, `/proc/sys/net/ipv4/ip_local_port_range`, and `/proc/sys/kernel/random/boot_id`.
-- **macOS (`macos.rs` + `macos_parse.rs`):** queries `lsof` (TCP listeners, `cwd`, and `exe`), `sysctl` (`net.inet.ip.portrange.*`, `kern.bootsessionuuid`), `ps -o lstart=`, and `id -u`.
-- **Windows (`windows.rs` + `windows_parse.rs`):** queries `netstat -ano -p TCP`/`TCPv6`, `netsh` dynamic and excluded TCP port ranges (Hyper-V / WinNAT blocks), and PowerShell CIM (`Win32_Process`, `Win32_OperatingSystem`) with `CREATE_NO_WINDOW`.
+- **Linux (`linux.rs`):** reads `/proc/net/tcp*` and `/proc/net/udp*`, matches socket inodes to visible process file descriptors, and reads `/proc/<pid>/stat`, `/proc/<pid>/cgroup`, `/proc/sys/net/ipv4/ip_local_port_range`, and `/proc/sys/kernel/random/boot_id`.
+- **macOS (`macos.rs` + `macos_parse.rs`):** queries `lsof` (TCP & UDP listeners, `cwd`, and `exe`), `sysctl` (`net.inet.ip.portrange.*`, `kern.bootsessionuuid`), `ps -o lstart=`, and `id -u`.
+- **Windows (`windows.rs` + `windows_parse.rs`):** queries `netstat -ano -p TCP`/`TCPv6`/`UDP`/`UDPv6`, `netsh` dynamic and excluded TCP/UDP port ranges (Hyper-V / WinNAT blocks), and PowerShell CIM (`Win32_Process`, `Win32_OperatingSystem`) with `CREATE_NO_WINDOW`.
 - **Other platforms (`unsupported.rs`):** returns a structured unsupported probe error.
 
 ## Classification & passive inspection
 
 - **Owner classification (`classify.rs`):** maps listening processes to project roots (resolving linked Git worktrees to their main repository name), third-party patterns, or system ownership.
-- **Passive service inspection (`service.rs`):** identifies web UIs, databases, caches, proxies, containers, service units, and manifest/config files without active network probing or reading `.env` files or command-line arguments.
+- **Passive service & container inspection (`service.rs`, `container.rs`):** identifies web UIs, databases, caches, proxies, containers (passive read-only `docker ps` / `podman ps` attribution when container proxies are detected), service units, and manifest/config files without active network probing or reading `.env` files or command-line arguments.
 
 ## Workspace crates
 

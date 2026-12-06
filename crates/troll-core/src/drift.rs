@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use serde::Serialize;
 use time::{OffsetDateTime, SignedDuration};
 
-use crate::{Lease, Permanent, Registry, ZoneConflict, binds_overlap};
+use crate::{Lease, Permanent, Protocol, Registry, ZoneConflict, binds_overlap};
 
 /// The fixed horizon for leases needing attention.
 pub const DRIFT_EXPIRY_WINDOW: SignedDuration = SignedDuration::hours(2);
@@ -26,6 +26,7 @@ pub enum SilentEntry {
 #[derive(Clone, Debug)]
 pub struct DriftReport {
     pub listening_unclaimed: Vec<(u16, IpAddr)>,
+    pub listening_unclaimed_sockets: Vec<(u16, Protocol, IpAddr)>,
     pub claimed_silent: Vec<SilentEntry>,
     pub leases_expiring: Vec<Lease>,
     pub zone_conflicts: Vec<ZoneConflict>,
@@ -34,7 +35,7 @@ pub struct DriftReport {
 impl DriftReport {
     pub fn counts(&self) -> DriftCounts {
         DriftCounts {
-            listening_unclaimed: self.listening_unclaimed.len(),
+            listening_unclaimed: self.listening_unclaimed_sockets.len(),
             claimed_silent: self.claimed_silent.len(),
             leases_expiring: self.leases_expiring.len(),
             zone_conflicts: self.zone_conflicts.len(),
@@ -42,28 +43,50 @@ impl DriftReport {
     }
 }
 
-/// Compare observed socket addresses with the complete registry.
+/// Compare observed TCP socket addresses with the complete registry.
 pub fn drift(registry: &Registry, listeners: &[(u16, IpAddr)], now: OffsetDateTime) -> DriftReport {
-    let covers =
-        |port, bind, socket: &(u16, IpAddr)| port == socket.0 && binds_overlap(bind, socket.1);
-    let listening_unclaimed = listeners
+    let sockets: Vec<_> = listeners
+        .iter()
+        .map(|&(port, bind)| (port, Protocol::Tcp, bind))
+        .collect();
+    drift_with_protocols(registry, &sockets, now)
+}
+
+/// Compare observed TCP/UDP socket addresses with the complete registry.
+pub fn drift_with_protocols(
+    registry: &Registry,
+    listeners: &[(u16, Protocol, IpAddr)],
+    now: OffsetDateTime,
+) -> DriftReport {
+    let covers = |port, protocol, bind, socket: &(u16, Protocol, IpAddr)| {
+        port == socket.0 && protocol == socket.1 && binds_overlap(bind, socket.2)
+    };
+    let listening_unclaimed_sockets: Vec<_> = listeners
         .iter()
         .copied()
         .filter(|socket| {
             !registry
                 .permanent
                 .iter()
-                .any(|e| covers(e.port, e.bind, socket))
+                .any(|e| covers(e.port, e.protocol, e.bind, socket))
                 && !registry
                     .lease
                     .iter()
-                    .any(|e| covers(e.port, e.bind, socket))
+                    .any(|e| covers(e.port, e.protocol, e.bind, socket))
         })
+        .collect();
+    let listening_unclaimed = listening_unclaimed_sockets
+        .iter()
+        .map(|&(port, _, bind)| (port, bind))
         .collect();
     let mut claimed_silent: Vec<_> = registry
         .permanent
         .iter()
-        .filter(|e| !listeners.iter().any(|s| covers(e.port, e.bind, s)))
+        .filter(|e| {
+            !listeners
+                .iter()
+                .any(|s| covers(e.port, e.protocol, e.bind, s))
+        })
         .cloned()
         .map(SilentEntry::Permanent)
         .collect();
@@ -71,7 +94,11 @@ pub fn drift(registry: &Registry, listeners: &[(u16, IpAddr)], now: OffsetDateTi
         registry
             .lease
             .iter()
-            .filter(|e| !listeners.iter().any(|s| covers(e.port, e.bind, s)))
+            .filter(|e| {
+                !listeners
+                    .iter()
+                    .any(|s| covers(e.port, e.protocol, e.bind, s))
+            })
             .cloned()
             .map(SilentEntry::Lease),
     );
@@ -83,6 +110,7 @@ pub fn drift(registry: &Registry, listeners: &[(u16, IpAddr)], now: OffsetDateTi
         .collect();
     DriftReport {
         listening_unclaimed,
+        listening_unclaimed_sockets,
         claimed_silent,
         leases_expiring,
         zone_conflicts: registry.zone_conflicts(),
@@ -98,6 +126,7 @@ mod tests {
     fn permanent(port: u16) -> Permanent {
         Permanent {
             port,
+            protocol: Protocol::Tcp,
             bind: "127.0.0.1".parse().unwrap(),
             project: "test".into(),
             service: "web".into(),
@@ -113,6 +142,7 @@ mod tests {
     fn lease(port: u16, now: OffsetDateTime, minutes: i64) -> Lease {
         Lease {
             port,
+            protocol: Protocol::Tcp,
             bind: "127.0.0.1".parse().unwrap(),
             project: "test".into(),
             purpose: "test".into(),

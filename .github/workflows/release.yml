@@ -21,6 +21,11 @@ jobs:
             asset: x86_64-linux
             archive: tar.gz
             bin: troll
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: aarch64-linux
+            archive: tar.gz
+            bin: troll
           - os: macos-latest
             target: aarch64-apple-darwin
             asset: aarch64-macos
@@ -96,6 +101,124 @@ jobs:
           sha256sum troll-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Generate Homebrew formula and WinGet manifests
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${TAG#v}"
+          DATE="$(date -u +%Y-%m-%d)"
+          sha_of() {
+            awk -v f="$1" '$2 == f { print $1 }' dist/SHA256SUMS.txt
+          }
+          SHA_MAC_ARM="$(sha_of "troll-${TAG}-aarch64-macos.tar.gz")"
+          SHA_MAC_X64="$(sha_of "troll-${TAG}-x86_64-macos.tar.gz")"
+          SHA_LIN_X64="$(sha_of "troll-${TAG}-x86_64-linux.tar.gz")"
+          SHA_LIN_ARM="$(sha_of "troll-${TAG}-aarch64-linux.tar.gz")"
+          SHA_WIN_X64="$(sha_of "troll-${TAG}-x86_64-windows.zip" | tr 'a-f' 'A-F')"
+
+          mkdir -p packaging-out/winget
+          cat > packaging-out/troll.rb <<EOF
+          class Troll < Formula
+            desc "Port manager for one machine: claims, expiring leases, live listeners, web console, and MCP"
+            homepage "https://github.com/${REPO}"
+            version "${VER}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/${REPO}/releases/download/v#{version}/troll-v#{version}-aarch64-macos.tar.gz"
+                sha256 "${SHA_MAC_ARM}"
+              end
+              on_intel do
+                url "https://github.com/${REPO}/releases/download/v#{version}/troll-v#{version}-x86_64-macos.tar.gz"
+                sha256 "${SHA_MAC_X64}"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "https://github.com/${REPO}/releases/download/v#{version}/troll-v#{version}-aarch64-linux.tar.gz"
+                sha256 "${SHA_LIN_ARM}"
+              end
+              on_intel do
+                url "https://github.com/${REPO}/releases/download/v#{version}/troll-v#{version}-x86_64-linux.tar.gz"
+                sha256 "${SHA_LIN_X64}"
+              end
+            end
+
+            def install
+              bin.install "troll"
+            end
+
+            test do
+              assert_match "troll #{version}", shell_output("#{bin}/troll --version")
+            end
+          end
+          EOF
+
+          cat > packaging-out/winget/MichelAbboud.Troll.yaml <<EOF
+          # yaml-language-server: \$schema=https://aka.ms/winget-manifest.version.1.12.0.schema.json
+
+          PackageIdentifier: MichelAbboud.Troll
+          PackageVersion: ${VER}
+          DefaultLocale: en-US
+          ManifestType: version
+          ManifestVersion: 1.12.0
+          EOF
+
+          cat > packaging-out/winget/MichelAbboud.Troll.installer.yaml <<EOF
+          # yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+
+          PackageIdentifier: MichelAbboud.Troll
+          PackageVersion: ${VER}
+          InstallerType: zip
+          NestedInstallerType: portable
+          NestedInstallerFiles:
+            - RelativeFilePath: troll.exe
+              PortableCommandAlias: troll
+          ReleaseDate: ${DATE}
+          Installers:
+            - Architecture: x64
+              InstallerUrl: https://github.com/${REPO}/releases/download/${TAG}/troll-${TAG}-x86_64-windows.zip
+              InstallerSha256: ${SHA_WIN_X64}
+          ManifestType: installer
+          ManifestVersion: 1.12.0
+          EOF
+
+          cat > packaging-out/winget/MichelAbboud.Troll.locale.en-US.yaml <<EOF
+          # yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+
+          PackageIdentifier: MichelAbboud.Troll
+          PackageVersion: ${VER}
+          PackageLocale: en-US
+          Publisher: Michel Abboud
+          PublisherUrl: https://github.com/michelabboud
+          PublisherSupportUrl: https://github.com/${REPO}/issues
+          PackageName: troll
+          PackageUrl: https://github.com/${REPO}
+          License: MIT
+          LicenseUrl: https://github.com/${REPO}/blob/main/LICENSE
+          ShortDescription: Port manager for one machine with permanent claims, expiring leases, live listeners, web console, and MCP server
+          Tags:
+            - ports
+            - cli
+            - developer-tools
+            - mcp
+            - localhost
+          ReleaseNotesUrl: https://github.com/${REPO}/releases/tag/${TAG}
+          ManifestType: defaultLocale
+          ManifestVersion: 1.12.0
+          EOF
+
+      - name: Upload generated package manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-manifests
+          path: packaging-out/
+
       - name: Upload assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,3 +232,39 @@ jobs:
           else
             gh release create "$TAG" dist/* --repo "$REPO" --title "troll ${TAG#v}" --generate-notes
           fi
+
+  publish-crates:
+    name: Publish crates to crates.io
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Publish workspace crates in dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "CARGO_REGISTRY_TOKEN secret not configured; skipping automated crates.io publish."
+            exit 0
+          fi
+          publish_with_retry() {
+            crate="$1"
+            for attempt in 1 2 3 4 5; do
+              if cargo publish --locked -p "$crate"; then
+                return 0
+              fi
+              echo "Attempt ${attempt} for ${crate} failed; waiting for crates.io index..."
+              sleep 20
+            done
+            echo "Failed to publish ${crate}" >&2
+            exit 1
+          }
+          publish_with_retry troll-core
+          sleep 20
+          publish_with_retry troll-probe
+          sleep 20
+          publish_with_retry troll

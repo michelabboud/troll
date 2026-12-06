@@ -20,9 +20,21 @@ impl fmt::Display for ProbeError {
 
 impl std::error::Error for ProbeError {}
 
-/// Is anything listening on this TCP port on any address?
+use crate::Protocol;
+
+/// Is anything listening on this port on any address?
 pub trait ListenerCheck {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError>;
+
+    /// Is anything listening on this `(port, protocol)` on any address?
+    /// Defaults to delegating TCP to `is_listening` and reporting UDP as silent
+    /// for callers that only implement TCP probing.
+    fn is_listening_proto(&self, port: u16, protocol: Protocol) -> Result<bool, ProbeError> {
+        match protocol {
+            Protocol::Tcp => self.is_listening(port),
+            Protocol::Udp => Ok(false),
+        }
+    }
 }
 
 /// Is this process still alive?

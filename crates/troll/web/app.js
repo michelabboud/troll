@@ -56,6 +56,7 @@ const refreshToggle = byId("refresh-toggle");
 const searchInput = byId("search-filter");
 const kindSelect = byId("kind-filter");
 const listenerSelect = byId("listener-filter");
+const protocolSelect = byId("protocol-filter");
 const driftButtons = document.querySelectorAll("#drift-filters [data-drift]");
 const registryRows = byId("registry-rows");
 const dialog = byId("action-dialog");
@@ -289,22 +290,31 @@ async function loadHistory() {
   return historyRequest;
 }
 
+function rowProtocol(row) {
+  return row?.protocol === "udp" ? "udp" : "tcp";
+}
+
+function portDisplay(row) {
+  return rowProtocol(row) === "udp" ? `${row.port}/udp` : String(row.port);
+}
+
 function rowKey(tier, row) {
   if (tier === "unregistered") return JSON.stringify([tier, row.id]);
-  return JSON.stringify([tier, row.port, row.bind, row.leased_at ?? null]);
+  return JSON.stringify([tier, row.port, rowProtocol(row), row.bind, row.leased_at ?? null]);
 }
 
 function driftKey(tier, row) {
   // The separate scans can see different sockets listening on the same endpoint.
-  if (tier === "unregistered") return JSON.stringify([tier, row.port, row.bind]);
+  if (tier === "unregistered") return JSON.stringify([tier, row.port, rowProtocol(row), row.bind]);
   return rowKey(tier, row);
 }
 
 function rowId(tier, row) {
   if (tier === "unregistered") return `unregistered-socket-${row.id}`;
   const bind = String(row.bind).replaceAll(":", "_").replaceAll(".", "-");
+  const proto = rowProtocol(row) === "udp" ? "-udp" : "";
   const suffix = tier === "lease" ? `-${row.leased_at}` : "";
-  return `${tier}-port-${row.port}-${bind}${suffix}`;
+  return `${tier}-port-${row.port}${proto}-${bind}${suffix}`;
 }
 
 function zoneKey(label) {
@@ -326,7 +336,7 @@ function groupBy(rows, field) {
 }
 
 function sortPorts(rows) {
-  return rows.sort((a, b) => a.port - b.port || a.bind.localeCompare(b.bind));
+  return rows.sort((a, b) => a.port - b.port || rowProtocol(a).localeCompare(rowProtocol(b)) || a.bind.localeCompare(b.bind));
 }
 
 function projectMembership(permanent, apps) {
@@ -352,7 +362,7 @@ function projectMembership(permanent, apps) {
 }
 
 function allocationKey(tier, row) {
-  return JSON.stringify([tier, row.port, row.project]);
+  return JSON.stringify([tier, row.port, rowProtocol(row), row.project]);
 }
 
 function zoneConflicts(zones, permanent, leases) {
@@ -408,13 +418,15 @@ function registrySnapshot(ports, drift, apps, zones) {
 // a term never matches across the end of one field and the start of the next.
 function searchFields(tier, row) {
   const listeners = tier === "unregistered" ? [row] : row.listeners;
-  const processes = listeners.flatMap(listener =>
-    listener.owners.flatMap(owner => [owner.name, owner.exe, owner.cwd, owner.unit, owner.package_name]));
+  const processes = listeners.flatMap(listener => [
+    listener.container?.name, listener.container?.image,
+    ...listener.owners.flatMap(owner => [owner.name, owner.exe, owner.cwd, owner.unit, owner.package_name]),
+  ]);
   const own = tier === "unregistered" ? [] : tier === "permanent" ?
-    [row.project, row.component, row.service, row.claimed_by] :
+    [row.project, row.component, row.service, row.claimed_by, row.container] :
     [row.project, row.component, row.purpose, row.group, row.holder];
   const detected = row.service_info ? [row.service_info.name, row.service_info.category] : [];
-  return [String(row.port), ...own, ...detected, ...processes]
+  return [String(row.port), rowProtocol(row), ...own, ...detected, ...processes]
     .filter(field => typeof field === "string" && field)
     .map(field => field.toLowerCase());
 }
@@ -428,6 +440,7 @@ function matchingRows(now) {
   const { drift, permanent, ports } = snapshot;
   const kind = kindSelect.value;
   const listener = listenerSelect.value;
+  const protocol = protocolSelect.value;
   const terms = searchTerms();
   let keys;
   if (driftFilter === "listening_unclaimed") {
@@ -449,7 +462,7 @@ function matchingRows(now) {
   const driftKeys = keys && new Set(keys);
   return {
     now,
-    filtered: Boolean(driftKeys) || kind !== "all" || listener !== "all" || terms.length > 0,
+    filtered: Boolean(driftKeys) || kind !== "all" || listener !== "all" || protocol !== "all" || terms.length > 0,
     matches(tier, row) {
       const state = tier === "unregistered" ? "listening" :
         (row.status === "listening" || row.status === "silent" ? row.status : "unknown");
@@ -458,6 +471,7 @@ function matchingRows(now) {
         if (!terms.every(term => fields.some(field => field.includes(term)))) return false;
       }
       return (!driftKeys || driftKeys.has(driftKey(tier, row))) &&
+        (protocol === "all" || rowProtocol(row) === protocol) &&
         (listener === "all" || listener === state) &&
         (kind === "all" || listenerKinds(tier === "unregistered" ? [row] : row.listeners).includes(kind));
     },
@@ -914,7 +928,7 @@ function bindNote(row) {
 }
 
 function portLabel(row) {
-  return `port ${row.port}${bindNote(row)}`;
+  return `port ${portDisplay(row)}${bindNote(row)}`;
 }
 
 function onPort(row) {
@@ -922,7 +936,11 @@ function onPort(row) {
 }
 
 function portBlock(row) {
-  return [element("span", row.port, "chip port"), element("code", row.bind, "bind")];
+  return [
+    element("span", row.port, "chip port"),
+    ...(rowProtocol(row) === "udp" ? [pill("UDP", "quiet")] : []),
+    element("code", row.bind, "bind"),
+  ];
 }
 
 function pill(label, style) {
@@ -1069,13 +1087,20 @@ function listenerFacts(tier, row, expiry) {
 }
 
 function ownerNotes(listeners) {
+  const containers = new Map();
   const owners = new Map();
   for (const listener of listeners) {
+    if (listener.container && !containers.has(listener.container.name)) {
+      containers.set(listener.container.name, listener.container);
+    }
     for (const owner of listener.owners) {
       if (owner.name || !owners.has(owner.pid)) owners.set(owner.pid, owner.name);
     }
   }
-  return [...owners].map(([pid, name]) => note([isolatedText(name || "Unknown process"), ` · PID ${pid}`]));
+  const nodes = [...containers.values()].map(c =>
+    note(["Container ", isolatedText(c.name), c.image ? ` · ${c.image}` : ""]));
+  nodes.push(...[...owners].map(([pid, name]) => note([isolatedText(name || "Unknown process"), ` · PID ${pid}`])));
+  return nodes;
 }
 
 function claimLink(entry) {
@@ -1334,14 +1359,15 @@ function revealPendingTarget() {
 function revealTarget(id) {
   const shown = node => registryRows.contains(node) && !node.closest("[hidden]");
   if (!shown(byId(id))) {
-    const filters = [driftFilter, kindSelect.value, listenerSelect.value, searchInput.value];
+    const filters = [driftFilter, kindSelect.value, listenerSelect.value, protocolSelect.value, searchInput.value];
     driftFilter = null;
     kindSelect.value = "all";
     listenerSelect.value = "all";
+    protocolSelect.value = "all";
     searchInput.value = "";
     renderRegistry();
     if (!shown(byId(id))) {
-      [driftFilter, kindSelect.value, listenerSelect.value, searchInput.value] = filters;
+      [driftFilter, kindSelect.value, listenerSelect.value, protocolSelect.value, searchInput.value] = filters;
       renderRegistry();
       return;
     }
@@ -1355,6 +1381,7 @@ function zoneEntry(zone) {
   const id = zoneId(zone);
   const status = element("div", undefined, "state-line");
   status.append(zone.enabled ? pill("Enabled", "warning") : pill("Disabled", "quiet"));
+  if (zone.protocol) status.append(pill(zone.protocol.toUpperCase(), "quiet"));
   const facts = [status];
   const conflicts = snapshot.conflictsByZone.get(zoneKey(zone.label)) ?? [];
   if (conflicts.length) {

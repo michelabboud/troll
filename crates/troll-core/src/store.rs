@@ -11,9 +11,8 @@ use std::{
 use crate::{
     Registry, SCHEMA_VERSION, StoreError, UpdateError, ValidationError,
     history::{HISTORY_SCHEMA_VERSION, HistoryFile, PendingHistory, prune_expired},
-    model::LEGACY_SCHEMA_VERSION,
     validate,
-    validate::{validate_toml_integers, validate_toml_schema_one},
+    validate::{validate_toml_integers, validate_toml_legacy_schema},
 };
 
 pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -150,7 +149,7 @@ impl Store {
         let result = change(&mut registry).map_err(UpdateError::Operation)?;
         #[cfg(test)]
         self.at_test_point(TestPoint::AfterChange);
-        if registry.schema == LEGACY_SCHEMA_VERSION {
+        if registry.schema < SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
@@ -190,7 +189,7 @@ impl Store {
         let backup = home.join(BACKUP_FILE);
         let (mut registry, previous) = self.read_current(&path, &backup)?;
         let (result, pending) = change(&mut registry).map_err(UpdateError::Operation)?;
-        if registry.schema == LEGACY_SCHEMA_VERSION {
+        if registry.schema < SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
@@ -223,7 +222,7 @@ impl Store {
         let (mut registry, previous) = self.read_current(&path, &backup)?;
         let mut history = read_history_file(&history_path)?;
         let result = change(&mut registry, &mut history).map_err(UpdateError::Operation)?;
-        if registry.schema == LEGACY_SCHEMA_VERSION {
+        if registry.schema < SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
@@ -475,11 +474,11 @@ fn entry_metadata(path: &Path) -> Result<Option<Metadata>, StoreError> {
 fn parse(path: &Path, text: &str) -> Result<Registry, StoreError> {
     let parsed = toml::from_str::<Registry>(text);
     let check_raw_keys = match &parsed {
-        Ok(registry) => registry.schema == LEGACY_SCHEMA_VERSION,
+        Ok(registry) => registry.schema < SCHEMA_VERSION,
         Err(_) => true,
     };
     if check_raw_keys && let Ok(document) = toml::from_str::<toml::Table>(text) {
-        validate_toml_schema_one(&document).map_err(|source| validation_error(path, source))?;
+        validate_toml_legacy_schema(&document).map_err(|source| validation_error(path, source))?;
         // Recover schema and integer diagnostics that strict decoding can mask.
         if parsed.is_err() {
             validate_toml_integers(&document).map_err(|source| validation_error(path, source))?;

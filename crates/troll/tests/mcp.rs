@@ -442,6 +442,7 @@ fn nested_object_schemas_match_the_original_bytes() {
     let claim =
         json!({"$ref": "#/$defs/ReleaseClaimInput", "description": "Release a permanent claim."});
     let release_defs = json!({
+        "ProtocolArg": {"enum": ["tcp", "udp"], "type": "string"},
         "ReleaseClaimInput": {
             "additionalProperties": false,
             "properties": {
@@ -451,6 +452,10 @@ fn nested_object_schemas_match_the_original_bytes() {
                     "type": "boolean"
                 },
                 "port": {"format": "uint16", "maximum": 65535, "minimum": 1, "type": "integer"},
+                "protocol": {
+                    "anyOf": [{"$ref": "#/$defs/ProtocolArg"}, {"type": "null"}],
+                    "description": "Transport protocol (\"tcp\" or \"udp\"). Defaults to \"tcp\"."
+                },
                 "tag": {
                     "description": "Optional tag returned by troll_check for the confirmed claim.",
                     "type": ["string", "null"]
@@ -461,28 +466,35 @@ fn nested_object_schemas_match_the_original_bytes() {
         }
     });
     let changes = json!({"$ref": "#/$defs/EditFields"});
-    let edit_defs = json!({
-        "EditFields": {
-            "additionalProperties": false,
-            "properties": {
-                "bind": {"format": "ip", "type": ["string", "null"]},
-                "clear_used_by": {"default": false, "type": "boolean"},
-                "component": {"type": ["string", "null"]},
-                "container": {
-                    "default": null,
-                    "description": "Set the container name or pass null to clear it.",
-                    "type": ["string", "null"]
-                },
-                "no_component": {"default": false, "type": "boolean"},
-                "no_web": {"default": false, "type": "boolean"},
-                "role": {"anyOf": [{"$ref": "#/$defs/PortRole"}, {"type": "null"}]},
-                "service": {"type": ["string", "null"]},
-                "used_by": {"items": {"type": "string"}, "type": ["array", "null"]},
-                "web": {"description": "Local web path, such as /admin.", "type": ["string", "null"]},
-                "web_scheme": {"anyOf": [{"$ref": "#/$defs/WebScheme"}, {"type": "null"}]}
+    let edit_fields = json!({
+        "additionalProperties": false,
+        "properties": {
+            "bind": {"format": "ip", "type": ["string", "null"]},
+            "clear_used_by": {"default": false, "type": "boolean"},
+            "component": {"type": ["string", "null"]},
+            "container": {
+                "default": null,
+                "description": "Set the container name or pass null to clear it.",
+                "type": ["string", "null"]
             },
-            "type": "object"
+            "no_component": {"default": false, "type": "boolean"},
+            "no_web": {"default": false, "type": "boolean"},
+            "role": {"anyOf": [{"$ref": "#/$defs/PortRole"}, {"type": "null"}]},
+            "service": {"type": ["string", "null"]},
+            "used_by": {"items": {"type": "string"}, "type": ["array", "null"]},
+            "web": {"description": "Local web path, such as /admin.", "type": ["string", "null"]},
+            "web_scheme": {"anyOf": [{"$ref": "#/$defs/WebScheme"}, {"type": "null"}]}
         },
+        "type": "object"
+    });
+    let edit_defs = json!({
+        "EditFields": edit_fields,
+        "PortRole": {"enum": ["app", "service"], "type": "string"},
+        "ProtocolArg": {"enum": ["tcp", "udp"], "type": "string"},
+        "WebScheme": {"enum": ["http", "https"], "type": "string"}
+    });
+    let app_edit_defs = json!({
+        "EditFields": edit_fields,
         "PortRole": {"enum": ["app", "service"], "type": "string"},
         "WebScheme": {"enum": ["http", "https"], "type": "string"}
     });
@@ -500,7 +512,7 @@ fn nested_object_schemas_match_the_original_bytes() {
         (
             "troll_app.edit.changes",
             [&app_edit["properties"]["changes"], &app["$defs"]],
-            [&changes, &edit_defs],
+            [&changes, &app_edit_defs],
         ),
     ] {
         assert_eq!(

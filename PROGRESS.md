@@ -66,3 +66,4 @@
 | docs | Complete cross-platform doc & embedded guide/skill sync (`README`, `RUNBOOK`, `json-output`, `--llm-guide`, `SKILL.md`) | done 2026-12-06 | `checkpoint/0.3.1` |
 | docs | Per-crate crates.io READMEs (working raw image URLs, narrow layout, crate cross-links) | done 2026-12-06 | `checkpoint/0.3.2` |
 | release | **v0.3.2 released** (GitHub Releases + crates.io `troll`, `troll-core`, `troll-probe`): cross-platform Linux, macOS, Windows with interactive init service prompts and dedicated crates.io READMEs | done 2026-12-06 | `v0.3.2` |
+| udp & v0.4.0 | Schema 3 UDP protocol support (ADR 0020) across core, 3-OS probes, CLI, HTTP API, MCP, and Web Console; passive read-only Docker/Podman container attribution; `troll sync` & `troll env --write`; Linux ARM64 & automated release pipeline; Markdown link checker (`scripts/check_links.py`); backlog polish (rows 77, 85, 111, 112); live 3-OS UDP QA | done 2026-12-06 | `v0.4.0` |

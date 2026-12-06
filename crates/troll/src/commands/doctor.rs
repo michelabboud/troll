@@ -7,7 +7,9 @@ use std::{
 
 use serde::Serialize;
 use time::OffsetDateTime;
-use troll_core::{Config, ConfigError, DriftCounts, StoreError, drift, duplicate_ports};
+use troll_core::{
+    Config, ConfigError, DriftCounts, StoreError, drift_with_protocols, duplicate_ports,
+};
 use troll_probe::ListenerProbe;
 
 use crate::{
@@ -190,15 +192,34 @@ fn build_report() -> (DoctorOutput, i32) {
         Ok(r) => Row::new(
             "probe",
             "warning",
-            format!("{} malformed rows in /proc/net/tcp*", r.skipped_rows),
+            format!("{} malformed rows in socket tables", r.skipped_rows),
         ),
         Err(e) => Row::new("probe", "failed", e.to_string()),
     });
     checks.push(service_row());
+    let ephemeral_range = platform::proc_probe().ephemeral_range().ok().flatten();
     let counts = match (&registry, &scan) {
         (Some(r), Ok(scan)) => {
-            let pairs: Vec<_> = scan.listeners.iter().map(|s| (s.port, s.addr)).collect();
-            Some(drift(r, &pairs, OffsetDateTime::now_utc()).counts())
+            let sockets: Vec<_> = scan
+                .listeners
+                .iter()
+                .map(|s| (s.port, s.protocol, s.addr))
+                .collect();
+            let report = drift_with_protocols(r, &sockets, OffsetDateTime::now_utc());
+            let mut counts = report.counts();
+            counts.listening_unclaimed = report
+                .listening_unclaimed_sockets
+                .iter()
+                .filter(|&&(port, proto, _)| {
+                    !super::inspect::hide_ephemeral_udp(
+                        port,
+                        proto,
+                        ephemeral_range.as_ref(),
+                        false,
+                    )
+                })
+                .count();
+            Some(counts)
         }
         _ => None,
     };
@@ -230,31 +251,45 @@ fn build_report() -> (DoctorOutput, i32) {
         .map(|counts| counts.zone_conflicts)
         .or_else(|| registry.as_ref().map(|r| r.zone_conflicts().len()));
     checks.push(zone_conflicts_row(zone_conflicts));
-    if let Ok(excluded) = troll_probe::excluded_ranges()
-        && !excluded.is_empty()
-    {
-        let summary = excluded
-            .iter()
-            .take(8)
-            .map(|r| {
-                if r.start() == r.end() {
-                    r.start().to_string()
-                } else {
-                    format!("{}–{}", r.start(), r.end())
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let suffix = if excluded.len() > 8 {
-            format!(" (+{} more)", excluded.len() - 8)
-        } else {
-            String::new()
-        };
-        checks.push(Row::new(
+    for (label, proto_name, excluded) in [
+        (
             "os excluded ranges",
-            "ok",
-            format!("{} reserved TCP ranges: {summary}{suffix}", excluded.len()),
-        ));
+            "TCP",
+            troll_probe::excluded_ranges().unwrap_or_default(),
+        ),
+        (
+            "os excluded udp ranges",
+            "UDP",
+            troll_probe::excluded_udp_ranges().unwrap_or_default(),
+        ),
+    ] {
+        if !excluded.is_empty() {
+            let summary = excluded
+                .iter()
+                .take(8)
+                .map(|r| {
+                    if r.start() == r.end() {
+                        r.start().to_string()
+                    } else {
+                        format!("{}–{}", r.start(), r.end())
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let suffix = if excluded.len() > 8 {
+                format!(" (+{} more)", excluded.len() - 8)
+            } else {
+                String::new()
+            };
+            checks.push(Row::new(
+                label,
+                "ok",
+                format!(
+                    "{} reserved {proto_name} ranges: {summary}{suffix}",
+                    excluded.len()
+                ),
+            ));
+        }
     }
     let failed = checks.iter().any(|r| r.status == "failed");
     let result = DoctorOutput {

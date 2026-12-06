@@ -10,6 +10,8 @@ use std::{
     path::PathBuf,
 };
 
+use troll_core::Protocol;
+
 use crate::{Listener, Owner, ProbeReport};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -22,6 +24,13 @@ enum AddrFamily {
 /// Parse `lsof -nP -iTCP -sTCP:LISTEN -F pcuftn` output into a [`ProbeReport`].
 #[allow(dead_code)]
 pub(crate) fn parse_lsof_listeners(text: &str) -> ProbeReport {
+    parse_lsof_listeners_with_proto(text, Protocol::Tcp)
+}
+
+/// Parse `lsof -nP -iTCP -sTCP:LISTEN -F pcuftn` or `-iUDP -F pcuftn` output.
+/// For UDP, connected sockets containing `->` and unbound `*:*` sockets are ignored.
+#[allow(dead_code)]
+pub(crate) fn parse_lsof_listeners_with_proto(text: &str, protocol: Protocol) -> ProbeReport {
     let mut sockets: BTreeMap<(u16, IpAddr), (u32, Vec<Owner>)> = BTreeMap::new();
     let mut skipped_rows = 0usize;
     let mut unreadable_rows = 0usize;
@@ -61,11 +70,17 @@ pub(crate) fn parse_lsof_listeners(text: &str) -> ProbeReport {
                 };
             }
             'n' => {
+                if protocol == Protocol::Udp && (value.contains("->") || value.trim() == "*:*") {
+                    continue;
+                }
                 let Some((addr, port)) = parse_lsof_endpoint(value, cur_family) else {
                     skipped_rows += 1;
                     unreadable_rows += 1;
                     continue;
                 };
+                if port == 0 {
+                    continue;
+                }
                 let entry = sockets
                     .entry((port, addr))
                     .or_insert_with(|| (cur_uid.unwrap_or(0), Vec::new()));
@@ -92,20 +107,23 @@ pub(crate) fn parse_lsof_listeners(text: &str) -> ProbeReport {
             let owner_uid = owners.first().and_then(|o| o.uid).unwrap_or(uid);
             Listener {
                 port,
+                protocol,
                 addr,
-                inode: synthetic_socket_id(addr, port),
+                inode: synthetic_socket_id(addr, port, protocol),
                 uid: owner_uid,
                 owners,
+                container: None,
             }
         })
         .collect();
-    listeners.sort_by_key(|l| (l.port, l.addr, l.inode));
+    listeners.sort_by_key(|l| (l.port, l.protocol, l.addr, l.inode));
 
     ProbeReport {
         listeners,
         skipped_rows,
         unreadable_rows,
         unparsed_listening_ports: Vec::new(),
+        unparsed_udp_listening_ports: Vec::new(),
     }
 }
 
@@ -218,7 +236,7 @@ fn parse_lsof_endpoint(raw: &str, family: AddrFamily) -> Option<(IpAddr, u16)> {
     Some((addr, port))
 }
 
-fn synthetic_socket_id(addr: IpAddr, port: u16) -> u64 {
+fn synthetic_socket_id(addr: IpAddr, port: u16, protocol: Protocol) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |bytes: &[u8]| {
         for &byte in bytes {
@@ -226,6 +244,10 @@ fn synthetic_socket_id(addr: IpAddr, port: u16) -> u64 {
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
+    mix(&[match protocol {
+        Protocol::Tcp => 0,
+        Protocol::Udp => 1,
+    }]);
     match addr {
         IpAddr::V4(v4) => {
             mix(&[4]);
@@ -337,5 +359,34 @@ n/usr/lib/dyld
         let t2 = parse_ps_start_time_token("Sun Dec  6 09:30:01 2026\n").unwrap();
         assert_ne!(t1, t2);
         assert_eq!(parse_ps_start_time_token("   "), None);
+    }
+
+    #[test]
+    fn parses_lsof_udp_unconnected_sockets_and_skips_connected_peers() {
+        let sample = "\
+p512
+ccoredns
+u501
+f7
+tIPv4
+n127.0.0.1:5353
+f8
+tIPv4
+n192.168.1.5:55123->8.8.8.8:53
+f9
+tIPv6
+n[::1]:5353
+f10
+tIPv4
+n*:*
+";
+        let report = parse_lsof_listeners_with_proto(sample, Protocol::Udp);
+        assert_eq!(report.skipped_rows, 0);
+        assert_eq!(report.unreadable_rows, 0);
+        assert_eq!(report.listeners.len(), 2);
+        assert!(report.listeners.iter().all(|l| l.protocol == Protocol::Udp));
+        assert_eq!(report.listeners[0].port, 5353);
+        assert_eq!(report.listeners[0].addr, IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(report.listeners[1].addr, IpAddr::V6(Ipv6Addr::LOCALHOST));
     }
 }

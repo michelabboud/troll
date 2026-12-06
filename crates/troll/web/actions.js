@@ -126,7 +126,7 @@ function showCurrent(details, title = "Current values") {
 }
 
 function targetGoneMessage(session) {
-  return session.spec.renderFields ? "The target is gone. Your draft is still in the form." :
+  return !session.spec.scope && session.spec.renderFields ? "The target is gone. Your draft is still in the form." :
     "The target is gone.";
 }
 
@@ -413,11 +413,13 @@ async function retryRead() {
 }
 
 function textField(name, label, options = {}) {
-  const node = element("label", undefined, options.wide ? "field wide" : "field");
-  node.append(element("span", label));
+  const node = element("div", undefined, options.wide ? "field wide" : "field");
+  const id = `field-${name}`;
+  const labelNode = element("label", label);
+  labelNode.htmlFor = id;
   const input = element("input");
   input.name = name;
-  input.id = `field-${name}`;
+  input.id = id;
   input.value = options.value ?? "";
   input.required = Boolean(options.required);
   input.readOnly = Boolean(options.readOnly);
@@ -427,28 +429,30 @@ function textField(name, label, options = {}) {
   if (options.numeric) input.inputMode = "numeric";
   if (options.hint) {
     const hint = element("small", options.hint);
-    hint.id = `${input.id}-hint`;
+    hint.id = `${id}-hint`;
     input.setAttribute("aria-describedby", hint.id);
-    node.append(input, hint);
+    node.append(labelNode, input, hint);
   } else {
-    node.append(input);
+    node.append(labelNode, input);
   }
   return node;
 }
 
 function selectField(name, label, choices, value) {
-  const node = element("label", undefined, "field");
-  node.append(element("span", label));
+  const node = element("div", undefined, "field");
+  const id = `field-${name}`;
+  const labelNode = element("label", label);
+  labelNode.htmlFor = id;
   const select = element("select");
   select.name = name;
-  select.id = `field-${name}`;
+  select.id = id;
   for (const [key, text] of choices) {
     const option = element("option", text);
     option.value = key;
     select.append(option);
   }
   select.value = value;
-  node.append(select);
+  node.append(labelNode, select);
   return node;
 }
 
@@ -546,9 +550,23 @@ function portField(value, readOnly) {
 const DEPENDENTS_HINT = "Service only. Separate dependent project names with commas.";
 const WEB_HINT = "Optional. Starts with / and uses letters, digits, . _ ~ / or -. Up to 128 characters.";
 
+function protoQuery(row, extra = {}) {
+  const params = { ...extra };
+  if (rowProtocol(row) === "udp") params.proto = "udp";
+  return Object.keys(params).length ? params : null;
+}
+
+function portPath(collection, row, ...rest) {
+  const path = endpoint(collection, row.port, ...rest);
+  const query = protoQuery(row);
+  return query ? withQuery(path, query) : path;
+}
+
 function claimForm(entry, editing) {
   const grid = formGrid(
-    portField(entry.port, editing), projectField("project", "Project", entry.project, editing),
+    portField(entry.port, editing),
+    ...(!editing ? [selectField("protocol", "Protocol", [["tcp", "TCP"], ["udp", "UDP"]], rowProtocol(entry))] : []),
+    projectField("project", "Project", entry.project, editing),
     textField("service", "Service description", { value: entry.service, required: true, wide: true }),
     selectField("role", "Role", [["app", "App"], ["service", "Service"]], entry.role ?? "app"),
     bindField(entry.bind, editing),
@@ -590,7 +608,9 @@ function claimBody(values, original = null) {
   if (web && (!WEB_PATH.test(web) || /\s/.test(web))) throw new InputError("Enter a valid absolute web path.");
   if (!original) {
     return {
-      port: decimal(values.port, 1, MAX_PORT, "Port"), project: values.project, service,
+      port: decimal(values.port, 1, MAX_PORT, "Port"),
+      protocol: values.protocol === "udp" ? "udp" : undefined,
+      project: values.project, service,
       role, bind: bind || undefined, container: container || undefined,
       used_by: dependents.length ? dependents : undefined,
       web: web || undefined, web_scheme: web || scheme === "https" ? scheme : undefined,
@@ -625,7 +645,7 @@ function claimBody(values, original = null) {
 function currentClaimValues(row) {
   return [
     ["Component label", row.component], ["Bind address", row.bind],
-    ["Port", row.port], ["Project", row.project], ["Claimed by", row.claimed_by], ["Claimed", row.claimed],
+    ["Port", portDisplay(row)], ["Project", row.project], ["Claimed by", row.claimed_by], ["Claimed", row.claimed],
     ["Service description", row.service], ["Role", row.role], ["Dependent projects", row.used_by?.join(", ") || undefined],
     ["Container", row.container], ["Web scheme", row.web?.scheme], ["Web path", row.web?.path],
   ];
@@ -641,7 +661,7 @@ function claimChanges(previous, current) {
 
 function currentLeaseValues(row) {
   return [
-    ["Port", row.port], ["Project", row.project], ["Purpose", row.purpose], ["Bind address", row.bind],
+    ["Port", portDisplay(row)], ["Project", row.project], ["Purpose", row.purpose], ["Bind address", row.bind],
     ["Holder", row.holder], ["Holder process ID", row.holder_pid], ["Leased at", row.leased_at],
     ["Expires at", row.expires_at], ["Stack", row.group], ["Component", row.component],
   ];
@@ -650,12 +670,13 @@ function currentLeaseValues(row) {
 function currentZoneValues(zone) {
   return [
     ["Label", zone.label], ["Reason", zone.reason], ["Ports and inclusive ranges", zone.ports.join(", ")],
+    ["Protocol", zone.protocol ? zone.protocol.toUpperCase() : "TCP & UDP"],
     ["State", zone.enabled ? "Enabled" : "Disabled"],
   ];
 }
 
 function permanentIdentity(row) {
-  return JSON.stringify([row.port, row.project, row.claimed_by, row.claimed]);
+  return JSON.stringify([row.port, rowProtocol(row), row.project, row.claimed_by, row.claimed]);
 }
 
 function selectedClaim(row) {
@@ -675,7 +696,7 @@ function selectedZone(label) {
 }
 
 async function reloadPort(tier, original) {
-  const result = await requestJson(endpoint("ports", original.port));
+  const result = await requestJson(portPath("ports", original));
   if (result.permanent.length + result.lease.length > 1) return AMBIGUOUS_PORT;
   const row = result[tier][0];
   if (!row) return null;
@@ -702,7 +723,7 @@ function claimResult(row, message) {
 }
 
 function allocationSummary(row) {
-  const parts = [`Port ${row.port} (${row.bind}) · `, isolatedText(row.project)];
+  const parts = [`Port ${portDisplay(row)} (${row.bind}) · `, isolatedText(row.project)];
   if (row.component) parts.push(" · ", isolatedText(row.component));
   return parts;
 }
@@ -730,10 +751,10 @@ function openClaimCreate(opener, listener) {
   }
   openAction(opener, {
     title: "Claim port", submit: "Claim port",
-    renderFields: () => claimForm({ port: listener?.port, bind: listener?.bind }, false),
+    renderFields: () => claimForm({ port: listener?.port, protocol: listener?.protocol, bind: listener?.bind, container: listener?.container?.name }, false),
     request: values => ({ path: endpoint("claims"), method: "POST", body: claimBody(values) }),
     result: row => claimResult(row, "Claim registered."),
-    observed: values => creationRead(snapshot.permanent.filter(row => row.port === Number(values.port)), claimSummary),
+    observed: values => creationRead(snapshot.permanent.filter(row => row.port === Number(values.port) && rowProtocol(row) === (values.protocol || "tcp")), claimSummary),
   });
 }
 
@@ -744,13 +765,13 @@ function openClaimEdit(opener, target) {
   openAction(opener, {
     title: row => row.component ? ["Edit ", isolatedText(row.component), ` on ${portLabel(row)}`] :
       [`Edit claim on ${portLabel(row)} · `, isolatedText(row.service)],
-    description: [isolatedText(entry.project), ` · Port ${entry.port}${bindNote(entry)}`], submit: "Save claim", base: entry,
+    description: [isolatedText(entry.project), ` · Port ${portDisplay(entry)}${bindNote(entry)}`], submit: "Save claim", base: entry,
     renderFields: row => claimForm(row, true),
     resetDraft: current => { original = current; },
     reload: () => reloadPort("permanent", entry), currentValues: currentClaimValues, changesBetween: claimChanges,
     editFocus: row => `edit-${rowId("permanent", row)}`,
     request: (values, session) => ({
-      path: endpoint("claims", entry.port), method: "PATCH", tag: session.tag,
+      path: portPath("claims", entry), method: "PATCH", tag: session.tag,
       body: claimBody(values, original),
     }),
     result: row => claimResult(row, "Claim updated."),
@@ -759,8 +780,8 @@ function openClaimEdit(opener, target) {
 
 function claimScope(row) {
   if (!row) return null;
-  const { tag, port, bind, project, service, component, used_by, role, container, web, claimed, claimed_by } = row;
-  return { tag, port, bind, project, service, component, used_by, role, container, web, claimed, claimed_by };
+  const { tag, port, protocol, bind, project, service, component, used_by, role, container, web, claimed, claimed_by } = row;
+  return { tag, port, protocol, bind, project, service, component, used_by, role, container, web, claimed, claimed_by };
 }
 
 function openClaimRelease(opener, entry) {
@@ -785,10 +806,17 @@ function openClaimRelease(opener, entry) {
     },
     request: (_, session) => {
       const row = session.reviewedScope;
-      const path = row.component ? endpoint("apps", row.project, "components", row.component) :
-        endpoint("claims", row.port);
+      if (row.component) {
+        const path = endpoint("apps", row.project, "components", row.component);
+        return {
+          path: row.used_by?.length ? withQuery(path, { force_shared: "true" }) : path,
+          method: "DELETE", tag: row.tag,
+        };
+      }
+      const query = protoQuery(row, row.used_by?.length ? { force_shared: "true" } : {});
+      const base = endpoint("claims", row.port);
       return {
-        path: row.used_by?.length ? withQuery(path, { force_shared: "true" }) : path,
+        path: query ? withQuery(base, query) : base,
         method: "DELETE", tag: row.tag,
       };
     },
@@ -802,7 +830,7 @@ function openClaimRelease(opener, entry) {
 function componentFields() {
   const list = element("fieldset", undefined, "component-list");
   list.append(element("legend", "Components"), element("p",
-    "Use a name or add :service for the service role. Leave the port blank for automatic allocation.", "small"));
+    "Use a name, optional :service role, and optional /udp protocol (e.g. dns:service/udp). Leave the port blank for automatic allocation.", "small"));
   const rows = element("div");
   let nextIndex = 1;
 
@@ -811,7 +839,7 @@ function componentFields() {
     const row = element("div", undefined, "component-fields");
     row.append(
       textField(`component_${index}`, `Component ${index}`, {
-        required: true, pattern: `${COMPONENT_PATTERN}(?::service)?`,
+        required: true, pattern: `${COMPONENT_PATTERN}(?::service)?(?:/(?:tcp|udp))?`,
       }),
       textField(`pin_${index}`, `Pinned port ${index}`, { numeric: true, pattern: "[0-9]+" }),
     );
@@ -842,7 +870,7 @@ function allocationBody(values, reserving) {
     if (!key.startsWith("component_")) continue;
     components.push(spec);
     const pin = values[`pin_${key.slice("component_".length)}`];
-    if (pin) pins.push(`${spec.split(":")[0]}=${decimal(pin, 1, MAX_PORT, "Pinned port")}`);
+    if (pin) pins.push(`${spec.split("/")[0].split(":")[0]}=${decimal(pin, 1, MAX_PORT, "Pinned port")}`);
   }
   return {
     ...(reserving ? { app: values.app } : {}),
@@ -903,6 +931,7 @@ function openAppRelease(opener, name) {
 
 function leaseBody(values, stack) {
   return {
+    protocol: values.protocol === "udp" ? "udp" : undefined,
     project: values.project,
     purpose: registryText(values.purpose, "Purpose"),
     duration: parseDuration(values.duration),
@@ -918,6 +947,7 @@ function openLeaseCreate(opener, stack) {
     title, submit: title,
     renderFields: () => [formGrid(
       projectField(), textField("purpose", "Purpose", { required: true }),
+      selectField("protocol", "Protocol", [["tcp", "TCP"], ["udp", "UDP"]], "tcp"),
       durationField(), textField("pid", "Holder process ID", {
         numeric: true, pattern: "[0-9]+", hint: "Optional positive process ID.",
       }),
@@ -948,7 +978,7 @@ function openLeaseEdit(opener, target) {
     resetDraft: current => { original = current; },
     reload: () => reloadPort("lease", entry), currentValues: currentLeaseValues,
     request: (values, session) => ({
-      path: endpoint("leases", entry.port), method: "PATCH", tag: session.tag,
+      path: portPath("leases", entry), method: "PATCH", tag: session.tag,
       body: {
         purpose: values.purpose !== original.purpose ? registryText(values.purpose, "Purpose") : undefined,
         duration: parseDuration(values.duration),
@@ -960,8 +990,8 @@ function openLeaseEdit(opener, target) {
 
 function leaseScope(row) {
   if (!row) return null;
-  const { tag, port, bind, project, purpose, group, component, holder, leased_at, expires_at } = row;
-  return { tag, port, bind, project, purpose, group, component, holder, leased_at, expires_at };
+  const { tag, port, protocol, bind, project, purpose, group, component, holder, leased_at, expires_at } = row;
+  return { tag, port, protocol, bind, project, purpose, group, component, holder, leased_at, expires_at };
 }
 
 function openLeaseRenew(opener, entry) {
@@ -971,7 +1001,7 @@ function openLeaseRenew(opener, entry) {
     describeScope: row => ({ text: leaseWithExpiry(row) }),
     renderFields: () => [durationField()],
     request: (values, session) => ({
-      path: endpoint("leases", entry.port, "renew"), method: "POST",
+      path: portPath("leases", entry, "renew"), method: "POST",
       body: { leased_at: session.scope.leased_at, duration: parseDuration(values.duration) },
     }),
     result: row => ["Lease renewed. ", ...leaseWithExpiry(row)],
@@ -985,13 +1015,13 @@ function openLeaseRelease(opener, entry) {
     scope: () => leaseScope(selectedLease(entry)),
     describeScope: row => ({
       text: [
-        "Remove the lease for ", isolatedText(row.project), " on port ", isolatedText(row.port), bindNote(row),
+        "Remove the lease for ", isolatedText(row.project), " on port ", isolatedText(portDisplay(row)), bindNote(row),
         " from the registry.", SINGLE_PORT_RELEASE_EFFECT,
       ],
       items: [leaseSummary(row)],
     }),
     request: (_, session) => ({
-      path: withQuery(endpoint("leases", entry.port), { leased_at: session.reviewedScope.leased_at }),
+      path: withQuery(endpoint("leases", entry.port), protoQuery(entry, { leased_at: session.reviewedScope.leased_at })),
       method: "DELETE", tag: session.reviewedScope.tag,
     }),
     result: row => ["Lease released. ", ...leaseSummary(row)],
@@ -1040,6 +1070,7 @@ function zoneForm(zone, editing) {
     textField("ports", "Ports and inclusive ranges", {
       value: zone.ports?.join(", "), required: true, hint: "For example, 21000-21049, 21100. Use bounds from 0 through 65535.",
     }),
+    selectField("protocol", "Protocol", [["", "TCP & UDP (both)"], ["tcp", "TCP only"], ["udp", "UDP only"]], zone.protocol ?? ""),
     textField("reason", "Reason", { value: zone.reason, wide: true, hint: "Optional. Up to 120 characters." }),
     ...(editing ? [] : [checkField("enabled", "Enabled", true)]),
   )];
@@ -1048,10 +1079,12 @@ function zoneForm(zone, editing) {
 function zoneBody(values, original = null) {
   const reason = registryText(values.reason, "Reason", { optional: true });
   const ports = parseRanges(values.ports);
-  if (!original) return { label: values.label, reason, ports, enabled: Boolean(values.enabled) };
+  const protocol = values.protocol || null;
+  if (!original) return { label: values.label, reason, ports, protocol: protocol || undefined, enabled: Boolean(values.enabled) };
   return {
     reason: (reason ?? "") !== (original.reason ?? "") ? (reason ?? null) : undefined,
     ports: JSON.stringify(ports) !== JSON.stringify(original.ports) ? ports : undefined,
+    protocol: protocol !== (original.protocol ?? null) ? protocol : undefined,
   };
 }
 
@@ -1323,8 +1356,8 @@ function infoDefinitionList(rows) {
 
 function openInfoDialog(tier, row, opener) {
   infoOpener = captureRowFocus(opener) ?? { node: opener, headings: sectionHeadings(opener) };
-  const label = tier === "unregistered" ? `Port ${row.port} (unregistered)` :
-    `${row.component ? `${row.project} · ${row.component}` : row.project} — port ${row.port}`;
+  const label = tier === "unregistered" ? `Port ${portDisplay(row)} (unregistered)` :
+    `${row.component ? `${row.project} · ${row.component}` : row.project} — port ${portDisplay(row)}`;
   setContent(byId("info-title"), [isolatedText(label)]);
 
   const badges = byId("info-badges");
@@ -1333,6 +1366,7 @@ function openInfoDialog(tier, row, opener) {
   if (status === "listening") badges.append(pill("Listening", "live"));
   else if (status === "silent") badges.append(pill("Silent", "quiet"));
   else badges.append(pill("Listener unknown", "quiet"));
+  if (rowProtocol(row) === "udp") badges.append(pill("UDP", "quiet"));
   const svcBadge = serviceBadge(row);
   if (svcBadge) badges.append(svcBadge);
 
@@ -1365,7 +1399,8 @@ function openInfoDialog(tier, row, opener) {
   const sections = [];
   const svc = row.service_info;
   const serviceRows = [
-    ["Port", copyableCode(String(row.port), `port ${row.port}`)],
+    ["Port", copyableCode(portDisplay(row), `port ${portDisplay(row)}`)],
+    ["Protocol", rowProtocol(row).toUpperCase()],
     ["Bind", element("code", row.bind)],
     ["Identified service", svc?.name ?? "Unidentified"],
     ["Category", svc ? (SERVICE_CATEGORY_LABELS.get(svc.category) ?? svc.category) : "Unknown"],
@@ -1376,6 +1411,15 @@ function openInfoDialog(tier, row, opener) {
   sections.push(infoSection("Service", infoDefinitionList(serviceRows)));
 
   const listeners = tier === "unregistered" ? [row] : (row.listeners ?? []);
+  for (const listener of listeners) {
+    if (listener.container) {
+      sections.push(infoSection("Detected container", infoDefinitionList([
+        ["Name", copyableCode(listener.container.name, "container name")],
+        ["Image", listener.container.image ? element("code", listener.container.image) : null],
+        ["Runtime", listener.container.runtime],
+      ])));
+    }
+  }
   const owners = listeners.flatMap(listener =>
     listener.owners.map(owner => ({ listener, owner })));
   if (owners.length) {
@@ -1501,6 +1545,7 @@ for (const node of driftButtons) {
 searchInput.addEventListener("input", () => renderRegistry());
 kindSelect.addEventListener("change", () => renderRegistry());
 listenerSelect.addEventListener("change", () => renderRegistry());
+protocolSelect.addEventListener("change", () => renderRegistry());
 
 for (const [id, open, target] of [
   ["claim-port", openClaimCreate], ["reserve-app", openAppAllocation],

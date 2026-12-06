@@ -1,6 +1,6 @@
 # troll: full manual
 
-troll manages permanent TCP port claims and expiring leases for one machine and reports live listeners.
+troll manages permanent TCP and UDP port claims and expiring leases for one machine and reports live TCP and UDP listeners (with passive read-only Docker/Podman container attribution when proxy listeners are present).
 
 - **Ephemeral ports.** Tests and any throwaway server that can report its assigned port bind port 0, read back the port the OS chose, and register nothing.
 - **Leases.** Use a lease (or `troll with`) for a temporary process that needs its port number before it starts and must be reachable by a person or another process.
@@ -18,7 +18,7 @@ Registry and inspection commands with `--json` return one JSON object with `sche
 
 ## claim
 
-`troll claim <port> --project P --service S [--bind ADDRESS] [--role app|service] [--container C] [--used-by P,...] [--component NAME] [--web PATH] [--web-scheme http|https] [--json]` registers a permanent claim. Bind defaults to `127.0.0.1`, role to `app`. Human output confirms the claim; JSON returns the entry. Holder identity comes from nonempty `TROLL_HOLDER`, then `USER`, then `unknown`.
+`troll claim <port> --project P --service S [--proto tcp|udp] [--bind ADDRESS] [--role app|service] [--container C] [--used-by P,...] [--component NAME] [--web PATH] [--web-scheme http|https] [--json]` registers a permanent claim. Protocol defaults to `tcp`, bind to `127.0.0.1`, role to `app`. TCP and UDP occupy distinct port namespaces, so the same port number can hold both a TCP and a UDP claim. Human output confirms the claim; JSON returns the entry. Holder identity comes from nonempty `TROLL_HOLDER`, then `USER`, then `unknown`.
 
 Before choosing a new fixed port, use `troll check <port>` to confirm there
 are no registrations or live listeners and `troll zone list` to check enabled
@@ -29,7 +29,7 @@ Set `--component NAME` to include the port in `troll env PROJECT`. Set `--web PA
 
 ## edit
 
-`troll edit <port> [--tag TAG] [--service S] [--role app|service] [--bind ADDRESS] [--used-by P,... | --clear-used-by] [--container C | --clear-container] [--web PATH | --no-web] [--web-scheme http|https] [--component NAME | --no-component]` edits the entry in place. Edit, never release and re-claim.
+`troll edit <port> [--proto tcp|udp] [--tag TAG] [--service S] [--role app|service] [--bind ADDRESS] [--used-by P,... | --clear-used-by] [--container C | --clear-container] [--web PATH | --no-web] [--web-scheme http|https] [--component NAME | --no-component]` edits the entry in place. Edit, never release and re-claim.
 
 The port stays allocated throughout an edit. The original claim date, claimant and `used_by` list stay with the entry unless you edit the list. Use the tag from `troll check` to guard an edit based on an earlier read. Without `--tag`, troll reads the current tag before attempting the edit. A mismatch exits 3 and names the port. Read again and retry only if the change still makes sense. The resulting tag reflects the saved contents. Before changing a service you manage to `app`, review its claim and dependent projects with `troll check PORT --json`. Once those projects no longer use the service, clear its dependents with the reviewed tag. The claim stays allocated and its process keeps running. Changing just the web path or scheme keeps the other field when the entry has a web link.
 
@@ -38,7 +38,7 @@ and the field to clear with `troll check PORT --json`, then supply its reviewed 
 
 ## lease
 
-`troll lease --project P --purpose S [--for DURATION] [--pid N] [--bind ADDRESS] [--pool NAME] [--group a,b,...] [--json]` reserves an available port. For a single lease, human output is the port and newline, and JSON returns the lease. Bind defaults to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. Pass `--pool NAME` to allocate within a named sub-range defined under `[pools]` in `config.toml`. The optional PID informs lease state; it is not signalled.
+`troll lease --project P --purpose S [--proto tcp|udp] [--for DURATION] [--pid N] [--bind ADDRESS] [--pool NAME] [--group a,b,...] [--json]` reserves an available port. For a single lease, human output is the port and newline, and JSON returns the lease. Protocol defaults to `tcp` and bind to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. Pass `--pool NAME` to allocate within a named sub-range defined under `[pools]` in `config.toml`. The optional PID informs lease state; it is not signalled.
 
 Keep the `leased_at` from your own `troll lease --json` or MCP lease reply for renew or release. A port lookup shows the current lease, which may belong to someone else. If you no longer have your lease's timestamp, let it expire without renewing or releasing it.
 
@@ -46,15 +46,15 @@ With `--group`, troll acquires one port per component in one update. Human outpu
 
 ## lease-edit
 
-`troll lease-edit <port> [--tag TAG] [--purpose P] [--for DURATION]` edits a lease in place, preserving its original `leased_at` and holder. `--for` resets expiry from now, capped at `lease_max`. Omit it to keep the existing expiry. `--expires-in` is an alias for `--for`. This command uses the same tag rules as `edit`.
+`troll lease-edit <port> [--proto tcp|udp] [--tag TAG] [--purpose P] [--for DURATION]` edits a lease in place, preserving its original `leased_at` and holder. `--for` resets expiry from now, capped at `lease_max`. Omit it to keep the existing expiry. `--expires-in` is an alias for `--for`. This command uses the same tag rules as `edit`.
 
 ## renew
 
-`troll renew <port> [--for DURATION] [--leased-at <RFC 3339>] [--json]` resets a lease's expiry from now. Human output confirms its new expiry; JSON returns the updated lease.
+`troll renew <port> [--proto tcp|udp] [--for DURATION] [--leased-at <RFC 3339>] [--json]` resets a lease's expiry from now. Human output confirms its new expiry; JSON returns the updated lease.
 
 ## release
 
-`troll release <port> [--force-shared] [--leased-at <RFC 3339> | --if-tag TAG] [--json]` removes a claim or lease and leaves any process on the port running. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
+`troll release <port> [--proto tcp|udp] [--force-shared] [--leased-at <RFC 3339> | --if-tag TAG] [--json]` removes a claim or lease and leaves any process on the port running. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
 
 ## history
 
@@ -66,7 +66,7 @@ Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` with
 
 ## with
 
-`troll with [--project P] [--purpose S] [--for DURATION] [--heartbeat] [--group a,b,...] [--json] -- <command...>` leases an available port before starting the command and makes the port available to it as `PORT` and `TROLL_PORT`. The child inherits all three standard streams. troll sends its diagnostics to standard error, as one JSON object per line when `--json` is set. The JSON guide describes the [lifecycle events](guides/json-output.md#with). Pass `--heartbeat` to renew the lease periodically while the child runs; renewals never extend past `lease_max` from the original lease start time.
+`troll with [--project P] [--purpose S] [--proto tcp|udp] [--for DURATION] [--heartbeat] [--group a,b,...] [--json] -- <command...>` leases an available port before starting the command and makes the port available to it as `PORT` and `TROLL_PORT`. The child inherits all three standard streams. troll sends its diagnostics to standard error, as one JSON object per line when `--json` is set. The JSON guide describes the [lifecycle events](guides/json-output.md#with). Pass `--heartbeat` to renew the lease periodically while the child runs; renewals never extend past `lease_max` from the original lease start time.
 
 Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stack. It exports one variable per component, such as `PORT_FRONTEND` and `PORT_BACKEND`, plus `TROLL_GROUP`. When the child exits, Troll attempts to release the leases that invocation acquired.
 
@@ -78,15 +78,15 @@ A release failure prints the original lease's port, bind, holder, holder PID and
 
 ## check
 
-`troll check <port> [--json]` reports claims, leases and observed listeners. The verdict is `free`, `claimed`, or `in use`. Human output describes the verdict and entries, and JSON contains the verdict and arrays. Each entry reports its tag. Eligible permanent claims also include a local `link` in JSON and human output. All three verdicts exit 0. A partially readable listener may establish `in use` with no listener details. If unreadable rows prevent a verdict for a port with no known listener, the command reports `Probe` and exits 1.
+`troll check <port> [--proto tcp|udp] [--json]` reports claims, leases and observed listeners for the selected protocol (default `tcp`). The verdict is `free`, `claimed`, or `in use`. Human output describes the verdict and entries, and JSON contains the verdict and arrays. Each entry reports its tag. Eligible permanent claims also include a local `link` in JSON and human output. All three verdicts exit 0. A partially readable listener may establish `in use` with no listener details. If unreadable rows prevent a verdict for a port with no known listener, the command reports `Probe` and exits 1.
 
 ## explain
 
-`troll explain <port> [--json]` combines registry state, live listeners, detected service identity, process files, matching red zones, any operating-system excluded port range (`os_excluded_range`, e.g., Windows Hyper-V/WinNAT blocks), 30-day removal history for that port, and a recommended next step into one view. It exits 0 for free, claimed, and in-use ports.
+`troll explain <port> [--proto tcp|udp] [--json]` combines registry state, live listeners (with passive container attribution when present), detected service identity, process files, matching red zones, any operating-system excluded port range (`os_excluded_range`, e.g., Windows Hyper-V/WinNAT TCP/UDP blocks), 30-day removal history for that port, and a recommended next step into one view. It exits 0 for free, claimed, and in-use ports.
 
 ## list
 
-`troll list [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table, and JSON contains the grouped rows and listeners. Kind filters listeners and matching entries, and role filters permanent entries. A row's bind status is `unknown` when no parsed listener overlaps it and the scan has unreadable rows or a partial listener on its port. A lease whose required port check fails has state `unknown`.
+`troll list [--proto all|tcp|udp] [--include-ephemeral-udp] [--kind ours|system|third-party] [--role app|service] [--drift] [--json]` groups services, apps, leases and unregistered listeners. Human output is a table, and JSON contains the grouped rows and listeners. `--proto` defaults to `all`. Unregistered ephemeral-range UDP sockets are hidden by default to avoid noise from DNS/QUIC clients; pass `--include-ephemeral-udp` to show them (claimed or leased UDP ports are always shown). Kind filters listeners and matching entries, and role filters permanent entries. A row's bind status is `unknown` when no parsed listener overlaps it and the scan has unreadable rows or a partial listener on its port. A lease whose required port check fails has state `unknown`.
 
 `--drift` shows unclaimed listeners, silent claims and leases whose expiry falls within the next two hours. Its kind filter applies to unclaimed listeners, and its role filter applies to silent permanent entries. Leases remain visible under either filter. Counts describe the filtered lists.
 
@@ -96,10 +96,10 @@ Registry entries include their tags and any eligible local web links. Both forms
 
 Red zones reserve ports in troll's allocation policy. They do not change the system or firewall. Use these commands to manage them.
 
-- `troll zone add LABEL --ports 0-1023,8080 [--reason R] [--disabled]`
+- `troll zone add LABEL --ports 0-1023,8080 [--proto tcp|udp] [--reason R] [--disabled]`
 - `troll zone list`
 - `troll zone enable LABEL` or `troll zone disable LABEL`
-- `troll zone edit LABEL [--ports 0-1023,8080] [--reason R | --no-reason]`
+- `troll zone edit LABEL [--ports 0-1023,8080] [--proto tcp|udp | --all-protos] [--reason R | --no-reason]`
 - `troll zone remove LABEL [--if-tag TAG]` removes a named policy entry.
 
 Before enabling, disabling or removing a zone you manage, replacing its ranges or
@@ -116,7 +116,7 @@ A zone accepts single port numbers and inclusive ranges. Zone labels allow 1–6
 
 An app groups all permanent entries under the same project name, including older claims without a component label. Before choosing a pin, use the [fixed-port check](../RUNBOOK.md#check-a-fixed-port) to review allocations and live listeners with `troll check <port>` and enabled zones with `troll zone list`. Choose a free port outside enabled zones, the lease range and the operating system's ephemeral range.
 
-For a new project needing several permanent ports, use `troll app reserve demo --components frontend,backend,pgdb:service,redis:service [--port backend=8100] [--bind ADDRESS]`. Names are 1–32 lowercase ASCII letters, digits or hyphens. The `:service` suffix sets the role. Each `--port COMPONENT=PORT` pins one component. The app reservation rechecks allocations and enabled zones for pins under the registry write lock. Troll reserves every component together and reports whether the automatically assigned ports are contiguous. The default app range is 10000–19999.
+For a new project needing several permanent ports, use `troll app reserve demo --components frontend,backend,pgdb:service,dns:service/udp [--port backend=8100] [--bind ADDRESS]`. Names are 1–32 lowercase ASCII letters, digits or hyphens. The `:service` suffix sets the role, and an optional `/tcp` or `/udp` suffix sets the protocol (default `tcp`). Each `--port COMPONENT=PORT` pins one component. The app reservation rechecks allocations and enabled zones for pins under the registry write lock. Troll reserves every component together and reports whether the automatically assigned ports are contiguous. The default app range is 10000–19999.
 
 - `troll app list` and `troll app show APP` show project membership with tags for the app and each member.
 - `troll app add APP --components ...` adds ports using the same allocation options.
@@ -126,7 +126,13 @@ For a new project needing several permanent ports, use `troll app reserve demo -
 
 ## env
 
-`troll env APP` prints `PORT_<COMPONENT>=N` assignments for a shell or `.env` file. Component names become uppercase and hyphens become underscores. With `--json`, `variables` contains the name and port pairs. Entries without a component are reported on standard error.
+`troll env APP [--write PATH]` prints `PORT_<COMPONENT>=N` assignments for a shell or `.env` file. Component names become uppercase and hyphens become underscores. With `--write PATH`, Troll atomically updates matching `PORT_<COMPONENT>=...` lines in place (preserving comments, blank lines, `export ` prefixes, CRLF endings, and unrelated variables), appends any missing entries, and refuses symlinks or directories. With `--json`, `variables` contains the name and port pairs (plus `written` when `--write` is used). Entries without a component are reported on standard error.
+
+## sync
+
+`troll sync [--file PATH] [--dry-run] [--write-env PATH] [--json]` reads a declarative `troll.toml` manifest (defaulting to `./troll.toml`) and idempotently reserves any missing components for its declared `app` in one atomic locked update. Existing components matching the manifest's protocol (and optional pinned `port`) are kept; mismatched pins or protocols are refused cleanly without touching existing claims or running processes. With `--dry-run`, Troll previews what would be created or kept without modifying the registry. With `--write-env PATH` (outside `--dry-run`), Troll also writes or updates `PORT_<COMPONENT>=N` lines into the target `.env` file atomically.
+
+A `troll.toml` manifest declares `app`, an optional default `bind`, and a `[ports.<component>]` table where each component accepts optional `role` (`app` or `service`), `proto` (`tcp` or `udp`), `port`, `service`, `bind`, `container`, `used_by`, `web`, and `web_scheme`.
 
 ## sweep
 

@@ -6,8 +6,8 @@ use std::{
 };
 
 use crate::{
-    Clock, DEFAULT_BIND, Entry, OperationError, Permanent, Policy, ProbeError, Refused, Registry,
-    Role, Store, SystemClock, Tier, UpdateError,
+    Clock, DEFAULT_BIND, Entry, OperationError, Permanent, Policy, ProbeError, Protocol, Refused,
+    Registry, Role, Store, SystemClock, Tier, UpdateError,
     history::{HistoryReason, PendingHistory},
     lease::allocate_ports,
     ops::{check_claim_release, check_port_unheld, claim_date},
@@ -20,6 +20,7 @@ const MAX_COMPONENT_CHARS: usize = 32;
 pub struct ComponentSpec {
     pub name: String,
     pub role: Role,
+    pub protocol: Protocol,
     pub pinned_port: Option<u16>,
 }
 
@@ -44,21 +45,32 @@ pub struct AppEnv<'a> {
     pub unlabeled: Vec<&'a Permanent>,
 }
 
-/// Parse a component name with an optional `:service` suffix.
+/// Parse a component name with optional `:service` and `/tcp` or `/udp` suffixes.
 pub fn parse_component_spec(spec: &str) -> Result<ComponentSpec, OperationError> {
-    let (name, role) = match spec.split_once(':') {
+    let (head, protocol) = match spec.split_once('/') {
+        Some((head, "tcp")) => (head, Protocol::Tcp),
+        Some((head, "udp")) => (head, Protocol::Udp),
+        Some(_) => {
+            return Err(OperationError::InvalidRequest(format!(
+                "invalid component spec {spec:?}, expected NAME[:service][/tcp|/udp]"
+            )));
+        }
+        None => (spec, Protocol::Tcp),
+    };
+    let (name, role) = match head.split_once(':') {
         Some((name, "service")) => (name, Role::Service),
         Some(_) => {
             return Err(OperationError::InvalidRequest(format!(
-                "invalid component spec {spec:?}, expected NAME or NAME:service"
+                "invalid component spec {spec:?}, expected NAME[:service][/tcp|/udp]"
             )));
         }
-        None => (spec, Role::App),
+        None => (head, Role::App),
     };
     validate_component_name(name)?;
     Ok(ComponentSpec {
         name: name.to_owned(),
         role,
+        protocol,
         pinned_port: None,
     })
 }
@@ -109,7 +121,7 @@ impl Registry {
             apps.entry(entry.project.as_str()).or_default().push(entry);
         }
         for entries in apps.values_mut() {
-            entries.sort_by_key(|entry| entry.port);
+            entries.sort_by_key(|entry| (entry.port, entry.protocol));
         }
         apps
     }
@@ -121,7 +133,7 @@ impl Registry {
             .iter()
             .filter(|entry| entry.project == name)
             .collect();
-        entries.sort_by_key(|entry| entry.port);
+        entries.sort_by_key(|entry| (entry.port, entry.protocol));
         (!entries.is_empty()).then_some(entries)
     }
 
@@ -151,6 +163,17 @@ pub fn reserve_app(
     clock: &dyn Clock,
     request: AppRequest,
 ) -> Result<AppReservation, UpdateError<OperationError>> {
+    reserve_app_proto(store, policy, &|_| scan_listeners(), clock, request)
+}
+
+/// Reserve the components of a new app with a protocol-aware listener scan.
+pub fn reserve_app_proto(
+    store: &Store,
+    policy: &Policy,
+    scan_listeners: &dyn Fn(Protocol) -> Result<HashSet<u16>, ProbeError>,
+    clock: &dyn Clock,
+    request: AppRequest,
+) -> Result<AppReservation, UpdateError<OperationError>> {
     store.update(|registry| {
         if registry
             .permanent
@@ -168,6 +191,17 @@ pub fn add_components(
     store: &Store,
     policy: &Policy,
     scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
+    clock: &dyn Clock,
+    request: AppRequest,
+) -> Result<AppReservation, UpdateError<OperationError>> {
+    add_components_proto(store, policy, &|_| scan_listeners(), clock, request)
+}
+
+/// Add components to an app with a protocol-aware listener scan.
+pub fn add_components_proto(
+    store: &Store,
+    policy: &Policy,
+    scan_listeners: &dyn Fn(Protocol) -> Result<HashSet<u16>, ProbeError>,
     clock: &dyn Clock,
     request: AppRequest,
 ) -> Result<AppReservation, UpdateError<OperationError>> {
@@ -198,7 +232,7 @@ pub fn add_components(
 fn allocate_components(
     registry: &mut Registry,
     policy: &Policy,
-    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
+    scan_listeners: &dyn Fn(Protocol) -> Result<HashSet<u16>, ProbeError>,
     clock: &dyn Clock,
     request: AppRequest,
 ) -> Result<AppReservation, OperationError> {
@@ -212,8 +246,10 @@ fn allocate_components(
             .map(|component| component.name.as_str()),
     )?;
 
-    let mut pinned = HashSet::new();
-    let mut wanted = 0;
+    let mut pinned_tcp = HashSet::new();
+    let mut pinned_udp = HashSet::new();
+    let mut wanted_tcp = 0;
+    let mut wanted_udp = 0;
     for (index, component) in request.components.iter().enumerate() {
         let port = component.pinned_port.unwrap_or(*policy.app_range.start());
         validate_permanent_fields(
@@ -232,24 +268,31 @@ fn allocate_components(
         .map_err(|error| OperationError::InvalidRequest(format!("{error:#}")))?;
 
         let Some(port) = component.pinned_port else {
-            wanted += 1;
+            match component.protocol {
+                Protocol::Tcp => wanted_tcp += 1,
+                Protocol::Udp => wanted_udp += 1,
+            }
             continue;
         };
-        if let Some(label) = registry.zone_for(port) {
+        if let Some(label) = registry.zone_for_proto(port, component.protocol) {
             return Err(Refused::InZone {
                 port,
                 label: label.to_owned(),
             }
             .into());
         }
-        if let Some(range) = policy.excluded_range_for(port) {
+        if let Some(range) = policy.excluded_range_for_proto(port, component.protocol) {
             return Err(Refused::OsExcluded {
                 port,
                 range: range.clone(),
             }
             .into());
         }
-        check_port_unheld(registry, port)?;
+        check_port_unheld(registry, port, component.protocol)?;
+        let pinned = match component.protocol {
+            Protocol::Tcp => &mut pinned_tcp,
+            Protocol::Udp => &mut pinned_udp,
+        };
         if !pinned.insert(port) {
             return Err(Refused::PortTaken {
                 port,
@@ -259,26 +302,44 @@ fn allocate_components(
         }
     }
 
-    let (ports, contiguous) = allocate_ports(
+    let (tcp_ports, tcp_contiguous) = allocate_ports(
         registry,
+        Protocol::Tcp,
         &policy.app_range,
         &policy.excluded_ranges,
-        wanted,
-        scan_listeners,
-        &pinned,
+        wanted_tcp,
+        &|| scan_listeners(Protocol::Tcp),
+        &pinned_tcp,
     )?;
-    let mut ports = ports.into_iter();
+    let (udp_ports, udp_contiguous) = allocate_ports(
+        registry,
+        Protocol::Udp,
+        &policy.app_range,
+        &policy.excluded_udp_ranges,
+        wanted_udp,
+        &|| scan_listeners(Protocol::Udp),
+        &pinned_udp,
+    )?;
+    let contiguous = tcp_contiguous && udp_contiguous;
+    let mut tcp_ports = tcp_ports.into_iter();
+    let mut udp_ports = udp_ports.into_iter();
     let claimed = claim_date(clock)?;
     let bind = request.bind.unwrap_or(DEFAULT_BIND);
     let entries: Vec<_> = request
         .components
         .into_iter()
         .map(|component| Permanent {
-            port: component.pinned_port.unwrap_or_else(|| {
-                ports
-                    .next()
-                    .expect("allocated one port per unpinned component")
-            }),
+            port: component
+                .pinned_port
+                .unwrap_or_else(|| match component.protocol {
+                    Protocol::Tcp => tcp_ports
+                        .next()
+                        .expect("allocated one TCP port per unpinned TCP component"),
+                    Protocol::Udp => udp_ports
+                        .next()
+                        .expect("allocated one UDP port per unpinned UDP component"),
+                }),
+            protocol: component.protocol,
             bind,
             project: request.app.clone(),
             service: component.name.clone(),

@@ -53,6 +53,7 @@ impl ListenerCheck for Listeners<'_> {
 fn claim_request(port: u16) -> ClaimRequest {
     ClaimRequest {
         port,
+        protocol: troll_core::Protocol::Tcp,
         bind: None,
         project: "backend".into(),
         service: "web".into(),
@@ -67,6 +68,7 @@ fn claim_request(port: u16) -> ClaimRequest {
 
 fn lease_request() -> LeaseRequest {
     LeaseRequest {
+        protocol: troll_core::Protocol::Tcp,
         project: "frontend".into(),
         purpose: "preview".into(),
         holder: "agent@frontend".into(),

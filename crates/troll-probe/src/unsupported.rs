@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
 
-use troll_core::{ListenerCheck, ProbeError, ProcessCheck};
+use troll_core::{ListenerCheck, ProbeError, ProcessCheck, Protocol};
 
 use crate::{ListenerProbe, ProbeReport};
 
@@ -39,8 +39,18 @@ impl UnsupportedProbe {
         Ok(Vec::new())
     }
 
+    /// No OS-excluded UDP port ranges are known on an unsupported platform.
+    pub fn excluded_udp_ranges(&self) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+        Ok(Vec::new())
+    }
+
     /// This probe cannot read a listening port snapshot on this platform.
     pub fn listening_ports(&self) -> Result<HashSet<u16>, ProbeError> {
+        Err(ProbeError::new(LISTENER_UNSUPPORTED))
+    }
+
+    /// This probe cannot read a listening port snapshot on this platform.
+    pub fn listening_ports_proto(&self, _protocol: Protocol) -> Result<HashSet<u16>, ProbeError> {
         Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
 
@@ -74,6 +84,10 @@ impl ListenerProbe for UnsupportedProbe {
 
 impl ListenerCheck for UnsupportedProbe {
     fn is_listening(&self, _port: u16) -> Result<bool, ProbeError> {
+        Err(ProbeError::new(LISTENER_UNSUPPORTED))
+    }
+
+    fn is_listening_proto(&self, _port: u16, _protocol: Protocol) -> Result<bool, ProbeError> {
         Err(ProbeError::new(LISTENER_UNSUPPORTED))
     }
 }

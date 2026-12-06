@@ -78,6 +78,7 @@ impl Fixture {
             &SystemClock,
             ClaimRequest {
                 port,
+                protocol: troll_core::Protocol::Tcp,
                 bind: None,
                 project: project.into(),
                 service: service.into(),
@@ -100,6 +101,7 @@ impl Fixture {
                 label: label.into(),
                 reason: None,
                 ports: vec![ports.into()],
+                protocol: None,
                 enabled,
             },
         )
@@ -1396,6 +1398,7 @@ fn well_known_offer_lists_existing_allocations_and_defaults_to_no() {
         let now = SystemClock.now();
         let lease = Lease {
             port: 1023,
+            protocol: troll_core::Protocol::Tcp,
             bind: DEFAULT_BIND,
             project: "existing-preview".into(),
             purpose: "preview".into(),

@@ -6,11 +6,12 @@ use std::{
 use serde::{Serialize, Serializer};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use troll_core::{
-    DriftCounts, Lease, LeaseState, Permanent, SilentEntry, Zone, ZoneConflict, ZoneResult,
+    DriftCounts, Lease, LeaseState, Permanent, Protocol, SilentEntry, Zone, ZoneConflict,
+    ZoneResult,
 };
 use troll_probe::{
-    Classification, Kind, Listener, OwnerDetails, ServiceCategory, ServiceInfo, identify_service,
-    inspect_owner_details,
+    Classification, ContainerInfo, Kind, Listener, OwnerDetails, ServiceCategory, ServiceInfo,
+    identify_service, inspect_owner_details,
 };
 
 use crate::error::CliError;
@@ -153,10 +154,20 @@ pub(crate) struct AppAllocationOutput {
     pub contiguous: bool,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct EnvWriteReport {
+    pub path: String,
+    pub added: Vec<String>,
+    pub updated: Vec<String>,
+    pub unchanged: Vec<String>,
+}
+
 #[derive(Serialize)]
 pub(crate) struct EnvOutput {
     pub schema: u32,
     pub variables: Vec<(String, u16)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written: Option<EnvWriteReport>,
     #[serde(skip)]
     pub unlabeled: Vec<u16>,
 }
@@ -172,6 +183,8 @@ pub enum ReleasedEntry {
 pub struct CheckOutput<P = Permanent, L = Lease> {
     pub schema: u32,
     pub port: u16,
+    #[serde(skip_serializing_if = "Protocol::is_tcp")]
+    pub protocol: Protocol,
     pub verdict: &'static str,
     pub permanent: Vec<P>,
     pub lease: Vec<L>,
@@ -315,9 +328,28 @@ pub struct ProjectFileOutput {
 }
 
 #[derive(Clone, Serialize)]
+pub struct ContainerOutput {
+    pub name: String,
+    pub image: String,
+    pub runtime: String,
+}
+
+impl From<ContainerInfo> for ContainerOutput {
+    fn from(info: ContainerInfo) -> Self {
+        Self {
+            name: info.name,
+            image: info.image,
+            runtime: info.runtime,
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
 pub struct ListenerOutput {
     pub id: String,
     pub port: u16,
+    #[serde(skip_serializing_if = "Protocol::is_tcp")]
+    pub protocol: Protocol,
     pub bind: IpAddr,
     pub project: Option<String>,
     #[serde(serialize_with = "serialize_kind")]
@@ -325,21 +357,25 @@ pub struct ListenerOutput {
     pub owners: Vec<OwnerOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_info: Option<ServiceInfoOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<ContainerOutput>,
 }
 
 impl ListenerOutput {
     pub fn new(listener: Listener, classification: Classification) -> Self {
         let details: Vec<OwnerDetails> =
             listener.owners.iter().map(inspect_owner_details).collect();
+        let container_name = listener.container.as_ref().map(|c| c.name.as_str());
         let service_info = ServiceInfoOutput::from_info(identify_service(
             listener.port,
             &listener.owners,
             &details,
             None,
             None,
-            None,
+            container_name,
             false,
         ));
+        let container = listener.container.map(ContainerOutput::from);
         let owners = listener
             .owners
             .into_iter()
@@ -369,12 +405,21 @@ impl ListenerOutput {
         Self {
             id: listener.inode.to_string(),
             port: listener.port,
+            protocol: listener.protocol,
             bind: listener.addr,
             project: classification.project,
             kind: classification.kind,
             owners,
             service_info,
+            container,
         }
+    }
+}
+
+pub fn format_port(port: u16, protocol: Protocol) -> String {
+    match protocol {
+        Protocol::Tcp => port.to_string(),
+        Protocol::Udp => format!("{port}/udp"),
     }
 }
 

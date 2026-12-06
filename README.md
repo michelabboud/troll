@@ -4,15 +4,15 @@
 
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
-> **Status** — Cross-platform Rust binary supporting **Linux, macOS, and Windows**: manages claims, leases, named `[pools]`, apps, red zones,
-> and 30-day removal `history` (with atomic restore), inspects drift and diagnoses ports (`explain`),
+> **Status** — Cross-platform Rust binary supporting **Linux (`x86_64` & `arm64`), macOS (`arm64` & `x86_64`), and Windows (`x86_64`)**: manages **TCP and UDP** claims, leases, named `[pools]`, apps, declarative `troll.toml` (`sync`), atomic `env --write`, red zones,
+> and 30-day removal `history` (with atomic restore), inspects drift and diagnoses ports (`explain`) with passive read-only Docker/Podman container attribution,
 > and provides `doctor`, `serve`, `mcp` and `--llm-guide`.
 > `troll serve` serves the local HTTP API and three-screen browser console (Console, Apps, History).
 > `troll mcp` serves the Model Context Protocol over standard input and output.
 > `troll init` configures the registry and `troll setup service` writes a user service definition
 > (systemd user unit on Linux, `launchd` LaunchAgent on macOS, Task Scheduler XML on Windows).
 > `troll import-legacy <dir>` previews legacy claims and `--apply` imports the permanent candidates in one update.
-> What comes next is in the [plan](docs/plans/2026-11-29-troll-plan.md) and [cross-platform plan](docs/plans/2026-12-06-cross-platform-plan.md).
+> What comes next is in the [plan](docs/plans/2026-11-29-troll-plan.md), [cross-platform plan](docs/plans/2026-12-06-cross-platform-plan.md), and [v0.4.0 UDP plan](docs/plans/2026-12-06-udp-and-v04-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
 
@@ -241,11 +241,12 @@ These are troll's promises:
 | 0.0.x | Early development. |
 | 0.1.0 | Initial Linux release (`v0.1.0`). |
 | 0.2.x | Console redesign, styled human/plain CLI, 30-day history & restore, passive service/file inspection, named pools, `troll explain`, `/api/v1/snapshot`, console version badge, case-preserving red zone labels, and cross-platform refactor & QA. |
-| 0.3.x | Cross-platform release supporting Linux, macOS (arm64 + x86_64), and Windows (x86_64) with zero-`unsafe` OS probes, `launchd` and Task Scheduler service installers, Windows `netsh` excluded port range enforcement, live 3-OS CI QA, crates.io publication (`troll`, `troll-core`, `troll-probe`), and 4-target prebuilt GitHub Release binaries (current). |
+| 0.3.x | Cross-platform release supporting Linux, macOS (arm64 + x86_64), and Windows (x86_64) with zero-`unsafe` OS probes, `launchd` and Task Scheduler service installers, Windows `netsh` excluded port range enforcement, live 3-OS CI QA, crates.io publication (`troll`, `troll-core`, `troll-probe`), and 4-target prebuilt GitHub Release binaries. |
+| 0.4.0 | Full **TCP + UDP** port management (Schema 3) across Linux, macOS, and Windows and all four surfaces (CLI, HTTP API, MCP, Web Console), passive read-only Docker/Podman container attribution, declarative `troll.toml` (`troll sync`) & atomic `troll env --write`, Linux ARM64 (`aarch64-linux`) release builds, automated release package manifests & crates.io publishing, and local Markdown link/anchor verification (current). |
 
 ## Quick start
 
-Linux (`x86_64`), macOS (`arm64` Apple Silicon & `x86_64` Intel), and Windows (`x86_64`) are supported.
+Linux (`x86_64` & `arm64`), macOS (`arm64` Apple Silicon & `x86_64` Intel), and Windows (`x86_64`) are supported.
 
 ### Shell installer (Linux & macOS)
 
@@ -279,7 +280,7 @@ cargo install troll --locked
 ### Prebuilt binaries & Winget manifests
 
 Download the archive for your platform directly from [GitHub Releases](https://github.com/michelabboud/troll/releases/latest)
-(`x86_64-linux`, `aarch64-macos`, `x86_64-macos`, or `x86_64-windows` + `SHA256SUMS.txt`),
+(`x86_64-linux`, `aarch64-linux`, `aarch64-macos`, `x86_64-macos`, or `x86_64-windows` + `SHA256SUMS.txt`),
 verify its checksum, extract `troll` (`troll.exe` on Windows), and place it on
 your `PATH`. WinGet 1.6 manifests live in [`packaging/winget/`](packaging/winget/README.md) (`winget install --manifest packaging/winget`).
 

@@ -4,7 +4,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::Path,
     process::{Child, Command, Output, Stdio},
     sync::mpsc,
@@ -607,4 +607,152 @@ fn platform_init_yes_with_service_qa() {
     let again = qa.json(&["init", "--yes", "--json"], 0);
     assert_eq!(again["config"]["status"], "kept", "{again}");
     assert_eq!(fs::read(config_path).unwrap(), before);
+}
+
+#[test]
+fn live_udp_bind_check_explain_claim_sync_and_env_qa() {
+    let qa = QaFixture::new();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind localhost UDP socket");
+    let port = udp.local_addr().unwrap().port();
+    let port_str = port.to_string();
+
+    // 1. Live UDP `check --proto udp` must report `in use` with a UDP listener.
+    let checked = qa.json(&["check", &port_str, "--proto", "udp", "--json"], 0);
+    assert_eq!(checked["verdict"], "in use", "{checked}");
+    assert_eq!(checked["protocol"], "udp", "{checked}");
+    let listeners = checked["listeners"].as_array().unwrap();
+    assert!(
+        listeners.iter().any(|l| l["protocol"] == "udp"),
+        "expected UDP listener in check output: {checked}"
+    );
+
+    // 2. Live UDP `explain --proto udp` must report protocol `udp` and the live listener.
+    let explained = qa.json(&["explain", &port_str, "--proto", "udp", "--json"], 0);
+    assert_eq!(explained["protocol"], "udp", "{explained}");
+    assert!(
+        !explained["listeners"].as_array().unwrap().is_empty(),
+        "expected UDP listener in explain output: {explained}"
+    );
+
+    // 3. Same port can hold both a TCP claim and a UDP claim simultaneously.
+    let tcp_claim = qa.json(
+        &[
+            "claim",
+            &port_str,
+            "--project",
+            "qa-dual",
+            "--service",
+            "Dual TCP",
+            "--proto",
+            "tcp",
+            "--json",
+        ],
+        0,
+    );
+    assert_eq!(tcp_claim["port"], port, "{tcp_claim}");
+    let udp_claim = qa.json(
+        &[
+            "claim",
+            &port_str,
+            "--project",
+            "qa-dual",
+            "--service",
+            "Dual UDP",
+            "--proto",
+            "udp",
+            "--json",
+        ],
+        0,
+    );
+    assert_eq!(udp_claim["port"], port, "{udp_claim}");
+    assert_eq!(udp_claim["protocol"], "udp", "{udp_claim}");
+
+    // 4. `list --proto udp` shows our claimed UDP port even if it is in the ephemeral range.
+    let listed = qa.json(&["list", "--proto", "udp", "--json"], 0);
+    assert!(
+        listed["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["port"] == port && row["protocol"] == "udp"),
+        "expected claimed UDP port {port} in list --proto udp: {listed}"
+    );
+
+    // 5. `troll sync` reserves TCP + UDP components from `troll.toml` and writes `.env` atomically.
+    let manifest_path = qa.root().join("troll.toml");
+    let env_path = qa.root().join(".env");
+    fs::write(
+        &env_path,
+        "# existing header\nKEEP_ME=unchanged\nexport PORT_API=9999\n",
+    )
+    .unwrap();
+    fs::write(
+        &manifest_path,
+        r#"app = "qa-sync"
+
+[ports.api]
+service = "API server"
+
+[ports.metrics]
+role = "service"
+proto = "udp"
+service = "StatsD sink"
+"#,
+    )
+    .unwrap();
+
+    let manifest_str = manifest_path.to_str().unwrap();
+    let env_str = env_path.to_str().unwrap();
+
+    let dry = qa.json(&["sync", "--file", manifest_str, "--dry-run", "--json"], 0);
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    let dry_entries = dry["entries"].as_array().unwrap();
+    assert_eq!(dry_entries.len(), 2, "{dry}");
+    assert!(
+        dry_entries.iter().all(|e| e["action"] == "would_create"),
+        "{dry}"
+    );
+
+    let synced = qa.json(
+        &[
+            "sync",
+            "--file",
+            manifest_str,
+            "--write-env",
+            env_str,
+            "--json",
+        ],
+        0,
+    );
+    assert_eq!(synced["dry_run"], false, "{synced}");
+    let synced_entries = synced["entries"].as_array().unwrap();
+    assert_eq!(synced_entries.len(), 2, "{synced}");
+    assert!(
+        synced_entries.iter().all(|e| e["action"] == "created"),
+        "{synced}"
+    );
+    assert_eq!(synced["env_written"]["path"], env_str, "{synced}");
+
+    // Re-running `troll sync` is idempotent.
+    let synced_again = qa.json(&["sync", "--file", manifest_str, "--json"], 0);
+    let again_entries = synced_again["entries"].as_array().unwrap();
+    assert_eq!(again_entries.len(), 2, "{synced_again}");
+    assert!(
+        again_entries.iter().all(|e| e["action"] == "unchanged"),
+        "{synced_again}"
+    );
+
+    // `.env` preserved header, KEEP_ME, and `export ` prefix while updating PORT_API and appending PORT_METRICS.
+    let env_contents = fs::read_to_string(&env_path).unwrap();
+    assert!(env_contents.contains("# existing header"), "{env_contents}");
+    assert!(env_contents.contains("KEEP_ME=unchanged"), "{env_contents}");
+    assert!(env_contents.contains("export PORT_API="), "{env_contents}");
+    assert!(!env_contents.contains("PORT_API=9999"), "{env_contents}");
+    assert!(env_contents.contains("PORT_METRICS="), "{env_contents}");
+
+    // `troll env qa-sync --write` works standalone too.
+    let env_out = qa.json(&["env", "qa-sync", "--write", env_str, "--json"], 0);
+    assert_eq!(env_out["written"]["path"], env_str, "{env_out}");
+
+    drop(udp);
 }

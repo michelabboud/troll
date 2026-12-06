@@ -3,8 +3,8 @@ use std::net::IpAddr;
 use time::SignedDuration;
 
 use crate::{
-    Clock, Lease, OperationError, Permanent, Policy, Refused, Registry, Role, Store, Tier,
-    UpdateError, Web, Zone, lease::capped_expiry, ops::only_match,
+    Clock, Lease, OperationError, Permanent, Policy, Protocol, Refused, Registry, Role, Store,
+    Tier, UpdateError, Web, Zone, lease::capped_expiry, ops::only_match,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -22,15 +22,26 @@ pub struct PermanentChanges {
     pub component: Option<Option<String>>,
 }
 
-/// Edit a permanent claim in place if its current tag matches.
+/// Edit a TCP permanent claim in place if its current tag matches.
 pub fn edit_permanent(
     store: &Store,
     port: u16,
     expected_tag: &str,
     changes: PermanentChanges,
 ) -> Result<Permanent, UpdateError<OperationError>> {
+    edit_permanent_proto(store, port, Protocol::Tcp, expected_tag, changes)
+}
+
+/// Edit a permanent claim on `(port, protocol)` in place if its current tag matches.
+pub fn edit_permanent_proto(
+    store: &Store,
+    port: u16,
+    protocol: Protocol,
+    expected_tag: &str,
+    changes: PermanentChanges,
+) -> Result<Permanent, UpdateError<OperationError>> {
     store.update(|registry| {
-        let index = find_port(registry, port, Tier::Permanent)?;
+        let index = find_port(registry, port, protocol, Tier::Permanent)?;
         let entry = &mut registry.permanent[index];
         check_tag(port, expected_tag, &entry.entry_tag())?;
         if entry.role == Role::Service
@@ -69,7 +80,7 @@ pub fn edit_permanent(
     })
 }
 
-/// Edit a lease in place if its current tag matches. A supplied duration resets
+/// Edit a TCP lease in place if its current tag matches. A supplied duration resets
 /// expiry from the current time and is subject to the same cap as renew.
 pub fn edit_lease(
     store: &Store,
@@ -80,8 +91,32 @@ pub fn edit_lease(
     purpose: Option<String>,
     expires_in: Option<SignedDuration>,
 ) -> Result<Lease, UpdateError<OperationError>> {
+    edit_lease_proto(
+        store,
+        policy,
+        clock,
+        port,
+        Protocol::Tcp,
+        expected_tag,
+        purpose,
+        expires_in,
+    )
+}
+
+/// Edit a lease on `(port, protocol)` in place if its current tag matches.
+#[allow(clippy::too_many_arguments)]
+pub fn edit_lease_proto(
+    store: &Store,
+    policy: &Policy,
+    clock: &dyn Clock,
+    port: u16,
+    protocol: Protocol,
+    expected_tag: &str,
+    purpose: Option<String>,
+    expires_in: Option<SignedDuration>,
+) -> Result<Lease, UpdateError<OperationError>> {
     store.update(|registry| {
-        let index = find_port(registry, port, Tier::Lease)?;
+        let index = find_port(registry, port, protocol, Tier::Lease)?;
         let entry = &mut registry.lease[index];
         check_tag(port, expected_tag, &entry.entry_tag())?;
         if let Some(purpose) = purpose {
@@ -94,18 +129,23 @@ pub fn edit_lease(
     })
 }
 
-fn find_port(registry: &Registry, port: u16, expected_tier: Tier) -> Result<usize, Refused> {
+fn find_port(
+    registry: &Registry,
+    port: u16,
+    protocol: Protocol,
+    expected_tier: Tier,
+) -> Result<usize, Refused> {
     let permanent = registry
         .permanent
         .iter()
         .enumerate()
-        .filter(|(_, entry)| entry.port == port)
+        .filter(|(_, entry)| entry.port == port && entry.protocol == protocol)
         .map(|(index, _)| (Tier::Permanent, index));
     let leases = registry
         .lease
         .iter()
         .enumerate()
-        .filter(|(_, entry)| entry.port == port)
+        .filter(|(_, entry)| entry.port == port && entry.protocol == protocol)
         .map(|(index, _)| (Tier::Lease, index));
     let (tier, index) = only_match(port, permanent.chain(leases))?;
     if tier != expected_tier {
@@ -152,6 +192,7 @@ impl Permanent {
     pub fn entry_tag(&self) -> String {
         let Self {
             port,
+            protocol,
             bind,
             project,
             service,
@@ -187,6 +228,10 @@ impl Permanent {
             tag.text(path);
         });
         tag.optional_text(component.as_deref());
+        // Preserve existing TCP entry tags; append protocol marker only for UDP.
+        if *protocol != Protocol::Tcp {
+            tag.bytes(b"U");
+        }
         tag.finish()
     }
 }
@@ -196,6 +241,7 @@ impl Lease {
     pub fn entry_tag(&self) -> String {
         let Self {
             port,
+            protocol,
             bind,
             project,
             purpose,
@@ -217,6 +263,9 @@ impl Lease {
         tag.bytes(&expires_at.unix_timestamp_nanos().to_le_bytes());
         tag.optional_text(component.as_deref());
         tag.optional_text(group.as_deref());
+        if *protocol != Protocol::Tcp {
+            tag.bytes(b"U");
+        }
         tag.finish()
     }
 }
@@ -228,6 +277,7 @@ impl Zone {
             label,
             reason,
             ports,
+            protocol,
             enabled,
         } = self;
         let mut tag = Tag::new(b"zone");
@@ -238,6 +288,12 @@ impl Zone {
             tag.text(range);
         }
         tag.bytes(&[u8::from(*enabled)]);
+        if let Some(protocol) = *protocol {
+            tag.bytes(match protocol {
+                Protocol::Tcp => b"T",
+                Protocol::Udp => b"U",
+            });
+        }
         tag.finish()
     }
 }

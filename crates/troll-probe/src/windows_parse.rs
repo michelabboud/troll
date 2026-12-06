@@ -10,6 +10,8 @@ use std::{
     path::PathBuf,
 };
 
+use troll_core::Protocol;
+
 use crate::{Listener, Owner, ProbeReport};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,10 +22,10 @@ pub(crate) struct WindowsProcessInfo {
     pub start_token: Option<u64>,
 }
 
-/// Parse `netstat -ano -p TCP` / `TCPv6` output into a [`ProbeReport`].
+/// Parse `netstat -ano -p TCP`/`TCPv6`/`UDP`/`UDPv6` output into a [`ProbeReport`].
 #[allow(dead_code)]
 pub(crate) fn parse_netstat_listeners(text: &str) -> ProbeReport {
-    let mut sockets: BTreeMap<(u16, IpAddr), Vec<Owner>> = BTreeMap::new();
+    let mut sockets: BTreeMap<(u16, Protocol, IpAddr), Vec<Owner>> = BTreeMap::new();
     let mut skipped_rows = 0usize;
     let mut unreadable_rows = 0usize;
 
@@ -33,21 +35,26 @@ pub(crate) fn parse_netstat_listeners(text: &str) -> ProbeReport {
             continue;
         }
         let cols: Vec<&str> = line.split_whitespace().collect();
-        // Expect: TCP <local> <foreign> <state> <pid>
-        if cols.len() < 5 || !cols[0].eq_ignore_ascii_case("TCP") {
+        let (protocol, local_col, pid_col) = if cols.len() >= 5
+            && cols[0].eq_ignore_ascii_case("TCP")
+            && cols[3].eq_ignore_ascii_case("LISTENING")
+        {
+            (Protocol::Tcp, cols[1], cols[4])
+        } else if cols.len() >= 4 && cols[0].eq_ignore_ascii_case("UDP") && cols[2] == "*:*" {
+            (Protocol::Udp, cols[1], cols[3])
+        } else {
             continue;
-        }
-        // Only LISTENING sockets matter; skip ESTABLISHED, TIME_WAIT, etc.
-        if !cols[3].eq_ignore_ascii_case("LISTENING") {
-            continue;
-        }
-        let Some((addr, port)) = parse_windows_endpoint(cols[1]) else {
+        };
+        let Some((addr, port)) = parse_windows_endpoint(local_col) else {
             skipped_rows += 1;
             unreadable_rows += 1;
             continue;
         };
-        let pid = cols[4].parse::<u32>().ok();
-        let entry = sockets.entry((port, addr)).or_default();
+        if port == 0 {
+            continue;
+        }
+        let pid = pid_col.parse::<u32>().ok();
+        let entry = sockets.entry((port, protocol, addr)).or_default();
         if let Some(pid) = pid
             && pid != 0
             && !entry.iter().any(|o| o.pid == pid)
@@ -64,24 +71,27 @@ pub(crate) fn parse_netstat_listeners(text: &str) -> ProbeReport {
 
     let mut listeners: Vec<Listener> = sockets
         .into_iter()
-        .map(|((port, addr), mut owners)| {
+        .map(|((port, protocol, addr), mut owners)| {
             owners.sort_by_key(|o| o.pid);
             Listener {
                 port,
+                protocol,
                 addr,
-                inode: synthetic_socket_id(addr, port),
+                inode: synthetic_socket_id(addr, port, protocol),
                 uid: 0,
                 owners,
+                container: None,
             }
         })
         .collect();
-    listeners.sort_by_key(|l| (l.port, l.addr, l.inode));
+    listeners.sort_by_key(|l| (l.port, l.protocol, l.addr, l.inode));
 
     ProbeReport {
         listeners,
         skipped_rows,
         unreadable_rows,
         unparsed_listening_ports: Vec::new(),
+        unparsed_udp_listening_ports: Vec::new(),
     }
 }
 
@@ -212,7 +222,7 @@ fn hash_str(text: &str) -> u64 {
     hash.max(1)
 }
 
-fn synthetic_socket_id(addr: IpAddr, port: u16) -> u64 {
+fn synthetic_socket_id(addr: IpAddr, port: u16, protocol: Protocol) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |bytes: &[u8]| {
         for &byte in bytes {
@@ -220,6 +230,10 @@ fn synthetic_socket_id(addr: IpAddr, port: u16) -> u64 {
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
+    mix(&[match protocol {
+        Protocol::Tcp => 0,
+        Protocol::Udp => 1,
+    }]);
     match addr {
         IpAddr::V4(v4) => {
             mix(&[4]);
@@ -321,5 +335,24 @@ Number of Ports : 16384\r\n";
             parse_boot_id("2026-12-06T01:00:00Z\r\n"),
             Some("2026-12-06T01:00:00Z".into())
         );
+    }
+
+    #[test]
+    fn parses_netstat_udp_unconnected_rows_alongside_tcp() {
+        let sample = "\r\n\
+  Proto  Local Address          Foreign Address        State           PID\r\n\
+  TCP    127.0.0.1:5353         0.0.0.0:0              LISTENING       1001\r\n\
+  UDP    0.0.0.0:5353           *:*                                    1002\r\n\
+  UDP    [::1]:5353             *:*                                    1003\r\n\
+  UDP    127.0.0.1:55555        8.8.8.8:53                             1004\r\n";
+
+        let report = parse_netstat_listeners(sample);
+        assert_eq!(report.skipped_rows, 0);
+        assert_eq!(report.listeners.len(), 3);
+        assert_eq!(report.listeners[0].protocol, Protocol::Tcp);
+        assert_eq!(report.listeners[1].protocol, Protocol::Udp);
+        assert_eq!(report.listeners[1].owners[0].pid, 1002);
+        assert_eq!(report.listeners[2].protocol, Protocol::Udp);
+        assert_eq!(report.listeners[2].owners[0].pid, 1003);
     }
 }

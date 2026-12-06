@@ -2,12 +2,14 @@ use std::{fmt, ops::RangeInclusive};
 
 use serde::{Serialize, Serializer};
 
-use crate::{OperationError, Refused, Registry, Store, Tier, UpdateError, Zone};
+use crate::{OperationError, Protocol, Refused, Registry, Store, Tier, UpdateError, Zone};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ZoneConflict {
     pub label: String,
     pub port: u16,
+    #[serde(skip_serializing_if = "Protocol::is_tcp")]
+    pub protocol: Protocol,
     #[serde(serialize_with = "serialize_tier")]
     pub tier: Tier,
     pub project: String,
@@ -26,14 +28,25 @@ fn serialize_tier<S: Serializer>(tier: &Tier, serializer: S) -> Result<S::Ok, S:
 
 impl fmt::Display for ZoneConflict {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} {} ({}) in zone {:?}",
-            self.port,
-            self.project,
-            tier_name(self.tier),
-            self.label
-        )
+        if self.protocol == Protocol::Udp {
+            write!(
+                f,
+                "{}/udp {} ({}) in zone {:?}",
+                self.port,
+                self.project,
+                tier_name(self.tier),
+                self.label
+            )
+        } else {
+            write!(
+                f,
+                "{} {} ({}) in zone {:?}",
+                self.port,
+                self.project,
+                tier_name(self.tier),
+                self.label
+            )
+        }
     }
 }
 
@@ -48,46 +61,71 @@ pub struct ZoneChanges {
     /// None leaves the reason unchanged. Some(None) clears it.
     pub reason: Option<Option<String>>,
     pub ports: Option<Vec<String>>,
+    /// Outer None leaves protocol unchanged. Some(None) matches both TCP and UDP.
+    pub protocol: Option<Option<Protocol>>,
 }
 
 impl Registry {
-    /// The first enabled zone containing this port, in registry order.
+    /// The first enabled zone containing this TCP port, in registry order.
     pub fn zone_for(&self, port: u16) -> Option<&str> {
-        enabled_zone_ranges(self).find_map(|(range, label)| range.contains(&port).then_some(label))
+        self.zone_for_proto(port, Protocol::Tcp)
     }
 
-    /// Existing allocations that fall in an enabled zone, sorted by port.
+    /// The first enabled zone containing `(port, protocol)`, in registry order.
+    pub fn zone_for_proto(&self, port: u16, protocol: Protocol) -> Option<&str> {
+        enabled_zone_ranges_for(self, protocol)
+            .find_map(|(range, label)| range.contains(&port).then_some(label))
+    }
+
+    /// Existing allocations that fall in an enabled zone, sorted by `(port, protocol)`.
     /// An allocation in overlapping zones is listed under the first one.
     pub fn zone_conflicts(&self) -> Vec<ZoneConflict> {
-        let ranges: Vec<_> = enabled_zone_ranges(self).collect();
-        self.conflicts_with(|port| {
-            ranges
-                .iter()
-                .find_map(|(range, label)| range.contains(&port).then_some(*label))
+        let zones: Vec<_> = self
+            .zone
+            .iter()
+            .filter(|zone| zone.enabled)
+            .map(|zone| {
+                (
+                    zone.protocol,
+                    zone.ranges().collect::<Vec<_>>(),
+                    zone.label.as_str(),
+                )
+            })
+            .collect();
+        self.conflicts_with(|port, protocol| {
+            zones.iter().find_map(|(zone_proto, ranges, label)| {
+                (zone_proto.is_none_or(|p| p == protocol)
+                    && ranges.iter().any(|range| range.contains(&port)))
+                .then_some(*label)
+            })
         })
     }
 
-    fn conflicts_with<'a>(&self, label_for: impl Fn(u16) -> Option<&'a str>) -> Vec<ZoneConflict> {
+    fn conflicts_with<'a>(
+        &self,
+        label_for: impl Fn(u16, Protocol) -> Option<&'a str>,
+    ) -> Vec<ZoneConflict> {
         let permanent = self
             .permanent
             .iter()
-            .map(|entry| (entry.port, Tier::Permanent, &entry.project));
+            .map(|entry| (entry.port, entry.protocol, Tier::Permanent, &entry.project));
         let leases = self
             .lease
             .iter()
-            .map(|entry| (entry.port, Tier::Lease, &entry.project));
+            .map(|entry| (entry.port, entry.protocol, Tier::Lease, &entry.project));
         let mut conflicts: Vec<_> = permanent
             .chain(leases)
-            .filter_map(|(port, tier, project)| {
+            .filter_map(|(port, protocol, tier, project)| {
                 Some(ZoneConflict {
-                    label: label_for(port)?.to_owned(),
+                    label: label_for(port, protocol)?.to_owned(),
                     port,
+                    protocol,
                     tier,
                     project: project.clone(),
                 })
             })
             .collect();
-        conflicts.sort_by_key(|conflict| conflict.port);
+        conflicts.sort_by_key(|conflict| (conflict.port, conflict.protocol));
         conflicts
     }
 }
@@ -101,9 +139,21 @@ impl Zone {
         })
     }
 
-    /// Whether the enabled zone contains this port.
+    /// Whether this zone applies to `protocol`. `None` applies to both TCP and UDP.
+    pub fn applies_to(&self, protocol: Protocol) -> bool {
+        self.protocol.is_none_or(|p| p == protocol)
+    }
+
+    /// Whether the enabled zone contains this TCP port.
     pub fn contains(&self, port: u16) -> bool {
-        self.enabled && self.ranges().any(|range| range.contains(&port))
+        self.contains_proto(port, Protocol::Tcp)
+    }
+
+    /// Whether the enabled zone contains `(port, protocol)`.
+    pub fn contains_proto(&self, port: u16, protocol: Protocol) -> bool {
+        self.enabled
+            && self.applies_to(protocol)
+            && self.ranges().any(|range| range.contains(&port))
     }
 
     /// Preview the conflicts for this zone, independently of other zones.
@@ -112,22 +162,21 @@ impl Zone {
             return Vec::new();
         }
         let ranges: Vec<_> = self.ranges().collect();
-        registry.conflicts_with(|port| {
-            ranges
-                .iter()
-                .any(|range| range.contains(&port))
+        registry.conflicts_with(|port, protocol| {
+            (self.applies_to(protocol) && ranges.iter().any(|range| range.contains(&port)))
                 .then_some(self.label.as_str())
         })
     }
 }
 
-pub(crate) fn enabled_zone_ranges(
+pub(crate) fn enabled_zone_ranges_for(
     registry: &Registry,
+    protocol: Protocol,
 ) -> impl Iterator<Item = (RangeInclusive<u16>, &str)> {
     registry
         .zone
         .iter()
-        .filter(|zone| zone.enabled)
+        .filter(move |zone| zone.enabled && zone.applies_to(protocol))
         .flat_map(|zone| zone.ranges().map(|range| (range, zone.label.as_str())))
 }
 
@@ -198,6 +247,9 @@ fn edit_zone_fields(
         }
         if let Some(ports) = changes.ports {
             zone.ports = ports;
+        }
+        if let Some(protocol) = changes.protocol {
+            zone.protocol = protocol;
         }
         if let Some(enabled) = enabled {
             zone.enabled = enabled;

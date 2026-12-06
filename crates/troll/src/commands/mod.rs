@@ -1,4 +1,4 @@
-use std::{fs, io, path::Path};
+use std::{fs, io, ops::RangeInclusive, path::Path};
 
 use troll_core::{Config, ProbeError, Store};
 use troll_probe::{ClassifierConfig, SystemProbe};
@@ -17,6 +17,7 @@ mod import;
 pub(crate) mod inspect;
 pub(crate) mod list;
 pub(crate) mod registry;
+pub(crate) mod sync;
 pub(crate) mod timestamp;
 mod with;
 pub(crate) mod zone;
@@ -25,6 +26,7 @@ pub(crate) struct Context {
     pub(crate) config: Config,
     store: Store,
     probe: SystemProbe,
+    ephemeral_range: Option<RangeInclusive<u16>>,
     range_error: Option<ProbeError>,
 }
 
@@ -40,17 +42,22 @@ impl Context {
             Ok(range) => (range, None),
             Err(error) => (None, Some(error)),
         };
-        let mut config = Config::parse(config_home, &text, range)
+        let mut config = Config::parse(config_home, &text, range.clone())
             .map_err(|error| CliError::Config(path, error))?;
         if let Ok(excluded) = probe.excluded_ranges() {
             config.policy.excluded_ranges = excluded;
+        }
+        if let Ok(excluded_udp) = probe.excluded_udp_ranges() {
+            config.policy.excluded_udp_ranges = excluded_udp;
         }
         if range_error.is_none()
             && let Some(notice) = config.app_range_notice()
         {
             eprintln!("{notice}");
         }
-        Ok(Self::from_config(config, probe, range_error))
+        let mut ctx = Self::from_config(config, probe, range_error);
+        ctx.ephemeral_range = range;
+        Ok(ctx)
     }
 
     pub(crate) fn from_config(
@@ -63,6 +70,7 @@ impl Context {
             config,
             store,
             probe,
+            ephemeral_range: None,
             range_error,
         }
     }
@@ -143,24 +151,34 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             drift: true,
             kind,
             role,
+            proto,
+            include_ephemeral_udp,
         } => list::run(
             &Context::load()?,
             kind.map(Into::into),
             role.map(Into::into),
+            proto.into_option(),
+            include_ephemeral_udp,
             json,
             style,
         ),
         Command::Claim(args) => registry::claim(&Context::load()?, args, json),
-        Command::Edit { port, changes } => edit::run_edit(&Context::load()?, port, changes, json),
+        Command::Edit {
+            port,
+            proto,
+            changes,
+        } => edit::run_edit(&Context::load()?, port, proto.into(), changes, json),
         Command::Lease { args, group } => registry::lease(&Context::load()?, args, group, json),
         Command::LeaseEdit {
             port,
+            proto,
             tag,
             purpose,
             duration,
         } => edit::run_lease_edit(
             &Context::load()?,
             port,
+            proto.into(),
             tag.as_deref(),
             purpose,
             duration,
@@ -176,17 +194,36 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
         Command::History { action } => history::run(&Context::load()?, action, json, style),
         Command::Zone { action } => zone::run(&Context::load()?, action, json),
         Command::App { action } => app::run(&Context::load()?, action, json),
-        Command::Env { app } => app::env(&Context::load()?, &app, json),
-        Command::Check { port } => inspect::check(&Context::load()?, port, json, style),
-        Command::Explain { port } => inspect::explain(&Context::load()?, port, json, style),
+        Command::Env { app, write } => app::env(&Context::load()?, &app, write.as_deref(), json),
+        Command::Sync {
+            file,
+            dry_run,
+            write_env,
+        } => sync::run(
+            &Context::load()?,
+            &file,
+            dry_run,
+            write_env.as_deref(),
+            json,
+        ),
+        Command::Check { port, proto } => {
+            inspect::check(&Context::load()?, port, proto.into(), json, style)
+        }
+        Command::Explain { port, proto } => {
+            inspect::explain(&Context::load()?, port, proto.into(), json, style)
+        }
         Command::List {
             kind,
             role,
+            proto,
+            include_ephemeral_udp,
             drift: false,
         } => inspect::list(
             &Context::load()?,
             kind.map(Into::into),
             role.map(Into::into),
+            proto.into_option(),
+            include_ephemeral_udp,
             json,
             style,
         ),
@@ -220,6 +257,7 @@ mod tests {
                 label: "development".into(),
                 reason: None,
                 ports: vec!["8123".into()],
+                protocol: None,
                 enabled: true,
             },
         );

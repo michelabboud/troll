@@ -23,11 +23,12 @@ use rmcp::{
 use serde::{Deserialize, Deserializer, Serialize};
 use time::{OffsetDateTime, SignedDuration};
 use tokio::{runtime::Builder, task::spawn_blocking};
-use troll_core::{Zone, ZoneChanges, parse_duration};
+use troll_core::{Protocol, Zone, ZoneChanges, parse_duration};
 
 use crate::{
     cli::{
-        AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, RoleArg, WebArgs, WebScheme,
+        AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, ProtoFilterArg, ProtocolArg,
+        RoleArg, WebArgs, WebScheme,
     },
     commands::{
         Context, app, edit, history, inspect, list, registry,
@@ -81,6 +82,9 @@ impl From<PortRole> for RoleArg {
 struct CheckInput {
     #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
+    /// Transport protocol ("tcp" or "udp"). Defaults to "tcp".
+    #[serde(deserialize_with = "deserialize_protocol", default)]
+    protocol: Option<ProtocolArg>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -90,6 +94,12 @@ struct ListInput {
     kind: Option<KindFilter>,
     #[serde(deserialize_with = "deserialize_role", default)]
     role: Option<PortRole>,
+    /// Filter by protocol ("all", "tcp", or "udp"). Defaults to "all".
+    #[serde(deserialize_with = "deserialize_protocol_filter", default)]
+    protocol: Option<ProtoFilterArg>,
+    /// Include unregistered UDP sockets inside the OS ephemeral range.
+    #[serde(default)]
+    include_ephemeral_udp: bool,
     #[serde(deserialize_with = "deserialize_drift", default)]
     drift: bool,
 }
@@ -101,6 +111,9 @@ struct LeaseInput {
     project: String,
     #[serde(deserialize_with = "deserialize_purpose")]
     purpose: String,
+    /// Transport protocol ("tcp" or "udp"). Defaults to "tcp".
+    #[serde(deserialize_with = "deserialize_protocol", default)]
+    protocol: Option<ProtocolArg>,
     /// Positive integer followed by s, m, h or d, such as 2h. Defaults to the configured lease duration.
     #[serde(default, deserialize_with = "deserialize_duration")]
     #[schemars(with = "Option<String>", regex(pattern = "^[0-9]*[1-9][0-9]*[smhd]$"))]
@@ -128,6 +141,9 @@ struct RenewInput {
     #[serde(default, deserialize_with = "deserialize_target_port")]
     #[schemars(with = "NonZeroU16")]
     port: Option<NonZeroU16>,
+    /// Transport protocol ("tcp" or "udp"). Defaults to "tcp".
+    #[serde(deserialize_with = "deserialize_protocol", default)]
+    protocol: Option<ProtocolArg>,
     /// Group ID returned when the stack was leased.
     #[serde(default, deserialize_with = "deserialize_present")]
     #[schemars(with = "String")]
@@ -153,6 +169,9 @@ struct ReleaseInput {
     #[serde(default, deserialize_with = "deserialize_target_port")]
     #[schemars(with = "NonZeroU16")]
     port: Option<NonZeroU16>,
+    /// Transport protocol ("tcp" or "udp"). Defaults to "tcp".
+    #[serde(deserialize_with = "deserialize_protocol", default)]
+    protocol: Option<ProtocolArg>,
     /// Original RFC 3339 lease identity from troll. Required with port.
     #[serde(default, deserialize_with = "deserialize_target_leased_at")]
     #[schemars(with = "String")]
@@ -172,6 +191,9 @@ struct ReleaseInput {
 struct ReleaseClaimInput {
     #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
+    /// Transport protocol ("tcp" or "udp"). Defaults to "tcp".
+    #[serde(deserialize_with = "deserialize_protocol", default)]
+    protocol: Option<ProtocolArg>,
     /// Permit release of a service with dependent projects.
     #[serde(default)]
     force_shared: bool,
@@ -184,6 +206,9 @@ struct ReleaseClaimInput {
 struct ClaimInput {
     #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
+    /// Transport protocol ("tcp" or "udp"). Defaults to "tcp".
+    #[serde(deserialize_with = "deserialize_protocol", default)]
+    protocol: Option<ProtocolArg>,
     #[serde(deserialize_with = "deserialize_project")]
     project: String,
     #[serde(deserialize_with = "deserialize_service")]
@@ -207,6 +232,9 @@ struct ClaimInput {
 struct EditInput {
     #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
+    /// Transport protocol ("tcp" or "udp"). Defaults to "tcp".
+    #[serde(deserialize_with = "deserialize_protocol", default)]
+    protocol: Option<ProtocolArg>,
     /// The entry tag returned by troll_check.
     tag: String,
     #[serde(deserialize_with = "deserialize_edit_fields")]
@@ -267,6 +295,9 @@ impl TryFrom<EditFields> for edit::EditChanges {
 struct LeaseEditInput {
     #[serde(deserialize_with = "deserialize_port")]
     port: NonZeroU16,
+    /// Transport protocol ("tcp" or "udp"). Defaults to "tcp".
+    #[serde(deserialize_with = "deserialize_protocol", default)]
+    protocol: Option<ProtocolArg>,
     /// The entry tag returned by troll_check.
     tag: String,
     purpose: Option<String>,
@@ -285,6 +316,9 @@ enum ZoneInput {
         /// Single ports and inclusive ranges, for example ["0-1023", "8080"].
         ports: Vec<String>,
         reason: Option<String>,
+        /// Optional protocol restriction ("tcp" or "udp"). Omit for both.
+        #[serde(deserialize_with = "deserialize_protocol", default)]
+        protocol: Option<ProtocolArg>,
         #[serde(default)]
         disabled: bool,
     },
@@ -305,6 +339,10 @@ enum ZoneInput {
         reason: Option<Option<String>>,
         /// Replacement port list. Omit to keep the current ranges.
         ports: Option<Vec<String>>,
+        /// Omit to keep protocol unchanged, pass null for both, or "tcp"/"udp".
+        #[serde(default, deserialize_with = "deserialize_nullable_protocol")]
+        #[schemars(with = "Option<ProtocolArg>")]
+        protocol: Option<Option<ProtocolArg>>,
     },
     Remove {
         label: String,
@@ -397,6 +435,8 @@ macro_rules! field_deserializer {
 
 field_deserializer! {
     deserialize_port => "port",
+    deserialize_protocol => "protocol",
+    deserialize_protocol_filter => "protocol",
     deserialize_kind => "kind",
     deserialize_role => "role",
     deserialize_drift => "drift",
@@ -409,6 +449,14 @@ field_deserializer! {
     deserialize_used_by => "used_by",
     deserialize_group => "group",
     deserialize_pool => "pool",
+}
+
+fn deserialize_nullable_protocol<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<ProtocolArg>>, D::Error> {
+    Option::<ProtocolArg>::deserialize(deserializer)
+        .map(Some)
+        .map_err(|error| serde::de::Error::custom(format!("protocol: {error}")))
 }
 
 fn deserialize_duration<'de, D: Deserializer<'de>>(
@@ -473,7 +521,9 @@ impl TrollServer {
         &self,
         Parameters(input): Parameters<CheckInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        run_tool(move |context| inspect::build_tagged_check(context, input.port.get())).await
+        let protocol: Protocol = input.protocol.unwrap_or_default().into();
+        run_tool(move |context| inspect::build_tagged_check(context, input.port.get(), protocol))
+            .await
     }
 
     #[tool(
@@ -485,10 +535,18 @@ impl TrollServer {
     ) -> Result<CallToolResult, ErrorData> {
         let kind = input.kind.map(|kind| KindArg::from(kind).into());
         let role = input.role.map(|role| RoleArg::from(role).into());
+        let protocol = input.protocol.and_then(ProtoFilterArg::into_option);
+        let include_ephemeral_udp = input.include_ephemeral_udp;
         if input.drift {
-            run_tool(move |context| list::build_drift(context, kind, role)).await
+            run_tool(move |context| {
+                list::build_drift(context, kind, role, protocol, include_ephemeral_udp)
+            })
+            .await
         } else {
-            run_tool(move |context| inspect::build_list(context, kind, role)).await
+            run_tool(move |context| {
+                inspect::build_list(context, kind, role, protocol, include_ephemeral_udp)
+            })
+            .await
         }
     }
 
@@ -501,13 +559,14 @@ impl TrollServer {
                        after expiry, or earlier if the supplied pid has exited. Tests bind port 0 \
                        and never lease. If a lease reply was lost, do not renew or release any lease \
                        you find. Take a new lease if needed and let the unknown one expire. \
-                       Run troll sweep to reclaim silent expired leases."
+                       For a sweep, use the console or HTTP API with reviewed lease identities, or review troll sweep --dry-run first if you administer the whole registry."
     )]
     async fn troll_lease(
         &self,
         Parameters(input): Parameters<LeaseInput>,
     ) -> Result<CallToolResult, ErrorData> {
         let args = LeaseArgs {
+            proto: input.protocol.unwrap_or_default(),
             project: input.project,
             purpose: input.purpose,
             duration: input.duration,
@@ -533,7 +592,7 @@ impl TrollServer {
                        the lock. Check again later. For a single lease, retry only with the same \
                        leased_at. A different leased_at identifies a replacement. Leave it alone. If a lease reply was \
                        lost, do not renew or release any lease you find. Take a new lease if needed \
-                       and let the unknown one expire. Run troll sweep to reclaim silent expired leases."
+                       and let the unknown one expire. For a sweep, use the console or HTTP API with reviewed lease identities, or review troll sweep --dry-run first if you administer the whole registry."
     )]
     async fn troll_renew(
         &self,
@@ -541,8 +600,15 @@ impl TrollServer {
     ) -> Result<CallToolResult, ErrorData> {
         match (input.port, input.leased_at, input.group) {
             (Some(port), Some(leased_at), None) => {
+                let protocol: Protocol = input.protocol.unwrap_or_default().into();
                 run_tool(move |context| {
-                    registry::build_renew(context, port.get(), input.duration, Some(leased_at))
+                    registry::build_renew(
+                        context,
+                        port.get(),
+                        protocol,
+                        input.duration,
+                        Some(leased_at),
+                    )
                 })
                 .await
             }
@@ -569,7 +635,7 @@ impl TrollServer {
                        For a single lease, retry only with the same leased_at. A different leased_at \
                        identifies a replacement. Leave it alone. If a lease reply was lost, do not renew \
                        or release any lease you find. Take a new lease if needed and let the unknown \
-                       one expire. Run troll sweep to reclaim silent expired leases."
+                       one expire. For a sweep, use the console or HTTP API with reviewed lease identities, or review troll sweep --dry-run first if you administer the whole registry."
     )]
     async fn troll_release(
         &self,
@@ -577,8 +643,15 @@ impl TrollServer {
     ) -> Result<CallToolResult, ErrorData> {
         match (input.port, input.leased_at, input.group, input.claim) {
             (Some(port), Some(leased_at), None, None) => {
+                let protocol: Protocol = input.protocol.unwrap_or_default().into();
                 run_tool(move |context| {
-                    registry::build_release_lease(context, port.get(), Some(leased_at), None)
+                    registry::build_release_lease(
+                        context,
+                        port.get(),
+                        protocol,
+                        Some(leased_at),
+                        None,
+                    )
                 })
                 .await
             }
@@ -586,10 +659,12 @@ impl TrollServer {
                 run_tool(move |context| registry::build_release_group(context, group, None)).await
             }
             (None, None, None, Some(JsonObject(claim))) => {
+                let protocol: Protocol = claim.protocol.unwrap_or_default().into();
                 run_tool(move |context| {
                     registry::build_release_claim(
                         context,
                         claim.port.get(),
+                        protocol,
                         claim.force_shared,
                         claim.tag.as_deref(),
                     )
@@ -613,7 +688,7 @@ impl TrollServer {
                        lease reply. If you no longer have it, let the lease expire. If a lease reply \
                        was lost, do not renew or release any lease you find. Take a new lease if needed \
                        and let the unknown one expire. \
-                       Run troll sweep to reclaim silent expired leases."
+                       For a sweep, use the console or HTTP API with reviewed lease identities, or review troll sweep --dry-run first if you administer the whole registry."
     )]
     async fn troll_claim(
         &self,
@@ -621,6 +696,7 @@ impl TrollServer {
     ) -> Result<CallToolResult, ErrorData> {
         let args = ClaimArgs {
             port: input.port.get(),
+            proto: input.protocol.unwrap_or_default(),
             project: input.project,
             service: input.service,
             role: input.role.unwrap_or_default().into(),
@@ -647,10 +723,12 @@ impl TrollServer {
         Parameters(input): Parameters<EditInput>,
     ) -> Result<CallToolResult, ErrorData> {
         let JsonObject(changes) = input.changes;
+        let protocol: Protocol = input.protocol.unwrap_or_default().into();
         run_tool(move |context| {
             edit::build_edit(
                 context,
                 input.port.get(),
+                protocol,
                 Some(&input.tag),
                 changes.try_into()?,
             )
@@ -669,10 +747,12 @@ impl TrollServer {
         &self,
         Parameters(input): Parameters<LeaseEditInput>,
     ) -> Result<CallToolResult, ErrorData> {
+        let protocol: Protocol = input.protocol.unwrap_or_default().into();
         run_tool(move |context| {
             edit::build_lease_edit(
                 context,
                 input.port.get(),
+                protocol,
                 Some(&input.tag),
                 input.purpose,
                 input.duration,
@@ -696,6 +776,7 @@ impl TrollServer {
                 label,
                 ports,
                 reason,
+                protocol,
                 disabled,
             } => {
                 run_tool(move |context| {
@@ -705,6 +786,7 @@ impl TrollServer {
                             label,
                             ports,
                             reason,
+                            protocol: protocol.map(Into::into),
                             enabled: !disabled,
                         },
                     )
@@ -723,13 +805,18 @@ impl TrollServer {
                 tag,
                 reason,
                 ports,
+                protocol,
             } => {
                 run_tool(move |context| {
                     zone::build_zone_edit_if_match(
                         context,
                         &label,
                         &tag,
-                        ZoneChanges { reason, ports },
+                        ZoneChanges {
+                            reason,
+                            ports,
+                            protocol: protocol.map(|opt| opt.map(Into::into)),
+                        },
                         None,
                     )
                 })

@@ -4,7 +4,10 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
-use crate::{Registry, Role, SCHEMA_VERSION, Zone, model::LEGACY_SCHEMA_VERSION};
+use crate::{
+    Protocol, Registry, Role, SCHEMA_VERSION, Zone,
+    model::{LEGACY_SCHEMA_VERSION, SCHEMA_VERSION_2},
+};
 
 const MIN_PORT: i64 = 1;
 const MAX_PORT: i64 = u16::MAX as i64;
@@ -84,6 +87,9 @@ pub enum ValidationError {
         found: i64,
     },
     SchemaOneField {
+        field: &'static str,
+    },
+    SchemaTwoField {
         field: &'static str,
     },
     Port {
@@ -187,7 +193,7 @@ impl fmt::Display for ValidationError {
         match self {
             Self::Schema { found } => write!(
                 f,
-                "schema must be {LEGACY_SCHEMA_VERSION} or {SCHEMA_VERSION}, found {found}"
+                "schema must be {LEGACY_SCHEMA_VERSION}, {SCHEMA_VERSION_2}, or {SCHEMA_VERSION}, found {found}"
             ),
             Self::NewerSchema { found } => write!(
                 f,
@@ -195,6 +201,9 @@ impl fmt::Display for ValidationError {
             ),
             Self::SchemaOneField { field } => {
                 write!(f, "schema {LEGACY_SCHEMA_VERSION} cannot contain '{field}'")
+            }
+            Self::SchemaTwoField { field } => {
+                write!(f, "schema {SCHEMA_VERSION_2} cannot contain '{field}'")
             }
             Self::Port { entry } => {
                 write!(f, "{}port must be {MIN_PORT}–{MAX_PORT}", prefix(entry))
@@ -329,6 +338,11 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
             return Err(ValidationError::SchemaOneField { field: "zone" });
         }
         for value in &registry.permanent {
+            if value.protocol != Protocol::Tcp {
+                return Err(ValidationError::SchemaOneField {
+                    field: "permanent.protocol",
+                });
+            }
             if value.web.is_some() {
                 return Err(ValidationError::SchemaOneField {
                     field: "permanent.web",
@@ -341,6 +355,11 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
             }
         }
         for value in &registry.lease {
+            if value.protocol != Protocol::Tcp {
+                return Err(ValidationError::SchemaOneField {
+                    field: "lease.protocol",
+                });
+            }
             if value.component.is_some() {
                 return Err(ValidationError::SchemaOneField {
                     field: "lease.component",
@@ -349,6 +368,28 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
             if value.group.is_some() {
                 return Err(ValidationError::SchemaOneField {
                     field: "lease.group",
+                });
+            }
+        }
+    } else if registry.schema == SCHEMA_VERSION_2 {
+        for value in &registry.permanent {
+            if value.protocol != Protocol::Tcp {
+                return Err(ValidationError::SchemaTwoField {
+                    field: "permanent.protocol",
+                });
+            }
+        }
+        for value in &registry.lease {
+            if value.protocol != Protocol::Tcp {
+                return Err(ValidationError::SchemaTwoField {
+                    field: "lease.protocol",
+                });
+            }
+        }
+        for value in &registry.zone {
+            if value.protocol.is_some() {
+                return Err(ValidationError::SchemaTwoField {
+                    field: "zone.protocol",
                 });
             }
         }
@@ -395,7 +436,7 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
                 return Err(ValidationError::DuplicateComponent { entry, other });
             }
         }
-        bindings.insert(entry, value.bind)?;
+        bindings.insert(entry, value.protocol, value.bind)?;
     }
 
     let mut groups = HashMap::new();
@@ -437,7 +478,7 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
                 });
             }
         }
-        bindings.insert(entry, value.bind)?;
+        bindings.insert(entry, value.protocol, value.bind)?;
     }
 
     validate_zones(&registry.zone)
@@ -561,26 +602,40 @@ fn validate_holder_pid(entry: Entry, pid: Option<i64>) -> Result<(), ValidationE
     Ok(())
 }
 
-/// Check key presence even if a schema-2 field is empty or fails to decode.
-pub(crate) fn validate_toml_schema_one(document: &toml::Table) -> Result<(), ValidationError> {
-    if document.get("schema").and_then(toml::Value::as_integer)
-        != Some(i64::from(LEGACY_SCHEMA_VERSION))
-    {
+/// Check key presence even if a newer-schema field is empty or fails to decode.
+pub(crate) fn validate_toml_legacy_schema(document: &toml::Table) -> Result<(), ValidationError> {
+    let Some(schema) = document.get("schema").and_then(toml::Value::as_integer) else {
         return Ok(());
-    }
-    if document.contains_key("zone") {
-        return Err(ValidationError::SchemaOneField { field: "zone" });
-    }
-    for (tier, key, field) in [
-        ("permanent", "web", "permanent.web"),
-        ("permanent", "component", "permanent.component"),
-        ("lease", "component", "lease.component"),
-        ("lease", "group", "lease.group"),
-    ] {
-        if let Some(entries) = document.get(tier).and_then(toml::Value::as_array)
-            && entries.iter().any(|entry| entry.get(key).is_some())
-        {
-            return Err(ValidationError::SchemaOneField { field });
+    };
+    if schema == i64::from(LEGACY_SCHEMA_VERSION) {
+        if document.contains_key("zone") {
+            return Err(ValidationError::SchemaOneField { field: "zone" });
+        }
+        for (tier, key, field) in [
+            ("permanent", "protocol", "permanent.protocol"),
+            ("permanent", "web", "permanent.web"),
+            ("permanent", "component", "permanent.component"),
+            ("lease", "protocol", "lease.protocol"),
+            ("lease", "component", "lease.component"),
+            ("lease", "group", "lease.group"),
+        ] {
+            if let Some(entries) = document.get(tier).and_then(toml::Value::as_array)
+                && entries.iter().any(|entry| entry.get(key).is_some())
+            {
+                return Err(ValidationError::SchemaOneField { field });
+            }
+        }
+    } else if schema == i64::from(SCHEMA_VERSION_2) {
+        for (tier, key, field) in [
+            ("permanent", "protocol", "permanent.protocol"),
+            ("lease", "protocol", "lease.protocol"),
+            ("zone", "protocol", "zone.protocol"),
+        ] {
+            if let Some(entries) = document.get(tier).and_then(toml::Value::as_array)
+                && entries.iter().any(|entry| entry.get(key).is_some())
+            {
+                return Err(ValidationError::SchemaTwoField { field });
+            }
         }
     }
     Ok(())
@@ -670,23 +725,28 @@ fn validate_used_by(entry: Entry, projects: &[String]) -> Result<(), ValidationE
 
 #[derive(Default)]
 struct Bindings {
-    exact: HashMap<(i64, IpAddr), (Entry, IpAddr)>,
+    exact: HashMap<(i64, Protocol, IpAddr), (Entry, IpAddr)>,
     // A wildcard only needs one witness from its family, regardless of how many
     // specific addresses use this port.
-    first_in_family: HashMap<(i64, IpAddr), (Entry, IpAddr)>,
+    first_in_family: HashMap<(i64, Protocol, IpAddr), (Entry, IpAddr)>,
 }
 
 impl Bindings {
-    fn conflict(&self, port: i64, bind: IpAddr) -> Option<(Entry, IpAddr)> {
+    fn conflict(&self, port: i64, protocol: Protocol, bind: IpAddr) -> Option<(Entry, IpAddr)> {
         find_conflict(
             bind,
-            |addr| self.exact.get(&(port, addr)).copied(),
-            |family| self.first_in_family.get(&(port, family)).copied(),
+            |addr| self.exact.get(&(port, protocol, addr)).copied(),
+            |family| self.first_in_family.get(&(port, protocol, family)).copied(),
         )
     }
 
-    fn insert(&mut self, entry: Entry, bind: IpAddr) -> Result<(), ValidationError> {
-        if let Some((other, other_bind)) = self.conflict(entry.port, bind) {
+    fn insert(
+        &mut self,
+        entry: Entry,
+        protocol: Protocol,
+        bind: IpAddr,
+    ) -> Result<(), ValidationError> {
+        if let Some((other, other_bind)) = self.conflict(entry.port, protocol, bind) {
             return Err(ValidationError::OverlappingBind {
                 entry,
                 bind,
@@ -695,8 +755,9 @@ impl Bindings {
             });
         }
         let canonical = bind.to_canonical();
-        let family = (entry.port, family_wildcard(canonical));
-        self.exact.insert((entry.port, canonical), (entry, bind));
+        let family = (entry.port, protocol, family_wildcard(canonical));
+        self.exact
+            .insert((entry.port, protocol, canonical), (entry, bind));
         self.first_in_family.entry(family).or_insert((entry, bind));
         Ok(())
     }

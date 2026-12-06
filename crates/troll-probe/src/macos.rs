@@ -7,13 +7,13 @@ use std::{
     process::{Command, Stdio},
 };
 
-use troll_core::{ListenerCheck, ProbeError, ProcessCheck};
+use troll_core::{ListenerCheck, ProbeError, ProcessCheck, Protocol};
 
 use crate::{
     ListenerProbe, ProbeReport,
     macos_parse::{
-        parse_boot_session_uuid, parse_lsof_listeners, parse_lsof_paths, parse_ps_start_time_token,
-        parse_sysctl_ephemeral_range,
+        parse_boot_session_uuid, parse_lsof_listeners_with_proto, parse_lsof_paths,
+        parse_ps_start_time_token, parse_sysctl_ephemeral_range,
     },
 };
 
@@ -60,9 +60,19 @@ impl MacosProbe {
         Ok(Vec::new())
     }
 
+    /// macOS does not maintain separate OS excluded UDP blocks outside the ephemeral range.
+    pub fn excluded_udp_ranges(&self) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+        Ok(Vec::new())
+    }
+
     /// Snapshot currently listening TCP ports.
     pub fn listening_ports(&self) -> Result<HashSet<u16>, ProbeError> {
-        let report = self.report()?;
+        self.listening_ports_proto(Protocol::Tcp)
+    }
+
+    /// Snapshot currently listening TCP or bound unconnected UDP ports for `protocol`.
+    pub fn listening_ports_proto(&self, protocol: Protocol) -> Result<HashSet<u16>, ProbeError> {
+        let report = self.scan_lsof(protocol)?;
         if report.unreadable_rows != 0 {
             return Err(ProbeError::new(format!(
                 "listener scan was incomplete ({} unreadable rows)",
@@ -70,6 +80,39 @@ impl MacosProbe {
             )));
         }
         Ok(report.listeners.into_iter().map(|l| l.port).collect())
+    }
+
+    fn scan_lsof(&self, protocol: Protocol) -> Result<ProbeReport, ProbeError> {
+        let args: &[&str] = match protocol {
+            Protocol::Tcp => &["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcuftn"],
+            Protocol::Udp => &["-nP", "-iUDP", "-F", "pcuftn"],
+        };
+        let output = Command::new("lsof")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| ProbeError::new(format!("could not run lsof: {err}")))?;
+
+        // `lsof` exits 1 with empty output when no sockets match the filter.
+        if !output.status.success() && output.stdout.is_empty() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.trim().is_empty() {
+                return Ok(ProbeReport {
+                    listeners: Vec::new(),
+                    skipped_rows: 0,
+                    unreadable_rows: 0,
+                    unparsed_listening_ports: Vec::new(),
+                    unparsed_udp_listening_ports: Vec::new(),
+                });
+            }
+            return Err(ProbeError::new(format!(
+                "lsof listener scan failed: {}",
+                stderr.trim()
+            )));
+        }
+
+        let text = String::from_utf8_lossy(&output.stdout);
+        Ok(parse_lsof_listeners_with_proto(&text, protocol))
     }
 
     /// Current effective user ID via `id -u`.
@@ -118,31 +161,18 @@ impl MacosProbe {
 
 impl ListenerProbe for MacosProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError> {
-        let output = Command::new("lsof")
-            .args(["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcuftn"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|err| ProbeError::new(format!("could not run lsof: {err}")))?;
-
-        // `lsof` exits 1 with empty output when no sockets match the filter.
-        if !output.status.success() && output.stdout.is_empty() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if stderr.trim().is_empty() {
-                return Ok(ProbeReport {
-                    listeners: Vec::new(),
-                    skipped_rows: 0,
-                    unreadable_rows: 0,
-                    unparsed_listening_ports: Vec::new(),
-                });
-            }
-            return Err(ProbeError::new(format!(
-                "lsof listener scan failed: {}",
-                stderr.trim()
-            )));
+        let mut report = self.scan_lsof(Protocol::Tcp)?;
+        if let Ok(udp) = self.scan_lsof(Protocol::Udp) {
+            report.listeners.extend(udp.listeners);
+            report.skipped_rows += udp.skipped_rows;
+            report.unreadable_rows += udp.unreadable_rows;
+            report
+                .unparsed_udp_listening_ports
+                .extend(udp.unparsed_udp_listening_ports);
         }
-
-        let text = String::from_utf8_lossy(&output.stdout);
-        let mut report = parse_lsof_listeners(&text);
+        report
+            .listeners
+            .sort_by_key(|l| (l.port, l.protocol, l.addr, l.inode));
 
         // Enrich owners with cwd and exe paths in one batched `lsof` call.
         let pids: Vec<String> = report
@@ -178,7 +208,11 @@ impl ListenerProbe for MacosProbe {
 
 impl ListenerCheck for MacosProbe {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
-        Ok(self.listening_ports()?.contains(&port))
+        self.is_listening_proto(port, Protocol::Tcp)
+    }
+
+    fn is_listening_proto(&self, port: u16, protocol: Protocol) -> Result<bool, ProbeError> {
+        Ok(self.listening_ports_proto(protocol)?.contains(&port))
     }
 }
 

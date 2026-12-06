@@ -1,11 +1,14 @@
 use serde::{Deserialize, Deserializer};
 use time::SignedDuration;
-use troll_core::{Permanent, PermanentChanges, Refused, SystemClock, edit_lease, edit_permanent};
+use troll_core::{
+    Permanent, PermanentChanges, Protocol, Refused, SystemClock, edit_lease_proto,
+    edit_permanent_proto,
+};
 
 use crate::{
     cli::{EditArgs, WebArgs},
     error::CliError,
-    output::{self, EditOutput, LeaseEditOutput, SCHEMA},
+    output::{self, EditOutput, LeaseEditOutput, SCHEMA, format_port},
 };
 
 use super::Context;
@@ -72,14 +75,23 @@ impl TryFrom<EditArgs> for EditChanges {
 pub(crate) fn build_edit(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     expected_tag: Option<&str>,
     changes: EditChanges,
 ) -> Result<EditOutput, CliError> {
     let registry = context.store.load()?;
-    let mut entries = registry.permanent.iter().filter(|entry| entry.port == port);
+    let mut entries = registry
+        .permanent
+        .iter()
+        .filter(|entry| entry.port == port && entry.protocol == protocol);
     let entry = entries.next().ok_or(Refused::NotFound { port })?;
-    // Check the entire port, including leases, before choosing a snapshot.
-    if entries.next().is_some() || registry.lease.iter().any(|entry| entry.port == port) {
+    // Check the entire (port, protocol), including leases, before choosing a snapshot.
+    if entries.next().is_some()
+        || registry
+            .lease
+            .iter()
+            .any(|entry| entry.port == port && entry.protocol == protocol)
+    {
         return Err(Refused::Ambiguous { port }.into());
     }
     edit_snapshot(context, entry, expected_tag, changes)
@@ -101,7 +113,7 @@ pub(super) fn edit_snapshot(
     }
     // A change after the snapshot, including a component move, is checked by
     // the core under the registry lock before the port can be edited.
-    let entry = edit_permanent(&context.store, port, &tag, changes.fields)?;
+    let entry = edit_permanent_proto(&context.store, port, entry.protocol, &tag, changes.fields)?;
     Ok(EditOutput {
         schema: SCHEMA,
         claim: entry.into(),
@@ -111,6 +123,7 @@ pub(super) fn edit_snapshot(
 pub(crate) fn build_lease_edit(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     expected_tag: Option<&str>,
     purpose: Option<String>,
     duration: Option<SignedDuration>,
@@ -123,18 +136,19 @@ pub(crate) fn build_lease_edit(
         tag = registry
             .lease
             .iter()
-            .find(|entry| entry.port == port)
+            .find(|entry| entry.port == port && entry.protocol == protocol)
             .ok_or(Refused::NotFound { port })?
             .entry_tag();
         &tag
     };
     // A missing home is equivalent to an empty registry for reads.
     context.ensure_registry_home()?;
-    let entry = edit_lease(
+    let entry = edit_lease_proto(
         &context.store,
         &context.config.policy,
         &SystemClock,
         port,
+        protocol,
         expected_tag,
         purpose,
         duration,
@@ -148,12 +162,13 @@ pub(crate) fn build_lease_edit(
 pub(super) fn run_edit(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     mut args: EditArgs,
     json: bool,
 ) -> Result<(), CliError> {
     let tag = args.tag.take();
     print_edit(
-        build_edit(context, port, tag.as_deref(), args.try_into()?)?,
+        build_edit(context, port, protocol, tag.as_deref(), args.try_into()?)?,
         json,
     )
 }
@@ -163,7 +178,8 @@ pub(super) fn print_edit(result: EditOutput, json: bool) -> Result<(), CliError>
         writeln!(
             out,
             "Edited claim on port {} (tag {}).",
-            result.claim.entry.port, result.claim.tag
+            format_port(result.claim.entry.port, result.claim.entry.protocol),
+            result.claim.tag
         )?;
         if let Some(link) = &result.claim.link {
             writeln!(out, "  {link}")?;
@@ -175,17 +191,19 @@ pub(super) fn print_edit(result: EditOutput, json: bool) -> Result<(), CliError>
 pub(super) fn run_lease_edit(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     tag: Option<&str>,
     purpose: Option<String>,
     duration: Option<SignedDuration>,
     json: bool,
 ) -> Result<(), CliError> {
-    let result = build_lease_edit(context, port, tag, purpose, duration)?;
+    let result = build_lease_edit(context, port, protocol, tag, purpose, duration)?;
     let expiry = output::timestamp(result.lease.entry.expires_at)?;
     output::write(json, &result, |out| {
         writeln!(
             out,
-            "Edited lease on port {port} until {expiry} (tag {}).",
+            "Edited lease on port {} until {expiry} (tag {}).",
+            format_port(port, protocol),
             result.lease.tag
         )?;
         Ok(())

@@ -1,18 +1,73 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-06
 
 ### Added
 
+- **Full UDP protocol support (Schema 3, ADR 0020)** across all three operating
+  systems (Linux `/proc/net/udp*`, macOS `lsof -iUDP`, Windows `netstat -p UDP`
+  / `UDPv6` + `netsh` excluded UDP port ranges) and all four surfaces:
+  - **`troll-core`:** `Protocol::Tcp` / `Protocol::Udp`, Schema 3 (seamlessly
+    reading schemas 1–3 and upgrading on write, with TCP entries omitting
+    `protocol` for clean TOML and preserved TCP entry tags), protocol-aware
+    bindings `(port, protocol, bind)` allowing TCP and UDP to coexist on the
+    same port number, optional protocol-scoped red zones, and
+    `Policy::excluded_udp_ranges`.
+  - **CLI:** `--proto tcp|udp` on `claim`, `edit`, `lease`, `lease-edit`,
+    `renew`, `release`, `check`, `explain`, `with`, and `zone add|edit`;
+    `--proto all|tcp|udp` and `--include-ephemeral-udp` on `list` (hiding
+    unregistered ephemeral-range UDP sockets by default while always showing
+    claimed/leased UDP ports); and `/tcp` or `/udp` suffixes in `troll app
+    reserve|add --components`.
+  - **HTTP API, MCP & Web Console:** protocol query/body fields across all
+    endpoints and MCP tools, Protocol filter selector, `UDP` badge pills, and
+    protocol selectors in Claim, Lease, and Zone modals.
+- **Passive read-only Docker / Podman container attribution**
+  (`crates/troll-probe/src/container.rs`): when a container proxy listener
+  (`docker-proxy`, `com.docker.*`, `wslrelay`, `rootlessport`) or unowned root
+  listener is detected, Troll passively inspects published ports via `docker ps`
+  / `podman ps` (read-only, zero subprocesses otherwise, degrading silently if
+  unavailable) and surfaces container name, image, runtime, and compose project
+  in `list`, `check`, `explain`, JSON/HTTP/MCP output, and the web console Info
+  modal.
+- **Declarative `troll.toml` sync and atomic `.env` writer**
+  (`crates/troll/src/commands/sync.rs`, `crates/troll/src/commands/app.rs`):
+  - `troll sync [--file PATH] [--dry-run] [--write-env PATH] [--json]`
+    idempotently reserves missing TCP/UDP app components from `troll.toml` in
+    one atomic locked update without touching existing claims or running
+    processes.
+  - `troll env <app> --write <path>` atomically updates matching
+    `PORT_<COMPONENT>=...` lines in place (preserving comments, blank lines,
+    `export ` prefixes, CRLF endings, and unrelated variables), appends missing
+    entries, and refuses symlinks or directories.
+- **Linux ARM64 (`aarch64-unknown-linux-gnu`) support & release automation:**
+  - Added `ubuntu-24.04-arm` (`aarch64-linux`) to `.github/workflows/release.yml`
+    and `scripts/install.sh`.
+  - `.github/workflows/release.yml` now generates updated Homebrew (`troll.rb`)
+    and WinGet manifests with exact release SHA-256 checksums and includes an
+    automated crates.io publish job when `CARGO_REGISTRY_TOKEN` is configured.
 - **One-liner installers and package manifests** (`scripts/install.sh`,
   `scripts/install.ps1`, `Formula/troll.rb`, `packaging/winget/`):
-  - SHA-256-verified POSIX shell installer for Linux (`x86_64`) and macOS
-    (`arm64` / `x86_64`, clearing quarantine automatically).
+  - SHA-256-verified POSIX shell installer for Linux (`x86_64` / `arm64`) and
+    macOS (`arm64` / `x86_64`, clearing quarantine automatically).
   - SHA-256-verified PowerShell installer for Windows (`x86_64`).
-  - Homebrew formula (`Formula/troll.rb`) supporting macOS arm64, macOS x86_64,
-    and Linux x86_64, plus WinGet 1.6 portable manifests in `packaging/winget/`.
-  - Live installer verification steps in `.github/workflows/ci.yml` across all
-    three OS runners.
+  - Homebrew formula (`Formula/troll.rb`) and WinGet 1.6 portable manifests in
+    `packaging/winget/`, verified live across all three OS CI runners.
+- **Local Markdown link and anchor checker** (`scripts/check_links.py`, closing
+  `BACKLOG.md` row 77): stdlib-only Python verifier wired into `just ci` and
+  `.github/workflows/ci.yml`.
+- **Live 3-OS UDP + `sync` + `env --write` QA** in
+  `crates/troll-probe/tests/live_bind.rs` and `crates/troll/tests/platform_qa.rs`.
+
+### Fixed
+
+- **MCP tool descriptions (`BACKLOG.md` row 85):** updated four MCP tool
+  descriptions in `crates/troll/src/mcp.rs` to recommend the scoped console/HTTP
+  sweep or `troll sweep --dry-run` instead of bare `troll sweep`.
+- **Console form accessibility & confirmation copy (`BACKLOG.md` rows 111–112):**
+  moved form field `<small>` hints outside `<label>` via `aria-describedby` in
+  `crates/troll/web/actions.js` and removed the misleading `"Your draft is still
+  in the form."` sentence from confirmation dialogs.
 
 ## 0.3.2 — 2026-12-06
 

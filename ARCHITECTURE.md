@@ -13,28 +13,30 @@
                          registry.toml (locked)      the OS's listening sockets
 ```
 
-- **`crates/troll-core`** implements the registry model, validation, claims,
-  leases, named `[pools]`, red zones (with case-preserving labels and lowercase
-  canonical keys), 30-day removal history (`history.toml`), the sweep, and
-  platform-free drift comparisons. It allocates, renews, releases, restores, and
-  reclaims entries through the locked store, which validates `registry.toml` and
-  saves changes using a hard link for the first write and a backup and rename
-  for later changes. See `link(2)` and `rename(2)`. The core takes listener
-  checks, process checks, and a clock through traits. It computes lease states
-  on demand and sweeps only reclaimable leases.
+- **`crates/troll-core`** implements the Schema 3 TCP and UDP registry model,
+  validation, claims, leases, named `[pools]`, red zones (protocol-agnostic or
+  TCP/UDP-scoped, with case-preserving labels and lowercase canonical keys),
+  30-day removal history (`history.toml`), the sweep, and platform-free drift
+  comparisons. It allocates, renews, releases, restores, and reclaims entries
+  through the locked store, which validates `registry.toml` and saves changes
+  using a hard link for the first write and a backup and rename for later
+  changes. See `link(2)` and `rename(2)`. The core takes listener checks,
+  process checks, and a clock through traits. It computes lease states on demand
+  and sweeps only reclaimable leases.
 - **`crates/troll-probe`** exposes a platform-selected `SystemProbe` implementing
   `ListenerProbe`, `ListenerCheck`, and `ProcessCheck` with zero `unsafe` code
   in separated per-OS modules:
-  - **Linux (`linux.rs`)**: reads `/proc/net/tcp*`, matches socket inodes to
-    process file descriptors, reads `/proc/<pid>/stat` and `/proc/<pid>/cgroup`.
+  - **Linux (`linux.rs`)**: reads `/proc/net/tcp*` and `/proc/net/udp*`, matches
+    socket inodes to process file descriptors, reads `/proc/<pid>/stat` and
+    `/proc/<pid>/cgroup`.
   - **macOS (`macos.rs` + OS-agnostic `macos_parse.rs`)**: queries `lsof -nP -iTCP -sTCP:LISTEN -F pcuftn`,
-    `lsof -d cwd,txt`, `sysctl` (`net.inet.ip.portrange.*`, `kern.bootsessionuuid`),
-    `ps -o lstart=`, and `id -u`.
+    `lsof -nP -iUDP -F pcuftn`, `lsof -d cwd,txt`, `sysctl` (`net.inet.ip.portrange.*`,
+    `kern.bootsessionuuid`), `ps -o lstart=`, and `id -u`.
   - **Windows (`windows.rs` + OS-agnostic `windows_parse.rs`)**: queries
-    `netstat -ano -p TCP`/`TCPv6`, `netsh int ipv4/ipv6 show excludedportrange`
-    (surfacing Hyper-V / WinNAT excluded TCP port blocks so `troll-core` never
-    allocates inside them), `netsh int ipv4 show dynamicport tcp`, and
-    PowerShell CIM (`Win32_Process`, `Win32_OperatingSystem`) with
+    `netstat -ano -p TCP`/`TCPv6`/`UDP`/`UDPv6`, `netsh int ipv4/ipv6 show excludedportrange`
+    for TCP and UDP (surfacing Hyper-V / WinNAT excluded port blocks so
+    `troll-core` never allocates inside them), `netsh int ipv4 show dynamicport tcp`,
+    and PowerShell CIM (`Win32_Process`, `Win32_OperatingSystem`) with
     `CREATE_NO_WINDOW`.
   - **Other platforms (`unsupported.rs`)**: return an unsupported error.
   Each socket keeps all visible owners, and `ProbeReport` exposes the number of
@@ -44,6 +46,8 @@
   unavailable. `service.rs` passively identifies service categories, web UIs,
   service units (Linux cgroups), and service-directory manifest/config files
   without active network probing or reading `.env` or command-line arguments.
+  `container.rs` adds passive read-only Docker/Podman container attribution when
+  a container proxy or unowned root listener is observed.
 - **`crates/troll`** is the binary. Its clap command tree resolves configuration
   and runs registry operations through the core. Doctor checks configuration,
   filesystem capabilities and live drift without creating a missing registry

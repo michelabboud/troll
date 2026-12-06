@@ -29,6 +29,7 @@ fn clock() -> FixedClock {
 fn lease_at(port: u16, expires_at: OffsetDateTime, holder_pid: Option<u32>) -> Lease {
     Lease {
         port,
+        protocol: troll_core::Protocol::Tcp,
         bind: DEFAULT_BIND,
         project: "frontend".into(),
         purpose: "preview".into(),

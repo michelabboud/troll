@@ -2,16 +2,18 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     io::Write,
     net::IpAddr,
+    ops::RangeInclusive,
 };
 
 use serde::Serialize;
 use time::OffsetDateTime;
 use troll_core::{
-    Clock, HistoryEntry, ListenerCheck, ProbeError, Registry, Role, SystemClock, Zone,
-    binds_overlap, drift, lease_state, list_history,
+    Clock, HistoryEntry, ListenerCheck, ProbeError, Protocol, Registry, Role, SystemClock, Zone,
+    binds_overlap, drift_with_protocols, lease_state, list_history,
 };
 use troll_probe::{
-    Kind, Listener, ListenerProbe, Owner, OwnerDetails, SystemProbe, identify_service,
+    Kind, Listener, ListenerProbe, Owner, OwnerDetails, SystemProbe, enrich_container_listeners,
+    identify_service,
 };
 
 use crate::{
@@ -19,16 +21,30 @@ use crate::{
     output::{
         self, AppEntries, AppListOutput, CheckOutput, DriftOutput, LeaseRow, ListOutput,
         ListenerOutput, PermanentRow, SCHEMA, ServiceInfoOutput, TaggedLease, TaggedPermanent,
-        ZoneListOutput,
+        ZoneListOutput, format_port,
     },
     style::{Cell, Style, Table},
 };
 
 use super::Context;
 
-/// Capture the occupied TCP ports once. An incomplete scan cannot prove a port is free.
-pub(super) fn allocation_snapshot(probe: &SystemProbe) -> Result<HashSet<u16>, ProbeError> {
-    probe.listening_ports()
+/// Capture occupied ports for `protocol` once. An incomplete scan cannot prove a port is free.
+pub(super) fn allocation_snapshot_proto(
+    probe: &SystemProbe,
+    protocol: Protocol,
+) -> Result<HashSet<u16>, ProbeError> {
+    probe.listening_ports_proto(protocol)
+}
+
+pub(super) fn hide_ephemeral_udp(
+    port: u16,
+    protocol: Protocol,
+    ephemeral_range: Option<&RangeInclusive<u16>>,
+    include_ephemeral_udp: bool,
+) -> bool {
+    protocol == Protocol::Udp
+        && !include_ephemeral_udp
+        && ephemeral_range.is_some_and(|range| range.contains(&port))
 }
 
 pub(super) fn observe(
@@ -36,12 +52,24 @@ pub(super) fn observe(
     probe: &SystemProbe,
     mut listeners: Vec<Listener>,
     port: Option<u16>,
+    protocol: Option<Protocol>,
 ) -> Result<Vec<ListenerOutput>, CliError> {
-    listeners.retain(|listener| port.is_none_or(|port| listener.port == port));
+    listeners.retain(|listener| {
+        port.is_none_or(|port| listener.port == port)
+            && protocol.is_none_or(|proto| listener.protocol == proto)
+    });
     if listeners.is_empty() {
         return Ok(Vec::new());
     }
-    listeners.sort_by_key(|listener| (listener.port, listener.addr, listener.inode));
+    enrich_container_listeners(&mut listeners);
+    listeners.sort_by_key(|listener| {
+        (
+            listener.port,
+            listener.protocol,
+            listener.addr,
+            listener.inode,
+        )
+    });
     let classifier = context.classifier(probe)?;
     let live_service_pid = live_troll_service_pid(probe);
     Ok(listeners
@@ -69,19 +97,27 @@ fn live_troll_service_pid(probe: &SystemProbe) -> Option<u32> {
     status.live_port(probe).ok().flatten().map(|_| status.pid())
 }
 
-fn build_check(context: &Context, port: u16) -> Result<CheckOutput, CliError> {
+fn build_check(context: &Context, port: u16, protocol: Protocol) -> Result<CheckOutput, CliError> {
     let probe = context.probe()?;
     let mut registry = context.store.load()?;
-    registry.permanent.retain(|entry| entry.port == port);
-    registry.lease.retain(|entry| entry.port == port);
+    registry
+        .permanent
+        .retain(|entry| entry.port == port && entry.protocol == protocol);
+    registry
+        .lease
+        .retain(|entry| entry.port == port && entry.protocol == protocol);
     registry.permanent.sort_by_key(|entry| entry.bind);
     registry.lease.sort_by_key(|entry| entry.bind);
 
     let scan = probe.report()?;
-    let listeners = observe(context, probe, scan.listeners, Some(port))?;
+    let listeners = observe(context, probe, scan.listeners, Some(port), Some(protocol))?;
+    let unparsed = match protocol {
+        Protocol::Tcp => &scan.unparsed_listening_ports,
+        Protocol::Udp => &scan.unparsed_udp_listening_ports,
+    };
     let verdict = if !listeners.is_empty()
-        || scan.unparsed_listening_ports.contains(&port)
-        || (scan.skipped_rows != 0 && probe.is_listening(port)?)
+        || unparsed.contains(&port)
+        || (scan.skipped_rows != 0 && probe.is_listening_proto(port, protocol)?)
     {
         "in use"
     } else if !registry.permanent.is_empty() || !registry.lease.is_empty() {
@@ -92,6 +128,7 @@ fn build_check(context: &Context, port: u16) -> Result<CheckOutput, CliError> {
     Ok(CheckOutput {
         schema: SCHEMA,
         port,
+        protocol,
         verdict,
         permanent: registry.permanent,
         lease: registry.lease,
@@ -102,21 +139,23 @@ fn build_check(context: &Context, port: u16) -> Result<CheckOutput, CliError> {
 pub(super) fn check(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     json: bool,
     style: Style,
 ) -> Result<(), CliError> {
-    let result = build_tagged_check(context, port)?;
+    let result = build_tagged_check(context, port, protocol)?;
     let verdict = result.verdict;
+    let label = format_port(port, protocol);
     output::write(json, &result, |out| {
         if style.is_human() {
             writeln!(
                 out,
                 "Port {} is {}.",
-                style.accent(&port.to_string()),
+                style.accent(&label),
                 style.status_text(verdict)
             )?;
         } else {
-            writeln!(out, "Port {port} is {verdict}.")?;
+            writeln!(out, "Port {label} is {verdict}.")?;
         }
         for claim in &result.permanent {
             let entry = &claim.entry;
@@ -152,6 +191,7 @@ pub(super) fn check(
                     table.row(styled_row_cells(
                         style,
                         listener.port,
+                        listener.protocol,
                         listener.bind,
                         listener.project.as_deref(),
                         std::slice::from_ref(listener),
@@ -166,6 +206,7 @@ pub(super) fn check(
                     write_row(
                         out,
                         listener.port,
+                        listener.protocol,
                         listener.bind,
                         listener.project.as_deref(),
                         std::slice::from_ref(listener),
@@ -182,11 +223,13 @@ pub(super) fn check(
 pub(crate) fn build_tagged_check(
     context: &Context,
     port: u16,
+    protocol: Protocol,
 ) -> Result<CheckOutput<TaggedPermanent, TaggedLease>, CliError> {
-    let result = build_check(context, port)?;
+    let result = build_check(context, port, protocol)?;
     Ok(CheckOutput {
         schema: result.schema,
         port: result.port,
+        protocol: result.protocol,
         verdict: result.verdict,
         permanent: result.permanent.into_iter().map(Into::into).collect(),
         lease: result.lease.into_iter().map(Into::into).collect(),
@@ -198,10 +241,12 @@ pub(super) fn list(
     context: &Context,
     kind: Option<Kind>,
     role: Option<Role>,
+    protocol: Option<Protocol>,
+    include_ephemeral_udp: bool,
     json: bool,
     style: Style,
 ) -> Result<(), CliError> {
-    let result = build_list(context, kind, role)?;
+    let result = build_list(context, kind, role, protocol, include_ephemeral_udp)?;
     output::write(json, &result, |out| write_list(out, &result, style))
 }
 
@@ -215,21 +260,34 @@ pub(crate) struct SnapshotOutput {
 }
 
 /// Capture ports, drift, apps, and zones from one registry load and one listener scan.
-pub(crate) fn build_snapshot(context: &Context) -> Result<SnapshotOutput, CliError> {
+pub(crate) fn build_snapshot(
+    context: &Context,
+    include_ephemeral_udp: bool,
+) -> Result<SnapshotOutput, CliError> {
     let probe = context.probe()?;
     let registry = context.store.load()?;
     let scan = probe.report()?;
-    let observed_listeners = observe(context, probe, scan.listeners, None)?;
+    let observed_listeners = observe(context, probe, scan.listeners, None, None)?;
     let now = SystemClock.now();
 
-    let pairs: Vec<_> = observed_listeners
+    let sockets: Vec<_> = observed_listeners
         .iter()
-        .map(|s| (s.port, s.bind))
+        .map(|s| (s.port, s.protocol, s.bind))
         .collect();
-    let drift_report = drift(&registry, &pairs, now);
+    let drift_report = drift_with_protocols(&registry, &sockets, now);
     let unclaimed: Vec<_> = observed_listeners
         .iter()
-        .filter(|s| drift_report.listening_unclaimed.contains(&(s.port, s.bind)))
+        .filter(|s| {
+            drift_report
+                .listening_unclaimed_sockets
+                .contains(&(s.port, s.protocol, s.bind))
+                && !hide_ephemeral_udp(
+                    s.port,
+                    s.protocol,
+                    context.ephemeral_range.as_ref(),
+                    include_ephemeral_udp,
+                )
+        })
         .cloned()
         .collect();
     let mut drift_counts = drift_report.counts();
@@ -287,12 +345,16 @@ pub(crate) fn build_snapshot(context: &Context) -> Result<SnapshotOutput, CliErr
         registry,
         observed_listeners,
         scan.unparsed_listening_ports,
+        scan.unparsed_udp_listening_ports,
         scan.unreadable_rows,
         scan.skipped_rows,
         probe,
         now,
         None,
         None,
+        None,
+        context.ephemeral_range.as_ref(),
+        include_ephemeral_udp,
     );
 
     Ok(SnapshotOutput {
@@ -315,6 +377,8 @@ pub(crate) struct ExplainLeaseOutput {
 pub(crate) struct ExplainOutput {
     pub schema: u32,
     pub port: u16,
+    #[serde(skip_serializing_if = "Protocol::is_tcp")]
+    pub protocol: Protocol,
     pub verdict: &'static str,
     pub permanent: Vec<TaggedPermanent>,
     pub lease: Vec<ExplainLeaseOutput>,
@@ -330,36 +394,45 @@ pub(crate) struct ExplainOutput {
     pub next_step: String,
 }
 
-pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutput, CliError> {
+pub(crate) fn build_explain(
+    context: &Context,
+    port: u16,
+    protocol: Protocol,
+) -> Result<ExplainOutput, CliError> {
     let probe = context.probe()?;
     let registry = context.store.load()?;
     let scan = probe.report()?;
-    let listeners = observe(context, probe, scan.listeners, Some(port))?;
+    let listeners = observe(context, probe, scan.listeners, Some(port), Some(protocol))?;
     let now = SystemClock.now();
     let observed = ListenersByPort::new(
         listeners.clone(),
         scan.unparsed_listening_ports.clone(),
+        scan.unparsed_udp_listening_ports.clone(),
         scan.unreadable_rows,
     );
 
     let mut permanent: Vec<_> = registry
         .permanent
         .iter()
-        .filter(|e| e.port == port)
+        .filter(|e| e.port == port && e.protocol == protocol)
         .cloned()
         .collect();
     permanent.sort_by_key(|e| e.bind);
     let mut leases: Vec<_> = registry
         .lease
         .iter()
-        .filter(|e| e.port == port)
+        .filter(|e| e.port == port && e.protocol == protocol)
         .cloned()
         .collect();
     leases.sort_by_key(|e| e.bind);
 
+    let unparsed = match protocol {
+        Protocol::Tcp => &scan.unparsed_listening_ports,
+        Protocol::Udp => &scan.unparsed_udp_listening_ports,
+    };
     let verdict = if !listeners.is_empty()
-        || scan.unparsed_listening_ports.contains(&port)
-        || (scan.skipped_rows != 0 && probe.is_listening(port)?)
+        || unparsed.contains(&port)
+        || (scan.skipped_rows != 0 && probe.is_listening_proto(port, protocol)?)
     {
         "in use"
     } else if !permanent.is_empty() || !leases.is_empty() {
@@ -371,7 +444,7 @@ pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutpu
     let zone = registry
         .zone
         .iter()
-        .find(|zone| zone.contains(port))
+        .find(|zone| zone.contains_proto(port, protocol))
         .cloned();
 
     let service_info = if let Some(first) = permanent.first() {
@@ -402,8 +475,14 @@ pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutpu
         .unwrap_or_default()
         .into_iter()
         .filter(|entry| {
-            entry.permanent.iter().any(|p| p.port == port)
-                || entry.lease.iter().any(|l| l.port == port)
+            entry
+                .permanent
+                .iter()
+                .any(|p| p.port == port && p.protocol == protocol)
+                || entry
+                    .lease
+                    .iter()
+                    .any(|l| l.port == port && l.protocol == protocol)
         })
         .collect();
 
@@ -421,32 +500,38 @@ pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutpu
     let os_excluded_range = context
         .config
         .policy
-        .excluded_range_for(port)
+        .excluded_range_for_proto(port, protocol)
         .map(|r| format!("{}-{}", r.start(), r.end()));
 
+    let proto_flag = if protocol == Protocol::Udp {
+        " --proto udp"
+    } else {
+        ""
+    };
+    let label = format_port(port, protocol);
     let next_step = if let Some(zone) = zone.as_ref().filter(|zone| zone.enabled) {
         format!(
-            "Port {port} is blocked by enabled red zone {:?}; choose another port or disable the zone.",
+            "Port {label} is blocked by enabled red zone {:?}; choose another port or disable the zone.",
             zone.label
         )
     } else if let Some(range) = &os_excluded_range {
         format!(
-            "Port {port} is reserved by the operating system (excluded range {range}); choose another port."
+            "Port {label} is reserved by the operating system (excluded range {range}); choose another port."
         )
     } else if verdict == "in use" && permanent.is_empty() && tagged_leases.is_empty() {
         format!(
-            "Port {port} is listening without a claim; register it with `troll claim {port} --project <P> --service <S>` or choose another port."
+            "Port {label} is listening without a claim; register it with `troll claim {port}{proto_flag} --project <P> --service <S>` or choose another port."
         )
     } else if let Some(lease) = tagged_leases.first() {
         match lease.state {
             "reclaimable" => {
-                "Lease is reclaimable and silent; run `troll sweep` to reclaim it.".into()
+                "Lease is reclaimable and silent; run `troll sweep --dry-run` before sweeping.".into()
             }
             "overdue" => {
                 "Lease is overdue while a process still listens; leave the process running or coordinate with its owner before releasing.".into()
             }
             _ => format!(
-                "Port {port} is actively leased by {:?} until {}; pick a different port or renew with its leased_at.",
+                "Port {label} is actively leased by {:?} until {}; pick a different port or renew with its leased_at.",
                 lease.lease.entry.holder,
                 output::timestamp(lease.lease.entry.expires_at)?
             ),
@@ -454,29 +539,30 @@ pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutpu
     } else if let Some(claim) = permanent.first() {
         if verdict == "claimed" {
             format!(
-                "Port {port} is permanently claimed by {:?} and currently silent; edit in place with `troll edit {port}` if needed.",
+                "Port {label} is permanently claimed by {:?} and currently silent; edit in place with `troll edit {port}{proto_flag}` if needed.",
                 claim.project
             )
         } else {
             format!(
-                "Port {port} is permanently claimed by {:?} and listening.",
+                "Port {label} is permanently claimed by {:?} and listening.",
                 claim.project
             )
         }
     } else if let Some(prev) = recent_history.first() {
         format!(
-            "Port {port} is free (previously used by {:?}); restore with `troll history restore {}` or claim fresh.",
+            "Port {label} is free (previously used by {:?}); restore with `troll history restore {}` or claim fresh.",
             prev.project, prev.id
         )
     } else {
         format!(
-            "Port {port} is free; claim it with `troll claim {port} --project <P> --service <S>` or let `troll lease` pick from the lease range."
+            "Port {label} is free; claim it with `troll claim {port}{proto_flag} --project <P> --service <S>` or let `troll lease{proto_flag}` pick from the lease range."
         )
     };
 
     Ok(ExplainOutput {
         schema: SCHEMA,
         port,
+        protocol,
         verdict,
         permanent: permanent.into_iter().map(Into::into).collect(),
         lease: tagged_leases,
@@ -492,20 +578,22 @@ pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutpu
 pub(super) fn explain(
     context: &Context,
     port: u16,
+    protocol: Protocol,
     json: bool,
     style: Style,
 ) -> Result<(), CliError> {
-    let result = build_explain(context, port)?;
+    let result = build_explain(context, port, protocol)?;
+    let label = format_port(port, protocol);
     output::write(json, &result, |out| {
         if style.is_human() {
             writeln!(
                 out,
                 "Port {} is {}.",
-                style.accent(&port.to_string()),
+                style.accent(&label),
                 style.status_text(result.verdict)
             )?;
         } else {
-            writeln!(out, "Port {port} is {}.", result.verdict)?;
+            writeln!(out, "Port {label} is {}.", result.verdict)?;
         }
         if let Some(svc) = &result.service_info {
             let label = svc.name.as_deref().unwrap_or(svc.category);
@@ -560,9 +648,18 @@ pub(super) fn explain(
                 out,
                 "  Listener: {}:{} ({})",
                 listener.bind,
-                listener.port,
+                format_port(listener.port, listener.protocol),
                 output::kind_name(listener.kind)
             )?;
+            if let Some(container) = &listener.container {
+                writeln!(
+                    out,
+                    "    Container: {} ({}, via {})",
+                    visible_text(&container.name),
+                    visible_text(&container.image),
+                    visible_text(&container.runtime)
+                )?;
+            }
             for owner in &listener.owners {
                 writeln!(
                     out,
@@ -606,21 +703,27 @@ pub(crate) fn build_list(
     context: &Context,
     kind: Option<Kind>,
     role: Option<Role>,
+    protocol: Option<Protocol>,
+    include_ephemeral_udp: bool,
 ) -> Result<ListOutput, CliError> {
     let probe = context.probe()?;
     let registry = context.store.load()?;
     let scan = probe.report()?;
-    let observed = observe(context, probe, scan.listeners, None)?;
+    let observed = observe(context, probe, scan.listeners, None, protocol)?;
     Ok(assemble_list(
         registry,
         observed,
         scan.unparsed_listening_ports,
+        scan.unparsed_udp_listening_ports,
         scan.unreadable_rows,
         scan.skipped_rows,
         probe,
         SystemClock.now(),
         kind,
         role,
+        protocol,
+        context.ephemeral_range.as_ref(),
+        include_ephemeral_udp,
     ))
 }
 
@@ -629,18 +732,29 @@ fn assemble_list(
     mut registry: Registry,
     listeners: Vec<ListenerOutput>,
     unparsed_listening_ports: Vec<u16>,
+    unparsed_udp_listening_ports: Vec<u16>,
     unreadable_rows: usize,
     skipped_rows: usize,
     probe: &SystemProbe,
     now: OffsetDateTime,
     kind: Option<Kind>,
     role: Option<Role>,
+    protocol: Option<Protocol>,
+    ephemeral_range: Option<&RangeInclusive<u16>>,
+    include_ephemeral_udp: bool,
 ) -> ListOutput {
-    let mut observed = ListenersByPort::new(listeners, unparsed_listening_ports, unreadable_rows);
+    let mut observed = ListenersByPort::new(
+        listeners,
+        unparsed_listening_ports,
+        unparsed_udp_listening_ports,
+        unreadable_rows,
+    );
     registry
         .permanent
-        .sort_by_key(|entry| (entry.port, entry.bind));
-    registry.lease.sort_by_key(|entry| (entry.port, entry.bind));
+        .sort_by_key(|entry| (entry.port, entry.protocol, entry.bind));
+    registry
+        .lease
+        .sort_by_key(|entry| (entry.port, entry.protocol, entry.bind));
 
     let mut result = ListOutput {
         schema: SCHEMA,
@@ -652,8 +766,11 @@ fn assemble_list(
         unregistered: Vec::new(),
     };
     for entry in registry.permanent {
-        let listeners = observed.attach(entry.port, entry.bind, kind);
-        if role.is_some_and(|role| role != entry.role) || (kind.is_some() && listeners.is_empty()) {
+        let listeners = observed.attach(entry.port, entry.protocol, entry.bind, kind);
+        if protocol.is_some_and(|proto| proto != entry.protocol)
+            || role.is_some_and(|role| role != entry.role)
+            || (kind.is_some() && listeners.is_empty())
+        {
             continue;
         }
         let section = match entry.role {
@@ -669,7 +786,7 @@ fn assemble_list(
             entry.web.is_some(),
         );
         section.push(PermanentRow {
-            status: observed.bind_status(entry.port, &listeners),
+            status: observed.bind_status(entry.port, entry.protocol, &listeners),
             claim: entry.into(),
             listeners,
             service_info,
@@ -692,8 +809,10 @@ fn assemble_list(
             .collect();
 
         for entry in registry.lease {
-            let listeners = observed.attach(entry.port, entry.bind, kind);
-            if kind.is_some() && listeners.is_empty() {
+            let listeners = observed.attach(entry.port, entry.protocol, entry.bind, kind);
+            if protocol.is_some_and(|proto| proto != entry.protocol)
+                || (kind.is_some() && listeners.is_empty())
+            {
                 continue;
             }
             let state = lease_state(&entry, &observed, probe, now);
@@ -712,13 +831,14 @@ fn assemble_list(
                     .and_then(|group| group_tags.get(group))
                     .cloned(),
                 state: output::lease_state_name(state),
-                status: observed.bind_status(entry.port, &listeners),
+                status: observed.bind_status(entry.port, entry.protocol, &listeners),
                 lease: entry.into(),
                 listeners,
                 service_info,
             });
         }
-        result.unregistered = observed.into_unregistered(kind);
+        result.unregistered =
+            observed.into_unregistered(kind, ephemeral_range, include_ephemeral_udp);
     }
     result
 }
@@ -785,34 +905,46 @@ struct Observation {
 }
 
 struct ListenersByPort {
-    sockets: BTreeMap<u16, Vec<Observation>>,
-    unparsed_ports: Vec<u16>,
+    sockets: BTreeMap<(u16, Protocol), Vec<Observation>>,
+    unparsed_tcp_ports: Vec<u16>,
+    unparsed_udp_ports: Vec<u16>,
     unreadable_rows: usize,
 }
 
 impl ListenersByPort {
     fn new(
         listeners: Vec<ListenerOutput>,
-        unparsed_ports: Vec<u16>,
+        unparsed_tcp_ports: Vec<u16>,
+        unparsed_udp_ports: Vec<u16>,
         unreadable_rows: usize,
     ) -> Self {
         let mut sockets = BTreeMap::<_, Vec<_>>::new();
         for socket in listeners {
-            sockets.entry(socket.port).or_default().push(Observation {
-                socket,
-                registered: false,
-            });
+            sockets
+                .entry((socket.port, socket.protocol))
+                .or_default()
+                .push(Observation {
+                    socket,
+                    registered: false,
+                });
         }
         Self {
             sockets,
-            unparsed_ports,
+            unparsed_tcp_ports,
+            unparsed_udp_ports,
             unreadable_rows,
         }
     }
 
-    fn attach(&mut self, port: u16, bind: IpAddr, kind: Option<Kind>) -> Vec<ListenerOutput> {
+    fn attach(
+        &mut self,
+        port: u16,
+        protocol: Protocol,
+        bind: IpAddr,
+        kind: Option<Kind>,
+    ) -> Vec<ListenerOutput> {
         self.sockets
-            .get_mut(&port)
+            .get_mut(&(port, protocol))
             .into_iter()
             .flatten()
             .filter_map(|observation| {
@@ -829,22 +961,43 @@ impl ListenersByPort {
             .collect()
     }
 
-    fn bind_status(&self, port: u16, listeners: &[ListenerOutput]) -> &'static str {
+    fn bind_status(
+        &self,
+        port: u16,
+        protocol: Protocol,
+        listeners: &[ListenerOutput],
+    ) -> &'static str {
+        let unparsed = match protocol {
+            Protocol::Tcp => &self.unparsed_tcp_ports,
+            Protocol::Udp => &self.unparsed_udp_ports,
+        };
         if !listeners.is_empty() {
             "listening"
-        } else if self.unreadable_rows != 0 || self.unparsed_ports.contains(&port) {
+        } else if self.unreadable_rows != 0 || unparsed.contains(&port) {
             "unknown"
         } else {
             "silent"
         }
     }
 
-    fn into_unregistered(self, kind: Option<Kind>) -> Vec<ListenerOutput> {
+    fn into_unregistered(
+        self,
+        kind: Option<Kind>,
+        ephemeral_range: Option<&RangeInclusive<u16>>,
+        include_ephemeral_udp: bool,
+    ) -> Vec<ListenerOutput> {
         self.sockets
             .into_values()
             .flatten()
             .filter(|observation| {
-                !observation.registered && kind.is_none_or(|kind| observation.socket.kind == kind)
+                !observation.registered
+                    && kind.is_none_or(|kind| observation.socket.kind == kind)
+                    && !hide_ephemeral_udp(
+                        observation.socket.port,
+                        observation.socket.protocol,
+                        ephemeral_range,
+                        include_ephemeral_udp,
+                    )
             })
             .map(|observation| observation.socket)
             .collect()
@@ -855,7 +1008,15 @@ impl ListenersByPort {
 // overlapping binds, so the two can differ when a distinct bind is listening.
 impl ListenerCheck for ListenersByPort {
     fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
-        if self.sockets.contains_key(&port) || self.unparsed_ports.contains(&port) {
+        self.is_listening_proto(port, Protocol::Tcp)
+    }
+
+    fn is_listening_proto(&self, port: u16, protocol: Protocol) -> Result<bool, ProbeError> {
+        let unparsed = match protocol {
+            Protocol::Tcp => &self.unparsed_tcp_ports,
+            Protocol::Udp => &self.unparsed_udp_ports,
+        };
+        if self.sockets.contains_key(&(port, protocol)) || unparsed.contains(&port) {
             return Ok(true);
         }
         if self.unreadable_rows != 0 {
@@ -882,6 +1043,7 @@ fn write_list(out: &mut dyn Write, result: &ListOutput, style: Style) -> Result<
             write_row(
                 out,
                 entry.port,
+                entry.protocol,
                 entry.bind,
                 Some(&entry.project),
                 &row.listeners,
@@ -903,6 +1065,7 @@ fn write_list(out: &mut dyn Write, result: &ListOutput, style: Style) -> Result<
         write_row(
             out,
             entry.port,
+            entry.protocol,
             entry.bind,
             Some(&entry.project),
             &row.listeners,
@@ -916,6 +1079,7 @@ fn write_list(out: &mut dyn Write, result: &ListOutput, style: Style) -> Result<
         write_row(
             out,
             listener.port,
+            listener.protocol,
             listener.bind,
             listener.project.as_deref(),
             std::slice::from_ref(listener),
@@ -947,6 +1111,7 @@ fn write_list_human(
             let mut cells = styled_row_cells(
                 style,
                 entry.port,
+                entry.protocol,
                 entry.bind,
                 Some(&entry.project),
                 &row.listeners,
@@ -978,6 +1143,7 @@ fn write_list_human(
         leases.row(styled_row_cells(
             style,
             entry.port,
+            entry.protocol,
             entry.bind,
             Some(&entry.project),
             &row.listeners,
@@ -993,6 +1159,7 @@ fn write_list_human(
         unreg.row(styled_row_cells(
             style,
             listener.port,
+            listener.protocol,
             listener.bind,
             listener.project.as_deref(),
             std::slice::from_ref(listener),
@@ -1004,9 +1171,11 @@ fn write_list_human(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn styled_row_cells(
     style: Style,
     port: u16,
+    protocol: Protocol,
     bind: IpAddr,
     project: Option<&str>,
     listeners: &[ListenerOutput],
@@ -1022,21 +1191,8 @@ fn styled_row_cells(
     } else {
         kinds.into_iter().collect::<Vec<_>>().join(", ")
     };
-    let owners: BTreeSet<_> = listeners
-        .iter()
-        .flat_map(|listener| listener.owners.iter())
-        .map(|owner| (owner.pid, owner.name.as_deref()))
-        .collect();
-    let owner = if owners.is_empty() {
-        "-".to_owned()
-    } else {
-        owners
-            .into_iter()
-            .map(|(pid, name)| format!("{pid} ({})", visible_text(name.unwrap_or("?"))))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let port_text = port.to_string();
+    let owner = format_owners(listeners);
+    let port_text = format_port(port, protocol);
     let bind_text = bind.to_string();
     let project_text = visible_text(project.unwrap_or("-"));
     let mut cells = vec![
@@ -1058,9 +1214,11 @@ fn styled_row_cells(
     Ok(cells)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_row(
     out: &mut dyn Write,
     port: u16,
+    protocol: Protocol,
     bind: IpAddr,
     project: Option<&str>,
     listeners: &[ListenerOutput],
@@ -1076,31 +1234,45 @@ fn write_row(
     } else {
         kinds.into_iter().collect::<Vec<_>>().join(", ")
     };
-    let owners: BTreeSet<_> = listeners
-        .iter()
-        .flat_map(|listener| listener.owners.iter())
-        .map(|owner| (owner.pid, owner.name.as_deref()))
-        .collect();
-    let owner = if owners.is_empty() {
-        "-".to_owned()
-    } else {
-        owners
-            .into_iter()
-            .map(|(pid, name)| format!("{pid} ({})", visible_text(name.unwrap_or("?"))))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let owner = format_owners(listeners);
+    let port_text = format_port(port, protocol);
     let project = visible_text(project.unwrap_or("-"));
     let bind = bind.to_string();
     write!(
         out,
-        "{port:<5}  {bind:<15}  {status:<9}  {project:<16}  {kind:<12}  {owner}"
+        "{port_text:<5}  {bind:<15}  {status:<9}  {project:<16}  {kind:<12}  {owner}"
     )?;
     if let Some((state, expires_at)) = lease {
         write!(out, "   {state} / {}", output::timestamp(expires_at)?)?;
     }
     writeln!(out)?;
     Ok(())
+}
+
+fn format_owners(listeners: &[ListenerOutput]) -> String {
+    let containers: BTreeSet<_> = listeners
+        .iter()
+        .filter_map(|listener| listener.container.as_ref().map(|c| c.name.as_str()))
+        .collect();
+    let owners: BTreeSet<_> = listeners
+        .iter()
+        .flat_map(|listener| listener.owners.iter())
+        .map(|owner| (owner.pid, owner.name.as_deref()))
+        .collect();
+    let mut parts: Vec<String> = containers
+        .into_iter()
+        .map(|name| format!("container:{}", visible_text(name)))
+        .collect();
+    parts.extend(
+        owners
+            .into_iter()
+            .map(|(pid, name)| format!("{pid} ({})", visible_text(name.unwrap_or("?")))),
+    );
+    if parts.is_empty() {
+        "-".to_owned()
+    } else {
+        parts.join(", ")
+    }
 }
 
 fn visible_text(text: &str) -> String {
@@ -1116,10 +1288,12 @@ mod tests {
         let render = |inode| {
             let listener = Listener {
                 port: 8123,
+                protocol: Protocol::Tcp,
                 addr: "127.0.0.1".parse().unwrap(),
                 inode,
                 uid: 0,
                 owners: Vec::new(),
+                container: None,
             };
             let classification = troll_probe::Classification {
                 project: None,
@@ -1137,19 +1311,22 @@ mod tests {
             vec![ListenerOutput {
                 id: "1".into(),
                 port: 8123,
+                protocol: Protocol::Tcp,
                 bind: "::".parse().unwrap(),
                 project: Some("socket-project".into()),
                 kind: Kind::Ours,
                 owners: Vec::new(),
                 service_info: None,
+                container: None,
             }],
+            Vec::new(),
             Vec::new(),
             0,
         );
-        let rows = observed.attach(8123, "127.0.0.1".parse().unwrap(), None);
+        let rows = observed.attach(8123, Protocol::Tcp, "127.0.0.1".parse().unwrap(), None);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].bind.to_string(), "::");
-        assert!(observed.into_unregistered(None).is_empty());
+        assert!(observed.into_unregistered(None, None, false).is_empty());
     }
 
     #[test]
@@ -1158,26 +1335,38 @@ mod tests {
             vec![ListenerOutput {
                 id: "1".into(),
                 port: 8123,
+                protocol: Protocol::Tcp,
                 bind: "127.0.0.1".parse().unwrap(),
                 project: None,
                 kind: Kind::System,
                 owners: Vec::new(),
                 service_info: None,
+                container: None,
             }],
+            Vec::new(),
             Vec::new(),
             0,
         );
         assert!(
             observed
-                .attach(8123, "127.0.0.2".parse().unwrap(), None)
+                .attach(8123, Protocol::Tcp, "127.0.0.2".parse().unwrap(), None)
                 .is_empty()
         );
         assert!(observed.is_listening(8123).unwrap());
         assert!(
             observed
-                .attach(8123, "127.0.0.1".parse().unwrap(), Some(Kind::Ours))
+                .attach(
+                    8123,
+                    Protocol::Tcp,
+                    "127.0.0.1".parse().unwrap(),
+                    Some(Kind::Ours)
+                )
                 .is_empty()
         );
-        assert!(observed.into_unregistered(Some(Kind::System)).is_empty());
+        assert!(
+            observed
+                .into_unregistered(Some(Kind::System), None, false)
+                .is_empty()
+        );
     }
 }

@@ -4,9 +4,10 @@
 
 use std::{net::IpAddr, ops::RangeInclusive, path::PathBuf};
 
-use troll_core::ProbeError;
+use troll_core::{ProbeError, Protocol};
 
 mod classify;
+mod container;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -20,6 +21,10 @@ mod windows;
 mod windows_parse;
 
 pub use classify::{Classification, ClassifierConfig, Kind, is_git_top_level};
+pub use container::{
+    ContainerInfo, container_ports_map, could_be_container_proxy, enrich_container_listeners,
+    is_container_proxy_name, parse_container_ps_output,
+};
 #[cfg(target_os = "linux")]
 pub use linux::{LinuxProbe, LinuxProbe as SystemProbe};
 #[cfg(target_os = "macos")]
@@ -42,6 +47,11 @@ pub fn ephemeral_range() -> Result<Option<RangeInclusive<u16>>, ProbeError> {
 /// Read operating-system reserved/excluded TCP port blocks (such as Windows WinNAT ranges).
 pub fn excluded_ranges() -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
     SystemProbe::new().excluded_ranges()
+}
+
+/// Read operating-system reserved/excluded UDP port blocks (such as Windows WinNAT ranges).
+pub fn excluded_udp_ranges() -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+    SystemProbe::new().excluded_udp_ranges()
 }
 
 pub(crate) fn default_third_party() -> &'static [&'static str] {
@@ -82,14 +92,16 @@ pub(crate) fn read_service_unit(pid: u32) -> Option<String> {
     }
 }
 
-/// One listening TCP socket, with any visible process owners ordered by PID.
+/// One listening TCP or unconnected bound UDP socket, with visible process owners ordered by PID.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Listener {
     pub port: u16,
+    pub protocol: Protocol,
     pub addr: IpAddr,
     pub inode: u64,
     pub uid: u32,
     pub owners: Vec<Owner>,
+    pub container: Option<ContainerInfo>,
 }
 
 /// A process holding a listener's socket, with metadata when readable.
@@ -102,19 +114,21 @@ pub struct Owner {
     pub uid: Option<u32>,
 }
 
-/// Discover listening TCP sockets and visible owners, with scan diagnostics.
+/// Discover listening TCP and bound unconnected UDP sockets and visible owners, with scan diagnostics.
 pub trait ListenerProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError>;
 }
 
-/// A listener scan with parse diagnostics from the TCP tables.
+/// A listener scan with parse diagnostics from the OS socket tables.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProbeReport {
     pub listeners: Vec<Listener>,
     /// All rows that failed full parsing.
     pub skipped_rows: usize,
-    /// Skipped rows whose local port or TCP state could not be read.
+    /// Skipped rows whose local port or socket state could not be read.
     pub unreadable_rows: usize,
-    /// Sorted, unique ports from skipped rows with a readable LISTEN state and local port.
+    /// Sorted, unique TCP ports from skipped rows with a readable LISTEN state and local port.
     pub unparsed_listening_ports: Vec<u16>,
+    /// Sorted, unique UDP ports from skipped rows with a readable unconnected bound state and local port.
+    pub unparsed_udp_listening_ports: Vec<u16>,
 }

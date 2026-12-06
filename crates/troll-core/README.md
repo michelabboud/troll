@@ -13,11 +13,11 @@ Platform-free core library for [`troll`](https://crates.io/crates/troll): regist
 - **Zero platform-specific code, zero networking, zero terminal I/O, zero `unsafe`:** every OS interaction (listener checks, process checks, clock) enters through traits (`ListenerCheck`, `ProcessCheck`, `Clock`).
 - **Locked atomic store (`Store`):** coordinates writers with `registry.lock`, validates schema and invariants before writing, publishes the first registry via hard link, and rotates `registry.toml.bak` before atomic rename on updates (with `Store::without_dir_sync` for filesystems that do not support unprivileged directory fsync).
 - **Port allocations & policy (`Policy`):**
-  - Permanent claims (`Role::App` and shared `Role::Service` with dependents and optimistic content tags).
-  - Expiring leases, temporary lease groups/stacks, and named `[pools]`.
-  - Multi-component app reservations (`reserve_app`, `add_components`, `remove_component`, `release_app`).
-  - Red zones with case-preserving labels (`[A-Za-z0-9._-]`) and lowercase canonical keys.
-  - Operating-system excluded port ranges (`Policy::excluded_ranges`, `Refused::OsExcluded`).
+  - Permanent TCP and UDP claims (`Protocol::Tcp` / `Protocol::Udp`, Schema 3, `Role::App` and shared `Role::Service` with dependents and optimistic content tags).
+  - Expiring TCP and UDP leases, temporary lease groups/stacks, and named `[pools]`.
+  - Multi-component app reservations (`reserve_app`, `reserve_app_proto`, `add_components`, `add_components_proto`, `remove_component`, `release_app`).
+  - Red zones (protocol-agnostic or scoped to TCP/UDP) with case-preserving labels (`[A-Za-z0-9._-]`) and lowercase canonical keys.
+  - Operating-system excluded TCP & UDP port ranges (`Policy::excluded_ranges`, `Policy::excluded_udp_ranges`, `Refused::OsExcluded`).
 - **30-day removal history (`history.toml`):** records removed claims, components, apps, leases, and stacks under the same lock for atomic restoration.
 - **Drift & sweep:** computes `listening_unclaimed`, `claimed_silent`, `leases_expiring`, and `zone_conflicts`, and sweeps only reclaimable leases without ever signalling processes.
 

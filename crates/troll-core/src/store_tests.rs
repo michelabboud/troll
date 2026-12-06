@@ -150,14 +150,60 @@ fn schema_one_loads_without_writes_and_next_update_keeps_its_exact_bytes_in_back
 
     store.update(no_change).unwrap();
 
-    original.schema = 2;
+    original.schema = SCHEMA_VERSION;
     assert_eq!(store.load().unwrap(), original);
     let updated = fs::read_to_string(home.registry()).unwrap();
-    assert!(updated.starts_with(&format!("{HEADER}schema = 2\n")));
+    assert!(updated.starts_with(&format!("{HEADER}schema = {SCHEMA_VERSION}\n")));
     assert_eq!(
         fs::read(home.backup()).unwrap(),
         INITIAL_REGISTRY.as_bytes()
     );
+}
+
+#[test]
+fn schema_two_upgrades_to_current_schema_and_refuses_schema_three_fields() {
+    let schema_two = INITIAL_REGISTRY.replace("schema  =  1", "schema = 2");
+    let home = TestHome::new();
+    home.seed(schema_two.as_bytes());
+    let store = home.store();
+    let mut original = store.load().unwrap();
+    assert_eq!(original.schema, 2);
+
+    store.update(no_change).unwrap();
+
+    original.schema = SCHEMA_VERSION;
+    assert_eq!(store.load().unwrap(), original);
+    let updated = fs::read_to_string(home.registry()).unwrap();
+    assert!(updated.starts_with(&format!("{HEADER}schema = {SCHEMA_VERSION}\n")));
+    assert_eq!(fs::read(home.backup()).unwrap(), schema_two.as_bytes());
+
+    let lease = r#"schema = 2
+[[lease]]
+port = 20017
+project = "notes"
+purpose = "preview"
+holder = "reviewer"
+leased_at = "2026-11-29T10:00:00Z"
+expires_at = "2026-11-30T10:00:00Z"
+"#;
+    for (text, field) in [
+        (format!("{schema_two}protocol = 'udp'\n"), "permanent.protocol"),
+        (format!("{schema_two}protocol = 'tcp'\n"), "permanent.protocol"),
+        (format!("{lease}protocol = 'udp'\n"), "lease.protocol"),
+        (
+            "schema = 2\n[[zone]]\nlabel = 'dns'\nports = ['53']\nprotocol = 'udp'\nenabled = true\n".into(),
+            "zone.protocol",
+        ),
+    ] {
+        seed_and_assert_load_and_update_refuse(text.as_bytes(), |error, expected_path| {
+            let StoreError::Invalid { path, source } = error else {
+                panic!("expected invalid registry for {field}: {error:?}");
+            };
+            assert_eq!(path, expected_path);
+            assert_eq!(source, ValidationError::SchemaTwoField { field });
+            assert_eq!(source.to_string(), format!("schema 2 cannot contain '{field}'"));
+        });
+    }
 }
 
 #[test]
@@ -203,8 +249,8 @@ expires_at = "2026-11-30T10:00:00Z"
 #[test]
 fn newer_schema_is_reported_even_with_unrecognized_fields() {
     for (contents, expected_version) in [
-        ("schema = 3\n", 3),
-        ("schema = 3\nfuture = true\n", 3),
+        ("schema = 4\n", 4),
+        ("schema = 4\nfuture = true\n", 4),
         ("schema = 4294967296\nfuture = true\n", 4294967296),
     ] {
         seed_and_assert_load_and_update_refuse(contents.as_bytes(), |error, expected_path| {
@@ -468,7 +514,7 @@ fn legacy_header_skips_no_op_rotation_and_is_replaced_on_change() {
 
 #[test]
 fn no_op_preserves_registry_and_backup_with_mixed_header_trivia() {
-    for registry in ["# a\n\n# b\n\nschema = 2\n", "\n# a\nschema = 2\n"] {
+    for registry in ["# a\n\n# b\n\nschema = 3\n", "\n# a\nschema = 3\n"] {
         let home = TestHome::new();
         home.seed(registry.as_bytes());
 
@@ -480,7 +526,7 @@ fn no_op_preserves_registry_and_backup_with_mixed_header_trivia() {
 
 #[test]
 fn no_op_preserves_registry_and_backup_with_leading_bom() {
-    let registry = "\u{FEFF}# a\n\n# b\n\nschema = 2\n";
+    let registry = "\u{FEFF}# a\n\n# b\n\nschema = 3\n";
     let home = TestHome::new();
     home.seed(registry.as_bytes());
 
@@ -828,6 +874,7 @@ fn editing_in_place_keeps_the_port_claimed_against_sixteen_concurrent_claimers()
                         &SystemClock,
                         ClaimRequest {
                             port,
+                            protocol: crate::Protocol::Tcp,
                             bind: Some("127.0.0.2".parse().unwrap()),
                             project: "rival".into(),
                             service: "web".into(),
@@ -908,7 +955,7 @@ fn missing_registry_and_backup_are_checked_under_one_lock() {
     assert_eq!(first.load().unwrap().permanent[0].service, "web");
     assert_eq!(
         fs::read_to_string(home.backup()).unwrap(),
-        format!("{HEADER}schema = 2\n")
+        format!("{HEADER}schema = {SCHEMA_VERSION}\n")
     );
     home.assert_no_staging_files();
 }
@@ -1087,7 +1134,7 @@ mod unix {
         let original = TestHome::new();
         original.seed(INITIAL_REGISTRY.as_bytes());
         let other = TestHome::new();
-        other.seed(b"schema = 2\n");
+        other.seed(b"schema = 3\n");
         let other_registry = fs::read(other.registry()).unwrap();
         let other_backup = fs::read(other.backup()).unwrap();
 

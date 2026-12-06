@@ -16,7 +16,7 @@ use troll_core::{
 
 const SPEC_EXAMPLE: &str = r#"
 # registry.toml — managed by troll. Do not edit by hand; use `troll`.
-schema = 2
+schema = 3
 
 [[permanent]]
 port = 8123
@@ -101,9 +101,9 @@ fn omitted_fields_have_the_spec_defaults() {
     assert!(registry.permanent[0].container.is_none());
     assert!(registry.permanent[0].used_by.is_none());
 
-    let empty: Registry = toml::from_str("schema = 2\n").unwrap();
+    let empty: Registry = toml::from_str("schema = 3\n").unwrap();
     assert_eq!(empty, Registry::default());
-    assert_eq!(toml::to_string(&empty).unwrap(), "schema = 2\n");
+    assert_eq!(toml::to_string(&empty).unwrap(), "schema = 3\n");
 
     let mut registry = registry;
     registry.permanent[1].used_by = Some(Vec::new());
@@ -156,7 +156,7 @@ fn date_and_timestamp_require_valid_string_formats() {
 #[test]
 fn unknown_fields_are_rejected_at_every_level() {
     for (marker, field) in [
-        ("schema = 2", "future_registry"),
+        ("schema = 3", "future_registry"),
         ("[[permanent]]", "future_permanent"),
         ("[[lease]]", "future_lease"),
     ] {
@@ -171,8 +171,10 @@ fn unknown_fields_are_rejected_at_every_level() {
 }
 
 #[test]
-fn schema_accepts_only_versions_one_and_two() {
+fn schema_accepts_only_versions_one_through_three() {
     let mut registry = example();
+    assert_eq!(validate(&registry), Ok(()));
+    registry.schema = 2;
     assert_eq!(validate(&registry), Ok(()));
     registry.schema = 1;
     assert_eq!(validate(&registry), Ok(()));
@@ -627,6 +629,7 @@ fn example_zone() -> Zone {
             "20017".into(),
             "65535".into(),
         ],
+        protocol: None,
         enabled: true,
     }
 }
@@ -714,9 +717,11 @@ fn schema_two_fields_round_trip_and_web_fields_default_independently() {
         })
         .unwrap();
 
-    assert_eq!(store.load().unwrap(), registry);
+    let mut expected = registry.clone();
+    expected.schema = SCHEMA_VERSION;
+    assert_eq!(store.load().unwrap(), expected);
     let stored = fs::read_to_string(&path).unwrap();
-    assert!(stored.contains("schema = 2"));
+    assert!(stored.contains("schema = 3"));
     assert_eq!(stored.matches("[[zone]]").count(), 2);
     assert!(stored.contains("enabled = false"));
 }
