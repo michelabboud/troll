@@ -9,45 +9,45 @@ use crate::{error::CliError, output, platform};
 const CLAUDE: &[(&str, &str)] = &[
     (
         ".claude-plugin/marketplace.json",
-        include_str!("../../../../.claude-plugin/marketplace.json"),
+        include_str!("../../embedded/.claude-plugin/marketplace.json"),
     ),
     (
         "integrations/claude-code/.claude-plugin/plugin.json",
-        include_str!("../../../../integrations/claude-code/.claude-plugin/plugin.json"),
+        include_str!("../../embedded/integrations/claude-code/.claude-plugin/plugin.json"),
     ),
     (
         "integrations/claude-code/.mcp.json",
-        include_str!("../../../../integrations/claude-code/.mcp.json"),
+        include_str!("../../embedded/integrations/claude-code/.mcp.json"),
     ),
     (
         "integrations/claude-code/skills/troll/SKILL.md",
-        include_str!("../../../../integrations/claude-code/skills/troll/SKILL.md"),
+        include_str!("../../embedded/integrations/claude-code/skills/troll/SKILL.md"),
     ),
     (
         "integrations/claude-code/README.md",
-        include_str!("../../../../integrations/claude-code/README.md"),
+        include_str!("../../embedded/integrations/claude-code/README.md"),
     ),
 ];
 const CODEX: &[(&str, &str)] = &[
     (
         ".agents/plugins/marketplace.json",
-        include_str!("../../../../.agents/plugins/marketplace.json"),
+        include_str!("../../embedded/.agents/plugins/marketplace.json"),
     ),
     (
         "integrations/codex/.codex-plugin/plugin.json",
-        include_str!("../../../../integrations/codex/.codex-plugin/plugin.json"),
+        include_str!("../../embedded/integrations/codex/.codex-plugin/plugin.json"),
     ),
     (
         "integrations/codex/.mcp.json",
-        include_str!("../../../../integrations/codex/.mcp.json"),
+        include_str!("../../embedded/integrations/codex/.mcp.json"),
     ),
     (
         "integrations/codex/skills/troll/SKILL.md",
-        include_str!("../../../../integrations/codex/skills/troll/SKILL.md"),
+        include_str!("../../embedded/integrations/codex/skills/troll/SKILL.md"),
     ),
     (
         "integrations/codex/README.md",
-        include_str!("../../../../integrations/codex/README.md"),
+        include_str!("../../embedded/integrations/codex/README.md"),
     ),
 ];
 

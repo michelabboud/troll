@@ -1,5 +1,6 @@
 # Cross-Platform Port Plan (macOS & Windows)
 
+- **Status:** Completed and released in `v0.3.0` (`2026-12-06`), verified across Linux, macOS, and Windows GitHub Actions CI + live platform QA (`platform_qa.rs`, `live_bind.rs`).
 - **Authority:** Follows `docs/plans/2026-11-29-troll-plan.md` (section 3, Phases 6 and 7) and ADR 0004 (strict signal boundary).
 - **Constraint:** Zero platform-specific code in `troll-core`. Keep `unsafe_code = "forbid"` across the workspace and add zero new dependencies unless explicitly vetted.
 - **Separation rule:** All OS-specific source files live in dedicated per-OS modules (`linux.rs`, `macos.rs`, `windows.rs`, `unsupported.rs`, plus shared `unix.rs` and OS-agnostic parser modules tested on every host).

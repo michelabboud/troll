@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.1 — 2026-12-06
+
+### Added
+
+- **crates.io packaging and publication** (`troll-core`, `troll-probe`, `troll`):
+  staged embedded LLM guides and Claude/Codex plugin manifests inside
+  `crates/troll/embedded/` (guarded by byte-equality tests against `docs/` and
+  `integrations/`), pinned workspace crate versions, and enabled `cargo install
+  troll --locked`.
+
+### Fixed
+
+- **Interactive `troll init` background service prompt on macOS & Windows**
+  (`crates/troll/src/wizard/mod.rs`): enabled the background-service and
+  activation prompts on macOS (`launchd` user agent plist) and Windows (Task
+  Scheduler XML), and added `platform_init_yes_with_service_qa` to
+  `crates/troll/tests/platform_qa.rs`.
+
+### Changed
+
+- **Documentation & embedded guides synced for Linux, macOS, and Windows**
+  (`README.md`, `RUNBOOK.md`, `docs/guides/json-output.md`, `docs/llm-guide.md`,
+  `docs/llm-guide-full.md`, `integrations/*/skills/troll/SKILL.md`,
+  `docs/plans/2026-12-06-cross-platform-plan.md`): added prebuilt GitHub
+  Releases download instructions (including the macOS `xattr` quarantine note),
+  documented macOS and Windows config/state paths, ephemeral/excluded range
+  inspection commands, `launchd` and Task Scheduler `setup service` behavior,
+  cross-platform `serve.status` tokens, and `OsExcluded` diagnostics across
+  both embedded agent guides and skills.
+
 ## 0.3.0 — 2026-12-06
 
 Cross-platform minor release over `0.2.8`, shipping full Linux, macOS, and

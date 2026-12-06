@@ -146,10 +146,7 @@ impl Init<'_> {
         let unit = self.choose_unit(prompter)?;
         let enable = unit.is_some()
             && !self.yes
-            && prompter.confirm(
-                "Enable the service now",
-                "Reload systemd and enable and start troll.service after writing the configuration?",
-            )?;
+            && prompter.confirm("Enable the service now", enable_service_prompt())?;
 
         let updated = if config.policy.lease_range != initial_range
             || config.service_port != service_port
@@ -169,11 +166,12 @@ impl Init<'_> {
         }
 
         let mut summary = format!(
-            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({service_port_action})\nSystemd user unit: {}\nEnable the service now: {}\n",
+            "Configuration: {} {:?}\nLease range: {}-{}\nService port: {port} ({service_port_action})\n{}: {}\nEnable the service now: {}\n",
             if updated.is_some() { "write" } else { "keep" },
             path,
             config.policy.lease_range.start(),
             config.policy.lease_range.end(),
+            service_summary_label(),
             unit.as_ref()
                 .map_or_else(|| "skip".into(), |unit| format!("{:?}", unit.path)),
             if enable { "yes" } else { "no" },
@@ -428,11 +426,11 @@ impl Init<'_> {
         let selected = if self.yes {
             self.service
         } else {
-            cfg!(target_os = "linux")
-                && prompter.confirm(
-                    "Background service",
-                    "Write a systemd user unit for troll serve?",
-                )?
+            cfg!(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "windows"
+            )) && prompter.confirm("Background service", write_service_prompt())?
         };
         if !selected {
             return Ok(None);
@@ -665,5 +663,35 @@ impl InitResult {
             service.write_human(out)?;
         }
         Ok(())
+    }
+}
+
+fn write_service_prompt() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Write a launchd user agent plist for troll serve?"
+    } else if cfg!(target_os = "windows") {
+        "Write a Windows Task Scheduler definition for troll serve?"
+    } else {
+        "Write a systemd user unit for troll serve?"
+    }
+}
+
+fn enable_service_prompt() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Bootstrap and start io.troll.serve with launchctl after writing the configuration?"
+    } else if cfg!(target_os = "windows") {
+        "Register and start the troll-serve scheduled task after writing the configuration?"
+    } else {
+        "Reload systemd and enable and start troll.service after writing the configuration?"
+    }
+}
+
+fn service_summary_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Launchd user agent"
+    } else if cfg!(target_os = "windows") {
+        "Scheduled task XML"
+    } else {
+        "Systemd user unit"
     }
 }

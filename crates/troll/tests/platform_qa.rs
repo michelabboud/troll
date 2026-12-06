@@ -573,3 +573,38 @@ fn platform_doctor_and_cli_surface_qa() {
             .contains("# troll: agent guide")
     );
 }
+
+#[test]
+fn platform_init_yes_with_service_qa() {
+    let qa = QaFixture::new();
+    let init = qa.json(&["init", "--yes", "--service", "--json"], 0);
+    assert_eq!(init["config"]["status"], "written", "{init}");
+    let config_path = init["config"]["path"].as_str().unwrap();
+    assert!(Path::new(config_path).is_file(), "missing config: {init}");
+    let service = &init["service"];
+    assert_eq!(service["status"], "written", "{init}");
+    let service_path = service["path"].as_str().unwrap();
+    assert!(
+        Path::new(service_path).is_file(),
+        "missing service file: {init}"
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let lint = Command::new("plutil")
+            .args(["-lint", service_path])
+            .output()
+            .expect("run plutil -lint");
+        assert!(
+            lint.status.success(),
+            "plutil -lint failed on init plist: {}",
+            String::from_utf8_lossy(&lint.stderr)
+        );
+    }
+
+    // Re-running `init --yes` must preserve config.toml unchanged.
+    let before = fs::read(config_path).unwrap();
+    let again = qa.json(&["init", "--yes", "--json"], 0);
+    assert_eq!(again["config"]["status"], "kept", "{again}");
+    assert_eq!(fs::read(config_path).unwrap(), before);
+}

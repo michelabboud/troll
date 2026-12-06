@@ -5,13 +5,16 @@ members = ["crates/troll-core", "crates/troll-probe", "crates/troll"]
 [workspace.package]
 # The root VERSION file is the single source of truth; crates/troll/tests/version.rs
 # fails the build when this line and that file disagree.
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 authors = ["Michel Abboud"]
 repository = "https://github.com/michelabboud/troll"
-publish = false
+homepage = "https://github.com/michelabboud/troll"
+keywords = ["ports", "cli", "mcp", "developer-tools", "localhost"]
+categories = ["command-line-utilities", "development-tools"]
+publish = true
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -7,7 +7,7 @@ and [HTTP and MCP reference](docs/guides/json-output.md#service).
 
 ## Start and stop
 
-On Linux, run `troll init` for first-time setup. Review the configuration,
+Run `troll init` for first-time setup. Review the configuration,
 registry, state directory and proposed changes before applying them. If init
 offers to replace an existing `config.toml`, verify its path and registry,
 review the proposed changes, and preserve the existing file or symlink before
@@ -48,10 +48,15 @@ For systemd, use the effective unit settings checked below.
 
 1. Resolve the configuration and state directories independently. Troll uses
    each of `XDG_CONFIG_HOME` and `XDG_STATE_HOME` only if its value is absolute,
-   then appends `troll`. If either is unset or relative, Troll uses the
-   **launched process's own `HOME`** and appends `.config/troll` or
-   `.local/state/troll`, respectively. If the fallback is needed and `HOME`
-   is unset or relative, startup fails with a missing-home error.
+   then appends `troll`. If either is unset or relative, Troll falls back to:
+   - **Linux:** `$HOME/.config/troll` and `$HOME/.local/state/troll` (requiring
+     an absolute `HOME`).
+   - **macOS:** `$HOME/Library/Application Support/troll` (requiring an absolute
+     `HOME`).
+   - **Windows:** `%APPDATA%\troll` (config/data) and `%LOCALAPPDATA%\troll`
+     (state, falling back to `%APPDATA%\troll`).
+   If the fallback is needed and the platform base variable is unset or
+   relative, startup fails with a missing-home error.
 2. Read `config.toml` in the resolved configuration directory. Resolve its
    `registry_home` relative to that directory if needed and follow symlinks.
    If the file or field is absent, the configuration directory is the registry.
@@ -274,9 +279,13 @@ Before choosing a new fixed port for a permanent claim, app pin or manual
 service port, run `troll check <port>` in the intended registry and require a
 `free` verdict, with no claim, lease or live listener. Review `troll zone list`
 and stay outside every enabled zone. Also stay outside the configured
-`lease_range` and the operating system's ephemeral range. On Linux, read the
-inclusive endpoints in `/proc/sys/net/ipv4/ip_local_port_range` in the network
-namespace that will use the port. The listener check is a snapshot.
+`lease_range` and the operating system's ephemeral range (and any OS-excluded
+TCP port ranges on Windows). To inspect the ephemeral range manually: on Linux,
+read `/proc/sys/net/ipv4/ip_local_port_range`; on macOS, run
+`sysctl net.inet.ip.portrange.first net.inet.ip.portrange.last`; on Windows,
+run `netsh int ipv4 show dynamicport tcp` and
+`netsh int ipv4 show excludedportrange protocol=tcp`. The listener check is a
+snapshot.
 See [configuration](docs/guides/json-output.md#optional-configuration)
 for paths, ranges and defaults.
 

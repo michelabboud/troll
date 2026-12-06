@@ -19,8 +19,8 @@ const BANNER_GRADIENT: [u8; 6] = [33, 39, 45, 81, 117, 220];
 const AUTHOR: &str = "Michel Abboud";
 const URL: &str = "https://github.com/michelabboud/troll";
 
-const SHORT_GUIDE: &str = include_str!("../../../docs/llm-guide.md");
-const FULL_GUIDE: &str = include_str!("../../../docs/llm-guide-full.md");
+const SHORT_GUIDE: &str = include_str!("../embedded/docs/llm-guide.md");
+const FULL_GUIDE: &str = include_str!("../embedded/docs/llm-guide-full.md");
 
 const AGENT: &[(&str, &str)] = &[
     (
@@ -294,6 +294,12 @@ mod tests {
                 "missing manual section for {name}"
             );
         }
+    }
+
+    #[test]
+    fn embedded_guides_match_repo_docs() {
+        assert_eq!(SHORT_GUIDE, include_str!("../../../docs/llm-guide.md"));
+        assert_eq!(FULL_GUIDE, include_str!("../../../docs/llm-guide-full.md"));
     }
 
     #[test]

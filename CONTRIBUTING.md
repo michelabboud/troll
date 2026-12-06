@@ -27,5 +27,11 @@ is not done until it is green.
   secret is rejected.
 - **Dependencies:** pinned with `=`. A new direct dependency needs a vetting
   note under `docs/reports/` first.
+- **Embedded copies:** `crates/troll/embedded/` holds byte-identical copies of
+  `docs/llm-guide*.md`, the marketplace files and `integrations/*` plugin files
+  so the published `troll` crate is self-contained. After editing an original,
+  copy it there too; tests fail when the two differ.
+- **Publishing:** publish `troll-core`, then `troll-probe`, then `troll` to
+  crates.io, each at the workspace version.
 - **No `unsafe`.** The workspace forbids it.
 - **Decisions** with real trade-offs get an ADR under `docs/adr/`.

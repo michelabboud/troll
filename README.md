@@ -243,7 +243,28 @@ These are troll's promises:
 
 ## Quick start
 
-Linux, macOS, and Windows are supported. Install your platform's C build tools
+Linux, macOS, and Windows are supported.
+
+### Prebuilt binaries
+
+Download the archive for your platform from [GitHub Releases](https://github.com/michelabboud/troll/releases/latest)
+(`x86_64-linux`, `aarch64-macos`, `x86_64-macos`, or `x86_64-windows` + `SHA256SUMS.txt`),
+verify its checksum, extract `troll` (`troll.exe` on Windows), and place it on
+your `PATH`.
+
+> **macOS note:** If you downloaded the archive with a browser, macOS sets a
+> quarantine attribute on unsigned binaries. Clear it before running:
+> `xattr -d com.apple.quarantine ./troll` (or build from source with Cargo).
+
+### Install from crates.io
+
+```sh
+cargo install troll --locked
+```
+
+### Build from checkout with Cargo
+
+Install your platform's C build tools
 (on Linux: `cc`/linker/libc dev files; on macOS: Xcode Command Line Tools; on
 Windows: Visual Studio C++ Build Tools or MinGW). Install [rustup](https://rustup.rs/)
 and put Cargo's bin directory (`~/.cargo/bin` or `%USERPROFILE%\.cargo\bin`) on

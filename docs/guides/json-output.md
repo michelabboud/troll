@@ -137,6 +137,10 @@ Output example with an abbreviated file list.
 
 The service result is at the top level when running
 `troll setup service --json` and nested under `service` in an init result.
+It installs a systemd user unit (`systemd/user/troll.service`) on Linux, a
+`launchd` user agent plist (`~/Library/LaunchAgents/io.troll.serve.plist`) on
+macOS, or a Task Scheduler XML definition (`troll-serve-task.xml` in the state
+directory) on Windows.
 Its `status` is `written`, `unchanged`, or `updated`. Setup and init take the
 first of these branches that applies, and report a status only once the write
 has succeeded:
@@ -490,12 +494,14 @@ registry lock through the read timeout, doctor returns the full report with
 `counts: null` and exits 4. An immediately busy lock during the capability
 self-test produces a warning. The service row reads `serve.status` in the
 [service state directory](#service). It reports `running on port P` when
-`/proc` shows a live PID with the recorded start time and the current boot ID
-matches. It reports `not running` when the file is absent and
+the OS process probe shows a live PID with the recorded start time and the
+current boot ID matches. It reports `not running` when the file is absent and
 `not running (stale status file)` when the boot ID differs, the PID is dead,
-or the start time differs. A malformed or unreadable status file, an
-unreadable boot ID, or a process probe error produces a warning naming
-`serve.status`.
+or the start time differs. When the OS reports excluded TCP port blocks (such
+as Windows Hyper-V / WinNAT reservations), an additional `os excluded ranges`
+row checks whether any block overlaps `lease_range` or `app_range`. A malformed
+or unreadable status file, an unreadable boot ID, or a process probe error
+produces a warning naming `serve.status`.
 Doctor leaves `serve.lock` untouched. Use `GET /healthz` to check the listener.
 
 ```json
@@ -684,8 +690,10 @@ the lock and binding, startup replaces `serve.token`, then opens its log writer
 and starts its logger, and then replaces `serve.status`. Each file is written
 atomically with mode 0600, but the two writes are separate steps rather than
 one act. The status file is a JSON object containing
-`schema`, `pid`, `start_time` (Linux `/proc` clock ticks since boot), `boot_id`
-(the trimmed string from `/proc/sys/kernel/random/boot_id`), the actual bound
+`schema`, `pid`, `start_time` (a stable OS process start token: `/proc` clock
+ticks on Linux, `ps -o lstart=` token on macOS, CIM `CreationDate` token on
+Windows), `boot_id` (Linux `/proc/sys/kernel/random/boot_id`, macOS
+`kern.bootsessionuuid`, or Windows CIM `LastBootUpTime`), the actual bound
 `port`, and the canonical `registry_home` selected at startup, when it can be
 resolved and represented in JSON. A missing `registry_home`, including in an
 older status file, leaves the startup registry unknown. Before sending writes,
@@ -1132,8 +1140,9 @@ third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb
 
 Relative `registry_home` and `project_roots` paths are resolved against the
 config directory. Empty classifier arrays disable their respective rules.
-On Linux, an unreadable or malformed ephemeral port range makes `lease`
-and `with` fail with `EphemeralRange` before accessing the registry.
+On Linux, macOS, and Windows, an unreadable or malformed ephemeral port range
+makes `lease` and `with` fail with `EphemeralRange` before accessing the
+registry.
 `doctor` reports a failed range check. Other commands can proceed without
 checking for overlap. The registry lock uses the store's 10-second default
 timeout.

@@ -63,3 +63,4 @@
 | cross-platform | Align Windows `classify` default assertion; full 3-OS CI verification | done 2026-12-06 | `checkpoint/0.2.7` |
 | cross-platform | Live end-to-end platform QA suite (`platform_qa.rs` + CI QA step) and `release.yml` `--repo` fix | done 2026-12-06 | `checkpoint/0.2.8` |
 | release | **v0.3.0 released** (Linux, macOS, Windows): cross-platform release with 4-target prebuilt binaries | done 2026-12-06 | `v0.3.0` |
+| docs | Complete cross-platform doc & embedded guide/skill sync (`README`, `RUNBOOK`, `json-output`, `--llm-guide`, `SKILL.md`) | done 2026-12-06 | `checkpoint/0.3.1` |

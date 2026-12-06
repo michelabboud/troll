@@ -1,6 +1,6 @@
 # troll: agent guide
 
-troll manages TCP port claims and leases on one machine. It also shows live listeners and their owners.
+troll manages TCP port claims and leases on one machine (Linux, macOS, and Windows). It also shows live listeners and their owners, and skips OS-excluded port ranges (such as Windows Hyper-V/WinNAT blocks, refusing explicit claims inside them with `OsExcluded`).
 
 - **Ephemeral ports.** Tests and any throwaway server that can report its assigned port bind port 0, read back the port the OS chose, and register nothing.
 - **Leases.** Use a lease (or `troll with`) for a temporary process that needs its port number before it starts and must be reachable by a person or another process.
