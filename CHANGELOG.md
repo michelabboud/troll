@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.8 — 2026-12-06
+
+### Added
+
+- **Cross-platform live end-to-end QA suite**
+  (`crates/troll/tests/platform_qa.rs`, `.github/workflows/ci.yml`): exercises
+  live OS listener detection (`check`, `explain`, `list --drift`, `claim`),
+  `lease`/`renew`/`release`/`history restore`, real `troll serve` HTTP API +
+  web console + `serve.status` verification via `troll doctor`, real `troll mcp`
+  stdio JSON-RPC, and native `setup service` validation (`plutil -lint` on
+  macOS, PowerShell `[xml]` on Windows, systemd unit check on Linux) across
+  `ubuntu-latest`, `macos-latest`, and `windows-latest` in GitHub Actions CI.
+
+### Fixed
+
+- Added explicit `--repo "$REPO"` to `.github/workflows/release.yml`'s
+  checkout-free `publish` job so `gh release create`/`upload` targets the
+  repository reliably on `v*` tags.
+
 ## 0.2.7 — 2026-12-06
 
 ### Fixed

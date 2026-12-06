@@ -43,6 +43,11 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace --locked --no-fail-fast
 
+      - name: Platform-specific QA (live OS probe, serve, MCP, service installer)
+        run: |
+          cargo test --locked -p troll-probe --test live_bind -- --nocapture
+          cargo test --locked -p troll --test platform_qa -- --nocapture
+
       - name: Console JS syntax check
         if: matrix.fmt
         run: |
