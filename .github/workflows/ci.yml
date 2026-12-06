@@ -56,8 +56,8 @@ jobs:
           sh -n scripts/install.sh
           TMP_BIN="$(mktemp -d)"
           trap 'rm -rf "$TMP_BIN"' EXIT
-          TROLL_INSTALL_DIR="$TMP_BIN" TROLL_VERSION=v0.3.2 sh scripts/install.sh
-          "$TMP_BIN/troll" --version | grep -q "^troll 0\.3\.2$"
+          TROLL_INSTALL_DIR="$TMP_BIN" TROLL_VERSION=v0.4.0 sh scripts/install.sh
+          "$TMP_BIN/troll" --version | grep -q "^troll 0\.4\.0$"
 
       - name: Verify PowerShell installer (Windows)
         if: runner.os == 'Windows'
@@ -67,11 +67,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
           try {
             $env:TROLL_INSTALL_DIR = $tmp
-            $env:TROLL_VERSION = 'v0.3.2'
+            $env:TROLL_VERSION = 'v0.4.0'
             $env:TROLL_NO_PATH_MODIFY = '1'
             & ./scripts/install.ps1
             $ver = & (Join-Path $tmp 'troll.exe') --version
-            if ($ver.Trim() -ne 'troll 0.3.2') { throw "Unexpected version: $ver" }
+            if ($ver.Trim() -ne 'troll 0.4.0') { throw "Unexpected version: $ver" }
           } finally {
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
           }
