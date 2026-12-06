@@ -87,3 +87,30 @@ Not acted on: the reader's setup did not come from the guide (row 10.5
 provides the disposable registry); rows 10.1 and 10.3 have no `CHANGELOG.md`
 entry (documentation records); `design-system.json` records its last change at
 midnight; the maintainer's name in `design-system.json` predates this range.
+
+## Re-review of the fixes — 2026-12-06
+
+**Target commit:** `9fbcef4` (task R3-F, merged into `redesign/r1-2` as
+`a2f8bf1` with no other change, then into `main` at 0.1.1) · **Base:** `b03c20c`
+
+One re-review covered the fixes for both batches R3a and R3b. Claude filled
+both seats, by Michel's word on 2026-12-05, each in its own headless process
+with a fresh context, read-only except for its two output files. Neither saw
+the other's findings.
+
+| Seat | Reviewer | Effort | Reached through | Result |
+|---|---|---|---|---|
+| Deep (Strong tier) | Claude Opus 5.5, substituting for Ari | xhigh | `claude -p` | success · 17,227,838 cached + 243,312 in / 58,881 out · 696 s |
+| Mechanical | Claude Sonnet 5.5, substituting for Ari | high | `claude -p` | success · 4,208,605 cached + 436,966 in / 42,976 out · 406 s |
+
+Host evidence at `9fbcef4` (the developer): `just ci` 26 suites, 562 passed,
+0 failed; browser suite 109 tests OK. After the merge into `main`: `just ci` 27
+suites, 564 passed, 0 failed; browser suite 109 tests OK.
+
+**Verdict of both seats: holds.** Every blocking and hardening row of R3a and
+R3b is closed, and each new concurrency test fails on the regression it names.
+
+**Batch R3b is ruled, 2026-12-06.** The rows below were validated against
+the source at `9fbcef4`; they are listed once, in the
+[R3a record](2026-12-06-console-redesign-R3a.md#re-review-of-the-fixes--2026-12-06),
+and go to task R3-F2. None blocks.

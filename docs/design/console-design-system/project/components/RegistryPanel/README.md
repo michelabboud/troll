@@ -60,7 +60,8 @@ a permanent claim. `claimLink` builds its URL from the claim's `web` field:
 **Zones.** A red zone is `.entry.zone-entry`. Its grid puts the title, then
 `code.zone-ranges`, then the facts and actions on separate lines. Its facts are
 an *Enabled* or *Disabled* pill and a `ul.zone-conflicts` of links to the
-claims and leases inside it. A zone named `.` or `..` has its three buttons
+claims and leases inside it; an enabled zone that holds none shows a *No
+conflicts* note instead of the list (`zoneEntry`). A zone named `.` or `..` has its three buttons
 disabled and a note pointing to the command line.
 
 ## Groups
