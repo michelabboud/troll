@@ -1,6 +1,6 @@
 # Winget manifests for troll
 
-These WinGet 1.6 manifests package the `x86_64-windows.zip` portable release archive (`troll.exe`).
+These WinGet 1.12 manifests package the `x86_64-windows.zip` portable release archive (`troll.exe`).
 
 ## Local validation and install on Windows
 
