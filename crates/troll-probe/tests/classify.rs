@@ -330,13 +330,16 @@ fn defaults_use_home_and_documented_third_party_names() {
     ];
     #[cfg(target_os = "windows")]
     let expected_third_party: &[&str] = &[
-        "docker-proxy.exe",
+        "docker-proxy",
         "com.docker.*",
         "wslrelay.exe",
-        "vmmem*",
-        "svchost.exe",
-        "System",
+        "wslrelay",
+        "vpnkit.exe",
+        "qemu-system-*",
         "adb.exe",
+        "adb",
+        "System",
+        "svchost.exe",
     ];
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let expected_third_party: &[&str] = &[

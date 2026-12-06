@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7 — 2026-12-06
+
+### Fixed
+
+- Aligned the Windows `third_party` default assertion in
+  `crates/troll-probe/tests/classify.rs` with `crates/troll-probe/src/windows.rs`.
+
 ## 0.2.6 — 2026-12-06
 
 ### Fixed
