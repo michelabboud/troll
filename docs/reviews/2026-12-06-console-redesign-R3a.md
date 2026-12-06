@@ -79,3 +79,42 @@ R3-F on the line, with batch R3b's rows, and both seats re-review the fixes.
 - `docs/assets/README.md` keeps the capture settings and a data summary, not
   the synthetic data itself, so H1's counts could not be re-checked from the
   tree.
+
+## Re-review of the fixes — 2026-12-06
+
+**Target commit:** `9fbcef4` (task R3-F, merged into `redesign/r1-2` as
+`a2f8bf1` with no other change, then into `main` at 0.1.1) · **Base:** `b03c20c`
+
+One re-review covered the fixes for both batches R3a and R3b. Claude filled
+both seats, by Michel's word on 2026-12-05, each in its own headless process
+with a fresh context, read-only except for its two output files. Neither saw
+the other's findings.
+
+| Seat | Reviewer | Effort | Reached through | Result |
+|---|---|---|---|---|
+| Deep (Strong tier) | Claude Opus 5.5, substituting for Ari | xhigh | `claude -p` | success · 17,227,838 cached + 243,312 in / 58,881 out · 696 s |
+| Mechanical | Claude Sonnet 5.5, substituting for Ari | high | `claude -p` | success · 4,208,605 cached + 436,966 in / 42,976 out · 406 s |
+
+Host evidence at `9fbcef4` (the developer): `just ci` 26 suites, 562 passed,
+0 failed; browser suite 109 tests OK. After the merge into `main`: `just ci` 27
+suites, 564 passed, 0 failed; browser suite 109 tests OK.
+
+**Verdict of both seats: holds.** Every blocking and hardening row of R3a and
+R3b is closed, and each new concurrency test fails on the regression it names.
+
+**Batch R3a stays ruled.** The rows below were validated against the source
+at `9fbcef4`. None blocks; all go to task R3-F2, shared with R3b.
+
+| # | Seat | Finding | Ruling |
+|---|---|---|---|
+| Rm1 | both | The ActionsMenu card's shared-port paragraph says an *Open* link's name ends with the bind; `openLink` puts the bind before "(opens in a new tab)". The next sentence says every release or removal dialog names the bind; the app, stack and zone dialogs do not. | Delete *Open* from the list; scope or delete the dialog sentence. |
+| Rm2 | both | The Cover preview render that the R3a ruling assigned is not recorded in the tree. The R3-F developer rendered it: from a file URL its `var()` fills compute to black and strokes to none, because `bundle.css` defines no palette (the host supplies it, as for every preview); with Daylight's values supplied every `var()` resolves in Chromium. | Record that result in the acceptance record. |
+| Rm3 | mech | `tokens.json`'s `caption` note says a matching entry's row notes take text; only a grouped entry takes `.match`. | Scope it to grouped entries. |
+| Rm4 | mech | The Inset card's "outcome is uncertain" row omits that an edit whose reloaded entry changed or is gone shows the compare or gone status instead. | Add the exceptions. |
+| Rm5 | mech | The Button card says a shared port's control names end with the bind, after an example (*Add components to orchard*) that takes no bind. | Scope the sentence or delete it. |
+
+Informational: the first reader's row is still titled "Open an eligible claim
+and edit it" though that reader did not use **Open** (rename it); the
+narrowed-column run sits under the browser check record's "Product failures"
+heading (move it under its own heading); the RegistryPanel card does not
+mention a zone's **No conflicts** note.
