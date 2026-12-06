@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — 2026-12-06
+
+Minor release for Linux over `0.1.2`, shipping the redesigned multi-screen web
+console (0.1.1) together with styled human/machine CLI output, 30-day removal
+history and restore, passive service and directory file inspection, state-tinted
+console cards and list rows, Extra Info copy actions, App `.env` copy and
+multi-UI open, `troll explain`, `GET /api/v1/snapshot`, named `[pools]`, Git
+worktree and `troll serve` attribution, and opt-in bounded `troll with
+--heartbeat` (0.1.2). This commit updates only the version number and release
+records.
+
 ## 0.1.2 — 2026-12-06
 
 CLI styling, 30-day removal history and restore, passive service detection,

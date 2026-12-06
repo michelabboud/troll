@@ -53,3 +53,4 @@
 | 5 release | **v0.1.0 released** (Linux): version-only commit over the gate G2 candidate; the maintainer kept finding 5's model line | done 2026-12-06 | `v0.1.0` |
 | redesign | console redesign (phases 8–10, batches R1–R3) merged into `main` at the maintainer's word; R3 re-review and the milestone review follow | done 2026-12-06 | `checkpoint/0.1.1` |
 | maintainer request | CLI ANSI/plain output, 30-day removal history & restore, passive service/file inspection, console UI/UX & copy/app actions, `troll explain`, `/api/v1/snapshot`, `[pools]`, worktree & self-service classification, optional bounded `troll with --heartbeat` | done 2026-12-06 | `checkpoint/0.1.2` |
+| release | **v0.2.0 released** (Linux): version-only release commit over `0.1.2` | done 2026-12-06 | `v0.2.0` |
