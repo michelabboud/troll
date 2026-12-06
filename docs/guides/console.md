@@ -40,30 +40,39 @@ before using its console. Only one instance can run per state directory.
 
 ## Read the two screens
 
-The page has two screens over one snapshot of the registry. The links under
-the masthead switch between them without a new read, and Back and Forward
-move between them. **Console** is `/`. **Apps and local ports** is
-`/?screen=apps`, which you can also open directly. The summary tiles, search,
-filters and the Cards / List switch sit above both.
+The page has three screens: **Console** (`/`), **Apps and local ports**
+(`/?screen=apps`), and **History (30d)** (`/?screen=history`). **Console** and
+**Apps and local ports** share one live snapshot of the registry and switch
+without a new read; **History (30d)** loads `/api/v1/history` when selected so
+startup keeps its four-endpoint fetch set. Back and Forward move between
+screens. The masthead shows the running `troll` version badge (`v…`), the theme
+picker, and refresh controls; summary tiles, search, filters and the Cards /
+List switch sit above the screens.
 
 | Screen and section | What it shows |
 |---|---|
-| Console: **Claims → Apps** | A panel for each project with several permanent claims or a component label. Its header has **Show in Apps**, **Add components** and, when the apps read lists the project, **Release app**; each component is an entry inside it. **Reserve app** is on the section header. |
+| Console: **Claims → Apps** | A panel for each project with several permanent claims or a component label. Its header has **Show in Apps**, **Copy .env** (when components are labeled), **Open web UIs** (when two or more web interfaces exist), **Add components** and, when the apps read lists the project, **Release app**; each component is an entry inside it. **Reserve app** is on the section header. |
 | Console: **Claims → Services and single claims** | Permanent claims that are not part of an app panel. **Claim port** is on the section header. A single claim also has **Add components**. |
 | Console: **Leases** | A panel for each temporary stack, named by its project with the stack ID, and the leases that belong to no stack in a region labelled **Standalone leases**. **Take lease** and **Take stack** are on the section header. |
 | Console: **Listening with no claim** | Listening sockets that no claim or lease covers, with process name, process kind and a **Claim** action. |
-| Console: **Red zones** | Every zone, enabled or disabled, with its ports and inclusive ranges. An enabled zone blocks new allocations in them; a disabled zone blocks none. Each enabled zone lists the claims and leases in conflict as links. **Add zone** is on the section header. |
+| Console: **Red zones** | Every zone, enabled or disabled, with its ports and inclusive ranges. Zone labels preserve display case (`[A-Za-z0-9._-]`) and match case-insensitively on their lowercase key. An enabled zone blocks new allocations in them; a disabled zone blocks none. Each enabled zone lists the claims and leases in conflict as links. **Add zone** is on the section header. |
 | Console: **Sweep** | **Preview sweep**. This section appears on the Console screen only. |
-| Apps and local ports: **Projects** | One section per project, including a project that holds only leases. It has a **Claims** group if the project has permanent claims and a **Leases** group if it has leases, with a stack shown under its stack ID. The header shows how many claims and leases the project has and how many entries are listening. **Add components** is offered for a project with a permanent claim, and **Release app** for one the apps read lists; a project's leases are never part of **Release app**. |
+| Apps and local ports: **Projects** | One section per project, including a project that holds only leases. It has a **Claims** group if the project has permanent claims and a **Leases** group if it has leases, with a stack shown under its stack ID. The header shows how many claims and leases the project has, how many entries are listening, and **Copy .env**, **Open web UIs**, **Add components**, and **Release app** where applicable; a project's leases are never part of **Release app**. |
 | Apps and local ports: **No claim** | The same listening sockets as **Listening with no claim**. |
+| History (30d): **Removed apps and ports** | Claims, components, apps, leases, and stacks removed within the last 30 days, showing remaining retention days and a confirmed **Restore** action. |
 
-An entry shows its port and bind address, a textual state (**Listening**,
+An entry is state-accented (live, silent, warning, danger, unregistered, or
+history) and shows its port and bind address, a textual state (**Listening**,
 **Silent** or **Listener unknown**, plus **Zone conflict** where one applies),
-the process names and PIDs, and for a claim its owner, `used_by`, container
-and web link, or for a lease its holder and expiry. Red zones are listed on
-the Console only; a zone link takes you to the Console, and **Show in Apps**
-takes you from a Console panel to the same project or stack on the other
-screen.
+any passively detected service badge (Web UI, Frontend, Database, Cache,
+Broker, API, Proxy, Container), the process names and PIDs, and for a claim its
+owner, `used_by`, container and web link, or for a lease its holder and expiry.
+Each entry includes an **Info** button opening the Extra Info modal (process
+paths, service unit, detected service-directory files, and one-click copy
+buttons) and an **Open** link (new tab) when a claim has a local web link or a
+detected loopback web interface is listening. Red zones are listed on the
+Console only; a zone link takes you to the Console, and **Show in Apps** takes
+you from a Console panel to the same project or stack on the other screen.
 
 ### Summary tiles
 
@@ -82,7 +91,7 @@ numbers come from the ports read, which scans separately. Above zero, the
 **Zone conflicts** count takes the danger colour.
 
 The terminal views are `troll list`, `troll list --drift`, `troll app list`,
-`troll zone list` and `troll check <port>`.
+`troll zone list`, `troll check <port>`, `troll explain <port>`, and `troll history`.
 
 ### Search and filter
 

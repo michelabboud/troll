@@ -10,7 +10,7 @@ For a new project that needs several permanent ports, choose an unused app name 
 
 If unsure between a lease and a claim, use a lease. If unsure whether you need the port number in advance, bind port 0.
 
-Use `troll with -- your-dev-server` to lease a port and set the child's `PORT` and `TROLL_PORT`. After the child exits, Troll attempts to release the lease or stack that invocation acquired, preserving other allocations and unrelated processes. The child owns standard output. With `--json`, troll writes its diagnostics to standard error. Never hand-write a registry or claim file. Mark shared backend services with `--role service` and record their users with `--used-by`. Ordinary apps use the default `app` role.
+Use `troll with -- your-dev-server` to lease a port and set the child's `PORT` and `TROLL_PORT`. Pass `--for DURATION` to set lease length, `--pool NAME` to allocate from a named `[pools]` sub-range in `config.toml`, and `--heartbeat` to periodically renew the lease while the child runs (strictly capped at `lease_max` from the original `leased_at`, disabled by default). After the child exits, Troll attempts to release the lease or stack that invocation acquired, preserving other allocations and unrelated processes. The child owns standard output. With `--json`, troll writes its diagnostics to standard error. Never hand-write a registry or claim file. Mark shared backend services with `--role service` and record their users with `--used-by`. Ordinary apps use the default `app` role.
 
 For manual leases, keep the `port` and `leased_at` from your own `troll lease --json` or MCP lease reply. Pass both when renewing or releasing. A port lookup can show someone else's replacement lease. If you no longer have your lease's timestamp, let it expire without renewing or releasing it. Release leaves any process on the port running.
 
@@ -18,9 +18,13 @@ Edit, never release and re-claim. Editing keeps the port allocated and preserves
 
 Set `--web /path` and optionally `--web-scheme http|https` on a permanent claim. Troll builds the local URL shown by `check` and `list` from the scheme, path, port and bind. The registry stores the web scheme and path.
 
-Run `troll zone list` to see excluded ports and ranges. Enabled red zones block new claims, app allocations and leases. Existing conflicts stay allocated and appear in the report.
+Run `troll zone list` to see excluded ports and ranges. Enabled red zones block new claims, app allocations and leases. Existing conflicts stay allocated and appear in the report. Zone labels allow `[A-Za-z0-9._-]` (1–64 chars, rejecting `.` and `..`), preserve display case, and match case-insensitively on their lowercase canonical key.
 
-MCP tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to reserve and manage app components, `troll_zone` to manage red zones, and the `group` array on `troll_lease` for a temporary stack. Keep the returned group ID and review its members with `troll_list` before using it as `group` with `troll_renew` or `troll_release`, or as `--group` on the command line. Group actions use the holder that originally took the stack. Group release leaves every process running.
+Use `troll explain <port> [--json]` for a combined port diagnosis: claims, leases, live listeners, passively detected service identity and directory files, matching red zones, 30-day removal history for that port, and a recommended next step.
+
+Removed permanent claims, components, apps, leases, stacks, and swept leases are kept for 30 days in `history.toml` under `registry.lock`. Use `troll history [list | show <ID> | restore <ID>] [--json]` or MCP `troll_history` to inspect or atomically restore a removed entry when all of its ports are free and outside enabled red zones.
+
+MCP tools `troll_edit` and `troll_lease_edit` require the tag from `troll_check`. Use `troll_app` to reserve and manage app components, `troll_zone` to manage red zones, `troll_history` to inspect or restore 30-day history, and `pool` or `group` on `troll_lease` for named pools or temporary stacks. Keep the returned group ID and review its members with `troll_list` before using it as `group` with `troll_renew` or `troll_release`, or as `--group` on the command line. Group actions use the holder that originally took the stack. Group release leaves every process running.
 
 Before releasing a permanent claim you manage, confirm it and its dependents with `troll check PORT --json` or `troll_check`. Pass its tag with `--if-tag` to `troll release` or send `claim: {port, tag}` to `troll_release`. Review any dependent projects before using `--force-shared` or `claim.force_shared`. Release leaves any process on the port running.
 
@@ -48,10 +52,14 @@ troll with --project demo --purpose preview --json -- sh -c 'printf "%s\n" "$POR
 troll renew "$LEASE_PORT" --leased-at "$LEASED_AT" --for 1h --json
 troll release "$LEASE_PORT" --leased-at "$LEASED_AT" --json
 troll check 8123 --json
+troll explain 8123 --json
+troll history list --json
 troll list --drift --json
 troll doctor --json
 troll sweep --dry-run --json
 ```
+
+When piped, under `NO_COLOR`, `TERM=dumb`, `--no-ansi-colors`, `TROLL_OUTPUT=plain`, `--json`, or detected AI/CI environments, troll emits raw plain text with no ANSI color codes.
 
 The dry run leaves the registry entries and processes in place. For a real
 sweep, use the console or send the reviewed lease identities through the

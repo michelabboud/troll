@@ -4,9 +4,10 @@
 
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
-> **Status** — The Linux command line manages claims, leases, apps and red zones,
-> inspects drift, and provides `doctor`, `serve`, `mcp` and `--llm-guide`.
-> `troll serve` serves the local HTTP API and browser dashboard.
+> **Status** — The Linux command line manages claims, leases, named `[pools]`, apps, red zones,
+> and 30-day removal `history` (with atomic restore), inspects drift and diagnoses ports (`explain`),
+> and provides `doctor`, `serve`, `mcp` and `--llm-guide`.
+> `troll serve` serves the local HTTP API and three-screen browser console (Console, Apps, History).
 > `troll mcp` serves the Model Context Protocol over standard input and output.
 > `troll init` configures the registry and `troll setup service` writes a user unit.
 > `troll import-legacy <dir>` previews legacy claims and `--apply` imports the permanent candidates in one update.
@@ -91,9 +92,11 @@ child exits.
 ```sh
 troll with --project demo -- sh -c 'printf "Leased port %s\n" "$PORT"'
 troll check "$LEASE_PORT"
+troll explain "$CLAIM_PORT"
 troll list
 troll renew "$LEASE_PORT" --leased-at "$LEASED_AT"
 troll release "$LEASE_PORT" --leased-at "$LEASED_AT"
+troll history list
 troll sweep --dry-run
 troll doctor
 troll --llm-guide
@@ -208,7 +211,7 @@ The file under a lock is the source of truth. The command line and MCP server wo
 
 ### The web console
 
-The console has two screens. **Console** lists **Claims** (**Apps**, and **Services and single claims**), **Leases**, **Listening with no claim**, **Red zones** and **Sweep**. **Apps and local ports** shows one section per project with its claims and leases. Both screens have summary tiles that filter, a search box, process-kind and listener-state filters, a choice of six colour themes and a Cards or List layout. Open a local app from its claim, change a claim in place, or set aside a range of ports. The [console guide](docs/guides/console.md) walks through a private registry in the browser and gives terminal commands for the same workflows.
+The console has three screens. **Console** lists **Claims** (**Apps**, and **Services and single claims**), **Leases**, **Listening with no claim**, **Red zones** and **Sweep**. **Apps and local ports** shows one section per project with its claims and leases, plus **Copy .env** and **Open web UIs** group actions. **History (30d)** lists apps, claims, components, leases and stacks removed within the last 30 days with one-click atomic **Restore**. Cards and list rows are color-accented by live state, display passively detected service badges and safe new-tab **Open** links for web interfaces, and open an **Info** modal showing process paths, service units, directory manifest/config files, and one-click copy buttons. The masthead displays the running `troll` version badge alongside the theme picker (six colour palettes) and Cards/List layout switch. The [console guide](docs/guides/console.md) walks through a private registry in the browser and gives terminal commands for the same workflows.
 
 ![Troll console in the Daylight theme, Console screen, Cards layout: summary tiles, filters, an app, single claims and leases](docs/assets/console/console-light.png)
 
@@ -232,10 +235,11 @@ These are troll's promises:
 
 | Version | Destination |
 | --- | --- |
-| 0.0.x | Early development. Linux CLI, MCP, HTTP API and dashboard work today; interfaces may change before 0.1.0. |
-| 0.1.0 | Linux release target. |
-| 0.2.0 | macOS, after the Linux release. |
-| 0.3.0 | Windows, after macOS. |
+| 0.0.x | Early development. |
+| 0.1.0 | Initial Linux release (`v0.1.0`). |
+| 0.2.x | Linux console redesign, styled human/plain CLI, 30-day history & restore, passive service/file inspection, named pools, `troll explain`, and `/api/v1/snapshot` (current). |
+| 0.3.0 | macOS listener probe and service support. |
+| 0.4.0 | Windows listener probe and service support. |
 
 ## Quick start (Linux)
 

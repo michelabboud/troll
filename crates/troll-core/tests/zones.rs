@@ -330,3 +330,41 @@ fn zone_removal_refuses_a_range_widened_after_reading_its_tag_without_writing() 
         edited.zone
     );
 }
+
+#[test]
+fn zone_labels_preserve_case_and_match_case_insensitively() {
+    let home = TestHome::new();
+    let store = home.store();
+
+    let added = add_zone(&store, zone("Docker-Reserved", &["8120-8130"], true)).unwrap();
+    assert_eq!(added.zone.label, "Docker-Reserved");
+
+    // Duplicate check uses the canonical lowercase key.
+    assert_eq!(
+        refusal(add_zone(&store, zone("docker-reserved", &["8200"], true))),
+        Refused::ZoneExists {
+            label: "docker-reserved".into(),
+        }
+    );
+
+    // Edit, toggle, and remove match case-insensitively while preserving display case.
+    let edited = edit_zone(
+        &store,
+        "docker-reserved",
+        ZoneChanges {
+            reason: Some(Some("Docker ports".into())),
+            ports: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(edited.zone.label, "Docker-Reserved");
+    assert_eq!(edited.zone.reason.as_deref(), Some("Docker ports"));
+
+    let disabled = set_zone_enabled(&store, "DOCKER-RESERVED", false).unwrap();
+    assert_eq!(disabled.zone.label, "Docker-Reserved");
+    assert!(!disabled.zone.enabled);
+
+    let removed = remove_zone(&store, "docker-reserved", Some(&disabled.zone.entry_tag())).unwrap();
+    assert_eq!(removed.label, "Docker-Reserved");
+    assert!(store.load().unwrap().zone.is_empty());
+}

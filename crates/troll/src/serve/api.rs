@@ -3122,4 +3122,56 @@ mod tests {
             .await;
         assert_eq!(missing["error"]["kind"], "PoolNotFound");
     }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn zone_endpoints_preserve_label_case_and_match_case_insensitively() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        let created = console
+            .call(
+                Method::POST,
+                "/zones",
+                Some(json!({"label": "Prod-Web", "ports": ["8300-8310"]})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(created["zone"]["label"], "Prod-Web");
+
+        let dup = console
+            .call(
+                Method::POST,
+                "/zones",
+                Some(json!({"label": "prod-web", "ports": ["8320"]})),
+                None,
+                StatusCode::CONFLICT,
+            )
+            .await;
+        assert_eq!(dup["error"]["kind"], "ZoneExists");
+
+        let tag = created["zone"]["tag"].as_str().unwrap();
+        let updated = console
+            .call(
+                Method::PATCH,
+                "/zones/prod-web",
+                Some(json!({"enabled": false})),
+                Some(tag),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(updated["zone"]["label"], "Prod-Web");
+        assert_eq!(updated["zone"]["enabled"], false);
+
+        let removed = console
+            .call(
+                Method::DELETE,
+                "/zones/PROD-WEB",
+                None,
+                updated["zone"]["tag"].as_str(),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(removed["zone"]["label"], "Prod-Web");
+    }
 }

@@ -55,3 +55,4 @@
 | maintainer request | CLI ANSI/plain output, 30-day removal history & restore, passive service/file inspection, console UI/UX & copy/app actions, `troll explain`, `/api/v1/snapshot`, `[pools]`, worktree & self-service classification, optional bounded `troll with --heartbeat` | done 2026-12-06 | `checkpoint/0.1.2` |
 | release | **v0.2.0 released** (Linux): version-only release commit over `0.1.2` | done 2026-12-06 | `v0.2.0` |
 | maintainer request | display running troll version badge in console masthead | done 2026-12-06 | `checkpoint/0.2.1` |
+| maintainer request | case-preserving red zone labels with lowercase canonical key matching | done 2026-12-06 | `checkpoint/0.2.2` |

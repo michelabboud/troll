@@ -763,9 +763,12 @@ curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
 | Method and path | Request | Successful reply |
 |---|---|---|
 | `GET /healthz` | — | 200, `{"schema":1,"status":"ok"}` |
-| `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party` and `role=app\|service` | 200, the [list](#list) object, including `complete` and `skipped_rows` |
+| `GET /api/v1/snapshot` | — | 200, `ports`, `drift`, `apps`, and `zones` from one registry load and one listener scan |
+| `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party` and `role=app\|service` | 200, the [list](#list) object, including `complete`, `skipped_rows`, and passive `service_info` |
 | `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object with tagged entries, including for a free port |
 | `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
+| `GET /api/v1/history` | — | 200, `retention_days` (30) and `entries` removed within the last 30 days |
+| `POST /api/v1/history/{id}/restore` | Empty JSON object `{}` | 200, restored `id`, `kind`, `project`, and `entries` (404 `HistoryNotFound` if absent, 409 on port/zone conflict) |
 | `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
 
 A scoped sweep removes leases whose port, bind and start time match the
@@ -804,7 +807,7 @@ the same `PATCH` route to edit a component.
 
 | Method and path | Request | Successful reply |
 |---|---|---|
-| `POST /api/v1/leases` | Strings `project` and `purpose`. Optional string `duration`, positive integer `pid`, IP address string `bind`, and `group` (array of component names). | 201, the [lease](#lease) object, or `group`, `group_tag`, `contiguous` and tagged `leases` for a stack. |
+| `POST /api/v1/leases` | Strings `project` and `purpose`. Optional string `duration`, positive integer `pid`, IP address string `bind`, string `pool` (named `[pools]` entry from `config.toml`), and `group` (array of component names). | 201, the [lease](#lease) object, or `group`, `group_tag`, `contiguous` and tagged `leases` for a stack. |
 | `PATCH /api/v1/leases/{port}` | Optional strings `purpose` and `duration`. A supplied duration resets expiry from now and is capped at `lease_max`. Omit it to retain the expiry. | 200, the updated lease with `tag`. |
 | `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at`. | 200, the [renew](#renew) object. |
 | `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter and optional `If-Match` with the lease's `tag`. | 200, the [release](#release) object with `tier: "lease"`. |
@@ -853,8 +856,10 @@ start-time check returns `409 Changed`.
 | `DELETE /api/v1/zones/{label}` | Zone label in the path. | 200, the removed, tagged `zone` and an empty `conflicts` array. |
 
 Each zone lists its `label`, `ports`, `enabled` state and optional `reason`.
-A conflict names the zone `label` and affected `port`, `tier` and
-`project`. The list route reports an allocation once per overlapping enabled
+Zone labels allow 1–64 ASCII characters from `[A-Za-z0-9._-]` (rejecting `.`
+and `..` on creation); display casing is preserved while duplicate checks and
+path lookups match case-insensitively on the lowercase canonical key.
+A conflict names the zone `label` and affected `port`, `tier` and `project`. The list route reports an allocation once per overlapping enabled
 zone in `conflicts` and counts that allocation once in `conflict_count`.
 Before enabling, disabling or deleting a zone you manage, replacing its ranges or
 clearing its reason, confirm its label, ranges, state and relevant fields
@@ -954,7 +959,7 @@ version. Clients using the handshake revision `2025-11-25` can still start with
 |---|---|---|---|
 | `troll_check` | `port` | | [Check](#check) |
 | `troll_list` | | `kind`, `role`, `drift` | [List](#list) or [drift](#list---drift) |
-| `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind`, `group` | [Lease or stack](#lease) |
+| `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind`, `pool`, `group` | [Lease or stack](#lease) |
 | `troll_renew` | `port` and `leased_at`, or `group` | `duration` | Renewed lease or stack |
 | `troll_release` | `port` and `leased_at`, `group`, or `claim` | | Removed lease, stack or permanent claim |
 | `troll_claim` | `port`, `project`, `service` | `role`, `bind`, `container`, `used_by`, `web`, `web_scheme`, `component` | [Claim](#claim) |
@@ -962,6 +967,7 @@ version. Clients using the handshake revision `2025-11-25` can still start with
 | `troll_lease_edit` | `port`, `tag` | `purpose`, `duration` | Updated lease with `tag` |
 | `troll_zone` | `action` and the fields for that action | | [Zones and conflicts](#set-aside-ports-with-red-zones) |
 | `troll_app` | `action`, `app` and the fields for that action | | [App entries](#reserve-and-manage-a-projects-ports), or the updated claim for `edit` |
+| `troll_history` | `action` (`list`, `show`, `restore`) | `id` (required for `show` and `restore`) | 30-day removal history list, single entry, or restored entries |
 
 Use `ours`, `system` or `third-party` for `kind` and `app` or `service` for
 `role`. The claim role defaults to `app`. Set the boolean `drift` to `true`
@@ -1074,7 +1080,7 @@ its report on check failure or lock timeout.
 | 0 | Success | Successful reply with `schema`. |
 | 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `MissingDataHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `WithSetup`, `Serve`, `SetupIo`, `Unsupported`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
-| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `NotHolder`, `SharedService`, `ServiceHasDependents`, `NotFound`, `Changed`, `Stale`, `DurationTooLong`, `Ambiguous`, `AllocationExhausted`, `InZone`, `ZoneExists`, `ZoneNotFound`, `AppAlreadyExists`, `AppNotFound`, `ComponentNotFound`, `ConfirmationMismatch`, `AppHasDependents`, `GroupNotFound`, `ConfigChanged`, `ZoneConflictsChanged`, `ServiceIdentityUnknown`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `PoolNotFound`, `NotHolder`, `SharedService`, `ServiceHasDependents`, `NotFound`, `HistoryNotFound`, `Changed`, `Stale`, `DurationTooLong`, `Ambiguous`, `AllocationExhausted`, `InZone`, `ZoneExists`, `ZoneNotFound`, `AppAlreadyExists`, `AppNotFound`, `ComponentNotFound`, `ConfirmationMismatch`, `AppHasDependents`, `GroupNotFound`, `ConfigChanged`, `ZoneConflictsChanged`, `ServiceIdentityUnknown`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
 A `CommittedNotDurable` error means the registry update took effect before
@@ -1119,8 +1125,9 @@ third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb
 | `app_range` | Two integers in an array, inclusive. Defaults to `[10000, 19999]`. If omitted and the default overlaps `lease_range`, troll uses the largest free span of at least 1,000 ports from port 1024 upward, outside the lease range and any known operating-system ephemeral range. Ties go to the lowest span. If no span qualifies, set a disjoint `app_range` explicitly. |
 | `service_port` | Optional port from 1 to 65535 for `troll serve`. |
 | `sweep_interval` | Positive duration between automatic sweeps. Defaults to `1h`. |
-| `project_roots` | Directories the classifier checks. Defaults to `$HOME/projects` when `HOME` is set. |
+| `project_roots` | Directories the classifier checks. Defaults to `$HOME/projects` when `HOME` is set. Linked Git worktrees resolve to their main repository name. |
 | `third_party` | Exact executable names or prefixes ending in `*`. Defaults to the patterns shown above. |
+| `[pools]` | Optional TOML table mapping pool names (`[a-z0-9_-]`) to inclusive `[start, end]` port ranges inside `lease_range`. Selected with `--pool NAME` or JSON `pool`. |
 
 Relative `registry_home` and `project_roots` paths are resolved against the
 config directory. Empty classifier arrays disable their respective rules.

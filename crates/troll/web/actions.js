@@ -519,6 +519,11 @@ function listValues(value) {
   return value ? value.split(",").map(item => item.trim()) : [];
 }
 
+function zoneLabelField(value = "", readOnly = false) {
+  return textField("label", "Label", { value, readOnly, required: true, pattern: ZONE_LABEL_PATTERN,
+    hint: readOnly ? "" : "Use 1–64 letters, digits, dots, underscores or hyphens. Case is preserved; lookup is case-insensitive." });
+}
+
 function projectField(name = "project", label = "Project", value = "", readOnly = false) {
   return textField(name, label, { value, readOnly, required: true, pattern: LABEL_PATTERN,
     hint: readOnly ? "" : "Use 1–64 lowercase letters, digits, dots, underscores or hyphens." });
@@ -665,7 +670,8 @@ function selectedLease(row) {
 }
 
 function selectedZone(label) {
-  return snapshot.zones.find(zone => zone.label === label);
+  const key = zoneKey(label);
+  return snapshot.zones.find(zone => zoneKey(zone.label) === key);
 }
 
 async function reloadPort(tier, original) {
@@ -678,8 +684,9 @@ async function reloadPort(tier, original) {
 }
 
 async function reloadZone(label) {
+  const key = zoneKey(label);
   const result = await requestJson(ZONES_URL);
-  return result.zones.find(zone => zone.label === label) ?? null;
+  return result.zones.find(zone => zoneKey(zone.label) === key) ?? null;
 }
 
 function claimSummary(row) {
@@ -1029,7 +1036,7 @@ function openStackRelease(opener, group) {
 
 function zoneForm(zone, editing) {
   return [formGrid(
-    projectField("label", "Label", zone.label, editing),
+    zoneLabelField(zone.label, editing),
     textField("ports", "Ports and inclusive ranges", {
       value: zone.ports?.join(", "), required: true, hint: "For example, 21000-21049, 21100. Use bounds from 0 through 65535.",
     }),
@@ -1090,7 +1097,7 @@ function openZoneEdit(opener, target) {
 function zoneScope(label) {
   const zone = selectedZone(label);
   if (!zone) return null;
-  const affected = (snapshot.conflictsByZone.get(label) ?? []).map(({ tier, row }) => {
+  const affected = (snapshot.conflictsByZone.get(zoneKey(zone.label)) ?? []).map(({ tier, row }) => {
     const { port, bind, project, component, purpose, service, used_by } = row;
     // Keep only the facts the confirmation displays for each allocation.
     const details = tier === "lease" ? { purpose } : { service, used_by };

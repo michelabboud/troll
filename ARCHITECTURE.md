@@ -14,32 +14,42 @@
 ```
 
 - **`crates/troll-core`** implements the registry model, validation, claims,
-  leases, the sweep, and platform-free drift comparisons. It allocates, renews, releases, and reclaims entries
-  through the locked store, which validates `registry.toml` and saves changes
-  using a hard link for the first write and a backup and rename for later changes.
-  See `link(2)` and `rename(2)`. The core
-  takes listener checks, process checks, and a clock through traits. It
-  computes lease states on demand and sweeps only reclaimable leases.
+  leases, named `[pools]`, red zones (with case-preserving labels and lowercase
+  canonical keys), 30-day removal history (`history.toml`), the sweep, and
+  platform-free drift comparisons. It allocates, renews, releases, restores, and
+  reclaims entries through the locked store, which validates `registry.toml` and
+  saves changes using a hard link for the first write and a backup and rename
+  for later changes. See `link(2)` and `rename(2)`. The core takes listener
+  checks, process checks, and a clock through traits. It computes lease states
+  on demand and sweeps only reclaimable leases.
 - **`crates/troll-probe`** implements `ListenerProbe` on Linux by reading
   `/proc/net/tcp*` and matching socket inodes with visible process file
   descriptors. Each socket keeps all visible owners, and `ProbeReport`
   exposes the number of malformed table rows. The core's port check reads
   only the TCP tables, and its process check reads `/proc/<pid>/stat`.
   Display classification uses the lowest-PID owner and checks project paths
-  before executable names, with a process-name fallback when the executable
-  is unavailable. Probing on other platforms returns an unsupported error.
+  (resolving linked Git worktrees to their main repository name) before
+  executable names, with a process-name fallback when the executable is
+  unavailable. `service.rs` passively identifies service categories, web UIs,
+  systemd/Docker units, and service-directory manifest/config files without
+  active network probing or reading `.env` or command-line arguments. Probing on
+  other platforms returns an unsupported error.
 - **`crates/troll`** is the binary. Its clap command tree resolves configuration
-  and runs registry operations through the core. Doctor checks configuration, filesystem capabilities and live drift without creating a missing registry home. It joins live listeners from
-  the probe to registry entries and renders human or versioned JSON output.
-  House help uses a platform colour policy; the short and full agent guides are
-  embedded at compile time. The [JSON guide](docs/guides/json-output.md) describes
-  the fields and exit codes. `troll with` leases a port, starts a child with
-  inherited standard streams, and attempts to release its lease after the
-  child exits.
-  `troll mcp` uses rmcp over standard input and output. Its ten tools call
+  and runs registry operations through the core. Doctor checks configuration,
+  filesystem capabilities and live drift without creating a missing registry
+  home. It joins live listeners from the probe to registry entries (classifying
+  `troll serve`'s own verified listener as `ours`) and renders styled human
+  terminal output, plain raw text for pipes/AI/CI, or versioned JSON output.
+  House help and tables use the platform colour policy (`style.rs`); the short
+  and full agent guides are embedded at compile time. The
+  [JSON guide](docs/guides/json-output.md) describes the fields and exit codes.
+  `troll with` leases a port or stack, optionally renews it with a bounded
+  `--heartbeat` capped at `lease_max`, starts a child with inherited standard
+  streams, and attempts to release its lease after the child exits.
+  `troll mcp` uses rmcp over standard input and output. Its eleven tools call
   the same registry and inspection builders as the command line on Tokio's
-  blocking pool. The HTTP API validates any supplied lease identity; MCP requires one for
-  single-lease renewals and releases.
+  blocking pool. The HTTP API validates any supplied lease identity; MCP
+  requires one for single-lease renewals and releases.
   [MCP JSON reference](docs/guides/json-output.md#mcp)
 
 ## First-run setup
@@ -88,17 +98,21 @@ ten seconds for active requests and any sweep in progress to finish.
 time: `index.html`, `style.css`, `app.js` and `actions.js`
 (`crates/troll/src/serve/web.rs`). The page and assets pass through the same
 `Host` check as the API. The HTML response carries the current session token
-in a meta tag and uses `Cache-Control: no-store`. A Content Security Policy
-restricts scripts, styles and API requests to the same origin, permits local
-and data images, and disallows framing, form submission and a base URL. The
-page has no inline script, style attribute or event attribute, and builds its
-icons as SVG elements from fixed geometry.
+in a meta tag, injects the bound port and `CARGO_PKG_VERSION`, and uses
+`Cache-Control: no-store`. A Content Security Policy restricts scripts, styles
+and API requests to the same origin, permits local and data images, and
+disallows framing, form submission and a base URL. The page has no inline
+script, style attribute or event attribute, and builds its icons as SVG
+elements from fixed geometry.
 
-One route, `/`, serves the page. The query `?screen=apps` selects the second
-screen, **Apps and local ports**, and a fragment names an entry or group to
-focus. The two classic scripts share one top-level scope. `app.js` holds the
-reads, the snapshot and the rendering; `actions.js` holds the dialogs, the
-writes and startup.
+One route, `/`, serves the page. The query `?screen=apps` selects **Apps and
+local ports**, `?screen=history` selects **History (30d)** (fetched lazily from
+`/api/v1/history`), and a fragment names an entry or group to focus. The two
+classic scripts share one top-level scope. `app.js` holds the reads, the
+snapshot and the rendering; `actions.js` holds the dialogs (including the Extra
+Info inspection dialog), the writes and startup. The API also exposes
+`GET /api/v1/snapshot` to read ports, drift, apps and zones in one registry load
+and one listener scan.
 
 Every five seconds the browser requests an automatic refresh when refresh is
 not paused and the page is visible. It also checks those conditions when

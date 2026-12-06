@@ -54,6 +54,8 @@ troll lease --project myapp --purpose preview --for 2h --json
 ```
 
 Use the returned `port` in your application and save `leased_at`.
+Pass `--pool NAME` to allocate within a named sub-range defined under `[pools]`
+in `config.toml`.
 To renew or release that exact lease, substitute those values without angle
 brackets:
 
@@ -78,10 +80,40 @@ troll with --project myapp --purpose preview -- sh -c 'printf "Port %s\n" "$PORT
 Troll sets `PORT` and `TROLL_PORT`, runs the child with inherited standard
 streams and attempts to release the lease it acquired after the child exits.
 Other allocations and unrelated processes stay in place. Use your own
-application's command for a real launch. For a temporary stack, use
-`--group frontend,backend`; the child receives `PORT_FRONTEND` and
+application's command for a real launch. Pass `--for DURATION` to set lease
+length, `--pool NAME` to allocate from a configured pool, or `--heartbeat` to
+periodically renew the lease while the child runs (strictly capped at
+`lease_max` from the original `leased_at`, disabled by default). For a temporary
+stack, use `--group frontend,backend`; the child receives `PORT_FRONTEND` and
 `PORT_BACKEND`. Troll never signals arbitrary processes. Its one exception
 is passing a received stop signal to its own child without escalation.
+
+## Explain a port and restore from 30-day history
+
+Use `troll explain <port>` for a single-command diagnosis combining claims,
+leases, live listeners, passively detected service identity and directory
+files, matching red zones, recent 30-day history for that port, and a suggested
+next step:
+
+```sh
+troll explain "$CLAIM_PORT"
+```
+
+When a permanent claim, app, component, lease or stack is released (or a lease
+is swept), Troll records it in `history.toml` under `registry.lock` for 30
+days. List, inspect, or atomically restore a removed entry when all of its
+ports are free and outside enabled red zones:
+
+```sh
+troll history list
+troll history show <ID>
+troll history restore <ID>
+```
+
+Interactive terminals receive styled ANSI tables and status badges; piped
+output, `NO_COLOR`, `TERM=dumb`, `--no-ansi-colors`, `TROLL_OUTPUT=plain`,
+`--json`, and detected AI/CI environments automatically receive clean plain
+text.
 
 ## See drift and sweep
 
@@ -214,8 +246,11 @@ troll zone list --json
 ```
 
 An enabled red zone excludes ports from new allocations and init's service-port
-selection. The claim remains allocated and appears as a conflict. Review the
-zone's label, port and reason in the list and confirm it is the one you added.
+selection. Zone labels allow 1–64 ASCII characters from `[A-Za-z0-9._-]`
+(rejecting `.` and `..`), preserve display case, and match case-insensitively
+on their lowercase canonical key. The claim remains allocated and appears as a
+conflict. Review the zone's label, port and reason in the list and confirm it
+is the one you added.
 In this private registry, disable by label. Both disabling and removing the
 zone leave existing entries allocated and their processes running.
 

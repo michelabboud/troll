@@ -757,16 +757,30 @@ enabled = true
 #[test]
 fn invalid_zone_labels_reasons_and_ports_have_field_diagnostics() {
     let mut registry = example();
-    for label in ["", "Bad", "bad/label", &"x".repeat(65)] {
+    for label in ["", "bad label", "bad/label", &"x".repeat(65)] {
         registry.zone = vec![Zone {
             label: label.into(),
             ..example_zone()
         }];
         assert_invalid_schema_two(
             registry.clone(),
-            "zone[0].label must match [a-z0-9._-]{1,64}",
+            "zone[0].label must match [A-Za-z0-9._-]{1,64}",
         );
     }
+    registry.zone = vec![
+        Zone {
+            label: "Prod".into(),
+            ..example_zone()
+        },
+        Zone {
+            label: "prod".into(),
+            ..example_zone()
+        },
+    ];
+    assert_invalid_schema_two(
+        registry.clone(),
+        "zone[1].label repeats an earlier zone label",
+    );
     for reason in ["line\nbreak", &"é".repeat(121)] {
         registry.zone = vec![Zone {
             reason: Some(reason.into()),

@@ -239,7 +239,7 @@ impl fmt::Display for ValidationError {
             }
             Self::ZoneLabel { index } => write!(
                 f,
-                "zone[{index}].label must match [a-z0-9._-]{{{MIN_NAME_CHARS},{MAX_ZONE_LABEL_CHARS}}}"
+                "zone[{index}].label must match [A-Za-z0-9._-]{{{MIN_NAME_CHARS},{MAX_ZONE_LABEL_CHARS}}}"
             ),
             Self::DuplicateZoneLabel { index } => {
                 write!(f, "zone[{index}].label repeats an earlier zone label")
@@ -453,10 +453,10 @@ fn validate_component(entry: Entry, component: &str) -> Result<(), ValidationErr
 fn validate_zones(zones: &[Zone]) -> Result<(), ValidationError> {
     let mut labels = HashSet::new();
     for (index, zone) in zones.iter().enumerate() {
-        if !valid_label(&zone.label, MAX_ZONE_LABEL_CHARS, true) {
+        if !valid_zone_label(&zone.label) {
             return Err(ValidationError::ZoneLabel { index });
         }
-        if !labels.insert(zone.label.as_str()) {
+        if !labels.insert(zone.label.to_ascii_lowercase()) {
             return Err(ValidationError::DuplicateZoneLabel { index });
         }
         if zone.reason.as_ref().is_some_and(|reason| {
@@ -625,6 +625,13 @@ fn valid_label(name: &str, max: usize, allow_dots_and_underscores: bool) -> bool
             matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-')
                 || allow_dots_and_underscores && matches!(byte, b'.' | b'_')
         })
+}
+
+fn valid_zone_label(name: &str) -> bool {
+    (MIN_NAME_CHARS..=MAX_ZONE_LABEL_CHARS).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'))
 }
 
 fn valid_container(name: &str) -> bool {

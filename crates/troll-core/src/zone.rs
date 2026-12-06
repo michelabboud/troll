@@ -140,7 +140,11 @@ pub fn add_zone(store: &Store, zone: Zone) -> Result<ZoneResult, UpdateError<Ope
                 zone.label
             )));
         }
-        if registry.zone.iter().any(|entry| entry.label == zone.label) {
+        if registry
+            .zone
+            .iter()
+            .any(|entry| entry.label.eq_ignore_ascii_case(&zone.label))
+        {
             return Err(Refused::ZoneExists { label: zone.label }.into());
         }
         let conflicts = zone.conflicts(registry);
@@ -230,7 +234,7 @@ fn zone_index(registry: &Registry, label: &str) -> Result<usize, Refused> {
     registry
         .zone
         .iter()
-        .position(|zone| zone.label == label)
+        .position(|zone| zone.label.eq_ignore_ascii_case(label))
         .ok_or_else(|| Refused::ZoneNotFound {
             label: label.to_owned(),
         })

@@ -8,6 +8,7 @@ const DURATION_UNITS = new Map([["d", 86_400], ["h", 3_600], ["m", 60], ["s", 1]
 const MAX_DURATION_SECONDS = 9_223_372_036_854_775_807n;
 const WEB_PATH = /^\/[A-Za-z0-9._~/-]{0,127}$/;
 const LABEL_PATTERN = "(?!\\.{1,2}$)[a-z0-9._\\-]{1,64}";
+const ZONE_LABEL_PATTERN = "(?!\\.{1,2}$)[A-Za-z0-9._\\-]{1,64}";
 const COMPONENT_PATTERN = "[a-z0-9\\-]{1,32}";
 const CONTAINER_PATTERN = "[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,127}";
 const ACCESS_MESSAGE = "Page access token unavailable. Reload the console.";
@@ -306,8 +307,12 @@ function rowId(tier, row) {
   return `${tier}-port-${row.port}-${bind}${suffix}`;
 }
 
+function zoneKey(label) {
+  return String(label ?? "").toLowerCase();
+}
+
 function zoneId(zone) {
-  return `zone-row-${zone.label}`;
+  return `zone-row-${zoneKey(zone.label)}`;
 }
 
 function groupBy(rows, field) {
@@ -351,13 +356,14 @@ function allocationKey(tier, row) {
 }
 
 function zoneConflicts(zones, permanent, leases) {
-  const enabled = new Map(zones.zones.filter(zone => zone.enabled).map(zone => [zone.label, zone]));
+  const enabled = new Map(zones.zones.filter(zone => zone.enabled).map(zone => [zoneKey(zone.label), zone]));
   const labelsByAllocation = new Map();
   for (const conflict of zones.conflicts) {
-    if (!enabled.has(conflict.label)) continue;
+    const zkey = zoneKey(conflict.label);
+    if (!enabled.has(zkey)) continue;
     const key = allocationKey(conflict.tier, conflict);
     if (!labelsByAllocation.has(key)) labelsByAllocation.set(key, new Set());
-    labelsByAllocation.get(key).add(conflict.label);
+    labelsByAllocation.get(key).add(zkey);
   }
   const conflictsByZone = new Map();
   const zonesByRow = new Map();
@@ -579,7 +585,7 @@ function renderConsole(match) {
     .map(row => leaseEntry(row, false, match));
   if (soloLeases.length) leasePanels.push(standaloneLeases(soloLeases));
   const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerEntry);
-  const zoneEntries = zones.filter(zone => !match.filtered || (snapshot.conflictsByZone.get(zone.label) ?? [])
+  const zoneEntries = zones.filter(zone => !match.filtered || (snapshot.conflictsByZone.get(zoneKey(zone.label)) ?? [])
     .some(({ tier, row }) => match.matches(tier, row))).map(zoneEntry);
 
   panels("app-groups", apps, match, "No apps. Reserve an app to allocate its component ports.");
@@ -1350,7 +1356,7 @@ function zoneEntry(zone) {
   const status = element("div", undefined, "state-line");
   status.append(zone.enabled ? pill("Enabled", "warning") : pill("Disabled", "quiet"));
   const facts = [status];
-  const conflicts = snapshot.conflictsByZone.get(zone.label) ?? [];
+  const conflicts = snapshot.conflictsByZone.get(zoneKey(zone.label)) ?? [];
   if (conflicts.length) {
     const list = element("ul", undefined, "zone-conflicts");
     for (const { tier, row: allocation } of conflicts) {

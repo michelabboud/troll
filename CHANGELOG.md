@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.2 — 2026-12-06
+
+### Changed
+
+- **Case-preserving red zone labels with lowercase canonical keys**
+  (`crates/troll-core/src/validate.rs`, `zone.rs`, `crates/troll/web/`): red
+  zone labels now allow uppercase ASCII letters (`[A-Za-z0-9._-]`, 1–64 chars)
+  and preserve their display casing, while uniqueness checks, CLI/HTTP/MCP
+  lookups, and console DOM anchor IDs match case-insensitively on the lowercase
+  canonical key.
+- **Documentation & embedded guides synced** (`README.md`, `ARCHITECTURE.md`,
+  `docs/llm-guide.md`, `docs/llm-guide-full.md`, `docs/guides/command-line.md`,
+  `docs/guides/console.md`, `docs/guides/json-output.md`, and bundled Claude
+  Code / Codex `SKILL.md`): updated to document styled vs. plain CLI output,
+  30-day removal history and restore (`troll history`, `troll_history`, HTTP
+  history endpoints, console History screen), `troll explain`,
+  `GET /api/v1/snapshot`, named `[pools]`, opt-in bounded `troll with
+  --heartbeat`, passive service/file inspection, console version badge, and
+  case-preserving red zone labels.
+
 ## 0.2.1 — 2026-12-06
 
 ### Added
