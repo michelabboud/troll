@@ -119,8 +119,9 @@ range and the operating system's known ephemeral range for both suggested and
 manually entered service ports.
 
 On an installation that is already configured, interactive init can replace
-`config.toml` and can write or upgrade the systemd user unit, so establish
-both targets first. The [runbook's init notes](RUNBOOK.md#start-and-stop) say
+`config.toml` and can write or upgrade the background service definition
+(systemd user unit on Linux, `launchd` user agent plist on macOS, or Task
+Scheduler XML on Windows), so establish both targets first. The [runbook's init notes](RUNBOOK.md#start-and-stop) say
 how a replacement is published and why a running service keeps the settings it
 started with. The
 [startup preflight](RUNBOOK.md#startup-preflight) resolves which
@@ -131,7 +132,7 @@ entry, including symlinked parents.
 **Interactive init decides nothing until the end.** It asks a series of
 questions — the registry home, the lease range, the service port, and
 conditionally an app range, a well-known-ports zone, whether to write a
-systemd user unit, whether to enable it, and whether to replace an existing
+background service definition, whether to enable it, and whether to replace an existing
 `config.toml` — and every answer is only a plan until the final
 **Summary — apply these settings?** confirmation. Declining the summary
 abandons all of it: no configuration is written, no claim is made and no unit
@@ -141,9 +142,10 @@ is installed. The one thing an earlier step can leave behind is
 Three of those questions decide what happens to your files, and they are worth
 separating:
 
-- **Background service — write a systemd user unit for troll serve?** This is
-  the question that governs the unit. No here means no unit is written or
-  upgraded.
+- **Background service — write a user service definition for troll serve?**
+  (systemd unit on Linux, `launchd` plist on macOS, Task Scheduler XML on
+  Windows). This is the question that governs the service file. No here means
+  no file is written or upgraded.
 - **Enable the service now**, asked only after a yes to the unit. It governs
   enablement and startup, not the file, so **answering no here does not spare
   the unit file.**
@@ -239,7 +241,7 @@ These are troll's promises:
 | 0.0.x | Early development. |
 | 0.1.0 | Initial Linux release (`v0.1.0`). |
 | 0.2.x | Console redesign, styled human/plain CLI, 30-day history & restore, passive service/file inspection, named pools, `troll explain`, `/api/v1/snapshot`, console version badge, case-preserving red zone labels, and cross-platform refactor & QA. |
-| 0.3.0 | Cross-platform release supporting Linux, macOS (arm64 + x86_64), and Windows (x86_64) with zero-`unsafe` OS probes, `launchd` and Task Scheduler service installers, Windows `netsh` excluded port range enforcement, live 3-OS CI QA, and 4-target prebuilt GitHub Release binaries (current). |
+| 0.3.x | Cross-platform release supporting Linux, macOS (arm64 + x86_64), and Windows (x86_64) with zero-`unsafe` OS probes, `launchd` and Task Scheduler service installers, Windows `netsh` excluded port range enforcement, live 3-OS CI QA, crates.io publication (`troll`, `troll-core`, `troll-probe`), and 4-target prebuilt GitHub Release binaries (current). |
 
 ## Quick start
 
@@ -287,7 +289,7 @@ use that configuration for the lease example below.
 
 Confirm that the wizard shows the configuration, registry and state paths you
 intend to use. Review the proposed ranges, service port and well-known ports
-zone before applying the summary. Decline the optional systemd unit in this
+zone before applying the summary. Decline the optional background service in this
 walkthrough. On a fresh installation, init looks for an unclaimed, silent
 service port starting at 7201. Its suggestions and manual choices exclude
 enabled zones, the configured lease range and the operating system's known

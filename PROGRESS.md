@@ -65,3 +65,4 @@
 | release | **v0.3.0 released** (Linux, macOS, Windows): cross-platform release with 4-target prebuilt binaries | done 2026-12-06 | `v0.3.0` |
 | docs | Complete cross-platform doc & embedded guide/skill sync (`README`, `RUNBOOK`, `json-output`, `--llm-guide`, `SKILL.md`) | done 2026-12-06 | `checkpoint/0.3.1` |
 | docs | Per-crate crates.io READMEs (working raw image URLs, narrow layout, crate cross-links) | done 2026-12-06 | `checkpoint/0.3.2` |
+| release | **v0.3.2 released** (GitHub Releases + crates.io `troll`, `troll-core`, `troll-probe`): cross-platform Linux, macOS, Windows with interactive init service prompts and dedicated crates.io READMEs | done 2026-12-06 | `v0.3.2` |

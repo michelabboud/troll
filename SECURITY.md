@@ -8,7 +8,7 @@ vulnerability.
 
 ## Supported versions
 
-Only the latest release is supported. Before 0.1.0 there is no release.
+Only the latest release is supported.
 
 ## Scope
 
