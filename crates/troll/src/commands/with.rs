@@ -960,11 +960,12 @@ mod tests {
     #[test]
     fn git_ceiling_resolves_symlinks_before_the_empty_entry() {
         let fixture = TempDir::new();
-        let root = fixture.path().join("project");
+        let base = fixture.path().canonicalize().unwrap();
+        let root = base.join("project");
         let cwd = root.join("src");
         fs::create_dir_all(&cwd).unwrap();
         mark_git_top_level(&root);
-        let link = fixture.path().join("shortcut");
+        let link = base.join("shortcut");
         symlink(&root, &link).unwrap();
 
         let resolving = env::join_paths([&link]).unwrap();
@@ -977,7 +978,7 @@ mod tests {
             "src"
         );
         assert_eq!(default_project(&cwd, Some(&literal)), "project");
-        let dotted = format!(":{}/./project", fixture.path().display());
+        let dotted = format!(":{}/./project", base.display());
         assert_eq!(default_project(&cwd, Some(OsStr::new(&dotted))), "project");
         assert_eq!(default_project(&cwd, Some(relative)), "project");
     }

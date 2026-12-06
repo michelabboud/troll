@@ -233,8 +233,9 @@ mod tests {
         assert!(context.store.load().unwrap().zone.is_empty());
         let error = CliError::from(result.unwrap_err());
         assert_eq!(error.kind_and_code(), ("InvalidRegistry", 1));
+        let canonical_path = fs::canonicalize(&path).unwrap();
         assert!(
-            matches!(error, CliError::Store(StoreError::Invalid { path: reported, .. }) if reported == path)
+            matches!(error, CliError::Store(StoreError::Invalid { path: reported, .. }) if reported == canonical_path)
         );
     }
 }

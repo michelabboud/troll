@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.5 — 2026-12-06
+
+### Fixed
+
+- **Cross-platform CI test portability (macOS & Windows):**
+  - Added `.gitattributes` (`* text=auto eol=lf`) so embedded assets (`style.css`,
+    `index.html`, `llm-guide*.md`, `SKILL.md`) preserve deterministic LF line
+    endings on Windows checkouts.
+  - Canonicalized expected paths in `commands::tests` and `commands::with::tests`
+    for macOS (`/var` → `/private/var`) and Windows (`\\?\`) temp paths.
+  - Validated macOS POSIX absolute paths (`starts_with('/')`) in
+    `launchd::plist_contents` so cross-platform plist tests pass on Windows.
+  - Added `--no-fail-fast` to `.github/workflows/ci.yml` `cargo test`.
+
 ## 0.2.4 — 2026-12-06
 
 ### Added

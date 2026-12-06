@@ -3,7 +3,7 @@
 Current tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
 - **Release line.** `v0.2.0` released 2026-12-06 from `0.1.2`; `main` is at
-  `0.2.4` (`checkpoint/0.2.4`, adding macOS & Windows probes, `launchd` and
+  `0.2.5` (`checkpoint/0.2.5`, adding macOS & Windows probes, `launchd` and
   Task Scheduler service installers, Windows `netsh` OS-excluded port range
   enforcement, 3-OS GitHub Actions CI, and tag-only `v*` 4-target release
   workflows).

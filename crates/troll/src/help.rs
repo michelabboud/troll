@@ -290,7 +290,7 @@ mod tests {
                 "missing help for {name}"
             );
             assert!(
-                FULL_GUIDE.contains(&format!("## {name}\n")),
+                FULL_GUIDE.lines().any(|line| line == format!("## {name}")),
                 "missing manual section for {name}"
             );
         }

@@ -184,7 +184,7 @@ pub(crate) fn plist_contents(
 ) -> Result<String, CliError> {
     let exe = executable
         .to_str()
-        .filter(|p| executable.is_absolute() && !p.chars().any(char::is_control))
+        .filter(|p| p.starts_with('/') && !p.chars().any(char::is_control))
         .ok_or_else(|| CliError::InvalidExecutablePath(executable.to_owned()))?;
     let log = log_path
         .to_str()

@@ -219,7 +219,9 @@ mod tests {
                 mcp["mcpServers"]["troll"]["args"],
                 serde_json::json!(["mcp"])
             );
-            let skill = fs::read_to_string(base.join("skills/troll/SKILL.md")).unwrap();
+            let skill = fs::read_to_string(base.join("skills/troll/SKILL.md"))
+                .unwrap()
+                .replace("\r\n", "\n");
             let front = skill
                 .strip_prefix("---\n")
                 .unwrap()
