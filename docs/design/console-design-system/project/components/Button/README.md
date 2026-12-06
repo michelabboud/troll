@@ -72,8 +72,8 @@ SVG attribute.
 target: *Edit orchard on port
 41010*, *Release lease on port 42010*, *Remove component orchard component web
 on port 41010*, *Add components to orchard*. When another claim, lease or
-listener holds the same port, the name ends with the bind (`bindNote`): *Release
-shared-one on port 41060 on 127.0.0.1*. A listener's name always carries it:
+listener holds the same port, the name of a button that targets a port ends with
+the bind (`bindNote`): *Release shared-one on port 41060 on 127.0.0.1*. A listener's name always carries it:
 *Claim unregistered port 43010 on 127.0.0.1*. Tests:
 `test_actions_and_dialogs_name_the_bind_on_a_shared_port` and
 `test_no_two_write_buttons_share_a_name_on_the_dense_registry` in

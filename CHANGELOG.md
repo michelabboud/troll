@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2 — 2026-12-06
+
+The batch R3 re-review rulings (R3a stays ruled, R3b ruled) and their five
+minor documentation fixes (task R3-F2): accessible-name and dialog sentences in
+the ActionsMenu and Button cards, the matched-row note in `tokens.json`, the
+uncertain-edit row in the Inset card, and the Cover preview render recorded in
+the acceptance record.
+
 ## 0.1.1 — 2026-12-06
 
 The console redesign lands on `main` (`docs/plans/2026-12-04-console-redesign-plan.md`,

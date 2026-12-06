@@ -219,6 +219,8 @@ in `test_views.py`.
 
 None of the matrix requirements above failed in the runs this record reports: task R2cd-F's, for the dense layouts, and task R2-F2's, for the palette table and the results.
 
+## The narrowed-column run
+
 Task R2-F2 also ran the List actions check once against a narrowed column, as
 the batch R2c ruling asked: with the List actions column narrowed,
 `PresentationTests.test_list_rows_are_compact_and_aligned` failed with

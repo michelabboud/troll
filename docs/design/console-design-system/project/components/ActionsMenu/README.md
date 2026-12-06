@@ -39,11 +39,12 @@ The zones named `.` and `..` have their three buttons disabled and a note,
 Each button's accessible name starts with its visible label and adds its target:
 *Edit orchard on port 41010*, *Renew lease on port 42010*, *Remove component
 orchard component web on port 41010*. When another claim, lease or listener holds
-the same port, the name of an *Open*, *Edit*, *Renew*, *Release* or *Remove*
+the same port, the name of an *Edit*, *Renew*, *Release* or *Remove*
 control ends with the bind, as in *Release shared-one on port 41060 on
-127.0.0.1*; *Add components* names the project only. A release or removal dialog
-names the bind in its title and in its scope sentence, and an edit dialog in its
-title. A listener's *Claim* name always includes the bind.
+127.0.0.1*; an *Open* link puts the bind before *(opens in a new tab)*, and
+*Add components* names the project only. The claim, component and lease release
+dialogs name the bind in their title and in their scope sentence. A listener's
+*Claim* name always includes the bind.
 
 ## Cards and List
 

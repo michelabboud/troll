@@ -8,4 +8,5 @@ Current tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12
   word: consolidate every worktree into `main`). Batches R1, R2 and R3a are
   ruled; the R3b fixes (task R3-F) are merged and await the two seats'
   re-review (`docs/reviews/2026-12-06-console-redesign-R3a.md`, `...-R3b.md`).
-  Next: that re-review, then the redesign milestone review on this candidate.
+  The re-review held (R3b ruled); its five minor rows are fixed at 0.1.2.
+  Next: the redesign milestone review on the 0.1.2 candidate.

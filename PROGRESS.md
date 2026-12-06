@@ -52,3 +52,4 @@
 | 5 release | gate G2 focused re-check residue: two handoff sentences and minor bookkeeping | done 2026-12-05; second focused re-check Yes (`gate/0.0.93`) | `checkpoint/0.0.93` |
 | 5 release | **v0.1.0 released** (Linux): version-only commit over the gate G2 candidate; the maintainer kept finding 5's model line | done 2026-12-06 | `v0.1.0` |
 | redesign | console redesign (phases 8–10, batches R1–R3) merged into `main` at the maintainer's word; R3 re-review and the milestone review follow | done 2026-12-06 | `checkpoint/0.1.1` |
+| redesign | R3 re-review: both seats hold, R3b ruled; task R3-F2 fixes its five minor rows (Claude Sonnet seat, hexe-oai unavailable) | done 2026-12-06 | `checkpoint/0.1.2` |

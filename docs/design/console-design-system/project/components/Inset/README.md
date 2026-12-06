@@ -36,7 +36,7 @@ text is whatever `showDialogStatus` was last given; hidden when empty.
 | Retry the read to compare the current entry with your draft. | reloading the edited entry failed |
 | Current version reviewed. Save to submit the draft. | *Review draft on current version* or *Use current values* was chosen |
 | The request outcome is uncertain. Retry the read before trying the action again. | the connection failed after the write was sent, and the read after it failed |
-| The request outcome is uncertain. Current registry data has been reloaded. Review it before trying again. | the connection failed after the write was sent, and the read after it succeeded |
+| The request outcome is uncertain. Current registry data has been reloaded. Review it before trying again. | the connection failed after the write was sent, and the read after it succeeded; for an edit whose reloaded entry has a changed tag, the compare status above is shown instead, and for an edit whose entry is gone, *The entry is gone. Your draft is still in the form.* is shown in the current-values area instead (`recoverUncertainWrite`, `reloadPatchTarget`) |
 | The sweep preview changed. Review the updated leases before running the sweep. | the dry run before a sweep returned a different preview |
 | Updated preview reviewed. Confirm to run the sweep. | *Review updated details* took a new sweep preview |
 | Action completed. Refreshing the registry… | the write succeeded |
