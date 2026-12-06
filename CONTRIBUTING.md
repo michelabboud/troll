@@ -32,6 +32,7 @@ is not done until it is green.
   so the published `troll` crate is self-contained. After editing an original,
   copy it there too; tests fail when the two differ.
 - **Publishing:** publish `troll-core`, then `troll-probe`, then `troll` to
-  crates.io, each at the workspace version.
+  crates.io, each at the workspace version. Each crate carries its own narrow
+  `crates/*/README.md` for crates.io using absolute image and doc URLs.
 - **No `unsafe`.** The workspace forbids it.
 - **Decisions** with real trade-offs get an ADR under `docs/adr/`.

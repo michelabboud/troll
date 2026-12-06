@@ -11,11 +11,11 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 publish.workspace = true
-readme = "../../README.md"
+readme = "README.md"
 exclude = ["tests/*"]
 
 [dependencies]
-troll-core = { version = "=0.3.1", path = "../troll-core" }
+troll-core = { version = "=0.3.2", path = "../troll-core" }
 
 [lints]
 workspace = true

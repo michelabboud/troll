@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.2 — 2026-12-06
+
+### Changed
+
+- **Dedicated crates.io READMEs** (`crates/troll/README.md`,
+  `crates/troll-core/README.md`, `crates/troll-probe/README.md`): replaced the
+  shared relative-path root README on crates.io with per-crate narrow-column
+  READMEs using absolute raw GitHub image URLs, absolute doc links, bullet
+  lists (no multi-column tables or Mermaid blocks), and explicit cross-links
+  between `troll`, `troll-core`, and `troll-probe`.
+
 ## 0.3.1 — 2026-12-06
 
 ### Added

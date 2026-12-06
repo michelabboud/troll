@@ -321,6 +321,12 @@ Rust 1.98.1 is pinned in `rust-toolchain.toml`; you also need `just`.
 just ci
 ```
 
+The workspace publishes three crates from this repository on crates.io:
+
+- **[`troll`](https://crates.io/crates/troll)** ([`crates/troll/README.md`](crates/troll/README.md)) — the binary (CLI, `troll serve`, `troll mcp`, `troll init`, OS service installers).
+- **[`troll-core`](https://crates.io/crates/troll-core)** ([`crates/troll-core/README.md`](crates/troll-core/README.md)) — platform-free registry model, locked store, allocations, 30-day history, drift, and sweep library.
+- **[`troll-probe`](https://crates.io/crates/troll-probe)** ([`crates/troll-probe/README.md`](crates/troll-probe/README.md)) — zero-`unsafe` Linux, macOS, and Windows listener, port-range, and process-classification library.
+
 ## Documents
 
 - [Illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y): an interactive explainer of claims, leases and the bridge.
