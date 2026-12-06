@@ -42,6 +42,7 @@ fn render_index(token: &str, port: u16) -> String {
     }
     INDEX
         .replace("{{TROLL_PORT}}", &port.to_string())
+        .replace("{{TROLL_VERSION}}", env!("CARGO_PKG_VERSION"))
         .replace("{{TROLL_TOKEN}}", &escaped)
 }
 
@@ -191,6 +192,7 @@ mod tests {
         let html = render_index("ab0123", 8123);
         assert!(html.contains(r#"<meta name="troll-token" content="ab0123">"#));
         assert!(html.contains("127.0.0.1:8123"));
+        assert!(html.contains(concat!("v", env!("CARGO_PKG_VERSION"))));
         assert!(!html.contains("{{TROLL_"));
 
         let html = render_index(r#"a"'><&"#, 8123);

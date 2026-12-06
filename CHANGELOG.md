@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 — 2026-12-06
+
+### Added
+
+- **Console version badge** (`crates/troll/web/index.html`, `style.css`,
+  `crates/troll/src/serve/web.rs`): displays the running `troll` version
+  (`v<CARGO_PKG_VERSION>`) in the masthead beside the brand mark.
+
 ## 0.2.0 — 2026-12-06
 
 Minor release for Linux over `0.1.2`, shipping the redesigned multi-screen web
