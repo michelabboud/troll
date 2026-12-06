@@ -322,6 +322,8 @@ pub(crate) struct ExplainOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zone: Option<Zone>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_excluded_range: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub service_info: Option<ServiceInfoOutput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_history: Vec<HistoryEntry>,
@@ -416,10 +418,20 @@ pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutpu
         })
         .collect();
 
+    let os_excluded_range = context
+        .config
+        .policy
+        .excluded_range_for(port)
+        .map(|r| format!("{}-{}", r.start(), r.end()));
+
     let next_step = if let Some(zone) = zone.as_ref().filter(|zone| zone.enabled) {
         format!(
             "Port {port} is blocked by enabled red zone {:?}; choose another port or disable the zone.",
             zone.label
+        )
+    } else if let Some(range) = &os_excluded_range {
+        format!(
+            "Port {port} is reserved by the operating system (excluded range {range}); choose another port."
         )
     } else if verdict == "in use" && permanent.is_empty() && tagged_leases.is_empty() {
         format!(
@@ -470,6 +482,7 @@ pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutpu
         lease: tagged_leases,
         listeners,
         zone,
+        os_excluded_range,
         service_info,
         recent_history,
         next_step,
@@ -511,6 +524,9 @@ pub(super) fn explain(
                 write!(out, " — {}", visible_text(reason))?;
             }
             writeln!(out)?;
+        }
+        if let Some(range) = &result.os_excluded_range {
+            writeln!(out, "  OS excluded range: {range}")?;
         }
         for claim in &result.permanent {
             let entry = &claim.entry;

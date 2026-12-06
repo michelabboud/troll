@@ -329,7 +329,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         let body = toml::to_string(registry).map_err(|source| StoreError::Serialize {
             path: path.to_owned(),
-            source,
+            source: Box::new(source),
         })?;
         if previous.is_some_and(|previous| registry_body(&previous.text) == body) {
             return Ok(());
@@ -487,7 +487,7 @@ fn parse(path: &Path, text: &str) -> Result<Registry, StoreError> {
     }
     parsed.map_err(|source| StoreError::Parse {
         path: path.to_owned(),
-        source,
+        source: Box::new(source),
     })
 }
 
@@ -592,7 +592,7 @@ fn read_history_file(path: &Path) -> Result<HistoryFile, StoreError> {
     let text = fs::read_to_string(path).map_err(|source| io_error(path, "read history", source))?;
     let history: HistoryFile = toml::from_str(&text).map_err(|source| StoreError::Parse {
         path: path.to_owned(),
-        source,
+        source: Box::new(source),
     })?;
     if history.schema > HISTORY_SCHEMA_VERSION {
         return Err(StoreError::NewerSchema {
@@ -611,7 +611,7 @@ fn write_history_file(
 ) -> Result<(), StoreError> {
     let body = toml::to_string(history).map_err(|source| StoreError::Serialize {
         path: path.to_owned(),
-        source,
+        source: Box::new(source),
     })?;
     let text = format!("{HISTORY_HEADER}{body}");
     let permissions = regular_file_metadata(path)?.map(|meta| meta.permissions());

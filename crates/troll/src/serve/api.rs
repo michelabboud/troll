@@ -2384,11 +2384,11 @@ mod tests {
     #[tokio::test]
     async fn sweep_acts_only_on_the_approved_lease_list_and_reports_skipped_identities() {
         use std::convert::Infallible;
-        use troll_core::{Lease, Store};
+        use troll_core::Lease;
 
         let fixture = crate::test_support::TempDir::new();
         let console = Console::new(&fixture);
-        let store = Store::new(fixture.path());
+        let store = crate::platform::open_store(fixture.path());
         let lease = |port| Lease {
             port,
             bind: troll_core::DEFAULT_BIND,

@@ -170,7 +170,7 @@ fn run_worker(home: PathBuf) {
     io::stdin().read_exact(&mut start).unwrap();
     assert_eq!(start, [START]);
 
-    let store = Store::new(home).with_lock_timeout(LOCK_TIMEOUT);
+    let store = common::open_store(home).with_lock_timeout(LOCK_TIMEOUT);
     for _ in 0..LEASES_PER_PROCESS {
         println!("{PORT_PREFIX}{}", assign(&store, None).port);
     }

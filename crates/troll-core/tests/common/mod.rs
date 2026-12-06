@@ -31,8 +31,15 @@ impl TestHome {
     }
 
     pub fn store(&self) -> Store {
-        Store::new(self.path())
+        open_store(self.path())
     }
+}
+
+pub fn open_store(path: impl Into<PathBuf>) -> Store {
+    let store = Store::new(path);
+    #[cfg(windows)]
+    let store = store.without_dir_sync();
+    store
 }
 
 impl Drop for TestHome {

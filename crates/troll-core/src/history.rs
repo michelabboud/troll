@@ -389,10 +389,17 @@ mod tests {
         }
     }
 
+    fn test_store(path: &std::path::Path) -> Store {
+        let store = Store::new(path);
+        #[cfg(windows)]
+        let store = store.without_dir_sync();
+        store
+    }
+
     #[test]
     fn release_records_history_and_restore_recovers_claim_and_app() {
         let dir = TestDir::new();
-        let store = Store::new(&dir.0);
+        let store = test_store(&dir.0);
         let policy = Policy::default();
         let clock = StepClock::new(1_796_000_000);
 
@@ -472,7 +479,7 @@ mod tests {
     #[test]
     fn restore_refuses_when_port_is_taken_or_in_red_zone_and_expires_after_30_days() {
         let dir = TestDir::new();
-        let store = Store::new(&dir.0);
+        let store = test_store(&dir.0);
         let policy = Policy::default();
         let clock = StepClock::new(1_796_000_000);
 
@@ -532,7 +539,7 @@ mod tests {
     #[test]
     fn lease_group_release_records_and_restores_all_members() {
         let dir = TestDir::new();
-        let store = Store::new(&dir.0);
+        let store = test_store(&dir.0);
         let policy = Policy::default();
         let clock = StepClock::new(1_796_000_000);
 

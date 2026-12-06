@@ -1,7 +1,7 @@
 use std::{env, ops::RangeInclusive, path::PathBuf};
 
 use troll_core::ProbeError;
-use troll_probe::{ListenerProbe, SystemProbe};
+use troll_probe::SystemProbe;
 
 use crate::error::CliError;
 
@@ -36,9 +36,7 @@ pub fn state_home() -> Result<PathBuf, CliError> {
     .ok_or(CliError::MissingStateHome)
 }
 
-pub fn require_listener_probe(probe: &SystemProbe) -> Result<(), ProbeError> {
-    // Verify the probe is available on this platform.
-    let _ = probe.report()?;
+pub fn require_listener_probe(_probe: &SystemProbe) -> Result<(), ProbeError> {
     Ok(())
 }
 

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (x86_64)
+            os: ubuntu-latest
+            fmt: true
+          - name: macOS (arm64)
+            os: macos-latest
+            fmt: false
+          - name: Windows (x86_64)
+            os: windows-latest
+            fmt: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure pinned Rust toolchain
+        shell: bash
+        run: rustc --version && cargo --version
+
+      - name: Format check
+        if: matrix.fmt
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace --locked
+
+      - name: Console JS syntax check
+        if: matrix.fmt
+        run: |
+          node --check crates/troll/web/app.js
+          node --check crates/troll/web/actions.js

@@ -1080,7 +1080,7 @@ its report on check failure or lock timeout.
 | 0 | Success | Successful reply with `schema`. |
 | 1 | Failure | `MissingConfigHome`, `MissingStateHome`, `MissingDataHome`, `ConfigIo`, `InvalidConfig`, `RegistryHomeIo`, `RegistryIo`, `RegistryParse`, `InvalidRegistry`, `NewerSchema`, `RegistrySerialize`, `RegistryMissingBackupPresent`, `ChangedDuringUpdate`, `CommittedNotDurable`, `InvalidPolicy`, `NonPositiveDuration`, `TimestampOutOfRange`, `Probe`, `EphemeralRange`, `Json`, `Output`, `Timestamp`, `WithSetup`, `Serve`, `SetupIo`, `Unsupported`. |
 | 2 | Command usage error | `Usage`, `InvalidRequest`. |
-| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `PoolNotFound`, `NotHolder`, `SharedService`, `ServiceHasDependents`, `NotFound`, `HistoryNotFound`, `Changed`, `Stale`, `DurationTooLong`, `Ambiguous`, `AllocationExhausted`, `InZone`, `ZoneExists`, `ZoneNotFound`, `AppAlreadyExists`, `AppNotFound`, `ComponentNotFound`, `ConfirmationMismatch`, `AppHasDependents`, `GroupNotFound`, `ConfigChanged`, `ZoneConflictsChanged`, `ServiceIdentityUnknown`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
+| 3 | Operation refused | `PortTaken`, `RangeExhausted`, `PoolNotFound`, `NotHolder`, `SharedService`, `ServiceHasDependents`, `NotFound`, `HistoryNotFound`, `Changed`, `Stale`, `DurationTooLong`, `Ambiguous`, `AllocationExhausted`, `InZone`, `OsExcluded`, `ZoneExists`, `ZoneNotFound`, `AppAlreadyExists`, `AppNotFound`, `ComponentNotFound`, `ConfirmationMismatch`, `AppHasDependents`, `GroupNotFound`, `ConfigChanged`, `ZoneConflictsChanged`, `ServiceIdentityUnknown`, `NoServicePort`, `UnitExists`, `InvalidExecutablePath`, `PluginExists`. |
 | 4 | Registry lock deadline expired | `Locked`. |
 
 A `CommittedNotDurable` error means the registry update took effect before
@@ -1094,13 +1094,14 @@ unknown lease expire and take a new one if needed. The visible result may
 not survive a crash or power loss.
 
 `claim`, `renew` and `release` can operate without a listener probe.
-`check`, `list`, `lease`, `sweep`, `with`, `init` and `setup service` require Linux in this version.
+`check`, `list`, `explain`, `lease`, `sweep`, `with`, `init`, `doctor` and `setup service` are supported on Linux, macOS, and Windows. On Windows, `netsh` excluded TCP port ranges (such as Hyper-V/WinNAT reservations) are skipped during lease and app allocation, refused with `OsExcluded` (exit 3) when explicitly requested, reported in `explain` (`os_excluded_range`), and checked by `doctor` (`os excluded ranges`).
 
 ## Optional configuration
 
 troll reads `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CONFIG_HOME` is
-absolute. Otherwise it uses `$HOME/.config/troll/config.toml` and requires
-an absolute `HOME`. An absent entry uses the defaults. An unreadable
+absolute. Otherwise it uses `$HOME/.config/troll/config.toml` on Linux,
+`$HOME/Library/Application Support/troll/config.toml` on macOS, or
+`%APPDATA%\troll\config.toml` on Windows. An absent entry uses the defaults. An unreadable
 entry, including a dangling symlink, is a configuration read error.
 Every field is optional and unknown fields are errors. This example uses the
 default lease durations and allocation ranges, which you can configure.

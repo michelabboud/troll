@@ -216,6 +216,7 @@ fn extract_json_string_field(text: &str, key: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
+#[allow(dead_code)] // Called on Linux; parsed and unit-tested on all platforms.
 pub(crate) fn parse_cgroup_unit(text: &str) -> Option<String> {
     for line in text.lines() {
         let Some((_, path)) = line.rsplit_once(':') else {

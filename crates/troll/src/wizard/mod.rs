@@ -567,6 +567,7 @@ fn service_claim_request(port: u16) -> ClaimRequest {
         .ok()
         .filter(|value| !value.is_empty())
         .or_else(|| env::var("USER").ok().filter(|value| !value.is_empty()))
+        .or_else(|| env::var("USERNAME").ok().filter(|value| !value.is_empty()))
         .unwrap_or_else(|| "unknown".into());
     ClaimRequest {
         port,

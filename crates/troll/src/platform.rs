@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
-    io::{self, IsTerminal, Write},
+    io::{self, Write},
     path::Path,
     process::{self, Child},
     sync::atomic::{AtomicU64, Ordering},
@@ -203,6 +203,8 @@ impl StopSignal {
 pub fn forward_stop_signal_to_own_child(child: &mut Child, received: StopSignal) -> io::Result<()> {
     #[cfg(unix)]
     {
+        use std::io::IsTerminal;
+
         use rustix::{
             io::Errno,
             process::{Pid, Signal, getpgrp},

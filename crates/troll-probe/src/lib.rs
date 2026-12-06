@@ -9,19 +9,29 @@ use troll_core::ProbeError;
 mod classify;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+mod macos_parse;
 mod service;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod unsupported;
+#[cfg(target_os = "windows")]
+mod windows;
+mod windows_parse;
 
 pub use classify::{Classification, ClassifierConfig, Kind, is_git_top_level};
 #[cfg(target_os = "linux")]
 pub use linux::{LinuxProbe, LinuxProbe as SystemProbe};
+#[cfg(target_os = "macos")]
+pub use macos::{MacosProbe as LinuxProbe, MacosProbe as SystemProbe};
 pub use service::{
     OwnerDetails, ProjectFile, ServiceCategory, ServiceInfo, identify_service,
     inspect_owner_details,
 };
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub use unsupported::{UnsupportedProbe as LinuxProbe, UnsupportedProbe as SystemProbe};
+#[cfg(target_os = "windows")]
+pub use windows::{WindowsProbe as LinuxProbe, WindowsProbe as SystemProbe};
 
 /// Read the operating system's inclusive ephemeral port range.
 /// Returns `Ok(None)` on unsupported platforms.
@@ -39,7 +49,15 @@ pub(crate) fn default_third_party() -> &'static [&'static str] {
     {
         linux::DEFAULT_THIRD_PARTY
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::DEFAULT_THIRD_PARTY
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::DEFAULT_THIRD_PARTY
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         unsupported::DEFAULT_THIRD_PARTY
     }
@@ -50,7 +68,15 @@ pub(crate) fn read_service_unit(pid: u32) -> Option<String> {
     {
         linux::service_unit(pid)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::service_unit(pid)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::service_unit(pid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         unsupported::service_unit(pid)
     }

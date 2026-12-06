@@ -213,7 +213,7 @@ pub enum StoreError {
     },
     Parse {
         path: PathBuf,
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
     Invalid {
         path: PathBuf,
@@ -233,7 +233,7 @@ pub enum StoreError {
     },
     Serialize {
         path: PathBuf,
-        source: toml::ser::Error,
+        source: Box<toml::ser::Error>,
     },
     RegistryMissingBackupPresent {
         registry: PathBuf,
@@ -303,9 +303,9 @@ impl Error for StoreError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io { source, .. } | Self::CommittedNotDurable { source, .. } => Some(source),
-            Self::Parse { source, .. } => Some(source),
+            Self::Parse { source, .. } => Some(source.as_ref()),
             Self::Invalid { source, .. } | Self::InvalidChange { source } => Some(source),
-            Self::Serialize { source, .. } => Some(source),
+            Self::Serialize { source, .. } => Some(source.as_ref()),
             Self::Locked { .. }
             | Self::NewerSchema { .. }
             | Self::RegistryMissingBackupPresent { .. }

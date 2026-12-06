@@ -4,14 +4,15 @@
 
 The port manager that guards the bridge: nothing crosses without paying the toll.
 
-> **Status** — The Linux command line manages claims, leases, named `[pools]`, apps, red zones,
+> **Status** — Cross-platform Rust binary supporting **Linux, macOS, and Windows**: manages claims, leases, named `[pools]`, apps, red zones,
 > and 30-day removal `history` (with atomic restore), inspects drift and diagnoses ports (`explain`),
 > and provides `doctor`, `serve`, `mcp` and `--llm-guide`.
 > `troll serve` serves the local HTTP API and three-screen browser console (Console, Apps, History).
 > `troll mcp` serves the Model Context Protocol over standard input and output.
-> `troll init` configures the registry and `troll setup service` writes a user unit.
+> `troll init` configures the registry and `troll setup service` writes a user service definition
+> (systemd user unit on Linux, `launchd` LaunchAgent on macOS, Task Scheduler XML on Windows).
 > `troll import-legacy <dir>` previews legacy claims and `--apply` imports the permanent candidates in one update.
-> What comes next is in the [plan](docs/plans/2026-11-29-troll-plan.md).
+> What comes next is in the [plan](docs/plans/2026-11-29-troll-plan.md) and [cross-platform plan](docs/plans/2026-12-06-cross-platform-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
 
@@ -63,7 +64,7 @@ flowchart TD
 
 *In which a ticket earns a most satisfying stamp.*
 
-Install and configure troll with the [quick start](#quick-start-linux) first.
+Install and configure troll with the [quick start](#quick-start) first.
 Check the example port and the zone list. Use a port with no claim, lease or
 live listener, outside every enabled zone, the configured lease range and the
 operating system's ephemeral range. See the [fixed-port check](RUNBOOK.md#check-a-fixed-port).
@@ -237,17 +238,17 @@ These are troll's promises:
 | --- | --- |
 | 0.0.x | Early development. |
 | 0.1.0 | Initial Linux release (`v0.1.0`). |
-| 0.2.x | Linux console redesign, styled human/plain CLI, 30-day history & restore, passive service/file inspection, named pools, `troll explain`, and `/api/v1/snapshot` (current). |
-| 0.3.0 | macOS listener probe and service support. |
-| 0.4.0 | Windows listener probe and service support. |
+| 0.2.x | Console redesign, styled human/plain CLI, 30-day history & restore, passive service/file inspection, named pools, `troll explain`, `/api/v1/snapshot`, and cross-platform macOS & Windows probes, service installers, and 3-OS CI/release workflows (current). |
+| 0.3.0 | Cross-platform release with Linux, macOS (arm64 + x86_64), and Windows (x86_64) prebuilt binaries. |
 
-## Quick start (Linux)
+## Quick start
 
-Linux is the supported runtime today. Install your distribution's C build
-tools, including a C compiler driver (`cc`), a linker, and the system C
-library development files. Install [rustup](https://rustup.rs/) and put
-Cargo's bin directory (`~/.cargo/bin` by default) on your `PATH`. From the
-root of a fresh checkout, rustup selects the pinned Rust 1.98.1 toolchain.
+Linux, macOS, and Windows are supported. Install your platform's C build tools
+(on Linux: `cc`/linker/libc dev files; on macOS: Xcode Command Line Tools; on
+Windows: Visual Studio C++ Build Tools or MinGW). Install [rustup](https://rustup.rs/)
+and put Cargo's bin directory (`~/.cargo/bin` or `%USERPROFILE%\.cargo\bin`) on
+your `PATH`. From the root of a fresh checkout, rustup selects the pinned
+Rust 1.98.1 toolchain.
 `--locked` uses the versions in `Cargo.lock`. Cargo needs network access to
 fetch the registry index and crates unless its cache already contains the
 required index entries and locked crates.
@@ -287,7 +288,9 @@ troll release <port> --leased-at <leased_at>
 Replace the angle-bracketed placeholders with the actual values, without the
 brackets. Releasing the lease removes its registry entry; the process using
 the port keeps running. See the [command-line guide](docs/guides/command-line.md)
-for claims, renewals and more. Listener probing is currently supported on Linux.
+for claims, renewals and more. Listener probing and `troll setup service` are
+supported on Linux (`/proc` + systemd), macOS (`lsof`/`sysctl`/`ps` + `launchd`),
+and Windows (`netstat`/`netsh`/PowerShell CIM + Task Scheduler).
 
 ## Build from source
 

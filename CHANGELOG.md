@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.2.4 — 2026-12-06
+
+### Added
+
+- **macOS support (Milestone 2)** (`crates/troll-probe/src/macos.rs`,
+  `macos_parse.rs`, `crates/troll/src/setup/launchd.rs`,
+  `crates/troll/src/platform/macos.rs`):
+  - Zero-`unsafe`, zero-new-dependency listener and process probe built on
+    `lsof`, `sysctl` (`net.inet.ip.portrange.*`, `kern.bootsessionuuid`),
+    `ps -o lstart=`, and `id -u`, with pure OS-agnostic parser unit tests.
+  - `troll setup service` renders and installs a `launchd` user agent plist
+    (`~/Library/LaunchAgents/io.troll.serve.plist`) with XML escaping and
+    optional `launchctl bootstrap` activation.
+- **Windows support (Milestone 3)** (`crates/troll-probe/src/windows.rs`,
+  `windows_parse.rs`, `crates/troll/src/setup/scheduled_task.rs`,
+  `crates/troll/src/platform/windows.rs`):
+  - Zero-`unsafe`, zero-new-dependency listener and process probe built on
+    `netstat -ano -p TCP`/`TCPv6`, `netsh int ipv4/ipv6 show excludedportrange`,
+    `netsh int ipv4 show dynamicport tcp`, and PowerShell CIM
+    (`Win32_Process`, `Win32_OperatingSystem`) with `CREATE_NO_WINDOW`, plus
+    pure OS-agnostic parser unit tests.
+  - First-class OS-excluded TCP port range handling (Hyper-V / WinNAT blocks):
+    skipped during lease and app allocation, refused with `OsExcluded` (exit 3)
+    on explicit claims, surfaced in `troll explain` (`os_excluded_range`), and
+    checked in `troll doctor` (`os excluded ranges`).
+  - `troll setup service` writes a Task Scheduler XML definition
+    (`troll-serve-task.xml`) with `LeastPrivilege`, `LogonTrigger`, and
+    `RestartOnFailure` and prints/runs `schtasks /Create` and `/Run`.
+  - Holder fallback now checks `TROLL_HOLDER`, `USER`, then `USERNAME`.
+- **Cross-platform CI and release workflows (Milestone 4)**
+  (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):
+  - 3-OS GitHub Actions CI matrix (`ubuntu-latest`, `macos-latest`,
+    `windows-latest`) running `cargo fmt --check`, `cargo clippy --all-targets
+    -D warnings`, `cargo test --workspace --locked`, and `node --check`.
+  - Tag-only (`v*`) GitHub Release workflow building Linux `x86_64`, macOS
+    `arm64` + `x86_64`, and Windows `x86_64` archives with `SHA256SUMS.txt`.
+
+### Fixed
+
+- Boxed `toml::de::Error` and `toml::ser::Error` inside `StoreError::Parse` and
+  `StoreError::Serialize` (`crates/troll-core/src/error.rs`), keeping `Result`
+  error sizes below Clippy's `result_large_err` threshold on Windows and
+  reducing stack usage on all platforms.
+
 ## 0.2.3 — 2026-12-06
 
 ### Changed

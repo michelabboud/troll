@@ -84,6 +84,8 @@ impl Fixture {
 
     fn seed_registry(&self) {
         let store = Store::new(&self.registry);
+        #[cfg(windows)]
+        let store = store.without_dir_sync();
         fs::create_dir_all(&self.registry).unwrap();
         for (port, project, service) in [
             (8134, "named", "Daemon"),

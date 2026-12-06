@@ -9,7 +9,7 @@ use std::{
 };
 
 use troll_core::{ProbeError, Store};
-use troll_probe::{ListenerProbe, SystemProbe};
+use troll_probe::SystemProbe;
 
 use crate::error::CliError;
 
@@ -105,8 +105,7 @@ pub fn service_shutdown() -> io::Result<impl Future<Output = ()>> {
     })
 }
 
-pub fn require_listener_probe(probe: &SystemProbe) -> Result<(), ProbeError> {
-    let _ = probe.report()?;
+pub fn require_listener_probe(_probe: &SystemProbe) -> Result<(), ProbeError> {
     Ok(())
 }
 

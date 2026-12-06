@@ -44,7 +44,10 @@ impl TestHome {
     }
 
     fn store(&self) -> Store {
-        Store::new(&self.0)
+        let store = Store::new(&self.0);
+        #[cfg(windows)]
+        let store = store.without_dir_sync();
+        store
     }
 
     fn registry(&self) -> PathBuf {

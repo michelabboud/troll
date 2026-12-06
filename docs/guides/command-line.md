@@ -1,6 +1,6 @@
 # Command-line guide
 
-Start with the [README](../../README.md#quick-start-linux) to install and
+Start with the [README](../../README.md#quick-start) to install and
 configure troll. The service is optional: these commands access the registry
 directly. Use `troll --help` and a subcommand's `--help` for all options.
 The [JSON reference](json-output.md) covers machine output, API and MCP shapes,

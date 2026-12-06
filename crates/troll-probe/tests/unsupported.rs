@@ -1,4 +1,4 @@
-#![cfg(not(target_os = "linux"))]
+#![cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 
 use troll_core::{ListenerCheck, ProcessCheck};
 use troll_probe::{LinuxProbe, ListenerProbe};

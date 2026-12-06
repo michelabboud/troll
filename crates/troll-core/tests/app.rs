@@ -14,9 +14,9 @@ use std::{
 use time::{Date, OffsetDateTime, format_description::well_known::Rfc3339};
 use troll_core::{
     AppRequest, AppReservation, ClaimRequest, Clock, ComponentSpec, LeaseRequest, ListenerCheck,
-    OperationError, PermanentChanges, Policy, ProbeError, Refused, Registry, Role, Store,
-    UpdateError, Zone, add_components, claim, edit_permanent, lease, parse_component_spec,
-    release_app, remove_component, reserve_app,
+    OperationError, PermanentChanges, Policy, ProbeError, Refused, Registry, Role, UpdateError,
+    Zone, add_components, claim, edit_permanent, lease, parse_component_spec, release_app,
+    remove_component, reserve_app,
 };
 
 use common::TestHome;
@@ -643,7 +643,7 @@ fn reserves_apps_concurrently_across_processes() {
         fs::write(home.join(format!("ready-{index}")), []).unwrap();
         std::io::stdin().read_exact(&mut [0]).unwrap();
         let reserved = reserve_app(
-            &Store::new(home).with_lock_timeout(TIMEOUT),
+            &common::open_store(home).with_lock_timeout(TIMEOUT),
             &Policy::default(),
             &|| Listeners::default().scan(),
             &FixedClock,

@@ -230,6 +230,32 @@ fn build_report() -> (DoctorOutput, i32) {
         .map(|counts| counts.zone_conflicts)
         .or_else(|| registry.as_ref().map(|r| r.zone_conflicts().len()));
     checks.push(zone_conflicts_row(zone_conflicts));
+    if let Ok(excluded) = troll_probe::excluded_ranges()
+        && !excluded.is_empty()
+    {
+        let summary = excluded
+            .iter()
+            .take(8)
+            .map(|r| {
+                if r.start() == r.end() {
+                    r.start().to_string()
+                } else {
+                    format!("{}–{}", r.start(), r.end())
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let suffix = if excluded.len() > 8 {
+            format!(" (+{} more)", excluded.len() - 8)
+        } else {
+            String::new()
+        };
+        checks.push(Row::new(
+            "os excluded ranges",
+            "ok",
+            format!("{} reserved TCP ranges: {summary}{suffix}", excluded.len()),
+        ));
+    }
     let failed = checks.iter().any(|r| r.status == "failed");
     let result = DoctorOutput {
         schema: SCHEMA,

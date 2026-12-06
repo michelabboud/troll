@@ -26,6 +26,7 @@ pub(super) fn holder() -> String {
         .ok()
         .filter(|value| !value.is_empty())
         .or_else(|| env::var("USER").ok().filter(|value| !value.is_empty()))
+        .or_else(|| env::var("USERNAME").ok().filter(|value| !value.is_empty()))
         .unwrap_or_else(|| "unknown".into())
 }
 

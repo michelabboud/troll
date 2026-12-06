@@ -1,6 +1,6 @@
 # Architecture
 
-*This document describes the Linux implementation on `main`; platform status is noted where relevant.*
+*This document describes the Linux, macOS, and Windows implementation on `main`; platform-specific backends live in separated per-OS modules.*
 
 ## One core, four surfaces
 
@@ -22,18 +22,28 @@
   for later changes. See `link(2)` and `rename(2)`. The core takes listener
   checks, process checks, and a clock through traits. It computes lease states
   on demand and sweeps only reclaimable leases.
-- **`crates/troll-probe`** implements `ListenerProbe` on Linux by reading
-  `/proc/net/tcp*` and matching socket inodes with visible process file
-  descriptors. Each socket keeps all visible owners, and `ProbeReport`
-  exposes the number of malformed table rows. The core's port check reads
-  only the TCP tables, and its process check reads `/proc/<pid>/stat`.
-  Display classification uses the lowest-PID owner and checks project paths
-  (resolving linked Git worktrees to their main repository name) before
-  executable names, with a process-name fallback when the executable is
+- **`crates/troll-probe`** exposes a platform-selected `SystemProbe` implementing
+  `ListenerProbe`, `ListenerCheck`, and `ProcessCheck` with zero `unsafe` code
+  in separated per-OS modules:
+  - **Linux (`linux.rs`)**: reads `/proc/net/tcp*`, matches socket inodes to
+    process file descriptors, reads `/proc/<pid>/stat` and `/proc/<pid>/cgroup`.
+  - **macOS (`macos.rs` + OS-agnostic `macos_parse.rs`)**: queries `lsof -nP -iTCP -sTCP:LISTEN -F pcuftn`,
+    `lsof -d cwd,txt`, `sysctl` (`net.inet.ip.portrange.*`, `kern.bootsessionuuid`),
+    `ps -o lstart=`, and `id -u`.
+  - **Windows (`windows.rs` + OS-agnostic `windows_parse.rs`)**: queries
+    `netstat -ano -p TCP`/`TCPv6`, `netsh int ipv4/ipv6 show excludedportrange`
+    (surfacing Hyper-V / WinNAT excluded TCP port blocks so `troll-core` never
+    allocates inside them), `netsh int ipv4 show dynamicport tcp`, and
+    PowerShell CIM (`Win32_Process`, `Win32_OperatingSystem`) with
+    `CREATE_NO_WINDOW`.
+  - **Other platforms (`unsupported.rs`)**: return an unsupported error.
+  Each socket keeps all visible owners, and `ProbeReport` exposes the number of
+  malformed rows. Display classification uses the lowest-PID owner and checks
+  project paths (resolving linked Git worktrees to their main repository name)
+  before executable names, with a process-name fallback when the executable is
   unavailable. `service.rs` passively identifies service categories, web UIs,
-  systemd/Docker units, and service-directory manifest/config files without
-  active network probing or reading `.env` or command-line arguments. Probing on
-  other platforms returns an unsupported error.
+  service units (Linux cgroups), and service-directory manifest/config files
+  without active network probing or reading `.env` or command-line arguments.
 - **`crates/troll`** is the binary. Its clap command tree resolves configuration
   and runs registry operations through the core. Doctor checks configuration,
   filesystem capabilities and live drift without creating a missing registry
@@ -65,12 +75,19 @@ port, and makes the permanent claim through the normal locked registry update.
 It publishes mode 0600 configuration after the claim. A retry can reuse a
 matching claim if publication was interrupted.
 
-`crates/troll/src/setup` renders and installs a Linux systemd user unit. The
-installer shares the platform's private staging writer with state files.
-Configuration and unit writes publish atomically. A first install refuses
-to replace a file that appeared during the operation. The separate activation
-confirmation in interactive init is the only path to the systemctl runner,
-which is injected in tests.
+`crates/troll/src/platform/` splits OS-specific path resolution, store opening
+(`Store::without_dir_sync` on Windows where directory `FlushFileBuffers` is
+unsupported for non-admins), private file/directory creation, directory locking,
+service logging, and graceful shutdown into `unix.rs`, `linux.rs`, `macos.rs`,
+`windows.rs`, and `unsupported.rs`, keeping `crates/troll/src/platform.rs` as
+the thin facade holding ADR 0004's sole signal-forwarding function.
+
+`crates/troll/src/setup/` renders and installs a per-OS user background service:
+a systemd user unit on Linux (`systemd.rs`), a `launchd` user agent plist
+(`~/Library/LaunchAgents/io.troll.serve.plist`) on macOS (`launchd.rs`), and a
+Task Scheduler XML definition (`troll-serve-task.xml` registered via `schtasks`)
+on Windows (`scheduled_task.rs`). Configuration and service-definition writes
+publish atomically, and activation runners are injected in tests.
 
 ## HTTP service
 

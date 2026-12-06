@@ -8,7 +8,9 @@ use std::{
 
 use serde::Serialize;
 
+mod launchd;
 pub(crate) mod plugins;
+mod scheduled_task;
 #[cfg(target_os = "linux")]
 mod systemd;
 
@@ -18,6 +20,10 @@ pub(crate) struct Unit {
     pub(crate) path: PathBuf,
     #[cfg(target_os = "linux")]
     inner: systemd::SystemdUnit,
+    #[cfg(target_os = "macos")]
+    inner: launchd::LaunchdAgent,
+    #[cfg(target_os = "windows")]
+    inner: scheduled_task::ScheduledTask,
 }
 
 impl Unit {
@@ -28,7 +34,19 @@ impl Unit {
             let path = inner.path.clone();
             Ok(Self { path, inner })
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            let inner = launchd::LaunchdAgent::for_homes(config_home, state_home)?;
+            let path = inner.path.clone();
+            Ok(Self { path, inner })
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let inner = scheduled_task::ScheduledTask::for_homes(config_home, state_home)?;
+            let path = inner.path.clone();
+            Ok(Self { path, inner })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = (config_home, state_home);
             Err(CliError::Unsupported(
@@ -39,11 +57,11 @@ impl Unit {
 
     /// Preview without creating a directory or altering an existing unit.
     pub(crate) fn check(&self) -> Result<(), CliError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             self.inner.check()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             Err(CliError::Unsupported(
                 "`troll setup service` is not implemented for this platform yet.",
@@ -52,11 +70,11 @@ impl Unit {
     }
 
     pub(crate) fn install(&self, force: bool) -> Result<ServiceResult, CliError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             self.inner.install(force)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = force;
             Err(CliError::Unsupported(
@@ -97,7 +115,15 @@ impl Systemctl for SystemctlProcess {
         {
             systemd::run_systemctl(args)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            launchd::run_launchctl(args)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            scheduled_task::run_schtasks(args)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = args;
             Err(io::Error::new(
@@ -132,7 +158,11 @@ impl ServiceResult {
     pub(crate) fn activate(&mut self, runner: &mut dyn Systemctl) {
         #[cfg(target_os = "linux")]
         systemd::activate(self, runner);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        launchd::activate(self, runner);
+        #[cfg(target_os = "windows")]
+        scheduled_task::activate(self, runner);
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = runner;
         }

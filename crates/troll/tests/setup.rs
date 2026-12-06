@@ -756,7 +756,7 @@ fn setup_service_pins_fallback_environment_assignments_for_relative_xdg_homes() 
     assert!(!f.xdg_config().exists());
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 #[test]
 fn setup_service_reports_unsupported() {
     let f = Fixture::new();

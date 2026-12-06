@@ -335,7 +335,7 @@ mod tests {
 
     use clap::error::ErrorKind;
     use time::{Date, Month, SignedDuration, format_description::well_known::Rfc3339};
-    use troll_core::{Config, DEFAULT_BIND, Lease, PolicyError, Store};
+    use troll_core::{Config, DEFAULT_BIND, Lease, PolicyError};
 
     use crate::test_support::TempDir;
 
@@ -489,7 +489,7 @@ mod tests {
     fn maps_every_store_error_and_reserves_exit_four_for_the_lock() {
         let dir = TempDir::new();
         let path = dir.path().join("registry.toml");
-        let store = Store::new(dir.path());
+        let store = crate::platform::open_store(dir.path());
         fs::write(&path, "schema =").unwrap();
         assert_mapping(store.load().unwrap_err(), ("RegistryParse", 1));
         fs::write(&path, "schema = 0").unwrap();

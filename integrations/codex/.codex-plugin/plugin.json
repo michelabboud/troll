@@ -1,6 +1,6 @@
 {
   "name": "troll",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Manage ports with troll and its local MCP server.",
   "author": {
     "name": "Michel Abboud"

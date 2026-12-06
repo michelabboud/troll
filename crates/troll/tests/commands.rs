@@ -275,7 +275,7 @@ fn claim_uses_user_then_unknown_when_the_holder_is_unset() {
         ("8124", None, "unknown"),
     ] {
         let mut command = fixture.command();
-        command.env_remove("TROLL_HOLDER");
+        command.env_remove("TROLL_HOLDER").env_remove("USERNAME");
         match user {
             Some(user) => command.env("USER", user),
             None => command.env_remove("USER"),
@@ -1071,15 +1071,28 @@ fn registry_home_redirect_is_resolved_from_the_config_home() {
 fn empty_or_relative_xdg_config_home_falls_back_to_home() {
     for xdg in ["", "relative-config"] {
         let fixture = Fixture::new();
-        let out = fixture
-            .command()
+        let mut command = fixture.command();
+        command
             .current_dir(fixture.dir.path())
-            .env("XDG_CONFIG_HOME", xdg)
+            .env("XDG_CONFIG_HOME", xdg);
+        #[cfg(windows)]
+        let expected_registry = {
+            let appdata = fixture.dir.path().join("appdata");
+            command.env("APPDATA", &appdata);
+            appdata.join("troll/registry.toml")
+        };
+        #[cfg(target_os = "macos")]
+        let expected_registry = fixture
+            .home()
+            .join("Library/Application Support/troll/registry.toml");
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        let expected_registry = fixture.home().join(".config/troll/registry.toml");
+        let out = command
             .args(["claim", "8123", "--project", "test", "--service", "web"])
             .output()
             .unwrap();
         assert_status(&out, 0);
-        assert!(fixture.home().join(".config/troll/registry.toml").is_file());
+        assert!(expected_registry.is_file());
         assert!(!fixture.dir.path().join("relative-config").exists());
         assert!(!fixture.registry_home().exists());
     }
@@ -1093,6 +1106,7 @@ fn relative_home_cannot_supply_the_config_home() {
         .current_dir(fixture.dir.path())
         .env("XDG_CONFIG_HOME", "relative-config")
         .env("HOME", "relative-home")
+        .env("APPDATA", "relative-appdata")
         .args([
             "claim",
             "8123",
@@ -1107,6 +1121,7 @@ fn relative_home_cannot_supply_the_config_home() {
     failure(out, 1, "MissingConfigHome");
     assert!(!fixture.dir.path().join("relative-config").exists());
     assert!(!fixture.dir.path().join("relative-home").exists());
+    assert!(!fixture.dir.path().join("relative-appdata").exists());
 }
 
 #[cfg(unix)]
@@ -1157,6 +1172,7 @@ fn missing_config_and_home_environment_variables_are_reported() {
         .command()
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("HOME")
+        .env_remove("APPDATA")
         .args(["release", "8123", "--json"])
         .output()
         .unwrap();
@@ -1252,7 +1268,7 @@ fn array(value: &Value) -> &[Value] {
     value.as_array().expect("a JSON array")
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 #[test]
 fn probe_commands_report_that_the_platform_is_unsupported() {
     let fixture = Fixture::new();
