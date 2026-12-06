@@ -21,20 +21,22 @@ const SERVICE_LOCK_STARTUP_WINDOW: Duration = Duration::from_secs(1);
 static NEXT_STATE_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub fn use_color(choice: Color) -> bool {
-    color_decision(
-        choice,
-        std::io::stdout().is_terminal(),
-        env::var_os("NO_COLOR").as_deref(),
-    )
+    crate::style::Style::detect(crate::style::Stream::Stdout, choice, false).has_color()
 }
 
 // no-color.org specifies that an empty NO_COLOR does not disable colour.
+#[cfg(test)]
 fn color_decision(choice: Color, terminal: bool, no_color: Option<&OsStr>) -> bool {
-    match choice {
-        Color::Always => true,
-        Color::Never => false,
-        Color::Auto => terminal && no_color.is_none_or(OsStr::is_empty),
-    }
+    crate::style::Style::decide(
+        crate::style::TerminalFacts {
+            is_terminal: terminal,
+            no_color_env: no_color.is_some_and(|v| !v.is_empty()),
+            ..crate::style::TerminalFacts::default()
+        },
+        choice,
+        false,
+    )
+    .has_color()
 }
 
 pub fn config_home() -> Result<PathBuf, CliError> {

@@ -99,7 +99,18 @@ fn pty_auto_color_respects_no_color_including_empty() {
     let binary = env!("CARGO_BIN_EXE_troll").replace('\'', "'\\''");
     for (value, colored) in [(Some("1"), false), (None, true), (Some(""), true)] {
         let mut script = Command::new("script");
-        script.args(["-qec", &format!("'{binary}' --help"), "/dev/null"]);
+        script
+            .args(["-qec", &format!("'{binary}' --help"), "/dev/null"])
+            .env("TERM", "xterm-256color");
+        for marker in [
+            "CLAUDECODE",
+            "GEMINI_CLI",
+            "CURSOR_AGENT",
+            "CI",
+            "TROLL_OUTPUT",
+        ] {
+            script.env_remove(marker);
+        }
         match value {
             Some(value) => {
                 script.env("NO_COLOR", value);
@@ -126,5 +137,22 @@ fn pty_auto_color_respects_no_color_including_empty() {
         }
         assert_eq!(output.stdout.contains(&0x1b), colored, "NO_COLOR={value:?}");
     }
-    eprintln!("PTY tests ran: unset, empty, and nonempty NO_COLOR");
+
+    // Recognized AI agent markers and TERM=dumb switch PTY output to raw text.
+    for (env_key, env_val) in [("CLAUDECODE", "1"), ("TERM", "dumb")] {
+        let mut agent = Command::new("script");
+        agent
+            .args(["-qec", &format!("'{binary}' --help"), "/dev/null"])
+            .env("TERM", "xterm-256color")
+            .env_remove("NO_COLOR")
+            .env_remove("TROLL_OUTPUT")
+            .env(env_key, env_val);
+        let output = agent.output().unwrap();
+        assert!(output.status.success());
+        assert!(
+            !output.stdout.contains(&0x1b),
+            "{env_key}={env_val} should get raw text"
+        );
+    }
+    eprintln!("PTY tests ran: unset, empty, nonempty NO_COLOR, and AI agent raw mode");
 }

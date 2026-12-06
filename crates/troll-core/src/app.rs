@@ -7,7 +7,8 @@ use std::{
 
 use crate::{
     Clock, DEFAULT_BIND, Entry, OperationError, Permanent, Policy, ProbeError, Refused, Registry,
-    Role, Store, Tier, UpdateError,
+    Role, Store, SystemClock, Tier, UpdateError,
+    history::{HistoryReason, PendingHistory},
     lease::allocate_ports,
     ops::{check_claim_release, check_port_unheld, claim_date},
     validate::validate_permanent_fields,
@@ -292,7 +293,7 @@ pub fn remove_component(
     force_shared: bool,
     expected_tag: Option<&str>,
 ) -> Result<Permanent, UpdateError<OperationError>> {
-    store.update(|registry| {
+    store.update_and_record_history(SystemClock.now(), |registry| {
         let mut entries = registry
             .permanent
             .iter()
@@ -312,7 +313,12 @@ pub fn remove_component(
                 component: component.to_owned(),
             })?;
         check_claim_release(entry, force_shared, expected_tag)?;
-        Ok(registry.permanent.remove(index))
+        let removed = registry.permanent.remove(index);
+        let history = vec![PendingHistory::claim(
+            removed.clone(),
+            HistoryReason::ComponentRemoved,
+        )];
+        Ok((removed, history))
     })
 }
 
@@ -323,7 +329,7 @@ pub fn release_app(
     confirm: &str,
     expected_tag: Option<&str>,
 ) -> Result<Vec<Permanent>, UpdateError<OperationError>> {
-    store.update(|registry| {
+    store.update_and_record_history(SystemClock.now(), |registry| {
         if confirm != app {
             return Err(Refused::ConfirmationMismatch {
                 app: app.to_owned(),
@@ -362,9 +368,11 @@ pub fn release_app(
                 .into());
             }
         }
-        Ok(registry
+        let removed: Vec<_> = registry
             .permanent
             .extract_if(.., |entry| entry.project == app)
-            .collect())
+            .collect();
+        let history = vec![PendingHistory::app(app.to_owned(), removed.clone())];
+        Ok((removed, history))
     })
 }

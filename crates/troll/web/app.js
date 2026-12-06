@@ -18,6 +18,7 @@ const DRIFT_INK = { leases_expiring: "expire-ink", zone_conflicts: "conflict-ink
 const APPS_URL = "/api/v1/apps";
 const ZONES_URL = "/api/v1/zones";
 const SWEEP_URL = "/api/v1/sweep";
+const HISTORY_URL = "/api/v1/history";
 
 const THEME_KEY = "troll.console.theme";
 const THEMES = new Set(["slate", "graphite", "harbor", "daylight", "meridian", "parchment"]);
@@ -68,6 +69,8 @@ const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: "always" 
 const localTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 
 let snapshot = null;
+let historySnapshot = null;
+let historyRequest = null;
 let refreshRequest = null;
 let stale = false;
 let paused = false;
@@ -242,6 +245,7 @@ async function loadRegistry(request) {
     lastRefresh.textContent = localTime.format(now);
 
     renderRegistry(now.getTime());
+    if (screen === "history") void loadHistory();
     updateOpenScope();
     return true;
   } catch (error) {
@@ -267,6 +271,21 @@ async function loadRegistry(request) {
 
 function refreshIfRunning() {
   if (!paused && !document.hidden) void refresh({ automatic: true });
+}
+
+async function loadHistory() {
+  if (historyRequest) return historyRequest;
+  historyRequest = requestJson(HISTORY_URL)
+    .then(data => {
+      historySnapshot = data;
+      if (screen === "history") renderRegistry();
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      historyRequest = null;
+    });
+  return historyRequest;
 }
 
 function rowKey(tier, row) {
@@ -382,12 +401,14 @@ function registrySnapshot(ports, drift, apps, zones) {
 // names of the processes listening on it. Each field is matched on its own, so
 // a term never matches across the end of one field and the start of the next.
 function searchFields(tier, row) {
-  const processes = (tier === "unregistered" ? [row] : row.listeners)
-    .flatMap(listener => listener.owners.map(owner => owner.name));
+  const listeners = tier === "unregistered" ? [row] : row.listeners;
+  const processes = listeners.flatMap(listener =>
+    listener.owners.flatMap(owner => [owner.name, owner.exe, owner.cwd, owner.unit, owner.package_name]));
   const own = tier === "unregistered" ? [] : tier === "permanent" ?
     [row.project, row.component, row.service, row.claimed_by] :
     [row.project, row.component, row.purpose, row.group, row.holder];
-  return [String(row.port), ...own, ...processes]
+  const detected = row.service_info ? [row.service_info.name, row.service_info.category] : [];
+  return [String(row.port), ...own, ...detected, ...processes]
     .filter(field => typeof field === "string" && field)
     .map(field => field.toLowerCase());
 }
@@ -500,6 +521,7 @@ function renderRegistry(now = Date.now()) {
   const focused = captureRowFocus(document.activeElement);
   const match = matchingRows(now);
   if (screen === "apps") renderApps(match);
+  else if (screen === "history") renderHistory(match);
   else renderConsole(match);
   renderMatchSummary(match);
 
@@ -541,9 +563,10 @@ function renderMatchSummary(match) {
 
 const CONSOLE_PANELS = ["app-groups", "single-claim-rows", "lease-rows", "unregistered-rows", "zone-rows"];
 const APPS_PANELS = ["project-rows", "no-claim-rows"];
+const HISTORY_PANELS = ["history-rows"];
 
 function renderConsole(match) {
-  for (const id of APPS_PANELS) byId(id).replaceChildren();
+  for (const id of [...APPS_PANELS, ...HISTORY_PANELS]) byId(id).replaceChildren();
   const { appGroups, singles, stacks, ports, zones } = snapshot;
   const apps = appGroups.filter(rows => rows.some(row => match.matches("permanent", row)))
     .map(rows => appPanel(rows, match));
@@ -574,7 +597,7 @@ function renderConsole(match) {
 // leases. App-wide actions use the /apps member set and tag, which hold only
 // permanent entries.
 function renderApps(match) {
-  for (const id of CONSOLE_PANELS) byId(id).replaceChildren();
+  for (const id of [...CONSOLE_PANELS, ...HISTORY_PANELS]) byId(id).replaceChildren();
   const { projects, ports } = snapshot;
   const leases = groupBy(ports.leases, "project");
   const names = [...new Set([...projects.keys(), ...leases.keys()])].sort();
@@ -584,6 +607,58 @@ function renderApps(match) {
   const unregistered = ports.unregistered.filter(row => match.matches("unregistered", row)).map(listenerEntry);
   panels("no-claim-rows", unregistered.length ? [entryList(unregistered)] : [], match,
     "No unregistered listeners.");
+}
+
+const HISTORY_KINDS = new Map([
+  ["claim", "Claim"], ["component", "Component"], ["app", "App"],
+  ["lease", "Lease"], ["lease_group", "Stack"],
+]);
+const HISTORY_REASONS = new Map([
+  ["released", "Released"], ["component_removed", "Component removed"],
+  ["app_released", "App released"], ["group_released", "Stack released"], ["swept", "Swept"],
+]);
+
+function renderHistory(match) {
+  for (const id of [...CONSOLE_PANELS, ...APPS_PANELS]) byId(id).replaceChildren();
+  const terms = searchTerms();
+  const items = (historySnapshot?.entries ?? []).filter(item => {
+    if (!terms.length) return true;
+    const ports = [...(item.permanent ?? []), ...(item.lease ?? [])].map(r => String(r.port));
+    const fields = [item.id, item.project, item.kind, item.reason, ...ports].map(v => String(v).toLowerCase());
+    return terms.every(term => fields.some(field => field.includes(term)));
+  }).map(item => historyEntry(item, match.now));
+  const empty = historySnapshot ? "No removed apps or ports in the last 30 days." : "Loading removal history…";
+  panels("history-rows", items.length ? [entryList(items)] : [], { filtered: terms.length > 0 }, empty);
+}
+
+function historyEntry(item, now) {
+  const id = `history-row-${item.id}`;
+  const allocations = [...(item.permanent ?? []), ...(item.lease ?? [])];
+  const portSummary = allocations.map(a => a.component ? `${a.port} (${a.component})` : String(a.port)).join(", ");
+  const firstPort = allocations[0]?.port ?? "—";
+  const kindLabel = HISTORY_KINDS.get(item.kind) ?? item.kind;
+  const reasonLabel = HISTORY_REASONS.get(item.reason) ?? item.reason;
+  const daysLeft = Math.max(0, Math.ceil((instant(item.expires_at) - now) / (DURATION_UNITS.get("d") * 1_000)));
+  const notes = [
+    note(`${kindLabel} · ${reasonLabel}`),
+    note(`Ports: ${portSummary || "—"}`),
+    note(`ID: ${item.id}`),
+  ];
+  const facts = [
+    element("div", [pill(`${daysLeft}d left to restore`, daysLeft <= 3 ? "warning" : "quiet")], "state-line"),
+    note(`Removed ${item.removed_at}`),
+  ];
+  const actions = [
+    writeButton("Restore", `Restore ${item.project} (${item.id})`, `restore-${id}`, openHistoryRestore, item,
+      { icon: "restore", primary: true }),
+  ];
+  return entry(id, {
+    label: `History ${item.project} ${item.id}`,
+    port: [element("span", allocations.length > 1 ? `${allocations.length} ports` : String(firstPort), "chip port"),
+      element("code", allocations[0]?.bind ?? "", "bind")],
+    name: [isolatedText(item.project)],
+    notes, facts, actions, kind: "entry-history",
+  });
 }
 
 // Registry-derived IDs start with a prefix that no static ID in index.html
@@ -623,6 +698,10 @@ function projectSection(project, permanent, leases, match) {
   identity.append(mark, heading, element("span", details.join(" · "), "small"));
   const controls = element("div", undefined, "actions");
   if (permanent.length) {
+    const envText = envTextForRows(permanent);
+    if (envText) controls.append(copyEnvButton(project, envText, appActionKey("copy-env", project)));
+    const webLinks = webLinksForRows(permanent);
+    if (webLinks.length >= 2) controls.append(openAllWebButton(project, webLinks, appActionKey("open-all", project)));
     controls.append(writeButton("Add components", `Add components to ${project}`, appActionKey("add", project),
       openAppAllocation, project, { icon: "add" }));
     // Release app removes the server's member set. A project with only leases
@@ -724,9 +803,15 @@ function appPanel(rows, match) {
   const count = rows.length === 1 ? "1 port" : `${rows.length} ports`;
   const actions = [
     screenLink(project, "apps", projectId(project), id),
+  ];
+  const envText = envTextForRows(rows);
+  if (envText) actions.push(copyEnvButton(project, envText, appActionKey("copy-env", project)));
+  const webLinks = webLinksForRows(rows);
+  if (webLinks.length >= 2) actions.push(openAllWebButton(project, webLinks, appActionKey("open-all", project)));
+  actions.push(
     writeButton("Add components", `Add components to ${project}`, appActionKey("add", project), openAppAllocation,
       project, { icon: "add" }),
-  ];
+  );
   // Release app removes the server's member set: a project that /apps does not
   // list yet has none, as on the Apps screen.
   if (snapshot.appDetails.has(project)) {
@@ -775,6 +860,16 @@ const ICONS = new Map([
   ["remove", ["M3 4.5h10", "M6.2 4.5V3h3.6v1.5", "M4.5 4.5l.7 8.5h5.6l.7-8.5"]],
   ["cards", ["M2.3 2.3h5v5h-5z", "M8.7 2.3h5v5h-5z", "M2.3 8.7h5v5h-5z", "M8.7 8.7h5v5h-5z"]],
   ["list", ["M2.6 4h10.8", "M2.6 8h10.8", "M2.6 12h10.8"]],
+  ["globe", [CIRCLE, "M2.4 8h11.2", "M8 2.4c1.8 1.6 1.8 9.6 0 11.2", "M8 2.4c-1.8 1.6-1.8 9.6 0 11.2"]],
+  ["layout", ["M2.4 3h11.2v10H2.4z", "M2.4 6.2h11.2", "M6.4 6.2V13"]],
+  ["database", ["M3 4.5c0-1.1 2.2-2 5-2s5 .9 5 2-2.2 2-5 2-5-.9-5-2z", "M3 4.5v7c0 1.1 2.2 2 5 2s5-.9 5-2v-7", "M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"]],
+  ["bolt", ["M8.8 2.2L4.2 8.6h3.5L7.2 13.8l4.6-6.4H8.3z"]],
+  ["api", ["M5.4 4.8L2.4 8l3 3.2", "M10.6 4.8L13.6 8l-3 3.2", "M9 3.6L7 12.4"]],
+  ["server", ["M2.6 3.2h10.8v3.6H2.6z", "M2.6 9.2h10.8v3.6H2.6z", "M5 5h.1", "M5 11h.1"]],
+  ["box", ["M8 2.4l5 2.8v5.6L8 13.6l-5-2.8V5.2z", "M3 5.2L8 8l5-2.8", "M8 8v5.6"]],
+  ["info", [CIRCLE, "M8 7.2v3.6", "M8 5.2h.01"]],
+  ["restore", ["M3.2 8a4.8 4.8 0 1 0 1.4-3.4", "M3.2 2.8v2.8H6"]],
+  ["copy", ["M5.4 5.4h7.2v7.2H5.4z", "M3.4 10.6V3.4h7.2"]],
 ]);
 
 function icon(name) {
@@ -828,6 +923,125 @@ function pill(label, style) {
   return element("span", label, `state ${style}`);
 }
 
+const SERVICE_ICONS = new Map([
+  ["webui", "globe"],
+  ["frontend", "layout"],
+  ["database", "database"],
+  ["cache", "bolt"],
+  ["broker", "bolt"],
+  ["api", "api"],
+  ["proxy", "server"],
+  ["container", "box"],
+  ["system", "server"],
+]);
+
+const SERVICE_CATEGORY_LABELS = new Map([
+  ["webui", "Web UI"],
+  ["frontend", "Frontend"],
+  ["database", "Database"],
+  ["cache", "Cache"],
+  ["broker", "Broker"],
+  ["api", "API"],
+  ["proxy", "Proxy"],
+  ["container", "Container"],
+  ["system", "System"],
+]);
+
+function serviceBadge(row) {
+  const info = row.service_info;
+  if (!info) return null;
+  const glyph = SERVICE_ICONS.get(info.category);
+  const categoryLabel = SERVICE_CATEGORY_LABELS.get(info.category);
+  const text = info.name && categoryLabel && info.name.toLowerCase() !== categoryLabel.toLowerCase()
+    ? `${categoryLabel} · ${info.name}`
+    : (info.name || categoryLabel);
+  if (!text) return null;
+  const content = glyph ? [icon(glyph), element("span", text)] : [element("span", text)];
+  const cls = info.is_web ? "service-badge service-web" : "service-badge";
+  return element("span", content, cls);
+}
+
+function entryStateClass(tier, row, now) {
+  if (tier === "unregistered") return "entry-unregistered";
+  const zones = snapshot.zonesByRow.get(rowKey(tier, row)) ?? [];
+  if (zones.length) return "entry-danger";
+  if (tier === "lease") {
+    if (row.state === "reclaimable") return "entry-danger";
+    const { seconds, settled, warm } = leaseTiming(row, now);
+    if (row.state === "overdue" || warm || (!settled && seconds > 0 && seconds <= EXPIRING_WINDOW_SECONDS)) {
+      return "entry-warning";
+    }
+  }
+  if (row.status === "listening") return "entry-live";
+  return "entry-silent";
+}
+
+function loopbackHost(bind) {
+  if (bind === "127.0.0.1" || bind === "0.0.0.0") return "127.0.0.1";
+  if (bind === "::1" || bind === "::") return "[::1]";
+  return null;
+}
+
+function detectedWebLink(tier, row) {
+  if (tier === "permanent" && row.web) return null;
+  if (!row.service_info?.is_web) return null;
+  if (tier !== "unregistered" && row.status !== "listening") return null;
+  if (!Number.isInteger(row.port) || row.port < 1 || row.port > MAX_PORT) return null;
+  const host = loopbackHost(row.bind);
+  return host ? `http://${host}:${row.port}/` : null;
+}
+
+function componentEnvLine(component, port) {
+  return `PORT_${component.toUpperCase().replace(/-/g, "_")}=${port}`;
+}
+
+function envTextForRows(rows) {
+  const labeled = rows
+    .filter(row => row.component)
+    .slice()
+    .sort((a, b) => a.component.localeCompare(b.component));
+  return labeled.map(row => componentEnvLine(row.component, row.port)).join("\n");
+}
+
+function webLinksForRows(rows) {
+  const seen = new Set();
+  const links = [];
+  for (const row of rows) {
+    const href = claimLink(row) || detectedWebLink("permanent", row);
+    if (href && !seen.has(href)) {
+      seen.add(href);
+      links.push(href);
+    }
+  }
+  return links;
+}
+
+function copyEnvButton(project, envText, key) {
+  const node = button(iconLabel("copy", "Copy .env"), () => void copyText(envText, node, `${project} .env`), {
+    name: `Copy .env assignments for ${project}`,
+    key,
+    className: "button icon-action",
+  });
+  return node;
+}
+
+function openAllWebButton(project, links, key) {
+  return button(iconLabel("open", `Open ${links.length} web UIs`), () => openAllLinks(links, project), {
+    name: `Open ${links.length} web interfaces for ${project} (opens in new tabs)`,
+    key,
+    className: "button icon-action",
+  });
+}
+
+function infoButton(tier, row, target, id) {
+  const node = button(iconLabel("info", "Info"), () => openInfoDialog(tier, row, node), {
+    name: `Inspect details for ${target}`,
+    key: `info-${id}`,
+    className: "button icon-action",
+  });
+  return node;
+}
+
 // A lease's expiry block comes first, ahead of the listener state, owners and
 // zone links, so its urgency pill starts List's one clipped line.
 function listenerFacts(tier, row, expiry) {
@@ -835,6 +1049,9 @@ function listenerFacts(tier, row, expiry) {
   if (row.status === "listening") status.append(pill("Listening", "live"));
   else if (row.status === "silent") status.append(pill("Silent", "quiet"));
   else status.append(pill("Listener unknown", "quiet"));
+
+  const badge = serviceBadge(row);
+  if (badge) status.append(badge);
 
   const zones = snapshot.zonesByRow.get(rowKey(tier, row)) ?? [];
   if (zones.length) status.append(pill("Zone conflict", "conflict"));
@@ -867,13 +1084,13 @@ function claimLink(entry) {
   return scheme + "://" + host + ":" + entry.port + path;
 }
 
-function openLink(row, href) {
-  const name = row.component || row.project;
+function openLink(row, href, tier = "permanent") {
+  const name = row.component || row.project || `port ${row.port}`;
   const link = element("a", iconLabel("open", "Open"), "button icon-action open-link");
   link.href = href;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  link.dataset.focusKey = `web-${rowId("permanent", row)}`;
+  link.dataset.focusKey = `web-${rowId(tier, row)}`;
   link.ariaLabel = `Open ${name} ${onPort(row)} (opens in a new tab)`;
   return link;
 }
@@ -902,8 +1119,10 @@ function permanentEntry(row, grouped, match) {
 
   const target = row.component ? `${row.project} component ${row.component} ${onPort(row)}` :
     `${row.project} ${onPort(row)}`;
-  const href = claimLink(row);
-  const actions = href ? [openLink(row, href)] : [];
+  const configuredHref = claimLink(row);
+  const href = configuredHref || detectedWebLink("permanent", row);
+  const actions = href ? [openLink(row, href, "permanent")] : [];
+  actions.push(infoButton("permanent", row, target, id));
   if (!grouped) {
     actions.push(writeButton("Add components", `Add components to ${row.project}`, appActionKey("add", row.project),
       openAppAllocation, row.project, { icon: "add" }));
@@ -915,7 +1134,8 @@ function permanentEntry(row, grouped, match) {
   );
   return entry(id, {
     label: `${name} ${onPort(row)}`, port: portBlock(row), name: [isolatedText(name)], notes,
-    facts: [...listenerFacts("permanent", row), ...permanentDetails(row, href)], actions, matched,
+    facts: [...listenerFacts("permanent", row), ...permanentDetails(row, configuredHref)], actions, matched,
+    kind: entryStateClass("permanent", row, match.now),
   });
 }
 
@@ -929,16 +1149,21 @@ function leaseEntry(row, grouped, match) {
   const notes = matchNotes(named ? [note(holder)] : [note([isolatedText(row.purpose)]), note(holder)], matched);
   const name = grouped ? (row.component || row.purpose) : row.project;
   const target = `lease ${onPort(row)}`;
+  const href = detectedWebLink("lease", row);
+  const actions = href ? [openLink(row, href, "lease")] : [];
+  actions.push(
+    infoButton("lease", row, target, id),
+    writeButton("Edit", `Edit ${target}`, `edit-${id}`, openLeaseEdit, row, { icon: "edit" }),
+    writeButton("Renew", `Renew ${target}`, `renew-${id}`, openLeaseRenew, row, { icon: "renew" }),
+    writeButton("Release", `Release ${target}`, `release-${id}`, openLeaseRelease, row,
+      { icon: "release", danger: true }),
+  );
   return entry(id, {
     label: `${name} lease ${onPort(row)}`, port: portBlock(row), name: [isolatedText(name)], notes,
     facts: listenerFacts("lease", row, expiryFacts(row, match.now)),
-    actions: [
-      writeButton("Edit", `Edit ${target}`, `edit-${id}`, openLeaseEdit, row, { icon: "edit" }),
-      writeButton("Renew", `Renew ${target}`, `renew-${id}`, openLeaseRenew, row, { icon: "renew" }),
-      writeButton("Release", `Release ${target}`, `release-${id}`, openLeaseRelease, row,
-        { icon: "release", danger: true }),
-    ],
+    actions,
     matched,
+    kind: entryStateClass("lease", row, match.now),
   });
 }
 
@@ -1007,13 +1232,23 @@ function listenerEntry(row) {
   const id = rowId("unregistered", row);
   const owners = ownerNotes([row]);
   const names = [...new Set(row.owners.map(owner => owner.name || "Unknown process"))];
+  const status = element("div", [pill("Listening", "live")], "state-line");
+  const badge = serviceBadge(row);
+  if (badge) status.append(badge);
+  const href = detectedWebLink("unregistered", row);
+  const actions = href ? [openLink(row, href, "unregistered")] : [];
+  actions.push(
+    infoButton("unregistered", row, `unregistered listener ${onPort(row)}`, id),
+    writeButton("Claim", `Claim unregistered port ${row.port} on ${row.bind}`,
+      `claim-${id}`, openClaimCreate, row, { icon: "claim", primary: true }),
+  );
   return entry(id, {
     label: `Unregistered listener ${onPort(row)}`, port: portBlock(row),
     name: names.length ? isolatedNames(names) : "Unknown process",
     notes: [note(`Process kind · ${PROCESS_KINDS.get(row.kind) ?? "Unknown"}`)],
-    facts: [element("div", [pill("Listening", "live")], "state-line"), ...owners],
-    actions: [writeButton("Claim", `Claim unregistered port ${row.port} on ${row.bind}`,
-      `claim-${id}`, openClaimCreate, row, { icon: "claim", primary: true })],
+    facts: [status, ...owners],
+    actions,
+    kind: "entry-unregistered",
   });
 }
 
@@ -1033,6 +1268,7 @@ function jumpLink(label, id, originId, className, target = screen) {
 const SCREENS = new Map([
   ["console", { href: "/", heading: "Port registry", title: "Troll console" }],
   ["apps", { href: "/?screen=apps", heading: "Apps and local ports", title: "Apps and local ports · Troll console" }],
+  ["history", { href: "/?screen=history", heading: "Removal history", title: "History · Troll console" }],
 ]);
 
 function screenHref(name, id) {
@@ -1040,7 +1276,8 @@ function screenHref(name, id) {
 }
 
 function locationScreen() {
-  return new URLSearchParams(window.location.search).get("screen") === "apps" ? "apps" : "console";
+  const value = new URLSearchParams(window.location.search).get("screen");
+  return value === "apps" || value === "history" ? value : "console";
 }
 
 function locationTarget() {
@@ -1065,7 +1302,9 @@ function applyLocation() {
   byId("console-screen").hidden = screen !== "console";
   byId("sweep").hidden = screen !== "console";
   byId("apps-screen").hidden = screen !== "apps";
+  byId("history-screen").hidden = screen !== "history";
   pendingTarget = locationTarget();
+  if (screen === "history") void loadHistory();
   renderRegistry();
 }
 

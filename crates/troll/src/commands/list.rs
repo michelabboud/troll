@@ -49,32 +49,36 @@ pub(super) fn run(
     kind: Option<Kind>,
     role: Option<Role>,
     json: bool,
+    style: crate::style::Style,
 ) -> Result<(), CliError> {
     let result = build_drift(context, kind, role)?;
     output::write(json, &result, |out| {
         output::write_listener_scan_warning(out, result.skipped_rows)?;
-        writeln!(out, "Listening but unclaimed")?;
+        writeln!(out, "{}", style.heading("Listening but unclaimed"))?;
         for s in &result.listening_unclaimed {
             writeln!(
                 out,
                 "  {} {} ({})",
-                s.port,
-                s.bind,
+                style.accent(&s.port.to_string()),
+                style.dim(&s.bind.to_string()),
                 output::kind_name(s.kind)
             )?;
         }
-        writeln!(out, "\nClaimed but silent")?;
+        writeln!(out, "\n{}", style.heading("Claimed but silent"))?;
         for e in &result.claimed_silent {
             match e {
                 TaggedSilentEntry::Permanent(claim) => {
                     let e = &claim.entry;
                     write!(
                         out,
-                        "  {} {} {} (permanent)  tag {}",
-                        e.port, e.bind, e.project, claim.tag
+                        "  {} {} {} (permanent)  {}",
+                        style.accent(&e.port.to_string()),
+                        style.dim(&e.bind.to_string()),
+                        crate::style::display(&e.project),
+                        style.dim(&format!("tag {}", claim.tag))
                     )?;
                     if let Some(link) = &claim.link {
-                        write!(out, "  {link}")?;
+                        write!(out, "  {}", style.accent(link))?;
                     }
                     writeln!(out)?;
                 }
@@ -82,26 +86,29 @@ pub(super) fn run(
                     let e = &lease.entry;
                     writeln!(
                         out,
-                        "  {} {} {} (lease)  tag {}",
-                        e.port, e.bind, e.project, lease.tag
+                        "  {} {} {} (lease)  {}",
+                        style.accent(&e.port.to_string()),
+                        style.dim(&e.bind.to_string()),
+                        crate::style::display(&e.project),
+                        style.dim(&format!("tag {}", lease.tag))
                     )?;
                 }
             }
         }
-        writeln!(out, "\nLeases expiring within 2 hours")?;
+        writeln!(out, "\n{}", style.heading("Leases expiring within 2 hours"))?;
         for lease in &result.leases_expiring {
             let e = &lease.entry;
             writeln!(
                 out,
-                "  {} {} {} until {}  tag {}",
-                e.port,
-                e.bind,
-                e.project,
+                "  {} {} {} until {}  {}",
+                style.accent(&e.port.to_string()),
+                style.dim(&e.bind.to_string()),
+                crate::style::display(&e.project),
                 output::timestamp(e.expires_at)?,
-                lease.tag
+                style.dim(&format!("tag {}", lease.tag))
             )?;
         }
-        writeln!(out, "\nZone conflicts")?;
+        writeln!(out, "\n{}", style.heading("Zone conflicts"))?;
         for conflict in &result.zone_conflicts {
             writeln!(out, "  {conflict}")?;
         }

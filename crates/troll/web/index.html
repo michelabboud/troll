@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="troll-token" content="{{TROLL_TOKEN}}">
   <title>Troll console</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNyIgZmlsbD0iIzFiMzU3NiIvPjxwYXRoIGQ9Ik01IDEwaDIydjNINXoiIGZpbGw9IiM4NmI5ZmIiLz48cGF0aCBkPSJNNyAxM2g1djEzSDd6bTEzIDBoNXYxM2gtNXoiIGZpbGw9IiM0ZjhiZGQiLz48cGF0aCBkPSJNMTIgMTlhNCA0IDAgMCAxIDggMHYtNmgtOHoiIGZpbGw9IiM0ZjhiZGQiLz48Y2lyY2xlIGN4PSIxNiIgY3k9IjIyIiByPSIyLjYiIGZpbGw9IiM1ZmQzYTgiLz48L3N2Zz4=">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
   <script src="/actions.js" defer></script>
@@ -16,8 +16,16 @@
   <header class="masthead">
     <div class="wrap masthead-inner">
       <div class="brand">
-        <span class="cube" aria-hidden="true"><i class="top"></i><i class="front"></i><i class="side"></i></span>
-        <strong>troll</strong>
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect class="mark-frame" width="32" height="32" rx="7"></rect>
+          <path class="mark-deck" d="M5 9.5h22v3.2H5z"></path>
+          <path class="mark-arch" d="M7 12.7h5v13.3H7zm13 0h5v13.3h-5zM12 19a4 4 0 0 1 8 0v-6.3h-8z"></path>
+          <circle class="mark-node" cx="16" cy="22.2" r="2.5"></circle>
+        </svg>
+        <div class="brand-copy">
+          <strong>troll</strong>
+          <span class="brand-tag small">port guard</span>
+        </div>
         <span id="listening-address" class="address small">127.0.0.1:{{TROLL_PORT}}</span>
       </div>
       <div class="header-tools">
@@ -42,6 +50,7 @@
     <nav id="screen-nav" class="segmented screens" aria-label="Screens">
       <a class="button" href="/" data-screen="console" aria-current="page">Console</a>
       <a class="button" href="/?screen=apps" data-screen="apps">Apps and local ports</a>
+      <a class="button" href="/?screen=history" data-screen="history">History (30d)</a>
     </nav>
     <h1 id="screen-title">Port registry</h1>
     <div id="drift-filters" class="summary" role="group" aria-label="Registry summary and filters">
@@ -61,7 +70,7 @@
         <p class="stat-value"><strong id="leases-held" class="count">—</strong></p>
         <p id="leases-urgent" class="stat-note"></p>
         <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
-          <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
+          <span class="metric-label" id="expiring-label">Expiring within 2 h</span>
           <strong class="count" data-count>—</strong>
         </button>
       </div>
@@ -85,7 +94,7 @@
       <div class="search-box">
         <label for="search-filter">Search</label>
         <input id="search-filter" type="search" maxlength="120" autocomplete="off" spellcheck="false"
-          placeholder="Port, service or owner" aria-describedby="search-hint">
+          placeholder="Port, service, path or owner" aria-describedby="search-hint">
       </div>
       <label for="kind-filter">Process kind</label>
       <select id="kind-filter">
@@ -108,7 +117,7 @@
       </div>
     </div>
 
-    <p id="search-hint" class="small muted">Search matches port, service or purpose, project, component, stack, owner and process name.</p>
+    <p id="search-hint" class="small muted">Search matches port, service or purpose, detected service, project, component, stack, owner, process name and path.</p>
     <p id="match-summary" class="small" role="status"></p>
     <p id="loading-status" class="banner" role="status">Loading registry…</p>
     <noscript><p class="banner warning">JavaScript is required to load the port registry.</p></noscript>
@@ -190,6 +199,16 @@
           <div id="no-claim-rows" class="panels"></div>
         </section>
       </div>
+
+      <div id="history-screen" hidden>
+        <section id="history" class="registry-section" aria-labelledby="history-heading">
+          <header class="section-head">
+            <h2 id="history-heading" tabindex="-1">Removal history (30 days)</h2>
+          </header>
+          <p class="muted small history-note">Released or swept apps, claims, components, and leases stay restorable for 30 days. Restoring checks port availability and enabled red zones under the lock.</p>
+          <div id="history-rows" class="panels"></div>
+        </section>
+      </div>
     </div>
 
     <section id="sweep" class="registry-section" aria-labelledby="sweep-heading">
@@ -224,6 +243,20 @@
         <button id="dialog-submit" class="button primary" type="submit"></button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="info-dialog" aria-labelledby="info-title">
+    <header class="info-head">
+      <div class="info-title-wrap">
+        <h2 id="info-title"></h2>
+        <div id="info-badges" class="state-line"></div>
+      </div>
+      <div id="info-header-actions" class="actions"></div>
+    </header>
+    <div id="info-body" class="info-body"></div>
+    <div class="form-actions">
+      <button id="info-close" class="button primary" type="button">Close</button>
+    </div>
   </dialog>
 </body>
 </html>

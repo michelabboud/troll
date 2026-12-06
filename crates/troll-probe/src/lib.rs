@@ -9,12 +9,17 @@ use troll_core::ProbeError;
 mod classify;
 #[cfg(target_os = "linux")]
 mod linux;
+mod service;
 #[cfg(not(target_os = "linux"))]
 mod unsupported;
 
 pub use classify::{Classification, ClassifierConfig, Kind, is_git_top_level};
 #[cfg(target_os = "linux")]
 pub use linux::LinuxProbe;
+pub use service::{
+    OwnerDetails, ProjectFile, ServiceCategory, ServiceInfo, identify_service,
+    inspect_owner_details,
+};
 #[cfg(not(target_os = "linux"))]
 pub use unsupported::LinuxProbe;
 

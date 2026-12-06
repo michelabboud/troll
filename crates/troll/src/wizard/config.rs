@@ -81,6 +81,12 @@ pub(super) fn render(home: &Path, config: &Config, port: Option<u16>) -> Result<
             .collect::<Result<Vec<_>, _>>()?;
         text.push_str(&format!("third_party = [{}]\n", values.join(", ")));
     }
+    if !config.pools.is_empty() {
+        text.push_str("\n[pools]\n");
+        for (name, range) in &config.pools {
+            text.push_str(&format!("{name} = [{}, {}]\n", range.start(), range.end()));
+        }
+    }
     Ok(text)
 }
 

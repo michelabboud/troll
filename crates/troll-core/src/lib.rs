@@ -6,6 +6,7 @@ mod drift;
 mod duration;
 mod edit;
 mod error;
+mod history;
 mod lease;
 pub mod legacy;
 mod model;
@@ -25,6 +26,10 @@ pub use drift::{DRIFT_EXPIRY_WINDOW, DriftCounts, DriftReport, SilentEntry, drif
 pub use duration::{ParseDurationError, parse_duration};
 pub use edit::{PermanentChanges, edit_lease, edit_permanent};
 pub use error::{OperationError, Refused, StoreError, UpdateError};
+pub use history::{
+    HISTORY_RETENTION, HISTORY_RETENTION_DAYS, HISTORY_SCHEMA_VERSION, HistoryEntry, HistoryKind,
+    HistoryReason, Restored, list_history, restore_history, show_history,
+};
 pub use lease::{
     DEFAULT_APP_RANGE, DEFAULT_LEASE_DURATION, DEFAULT_LEASE_MAX, DEFAULT_LEASE_RANGE, LeaseGroup,
     LeaseGroupRequest, LeaseRequest, LeaseState, Policy, PolicyError, lease, lease_group,

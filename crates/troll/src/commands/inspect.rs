@@ -4,18 +4,24 @@ use std::{
     net::IpAddr,
 };
 
+use serde::Serialize;
 use time::OffsetDateTime;
 use troll_core::{
-    Clock, ListenerCheck, ProbeError, Registry, Role, SystemClock, binds_overlap, lease_state,
+    Clock, HistoryEntry, ListenerCheck, ProbeError, Registry, Role, SystemClock, Zone,
+    binds_overlap, drift, lease_state, list_history,
 };
-use troll_probe::{Kind, LinuxProbe, Listener, ListenerProbe};
+use troll_probe::{
+    Kind, LinuxProbe, Listener, ListenerProbe, Owner, OwnerDetails, identify_service,
+};
 
 use crate::{
     error::CliError,
     output::{
-        self, CheckOutput, LeaseRow, ListOutput, ListenerOutput, PermanentRow, SCHEMA, TaggedLease,
-        TaggedPermanent,
+        self, AppEntries, AppListOutput, CheckOutput, DriftOutput, LeaseRow, ListOutput,
+        ListenerOutput, PermanentRow, SCHEMA, ServiceInfoOutput, TaggedLease, TaggedPermanent,
+        ZoneListOutput,
     },
+    style::{Cell, Style, Table},
 };
 
 use super::Context;
@@ -37,13 +43,30 @@ pub(super) fn observe(
     }
     listeners.sort_by_key(|listener| (listener.port, listener.addr, listener.inode));
     let classifier = context.classifier(probe)?;
+    let live_service_pid = live_troll_service_pid(probe);
     Ok(listeners
         .into_iter()
         .map(|listener| {
-            let classification = classifier.classify(&listener);
+            let mut classification = classifier.classify(&listener);
+            if classification.kind == Kind::Unknown
+                && live_service_pid
+                    .is_some_and(|pid| listener.owners.iter().any(|owner| owner.pid == pid))
+            {
+                classification.kind = Kind::Ours;
+                classification.project = Some("troll".into());
+            }
             ListenerOutput::new(listener, classification)
         })
         .collect())
+}
+
+fn live_troll_service_pid(probe: &LinuxProbe) -> Option<u32> {
+    let state_dir = crate::platform::state_home().ok()?;
+    let status =
+        crate::serve::status::ServiceStatus::read(&state_dir.join(crate::serve::status::FILE_NAME))
+            .ok()
+            .flatten()?;
+    status.live_port(probe).ok().flatten().map(|_| status.pid())
 }
 
 fn build_check(context: &Context, port: u16) -> Result<CheckOutput, CliError> {
@@ -76,20 +99,37 @@ fn build_check(context: &Context, port: u16) -> Result<CheckOutput, CliError> {
     })
 }
 
-pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliError> {
+pub(super) fn check(
+    context: &Context,
+    port: u16,
+    json: bool,
+    style: Style,
+) -> Result<(), CliError> {
     let result = build_tagged_check(context, port)?;
     let verdict = result.verdict;
     output::write(json, &result, |out| {
-        writeln!(out, "Port {port} is {verdict}.")?;
+        if style.is_human() {
+            writeln!(
+                out,
+                "Port {} is {}.",
+                style.accent(&port.to_string()),
+                style.status_text(verdict)
+            )?;
+        } else {
+            writeln!(out, "Port {port} is {verdict}.")?;
+        }
         for claim in &result.permanent {
             let entry = &claim.entry;
             writeln!(
                 out,
-                "  Claim on {} for {} ({})  tag {}",
-                entry.bind, entry.project, entry.service, claim.tag
+                "  Claim on {} for {} ({})  {}",
+                style.dim(&entry.bind.to_string()),
+                style.accent(&visible_text(&entry.project)),
+                visible_text(&entry.service),
+                style.dim(&format!("tag {}", claim.tag))
             )?;
             if let Some(link) = &claim.link {
-                writeln!(out, "    {link}")?;
+                writeln!(out, "    {}", style.accent(link))?;
             }
         }
         for lease in &result.lease {
@@ -97,23 +137,43 @@ pub(super) fn check(context: &Context, port: u16, json: bool) -> Result<(), CliE
             let expiry = output::timestamp(entry.expires_at)?;
             writeln!(
                 out,
-                "  Lease on {} for {} until {expiry}  tag {}",
-                entry.bind, entry.project, lease.tag
+                "  Lease on {} for {} until {}  {}",
+                style.dim(&entry.bind.to_string()),
+                style.accent(&visible_text(&entry.project)),
+                expiry,
+                style.dim(&format!("tag {}", lease.tag))
             )?;
         }
         if !result.listeners.is_empty() {
-            writeln!(out, "Listeners\n{HEADINGS}")?;
-        }
-        for listener in &result.listeners {
-            write_row(
-                out,
-                listener.port,
-                listener.bind,
-                listener.project.as_deref(),
-                std::slice::from_ref(listener),
-                "listening",
-                None,
-            )?;
+            if style.is_human() {
+                writeln!(out, "{}", style.heading("Listeners"))?;
+                let mut table = Table::new(&["PORT", "BIND", "STATUS", "PROJECT", "KIND", "OWNER"]);
+                for listener in &result.listeners {
+                    table.row(styled_row_cells(
+                        style,
+                        listener.port,
+                        listener.bind,
+                        listener.project.as_deref(),
+                        std::slice::from_ref(listener),
+                        "listening",
+                        None,
+                    )?);
+                }
+                write!(out, "{}", table.render(style, ""))?;
+            } else {
+                writeln!(out, "Listeners\n{HEADINGS}")?;
+                for listener in &result.listeners {
+                    write_row(
+                        out,
+                        listener.port,
+                        listener.bind,
+                        listener.project.as_deref(),
+                        std::slice::from_ref(listener),
+                        "listening",
+                        None,
+                    )?;
+                }
+            }
         }
         Ok(())
     })
@@ -139,9 +199,391 @@ pub(super) fn list(
     kind: Option<Kind>,
     role: Option<Role>,
     json: bool,
+    style: Style,
 ) -> Result<(), CliError> {
     let result = build_list(context, kind, role)?;
-    output::write(json, &result, |out| write_list(out, &result))
+    output::write(json, &result, |out| write_list(out, &result, style))
+}
+
+#[derive(Serialize)]
+pub(crate) struct SnapshotOutput {
+    pub schema: u32,
+    pub ports: ListOutput,
+    pub drift: DriftOutput,
+    pub apps: AppListOutput,
+    pub zones: ZoneListOutput,
+}
+
+/// Capture ports, drift, apps, and zones from one registry load and one listener scan.
+pub(crate) fn build_snapshot(context: &Context) -> Result<SnapshotOutput, CliError> {
+    let probe = context.probe()?;
+    let registry = context.store.load()?;
+    let scan = probe.report()?;
+    let observed_listeners = observe(context, probe, scan.listeners, None)?;
+    let now = SystemClock.now();
+
+    let pairs: Vec<_> = observed_listeners
+        .iter()
+        .map(|s| (s.port, s.bind))
+        .collect();
+    let drift_report = drift(&registry, &pairs, now);
+    let unclaimed: Vec<_> = observed_listeners
+        .iter()
+        .filter(|s| drift_report.listening_unclaimed.contains(&(s.port, s.bind)))
+        .cloned()
+        .collect();
+    let mut drift_counts = drift_report.counts();
+    drift_counts.listening_unclaimed = unclaimed.len();
+    let drift_out = DriftOutput {
+        schema: SCHEMA,
+        complete: scan.skipped_rows == 0,
+        skipped_rows: scan.skipped_rows,
+        listening_unclaimed: unclaimed,
+        claimed_silent: drift_report
+            .claimed_silent
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        leases_expiring: drift_report
+            .leases_expiring
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        zone_conflicts: drift_report.zone_conflicts,
+        counts: drift_counts,
+    };
+
+    let apps_out = AppListOutput {
+        schema: SCHEMA,
+        apps: registry
+            .apps()
+            .into_iter()
+            .map(|(app, entries)| {
+                let tagged: Vec<TaggedPermanent> =
+                    entries.into_iter().cloned().map(Into::into).collect();
+                let tag = Some(Registry::app_tag(tagged.iter().map(|c| c.tag.as_str())));
+                AppEntries {
+                    app: app.to_owned(),
+                    tag,
+                    entries: tagged,
+                }
+            })
+            .collect(),
+    };
+
+    let zone_conflicts_list = registry
+        .zone
+        .iter()
+        .flat_map(|zone| zone.conflicts(&registry))
+        .collect();
+    let zones_out = ZoneListOutput {
+        schema: SCHEMA,
+        conflicts: zone_conflicts_list,
+        conflict_count: registry.zone_conflicts().len(),
+        zones: registry.zone.clone(),
+    };
+
+    let ports_out = assemble_list(
+        registry,
+        observed_listeners,
+        scan.unparsed_listening_ports,
+        scan.unreadable_rows,
+        scan.skipped_rows,
+        probe,
+        now,
+        None,
+        None,
+    );
+
+    Ok(SnapshotOutput {
+        schema: SCHEMA,
+        ports: ports_out,
+        drift: drift_out,
+        apps: apps_out,
+        zones: zones_out,
+    })
+}
+
+#[derive(Serialize)]
+pub(crate) struct ExplainLeaseOutput {
+    #[serde(flatten)]
+    pub lease: TaggedLease,
+    pub state: &'static str,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ExplainOutput {
+    pub schema: u32,
+    pub port: u16,
+    pub verdict: &'static str,
+    pub permanent: Vec<TaggedPermanent>,
+    pub lease: Vec<ExplainLeaseOutput>,
+    pub listeners: Vec<ListenerOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone: Option<Zone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_info: Option<ServiceInfoOutput>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_history: Vec<HistoryEntry>,
+    pub next_step: String,
+}
+
+pub(crate) fn build_explain(context: &Context, port: u16) -> Result<ExplainOutput, CliError> {
+    let probe = context.probe()?;
+    let registry = context.store.load()?;
+    let scan = probe.report()?;
+    let listeners = observe(context, probe, scan.listeners, Some(port))?;
+    let now = SystemClock.now();
+    let observed = ListenersByPort::new(
+        listeners.clone(),
+        scan.unparsed_listening_ports.clone(),
+        scan.unreadable_rows,
+    );
+
+    let mut permanent: Vec<_> = registry
+        .permanent
+        .iter()
+        .filter(|e| e.port == port)
+        .cloned()
+        .collect();
+    permanent.sort_by_key(|e| e.bind);
+    let mut leases: Vec<_> = registry
+        .lease
+        .iter()
+        .filter(|e| e.port == port)
+        .cloned()
+        .collect();
+    leases.sort_by_key(|e| e.bind);
+
+    let verdict = if !listeners.is_empty()
+        || scan.unparsed_listening_ports.contains(&port)
+        || (scan.skipped_rows != 0 && probe.is_listening(port)?)
+    {
+        "in use"
+    } else if !permanent.is_empty() || !leases.is_empty() {
+        "claimed"
+    } else {
+        "free"
+    };
+
+    let zone = registry
+        .zone
+        .iter()
+        .find(|zone| zone.contains(port))
+        .cloned();
+
+    let service_info = if let Some(first) = permanent.first() {
+        identify_row_service(
+            port,
+            &listeners,
+            Some(first.service.as_str()),
+            first.component.as_deref(),
+            first.container.as_deref(),
+            first.web.is_some(),
+        )
+    } else if let Some(first) = leases.first() {
+        identify_row_service(
+            port,
+            &listeners,
+            Some(first.purpose.as_str()),
+            first.component.as_deref(),
+            None,
+            false,
+        )
+    } else {
+        listeners
+            .iter()
+            .find_map(|listener| listener.service_info.clone())
+    };
+
+    let recent_history: Vec<HistoryEntry> = list_history(&context.store, &SystemClock)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| {
+            entry.permanent.iter().any(|p| p.port == port)
+                || entry.lease.iter().any(|l| l.port == port)
+        })
+        .collect();
+
+    let tagged_leases: Vec<ExplainLeaseOutput> = leases
+        .into_iter()
+        .map(|entry| {
+            let state = output::lease_state_name(lease_state(&entry, &observed, probe, now));
+            ExplainLeaseOutput {
+                lease: entry.into(),
+                state,
+            }
+        })
+        .collect();
+
+    let next_step = if let Some(zone) = zone.as_ref().filter(|zone| zone.enabled) {
+        format!(
+            "Port {port} is blocked by enabled red zone {:?}; choose another port or disable the zone.",
+            zone.label
+        )
+    } else if verdict == "in use" && permanent.is_empty() && tagged_leases.is_empty() {
+        format!(
+            "Port {port} is listening without a claim; register it with `troll claim {port} --project <P> --service <S>` or choose another port."
+        )
+    } else if let Some(lease) = tagged_leases.first() {
+        match lease.state {
+            "reclaimable" => {
+                "Lease is reclaimable and silent; run `troll sweep` to reclaim it.".into()
+            }
+            "overdue" => {
+                "Lease is overdue while a process still listens; leave the process running or coordinate with its owner before releasing.".into()
+            }
+            _ => format!(
+                "Port {port} is actively leased by {:?} until {}; pick a different port or renew with its leased_at.",
+                lease.lease.entry.holder,
+                output::timestamp(lease.lease.entry.expires_at)?
+            ),
+        }
+    } else if let Some(claim) = permanent.first() {
+        if verdict == "claimed" {
+            format!(
+                "Port {port} is permanently claimed by {:?} and currently silent; edit in place with `troll edit {port}` if needed.",
+                claim.project
+            )
+        } else {
+            format!(
+                "Port {port} is permanently claimed by {:?} and listening.",
+                claim.project
+            )
+        }
+    } else if let Some(prev) = recent_history.first() {
+        format!(
+            "Port {port} is free (previously used by {:?}); restore with `troll history restore {}` or claim fresh.",
+            prev.project, prev.id
+        )
+    } else {
+        format!(
+            "Port {port} is free; claim it with `troll claim {port} --project <P> --service <S>` or let `troll lease` pick from the lease range."
+        )
+    };
+
+    Ok(ExplainOutput {
+        schema: SCHEMA,
+        port,
+        verdict,
+        permanent: permanent.into_iter().map(Into::into).collect(),
+        lease: tagged_leases,
+        listeners,
+        zone,
+        service_info,
+        recent_history,
+        next_step,
+    })
+}
+
+pub(super) fn explain(
+    context: &Context,
+    port: u16,
+    json: bool,
+    style: Style,
+) -> Result<(), CliError> {
+    let result = build_explain(context, port)?;
+    output::write(json, &result, |out| {
+        if style.is_human() {
+            writeln!(
+                out,
+                "Port {} is {}.",
+                style.accent(&port.to_string()),
+                style.status_text(result.verdict)
+            )?;
+        } else {
+            writeln!(out, "Port {port} is {}.", result.verdict)?;
+        }
+        if let Some(svc) = &result.service_info {
+            let label = svc.name.as_deref().unwrap_or(svc.category);
+            writeln!(
+                out,
+                "  Service: {} ({}, web: {}, via {})",
+                visible_text(label),
+                svc.category,
+                if svc.is_web { "yes" } else { "no" },
+                svc.detected_by
+            )?;
+        }
+        if let Some(zone) = &result.zone {
+            write!(out, "  Red zone: {}", visible_text(&zone.label))?;
+            if let Some(reason) = &zone.reason {
+                write!(out, " — {}", visible_text(reason))?;
+            }
+            writeln!(out)?;
+        }
+        for claim in &result.permanent {
+            let entry = &claim.entry;
+            writeln!(
+                out,
+                "  Claim: {} ({}) on {}  tag {}",
+                visible_text(&entry.project),
+                visible_text(&entry.service),
+                entry.bind,
+                claim.tag
+            )?;
+            if let Some(link) = &claim.link {
+                writeln!(out, "    Link: {link}")?;
+            }
+        }
+        for lease in &result.lease {
+            let entry = &lease.lease.entry;
+            writeln!(
+                out,
+                "  Lease: {} ({}) on {} [{}] until {}  tag {}",
+                visible_text(&entry.project),
+                visible_text(&entry.purpose),
+                entry.bind,
+                lease.state,
+                output::timestamp(entry.expires_at)?,
+                lease.lease.tag
+            )?;
+        }
+        for listener in &result.listeners {
+            writeln!(
+                out,
+                "  Listener: {}:{} ({})",
+                listener.bind,
+                listener.port,
+                output::kind_name(listener.kind)
+            )?;
+            for owner in &listener.owners {
+                writeln!(
+                    out,
+                    "    PID {} ({})",
+                    owner.pid,
+                    visible_text(owner.name.as_deref().unwrap_or("unknown"))
+                )?;
+                if let Some(exe) = &owner.exe {
+                    writeln!(out, "      exe: {}", visible_text(exe))?;
+                }
+                if let Some(cwd) = &owner.cwd {
+                    writeln!(out, "      cwd: {}", visible_text(cwd))?;
+                }
+                if let Some(unit) = &owner.unit {
+                    writeln!(out, "      unit: {}", visible_text(unit))?;
+                }
+                if !owner.files.is_empty() {
+                    let names: Vec<_> = owner.files.iter().map(|f| f.name.as_str()).collect();
+                    writeln!(out, "      files: {}", names.join(", "))?;
+                }
+            }
+        }
+        if !result.recent_history.is_empty() {
+            writeln!(out, "  Recent history (30d):")?;
+            for entry in &result.recent_history {
+                writeln!(
+                    out,
+                    "    {}  {}  removed {}",
+                    style.accent(&entry.id),
+                    visible_text(&entry.project),
+                    output::timestamp(entry.removed_at)?
+                )?;
+            }
+        }
+        writeln!(out, "  Next: {}", result.next_step)?;
+        Ok(())
+    })
 }
 
 pub(crate) fn build_list(
@@ -150,13 +592,35 @@ pub(crate) fn build_list(
     role: Option<Role>,
 ) -> Result<ListOutput, CliError> {
     let probe = context.probe()?;
-    let mut registry = context.store.load()?;
+    let registry = context.store.load()?;
     let scan = probe.report()?;
-    let mut observed = ListenersByPort::new(
-        observe(context, probe, scan.listeners, None)?,
+    let observed = observe(context, probe, scan.listeners, None)?;
+    Ok(assemble_list(
+        registry,
+        observed,
         scan.unparsed_listening_ports,
         scan.unreadable_rows,
-    );
+        scan.skipped_rows,
+        probe,
+        SystemClock.now(),
+        kind,
+        role,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assemble_list(
+    mut registry: Registry,
+    listeners: Vec<ListenerOutput>,
+    unparsed_listening_ports: Vec<u16>,
+    unreadable_rows: usize,
+    skipped_rows: usize,
+    probe: &LinuxProbe,
+    now: OffsetDateTime,
+    kind: Option<Kind>,
+    role: Option<Role>,
+) -> ListOutput {
+    let mut observed = ListenersByPort::new(listeners, unparsed_listening_ports, unreadable_rows);
     registry
         .permanent
         .sort_by_key(|entry| (entry.port, entry.bind));
@@ -164,8 +628,8 @@ pub(crate) fn build_list(
 
     let mut result = ListOutput {
         schema: SCHEMA,
-        complete: scan.skipped_rows == 0,
-        skipped_rows: scan.skipped_rows,
+        complete: skipped_rows == 0,
+        skipped_rows,
         services: Vec::new(),
         apps: Vec::new(),
         leases: Vec::new(),
@@ -180,10 +644,19 @@ pub(crate) fn build_list(
             Role::Service => &mut result.services,
             Role::App => &mut result.apps,
         };
+        let service_info = identify_row_service(
+            entry.port,
+            &listeners,
+            Some(entry.service.as_str()),
+            entry.component.as_deref(),
+            entry.container.as_deref(),
+            entry.web.is_some(),
+        );
         section.push(PermanentRow {
             status: observed.bind_status(entry.port, &listeners),
             claim: entry.into(),
             listeners,
+            service_info,
         });
     }
     if role.is_none() {
@@ -202,13 +675,20 @@ pub(crate) fn build_list(
             .map(|(group, tags)| (group, Registry::group_tag(tags.into_iter())))
             .collect();
 
-        let now = SystemClock.now();
         for entry in registry.lease {
             let listeners = observed.attach(entry.port, entry.bind, kind);
             if kind.is_some() && listeners.is_empty() {
                 continue;
             }
             let state = lease_state(&entry, &observed, probe, now);
+            let service_info = identify_row_service(
+                entry.port,
+                &listeners,
+                Some(entry.purpose.as_str()),
+                entry.component.as_deref(),
+                None,
+                false,
+            );
             result.leases.push(LeaseRow {
                 group_tag: entry
                     .group
@@ -219,11 +699,68 @@ pub(crate) fn build_list(
                 status: observed.bind_status(entry.port, &listeners),
                 lease: entry.into(),
                 listeners,
+                service_info,
             });
         }
         result.unregistered = observed.into_unregistered(kind);
     }
-    Ok(result)
+    result
+}
+
+fn identify_row_service(
+    port: u16,
+    listeners: &[ListenerOutput],
+    registry_service: Option<&str>,
+    registry_component: Option<&str>,
+    registry_container: Option<&str>,
+    has_web: bool,
+) -> Option<ServiceInfoOutput> {
+    if !has_web
+        && let Some(detected) = listeners
+            .iter()
+            .find_map(|listener| listener.service_info.clone())
+    {
+        return Some(detected);
+    }
+    let owners: Vec<Owner> = listeners
+        .iter()
+        .flat_map(|listener| listener.owners.iter())
+        .map(|owner| Owner {
+            pid: owner.pid,
+            name: owner.name.clone(),
+            exe: owner.exe.as_deref().map(std::path::PathBuf::from),
+            cwd: owner.cwd.as_deref().map(std::path::PathBuf::from),
+            uid: owner.uid,
+        })
+        .collect();
+    let details: Vec<OwnerDetails> = listeners
+        .iter()
+        .flat_map(|listener| listener.owners.iter())
+        .map(|owner| OwnerDetails {
+            project_root: owner.project_root.as_deref().map(std::path::PathBuf::from),
+            unit: owner.unit.clone(),
+            package_name: owner.package_name.clone(),
+            frameworks: Vec::new(),
+            files: owner
+                .files
+                .iter()
+                .map(|file| troll_probe::ProjectFile {
+                    name: file.name.clone(),
+                    path: std::path::PathBuf::from(&file.path),
+                    kind: file.kind,
+                })
+                .collect(),
+        })
+        .collect();
+    ServiceInfoOutput::from_info(identify_service(
+        port,
+        &owners,
+        &details,
+        registry_service,
+        registry_component,
+        registry_container,
+        has_web,
+    ))
 }
 
 struct Observation {
@@ -317,8 +854,11 @@ impl ListenerCheck for ListenersByPort {
 
 const HEADINGS: &str = "PORT   BIND             STATUS     PROJECT           KIND          OWNER";
 
-fn write_list(out: &mut dyn Write, result: &ListOutput) -> Result<(), CliError> {
+fn write_list(out: &mut dyn Write, result: &ListOutput, style: Style) -> Result<(), CliError> {
     output::write_listener_scan_warning(out, result.skipped_rows)?;
+    if style.is_human() {
+        return write_list_human(out, result, style);
+    }
     for (title, rows) in [("Services", &result.services), ("Apps", &result.apps)] {
         writeln!(out, "{title}\n{HEADINGS}")?;
         for row in rows {
@@ -370,6 +910,138 @@ fn write_list(out: &mut dyn Write, result: &ListOutput) -> Result<(), CliError> 
     Ok(())
 }
 
+fn write_list_human(
+    out: &mut dyn Write,
+    result: &ListOutput,
+    style: Style,
+) -> Result<(), CliError> {
+    for (title, rows) in [("Services", &result.services), ("Apps", &result.apps)] {
+        writeln!(out, "{}", style.heading(title))?;
+        let mut table = Table::new(&[
+            "PORT",
+            "BIND",
+            "STATUS",
+            "PROJECT",
+            "KIND",
+            "OWNER",
+            "TAG / LINK",
+        ]);
+        for row in rows {
+            let entry = &row.claim.entry;
+            let mut cells = styled_row_cells(
+                style,
+                entry.port,
+                entry.bind,
+                Some(&entry.project),
+                &row.listeners,
+                row.status,
+                None,
+            )?;
+            let meta = match &row.claim.link {
+                Some(link) => format!("{}  {}", style.dim(&row.claim.tag), style.accent(link)),
+                None => style.dim(&row.claim.tag),
+            };
+            cells.push(Cell::plain(meta));
+            table.row(cells);
+        }
+        writeln!(out, "{}", table.render(style, ""))?;
+    }
+
+    writeln!(out, "{}", style.heading("Leases"))?;
+    let mut leases = Table::new(&[
+        "PORT",
+        "BIND",
+        "STATUS",
+        "PROJECT",
+        "KIND",
+        "OWNER",
+        "STATE / EXPIRES AT",
+    ]);
+    for row in &result.leases {
+        let entry = &row.lease.entry;
+        leases.row(styled_row_cells(
+            style,
+            entry.port,
+            entry.bind,
+            Some(&entry.project),
+            &row.listeners,
+            row.status,
+            Some((row.state, entry.expires_at)),
+        )?);
+    }
+    writeln!(out, "{}", leases.render(style, ""))?;
+
+    writeln!(out, "{}", style.heading("Unregistered"))?;
+    let mut unreg = Table::new(&["PORT", "BIND", "STATUS", "PROJECT", "KIND", "OWNER"]);
+    for listener in &result.unregistered {
+        unreg.row(styled_row_cells(
+            style,
+            listener.port,
+            listener.bind,
+            listener.project.as_deref(),
+            std::slice::from_ref(listener),
+            "listening",
+            None,
+        )?);
+    }
+    write!(out, "{}", unreg.render(style, ""))?;
+    Ok(())
+}
+
+fn styled_row_cells(
+    style: Style,
+    port: u16,
+    bind: IpAddr,
+    project: Option<&str>,
+    listeners: &[ListenerOutput],
+    status: &str,
+    lease: Option<(&str, OffsetDateTime)>,
+) -> Result<Vec<Cell>, CliError> {
+    let kinds: BTreeSet<_> = listeners
+        .iter()
+        .map(|listener| output::kind_name(listener.kind))
+        .collect();
+    let kind = if kinds.is_empty() {
+        "unknown".to_owned()
+    } else {
+        kinds.into_iter().collect::<Vec<_>>().join(", ")
+    };
+    let owners: BTreeSet<_> = listeners
+        .iter()
+        .flat_map(|listener| listener.owners.iter())
+        .map(|owner| (owner.pid, owner.name.as_deref()))
+        .collect();
+    let owner = if owners.is_empty() {
+        "-".to_owned()
+    } else {
+        owners
+            .into_iter()
+            .map(|(pid, name)| format!("{pid} ({})", visible_text(name.unwrap_or("?"))))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let port_text = port.to_string();
+    let bind_text = bind.to_string();
+    let project_text = visible_text(project.unwrap_or("-"));
+    let mut cells = vec![
+        Cell::styled(&port_text, style.accent(&port_text)),
+        Cell::styled(&bind_text, style.dim(&bind_text)),
+        style.status_cell(status),
+        Cell::plain(project_text),
+        Cell::styled(&kind, style.dim(&kind)),
+        Cell::plain(owner),
+    ];
+    if let Some((state, expires_at)) = lease {
+        let expiry = output::timestamp(expires_at)?;
+        let state_text = style.status_text(state);
+        cells.push(Cell::plain(format!(
+            "{state_text} / {}",
+            style.dim(&expiry)
+        )));
+    }
+    Ok(cells)
+}
+
 fn write_row(
     out: &mut dyn Write,
     port: u16,
@@ -416,15 +1088,7 @@ fn write_row(
 }
 
 fn visible_text(text: &str) -> String {
-    let mut visible = String::with_capacity(text.len());
-    for character in text.chars() {
-        if character.is_control() {
-            visible.extend(character.escape_default());
-        } else {
-            visible.push(character);
-        }
-    }
-    visible
+    crate::style::display(text)
 }
 
 #[cfg(test)]
@@ -461,6 +1125,7 @@ mod tests {
                 project: Some("socket-project".into()),
                 kind: Kind::Ours,
                 owners: Vec::new(),
+                service_info: None,
             }],
             Vec::new(),
             0,
@@ -481,6 +1146,7 @@ mod tests {
                 project: None,
                 kind: Kind::System,
                 owners: Vec::new(),
+                service_info: None,
             }],
             Vec::new(),
             0,

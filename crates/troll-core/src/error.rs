@@ -84,6 +84,12 @@ pub enum Refused {
     StaleGroup {
         group: String,
     },
+    HistoryNotFound {
+        id: String,
+    },
+    PoolNotFound {
+        pool: String,
+    },
 }
 
 impl fmt::Display for Refused {
@@ -139,6 +145,15 @@ impl fmt::Display for Refused {
             ),
             Self::GroupNotFound { group } => write!(f, "no leases match group {group:?}"),
             Self::StaleGroup { group } => write!(f, "entry tag for lease group {group:?} is stale"),
+            Self::HistoryNotFound { id } => {
+                write!(
+                    f,
+                    "no active history entry matches {id:?} (entries expire after 30 days)"
+                )
+            }
+            Self::PoolNotFound { pool } => {
+                write!(f, "no configured lease pool matches {pool:?}")
+            }
         }
     }
 }

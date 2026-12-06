@@ -669,7 +669,7 @@ class LiveConcurrencyTests(LiveMutationCase):
             self.assertEqual(refused.status, 412)
             self.assertEqual(self.troll.registry_bytes(), replaced)
             await expect(dialog.locator("#dialog-status")).to_have_text(
-                "The target is gone. Your draft is still in the form.")
+                "The target is gone.")
             await expect(dialog.get_by_role("button", name="Release lease", exact=True)).to_be_disabled()
             await dialog.get_by_role("button", name="Cancel", exact=True).click()
             current = self.lease(port)
@@ -702,7 +702,7 @@ class LiveConcurrencyTests(LiveMutationCase):
             self.assertEqual(self.troll.registry_bytes(), replaced)
             await expect(dialog.locator("#dialog-error")).to_have_text(f"the lease on port {port} has changed")
             await expect(dialog.locator("#dialog-status")).to_have_text(
-                "The target is gone. Your draft is still in the form.")
+                "The target is gone.")
             await expect(dialog.get_by_role("button", name="Renew lease", exact=True)).to_be_disabled()
             await dialog.get_by_role("button", name="Cancel", exact=True).click()
             self.assertEqual(len(writes), 1)

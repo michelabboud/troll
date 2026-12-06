@@ -38,7 +38,7 @@ and the field to clear with `troll check PORT --json`, then supply its reviewed 
 
 ## lease
 
-`troll lease --project P --purpose S [--for DURATION] [--pid N] [--bind ADDRESS] [--group a,b,...] [--json]` reserves an available port. For a single lease, human output is the port and newline, and JSON returns the lease. Bind defaults to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. The optional PID informs lease state; it is not signalled.
+`troll lease --project P --purpose S [--for DURATION] [--pid N] [--bind ADDRESS] [--pool NAME] [--group a,b,...] [--json]` reserves an available port. For a single lease, human output is the port and newline, and JSON returns the lease. Bind defaults to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. Pass `--pool NAME` to allocate within a named sub-range defined under `[pools]` in `config.toml`. The optional PID informs lease state; it is not signalled.
 
 Keep the `leased_at` from your own `troll lease --json` or MCP lease reply for renew or release. A port lookup shows the current lease, which may belong to someone else. If you no longer have your lease's timestamp, let it expire without renewing or releasing it.
 
@@ -56,13 +56,17 @@ With `--group`, troll acquires one port per component in one update. Human outpu
 
 `troll release <port> [--force-shared] [--leased-at <RFC 3339> | --if-tag TAG] [--json]` removes a claim or lease and leaves any process on the port running. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
 
+## history
+
+`troll history [list | show <ID> | restore <ID>] [--json]` inspects and restores apps, permanent claims, components, leases, and lease groups removed within the last 30 days. Removed entries are written to `history.toml` under `registry.lock` and pruned automatically after 30 days. `troll history restore <ID>` restores all ports of the entry atomically under the lock after checking that every port is free and outside enabled red zones.
+
 For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease. CLI release searches both tiers by default. To release a permanent claim you manage, first confirm the claim and its dependents with `troll check PORT --json` and pass its current tag with `--if-tag`. Review any dependent projects before adding `--force-shared`. Any process on the port keeps running.
 
 Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` with the ID from your stack's lease reply to act on the whole group under the original holder. Compare the group's current members in `troll list --json` with your own stack before acting. Group release leaves every process running. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
 
 ## with
 
-`troll with [--project P] [--purpose S] [--group a,b,...] [--json] -- <command...>` leases an available port before starting the command and makes the port available to it as `PORT` and `TROLL_PORT`. The child inherits all three standard streams. troll sends its diagnostics to standard error, as one JSON object per line when `--json` is set. The JSON guide describes the [lifecycle events](guides/json-output.md#with).
+`troll with [--project P] [--purpose S] [--for DURATION] [--heartbeat] [--group a,b,...] [--json] -- <command...>` leases an available port before starting the command and makes the port available to it as `PORT` and `TROLL_PORT`. The child inherits all three standard streams. troll sends its diagnostics to standard error, as one JSON object per line when `--json` is set. The JSON guide describes the [lifecycle events](guides/json-output.md#with). Pass `--heartbeat` to renew the lease periodically while the child runs; renewals never extend past `lease_max` from the original lease start time.
 
 Use `troll with --group frontend,backend -- your-dev-stack` for a temporary stack. It exports one variable per component, such as `PORT_FRONTEND` and `PORT_BACKEND`, plus `TROLL_GROUP`. When the child exits, Troll attempts to release the leases that invocation acquired.
 
@@ -75,6 +79,10 @@ A release failure prints the original lease's port, bind, holder, holder PID and
 ## check
 
 `troll check <port> [--json]` reports claims, leases and observed listeners. The verdict is `free`, `claimed`, or `in use`. Human output describes the verdict and entries, and JSON contains the verdict and arrays. Each entry reports its tag. Eligible permanent claims also include a local `link` in JSON and human output. All three verdicts exit 0. A partially readable listener may establish `in use` with no listener details. If unreadable rows prevent a verdict for a port with no known listener, the command reports `Probe` and exits 1.
+
+## explain
+
+`troll explain <port> [--json]` combines registry state, live listeners, detected service identity, process files, matching red zones, 30-day removal history for that port, and a recommended next step into one view. It exits 0 for free, claimed, and in-use ports.
 
 ## list
 
@@ -305,6 +313,7 @@ The optional configuration is `$XDG_CONFIG_HOME/troll/config.toml` when `XDG_CON
 | `sweep_interval` | `1h`, maximum `7d`. Interval between automatic sweeps. |
 | `project_roots` | `$HOME/projects` when `HOME` is set. |
 | `third_party` | `docker-proxy`, `com.docker.*`, `wslrelay`, `qemu-system-*`, `adb`. |
+| `[pools]` | Optional table mapping pool names (`a-z`, `0-9`, `-`, `_`) to inclusive `[start, end]` ranges inside `lease_range`. |
 
 If `app_range` is omitted and the default overlaps `lease_range`, troll uses the largest free span of at least 1,000 ports from port 1024 upward, outside the lease range and any known operating-system ephemeral range. Ties go to the lowest span. It reports the selected range on standard error and in `troll doctor`. If no span qualifies, set a disjoint `app_range` explicitly. An explicit range can include ports below 1024 if it passes the overlap checks. An explicit overlapping `app_range` is a startup error. Interactive `troll init` lets you repair the configuration.
 

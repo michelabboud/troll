@@ -19,6 +19,7 @@ mod output;
 mod platform;
 mod serve;
 mod setup;
+mod style;
 mod wizard;
 
 #[cfg(test)]
@@ -81,8 +82,13 @@ fn main() -> ExitCode {
         };
     }
 
+    let color = if cli.no_color {
+        cli::Color::Never
+    } else {
+        cli.color.unwrap_or(cli::Color::Auto)
+    };
     if let Some(command) = cli.command {
-        return match commands::run(command, json, cli.color.unwrap_or(cli::Color::Auto)) {
+        return match commands::run(command, json, color) {
             Ok(0) => ExitCode::SUCCESS,
             Ok(code) => std::process::exit(code),
             Err(error) if with => error.report_for_with(json),
@@ -96,11 +102,7 @@ fn main() -> ExitCode {
     } else if cli.llm_guide {
         help::guide(cli.full).map_err(CliError::Output)
     } else {
-        help::print(
-            false,
-            platform::use_color(cli.color.unwrap_or(cli::Color::Auto)),
-        )
-        .map_err(CliError::Output)
+        help::print(false, platform::use_color(color)).map_err(CliError::Output)
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

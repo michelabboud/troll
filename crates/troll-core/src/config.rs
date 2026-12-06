@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fmt,
     ops::RangeInclusive,
     path::{Path, PathBuf},
@@ -8,7 +9,7 @@ use std::{
 use serde::Deserialize;
 use time::SignedDuration;
 
-use crate::{DEFAULT_APP_RANGE, ParseDurationError, Policy, PolicyError, parse_duration};
+use crate::{DEFAULT_APP_RANGE, ParseDurationError, Policy, PolicyError, Refused, parse_duration};
 
 pub const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 const MAX_SWEEP_INTERVAL: SignedDuration = SignedDuration::days(7);
@@ -29,6 +30,8 @@ pub struct Config {
     pub third_party: Option<Vec<String>>,
     pub service_port: Option<u16>,
     pub sweep_interval: Duration,
+    /// Optional named sub-ranges inside `policy.lease_range` (for example `db`, `cache`).
+    pub pools: BTreeMap<String, RangeInclusive<u16>>,
 }
 
 #[derive(Debug)]
@@ -53,6 +56,10 @@ pub enum ConfigError {
         lease: RangeInclusive<u16>,
         ephemeral: Option<RangeInclusive<u16>>,
         suggestion: Option<RangeInclusive<u16>>,
+    },
+    InvalidPool {
+        pool: String,
+        reason: &'static str,
     },
 }
 
@@ -123,6 +130,9 @@ impl fmt::Display for ConfigError {
                     )
                 }
             }
+            Self::InvalidPool { pool, reason } => {
+                write!(f, "invalid pool {pool:?}: {reason}")
+            }
         }
     }
 }
@@ -137,7 +147,8 @@ impl std::error::Error for ConfigError {
             | Self::SweepIntervalTooLong
             | Self::EphemeralOverlap { .. }
             | Self::AppEphemeralOverlap { .. }
-            | Self::NoImplicitAppRange { .. } => None,
+            | Self::NoImplicitAppRange { .. }
+            | Self::InvalidPool { .. } => None,
         }
     }
 }
@@ -154,6 +165,8 @@ struct Fields {
     third_party: Option<Vec<String>>,
     service_port: Option<u16>,
     sweep_interval: Option<String>,
+    #[serde(default)]
+    pools: BTreeMap<String, [u16; 2]>,
 }
 
 impl Config {
@@ -187,6 +200,22 @@ impl Config {
     pub fn set_app_range(&mut self, range: RangeInclusive<u16>) {
         self.policy.app_range = range;
         self.app_range_explicit = true;
+    }
+
+    /// Return a policy narrowed to a named lease pool, or the full lease policy when omitted.
+    pub fn policy_for_pool(&self, pool: Option<&str>) -> Result<Policy, Refused> {
+        let Some(name) = pool else {
+            return Ok(self.policy.clone());
+        };
+        let Some(range) = self.pools.get(name) else {
+            return Err(Refused::PoolNotFound {
+                pool: name.to_owned(),
+            });
+        };
+        Ok(Policy {
+            lease_range: range.clone(),
+            ..self.policy.clone()
+        })
     }
 
     pub fn app_range_notice(&self) -> Option<String> {
@@ -284,6 +313,33 @@ impl Config {
             None => DEFAULT_SWEEP_INTERVAL,
         };
 
+        let mut pools = BTreeMap::new();
+        for (name, [first, last]) in fields.pools {
+            if !(1..=32).contains(&name.len())
+                || !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            {
+                return Err(ConfigError::InvalidPool {
+                    pool: name,
+                    reason: "pool name must match [a-z0-9-]{1,32}",
+                });
+            }
+            if first == 0 || first > last {
+                return Err(ConfigError::InvalidPool {
+                    pool: name,
+                    reason: "pool range must be non-empty and exclude port 0",
+                });
+            }
+            if first < *policy.lease_range.start() || last > *policy.lease_range.end() {
+                return Err(ConfigError::InvalidPool {
+                    pool: name,
+                    reason: "pool range must sit inside lease_range",
+                });
+            }
+            pools.insert(name, first..=last);
+        }
+
         Ok(Self {
             registry_home: fields
                 .registry_home
@@ -299,6 +355,7 @@ impl Config {
             third_party: fields.third_party,
             service_port: fields.service_port,
             sweep_interval,
+            pools,
         })
     }
 }
@@ -489,5 +546,40 @@ mod tests {
         assert!(matches!(error, ConfigError::EphemeralOverlap { .. }));
         assert!(message.contains("20000-21000"));
         assert!(message.contains("21000-22000"));
+    }
+
+    #[test]
+    fn parses_valid_pools_and_selects_pool_policy() {
+        let config = Config::parse(
+            Path::new("config"),
+            "lease_range = [20000, 20999]\n[pools]\nfrontend = [20100, 20199]\nbackend = [20200, 20299]\n",
+            None,
+        )
+        .unwrap();
+        assert_eq!(config.pools.len(), 2);
+        let frontend = config.policy_for_pool(Some("frontend")).unwrap();
+        assert_eq!(frontend.lease_range, 20100..=20199);
+        let default_policy = config.policy_for_pool(None).unwrap();
+        assert_eq!(default_policy.lease_range, 20000..=20999);
+        let missing = config.policy_for_pool(Some("unknown")).unwrap_err();
+        assert!(matches!(missing, Refused::PoolNotFound { .. }));
+    }
+
+    #[test]
+    fn rejects_invalid_pools() {
+        for text in [
+            "[pools]\n\"Bad Name\" = [20100, 20199]\n",
+            "[pools]\ninverted = [20200, 20100]\n",
+            "[pools]\noutside = [19900, 20050]\n",
+        ] {
+            let error = Config::parse(Path::new("config"), text, None).unwrap_err();
+            assert!(
+                matches!(error, ConfigError::InvalidPool { .. }),
+                "{text}: {error}"
+            );
+        }
+        let parse_error =
+            Config::parse(Path::new("config"), "[pools]\nscalar = 20100\n", None).unwrap_err();
+        assert!(matches!(parse_error, ConfigError::Toml(_)));
     }
 }

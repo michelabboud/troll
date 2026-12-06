@@ -8,7 +8,10 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use troll_core::{
     DriftCounts, Lease, LeaseState, Permanent, SilentEntry, Zone, ZoneConflict, ZoneResult,
 };
-use troll_probe::{Classification, Kind, Listener};
+use troll_probe::{
+    Classification, Kind, Listener, OwnerDetails, ServiceCategory, ServiceInfo, identify_service,
+    inspect_owner_details,
+};
 
 use crate::error::CliError;
 
@@ -192,6 +195,8 @@ pub struct PermanentRow {
     pub claim: TaggedPermanent,
     pub status: &'static str,
     pub listeners: Vec<ListenerOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_info: Option<ServiceInfoOutput>,
 }
 
 #[derive(Serialize)]
@@ -203,6 +208,8 @@ pub struct LeaseRow {
     pub status: &'static str,
     pub state: &'static str,
     pub listeners: Vec<ListenerOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_info: Option<ServiceInfoOutput>,
 }
 
 #[derive(Serialize)]
@@ -278,6 +285,36 @@ impl From<SilentEntry> for TaggedSilentEntry {
 }
 
 #[derive(Clone, Serialize)]
+pub struct ServiceInfoOutput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub category: &'static str,
+    pub is_web: bool,
+    pub detected_by: &'static str,
+}
+
+impl ServiceInfoOutput {
+    pub fn from_info(info: ServiceInfo) -> Option<Self> {
+        if info.category == ServiceCategory::Unknown && info.name.is_none() && !info.is_web {
+            return None;
+        }
+        Some(Self {
+            name: info.name,
+            category: info.category.as_str(),
+            is_web: info.is_web,
+            detected_by: info.detected_by,
+        })
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct ProjectFileOutput {
+    pub name: String,
+    pub path: String,
+    pub kind: &'static str,
+}
+
+#[derive(Clone, Serialize)]
 pub struct ListenerOutput {
     pub id: String,
     pub port: u16,
@@ -286,24 +323,57 @@ pub struct ListenerOutput {
     #[serde(serialize_with = "serialize_kind")]
     pub kind: Kind,
     pub owners: Vec<OwnerOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_info: Option<ServiceInfoOutput>,
 }
 
 impl ListenerOutput {
     pub fn new(listener: Listener, classification: Classification) -> Self {
+        let details: Vec<OwnerDetails> =
+            listener.owners.iter().map(inspect_owner_details).collect();
+        let service_info = ServiceInfoOutput::from_info(identify_service(
+            listener.port,
+            &listener.owners,
+            &details,
+            None,
+            None,
+            None,
+            false,
+        ));
+        let owners = listener
+            .owners
+            .into_iter()
+            .zip(details)
+            .map(|(owner, detail)| OwnerOutput {
+                pid: owner.pid,
+                name: owner.name,
+                exe: owner.exe.map(|p| p.to_string_lossy().into_owned()),
+                cwd: owner.cwd.map(|p| p.to_string_lossy().into_owned()),
+                uid: owner.uid,
+                project_root: detail
+                    .project_root
+                    .map(|p| p.to_string_lossy().into_owned()),
+                unit: detail.unit,
+                package_name: detail.package_name,
+                files: detail
+                    .files
+                    .into_iter()
+                    .map(|file| ProjectFileOutput {
+                        name: file.name,
+                        path: file.path.to_string_lossy().into_owned(),
+                        kind: file.kind,
+                    })
+                    .collect(),
+            })
+            .collect();
         Self {
             id: listener.inode.to_string(),
             port: listener.port,
             bind: listener.addr,
             project: classification.project,
             kind: classification.kind,
-            owners: listener
-                .owners
-                .into_iter()
-                .map(|owner| OwnerOutput {
-                    pid: owner.pid,
-                    name: owner.name,
-                })
-                .collect(),
+            owners,
+            service_info,
         }
     }
 }
@@ -312,6 +382,20 @@ impl ListenerOutput {
 pub struct OwnerOutput {
     pub pid: u32,
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exe: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ProjectFileOutput>,
 }
 
 #[derive(Serialize)]

@@ -255,11 +255,23 @@ fn zone_conflicts_row(count: Option<usize>) -> Row {
     }
 }
 
-pub(super) fn run(json: bool) -> Result<i32, CliError> {
+pub(super) fn run(json: bool, style: crate::style::Style) -> Result<i32, CliError> {
     let (result, exit_code) = build_report();
     output::write(json, &result, |out| {
-        for row in &result.checks {
-            writeln!(out, "{}: {} — {}", row.name, row.status, row.detail)?;
+        if style.is_human() {
+            let mut table = crate::style::Table::new(&["CHECK", "STATUS", "DETAIL"]);
+            for row in &result.checks {
+                table.row(vec![
+                    crate::style::Cell::plain(row.name),
+                    style.status_cell(row.status),
+                    crate::style::Cell::plain(crate::style::display(&row.detail)),
+                ]);
+            }
+            write!(out, "{}", table.render(style, ""))?;
+        } else {
+            for row in &result.checks {
+                writeln!(out, "{}: {} — {}", row.name, row.status, row.detail)?;
+            }
         }
         Ok(())
     })?;

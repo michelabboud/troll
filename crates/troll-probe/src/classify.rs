@@ -76,7 +76,7 @@ impl ClassifierConfig {
         Classification { kind, project }
     }
 
-    fn project_folder<'a>(&self, owner: &'a Owner) -> Option<&'a OsStr> {
+    fn project_folder(&self, owner: &Owner) -> Option<std::ffi::OsString> {
         [owner.cwd.as_deref(), owner.exe.as_deref()]
             .into_iter()
             .flatten()
@@ -102,16 +102,20 @@ impl ClassifierConfig {
 
 /// Whether a directory has a Git repository or worktree marker.
 pub fn is_git_top_level(path: &Path) -> bool {
+    git_repo_dir(path).is_some()
+}
+
+/// Resolve a `.git` directory or worktree `.git` file to its gitdir path.
+fn git_repo_dir(path: &Path) -> Option<PathBuf> {
     let marker = path.join(".git");
-    let Ok(metadata) = fs::metadata(&marker) else {
-        return false;
-    };
+    let metadata = fs::metadata(&marker).ok()?;
     if metadata.is_dir() {
         return fs::symlink_metadata(marker.join("HEAD"))
-            .is_ok_and(|head| head.is_file() || head.is_symlink());
+            .is_ok_and(|head| head.is_file() || head.is_symlink())
+            .then_some(marker);
     }
     if !metadata.is_file() || metadata.len() > MAX_GITFILE_BYTES {
-        return false;
+        return None;
     }
     let mut gitfile = Vec::new();
     if fs::File::open(marker)
@@ -119,13 +123,11 @@ pub fn is_git_top_level(path: &Path) -> bool {
         .is_err()
         || gitfile.len() as u64 > MAX_GITFILE_BYTES
     {
-        return false;
+        return None;
     }
-    let Some(target) = gitfile.strip_prefix(b"gitdir:").map(<[u8]>::trim_ascii) else {
-        return false;
-    };
+    let target = gitfile.strip_prefix(b"gitdir:").map(<[u8]>::trim_ascii)?;
     if target.is_empty() {
-        return false;
+        return None;
     }
     #[cfg(unix)]
     let target = {
@@ -134,21 +136,51 @@ pub fn is_git_top_level(path: &Path) -> bool {
         OsStr::from_bytes(target)
     };
     #[cfg(not(unix))]
-    let Ok(target) = std::str::from_utf8(target) else {
-        return false;
-    };
-    path.join(target).is_dir()
+    let target = std::str::from_utf8(target).ok()?;
+    let resolved = path.join(target);
+    resolved.is_dir().then_some(resolved)
 }
 
-fn project_under<'a>(path: &'a Path, root: &Path) -> Option<&'a OsStr> {
+/// If `candidate` is a linked Git worktree (`.git` file pointing at
+/// `<main-repo>/.git/worktrees/<lane>`), return `<main-repo>`'s folder name.
+fn worktree_main_repo_name(candidate: &Path) -> Option<std::ffi::OsString> {
+    let marker = candidate.join(".git");
+    if !fs::metadata(&marker).ok()?.is_file() {
+        return None;
+    }
+    let gitdir = git_repo_dir(candidate)?;
+    let commondir_file = gitdir.join("commondir");
+    if let Ok(text) = fs::read_to_string(&commondir_file) {
+        let rel = text.trim();
+        if !rel.is_empty() {
+            let common = gitdir.join(rel).canonicalize().ok()?;
+            if common.file_name() == Some(OsStr::new(".git")) {
+                return common.parent()?.file_name().map(OsStr::to_os_string);
+            }
+        }
+    }
+    let parent = gitdir.parent()?;
+    if parent.file_name() == Some(OsStr::new("worktrees")) {
+        let common_git = parent.parent()?;
+        if common_git.file_name() == Some(OsStr::new(".git")) {
+            return common_git.parent()?.file_name().map(OsStr::to_os_string);
+        }
+    }
+    None
+}
+
+fn project_under(path: &Path, root: &Path) -> Option<std::ffi::OsString> {
     let relative = path.strip_prefix(root).ok()?;
     let first_component = relative.components().next()?.as_os_str();
     // The configured root groups projects, so the Git search ends below it.
     path.ancestors()
         .take_while(|candidate| *candidate != root)
         .find(|candidate| is_git_top_level(candidate))
-        .and_then(Path::file_name)
-        .or(Some(first_component))
+        .and_then(|candidate| {
+            worktree_main_repo_name(candidate)
+                .or_else(|| candidate.file_name().map(OsStr::to_os_string))
+        })
+        .or_else(|| Some(first_component.to_os_string()))
 }
 
 fn matches_pattern(name: &OsStr, pattern: &str) -> bool {

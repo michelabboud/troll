@@ -30,8 +30,8 @@ use crate::{
         AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, RoleArg, WebArgs, WebScheme,
     },
     commands::{
-        Context, app, edit, inspect, list, registry, timestamp::deserialize_required_leased_at,
-        zone,
+        Context, app, edit, history, inspect, list, registry,
+        timestamp::deserialize_required_leased_at, zone,
     },
     error::{CliError, ErrorOutput},
     json_object::JsonObject,
@@ -113,6 +113,9 @@ struct LeaseInput {
     /// Component names for a temporary stack. Keep the returned group ID for renew and release.
     #[serde(deserialize_with = "deserialize_group", default)]
     group: Option<Vec<String>>,
+    /// Optional named pool configured under [pools] in config.toml.
+    #[serde(deserialize_with = "deserialize_pool", default)]
+    pool: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -311,6 +314,15 @@ enum ZoneInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+#[schemars(extend("type" = "object"))]
+enum HistoryInput {
+    List {},
+    Show { id: String },
+    Restore { id: String },
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AppAllocationInput {
     app: String,
@@ -396,6 +408,7 @@ field_deserializer! {
     deserialize_container => "container",
     deserialize_used_by => "used_by",
     deserialize_group => "group",
+    deserialize_pool => "pool",
 }
 
 fn deserialize_duration<'de, D: Deserializer<'de>>(
@@ -500,6 +513,7 @@ impl TrollServer {
             duration: input.duration,
             pid: input.pid.map(NonZeroU32::get),
             bind: input.bind,
+            pool: input.pool,
         };
         if let Some(components) = input.group {
             run_tool(move |context| registry::build_lease_group(context, args, components)).await
@@ -777,6 +791,26 @@ impl TrollServer {
                     app::build_app_release(context, &app, &confirm, tag.as_deref())
                 })
                 .await
+            }
+        }
+    }
+
+    #[tool(
+        description = "List, inspect, or restore apps, permanent claims, and leases removed within the last 30 days. \
+                       Restore checks port availability and enabled red zones under the lock and refuses on conflict. \
+                       Tests bind port 0."
+    )]
+    async fn troll_history(
+        &self,
+        Parameters(input): Parameters<HistoryInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match input {
+            HistoryInput::List {} => run_tool(history::build_history_list).await,
+            HistoryInput::Show { id } => {
+                run_tool(move |context| history::build_history_show(context, &id)).await
+            }
+            HistoryInput::Restore { id } => {
+                run_tool(move |context| history::build_history_restore(context, &id)).await
             }
         }
     }

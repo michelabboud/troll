@@ -1,10 +1,15 @@
-use std::{collections::HashSet, net::IpAddr};
+use std::{
+    collections::{BTreeMap, HashSet},
+    net::IpAddr,
+};
 
 use time::OffsetDateTime;
 
 use crate::{
     Clock, Lease, LeaseState, ListenerCheck, ProcessCheck, Registry, Store, StoreError,
-    UpdateError, lease_state,
+    UpdateError,
+    history::{HistoryReason, PendingHistory},
+    lease_state,
 };
 
 /// List the leases in a registry snapshot with their live, computed states.
@@ -52,14 +57,30 @@ pub fn sweep(
         }
     }
 
-    match store.update(|registry| {
+    let now = clock.now();
+    match store.update_and_record_history(now, |registry| {
         // Re-check lease identity and reclaimability with the registry locked.
-        let report = evaluate(registry, listeners, processes, clock.now(), approved);
+        let report = evaluate(registry, listeners, processes, now, approved);
         if report.removed.is_empty() {
             // Abort even if the loaded file would serialize differently.
             return Err(report);
         }
-        Ok(report)
+        let mut grouped: BTreeMap<String, Vec<Lease>> = BTreeMap::new();
+        let mut history = Vec::new();
+        for lease in &report.removed {
+            if let Some(group) = &lease.group {
+                grouped
+                    .entry(group.clone())
+                    .or_default()
+                    .push(lease.clone());
+            } else {
+                history.push(PendingHistory::lease(lease.clone(), HistoryReason::Swept));
+            }
+        }
+        for (_, leases) in grouped {
+            history.push(PendingHistory::lease_group(leases, HistoryReason::Swept));
+        }
+        Ok((report, history))
     }) {
         Ok(report) | Err(UpdateError::Operation(report)) => Ok(report),
         Err(UpdateError::Store(error)) => Err(error),

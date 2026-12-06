@@ -7,7 +7,10 @@ use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::{
     Clock, DEFAULT_BIND, Entry, Lease, OperationError, Permanent, Refused, Registry, Role, Store,
-    Tier, UpdateError, Web, edit::check_tag, validate::validate_permanent_fields,
+    SystemClock, Tier, UpdateError, Web,
+    edit::check_tag,
+    history::{HistoryReason, PendingHistory},
+    validate::validate_permanent_fields,
 };
 
 #[derive(Clone, Debug)]
@@ -180,7 +183,7 @@ pub fn release(
     holder: Option<&str>,
     force_shared: bool,
 ) -> Result<Released, UpdateError<OperationError>> {
-    store.update(|registry| {
+    store.update_and_record_history(SystemClock.now(), |registry| {
         let permanent = registry
             .permanent
             .iter()
@@ -198,11 +201,21 @@ pub fn release(
         match tier {
             Tier::Permanent => {
                 check_claim_release(&registry.permanent[index], force_shared, None)?;
-                Ok(Released::Permanent(registry.permanent.remove(index)))
+                let removed = registry.permanent.remove(index);
+                let history = vec![PendingHistory::claim(
+                    removed.clone(),
+                    HistoryReason::Released,
+                )];
+                Ok((Released::Permanent(removed), history))
             }
             Tier::Lease => {
                 check_holder(&registry.lease[index], holder)?;
-                Ok(Released::Lease(registry.lease.remove(index)))
+                let removed = registry.lease.remove(index);
+                let history = vec![PendingHistory::lease(
+                    removed.clone(),
+                    HistoryReason::Released,
+                )];
+                Ok((Released::Lease(removed), history))
             }
         }
     })
@@ -216,7 +229,7 @@ pub fn release_claim(
     force_shared: bool,
     expected_tag: Option<&str>,
 ) -> Result<Permanent, UpdateError<OperationError>> {
-    store.update(|registry| {
+    store.update_and_record_history(SystemClock.now(), |registry| {
         let index = only_match(
             port,
             registry
@@ -227,7 +240,12 @@ pub fn release_claim(
                 .map(|(index, _)| index),
         )?;
         check_claim_release(&registry.permanent[index], force_shared, expected_tag)?;
-        Ok(registry.permanent.remove(index))
+        let removed = registry.permanent.remove(index);
+        let history = vec![PendingHistory::claim(
+            removed.clone(),
+            HistoryReason::Released,
+        )];
+        Ok((removed, history))
     })
 }
 
@@ -240,7 +258,7 @@ pub fn release_lease(
     expected_leased_at: Option<OffsetDateTime>,
     expected_tag: Option<&str>,
 ) -> Result<Lease, UpdateError<OperationError>> {
-    store.update(|registry| {
+    store.update_and_record_history(SystemClock.now(), |registry| {
         let index = only_match(
             port,
             registry
@@ -256,7 +274,12 @@ pub fn release_lease(
         }
         check_lease_identity(lease, expected_leased_at)?;
         check_holder(lease, holder)?;
-        Ok(registry.lease.remove(index))
+        let removed = registry.lease.remove(index);
+        let history = vec![PendingHistory::lease(
+            removed.clone(),
+            HistoryReason::Released,
+        )];
+        Ok((removed, history))
     })
 }
 

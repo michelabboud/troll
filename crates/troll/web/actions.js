@@ -9,6 +9,7 @@ const LISTED_PORTS_RELEASE_EFFECT = " Anything listening on any of the listed po
 function showActionResult(message, state) {
   const result = byId("action-result");
   result.className = state ? `banner ${state}` : "banner";
+  result.setAttribute("role", state === "error" ? "alert" : "status");
   setContent(result, message);
 }
 
@@ -124,13 +125,18 @@ function showCurrent(details, title = "Current values") {
   node.append(list);
 }
 
+function targetGoneMessage(session) {
+  return session.spec.renderFields ? "The target is gone. Your draft is still in the form." :
+    "The target is gone.";
+}
+
 function renderScope(session) {
   const node = byId("dialog-scope");
   node.replaceChildren();
   node.hidden = !session.spec.scope;
   if (!session.spec.scope) return;
   const description = session.scope ? session.spec.describeScope(session.scope) :
-    { text: "The target is gone. Your draft is still available." };
+    { text: targetGoneMessage(session) };
   appendScope(node, description).id = "dialog-scope-summary";
   if (session.scopeChanged && session.reviewedScope && !session.spec.review) {
     const previous = element("details", undefined, "previous-scope");
@@ -163,7 +169,7 @@ function updateOpenScope() {
   renderScope(session);
   renderScopeChanges(session);
   showDialogStatus(current ? "The details changed. Review the updated scope before submitting." :
-    "The target is gone. Your draft is still in the form.");
+    targetGoneMessage(session));
   updateDialogControls();
 }
 
@@ -304,7 +310,7 @@ async function reloadConfirmation(session) {
   renderScope(session);
   renderScopeChanges(session);
   showDialogStatus(session.scope ? "Review the current details before confirming again." :
-    "The target is gone. Your draft is still in the form.");
+    targetGoneMessage(session));
 }
 
 async function recoverUncertainWrite(session) {
@@ -1211,6 +1217,235 @@ function openSweep(opener) {
     dialogCancel.focus({ preventScroll: true });
   });
 }
+
+function openHistoryRestore(opener, item) {
+  const allocations = [...(item.permanent ?? []), ...(item.lease ?? [])];
+  const summary = allocations.map(entry => [
+    `Port ${entry.port} on ${entry.bind} · `,
+    isolatedText(entry.component || entry.service || entry.purpose || item.project),
+  ]);
+  openAction(opener, {
+    title: ["Restore ", isolatedText(item.project)],
+    submit: "Restore",
+    description: `Restore ${allocations.length === 1 ? "this port" : `these ${allocations.length} ports`} from removal history (${item.id}). Troll checks that every port is free and outside enabled red zones.`,
+    scope: () => (historySnapshot?.entries ?? []).find(entry => entry.id === item.id) ?? null,
+    describeScope: current => ({
+      text: `Restoring ${current.id} (${HISTORY_KINDS.get(current.kind) ?? current.kind}) for ${current.project}.`,
+      items: summary,
+    }),
+    request: () => ({
+      path: `${endpoint("history", item.id)}/restore`,
+      method: "POST",
+      body: {},
+    }),
+    result: reply => {
+      void loadHistory();
+      const count = reply.entries?.length ?? allocations.length;
+      return [`Restored `, isolatedText(reply.project), ` (${count} ${count === 1 ? "port" : "ports"}).`];
+    },
+  });
+}
+
+async function copyText(text, trigger, label) {
+  try {
+    if (!navigator.clipboard?.writeText) {
+      throw new Error("Clipboard API unavailable in this browser context.");
+    }
+    await navigator.clipboard.writeText(text);
+    showActionResult(`Copied ${label} to clipboard.`, "success");
+    const labelNode = trigger?.querySelector?.(".action-label");
+    if (labelNode) {
+      const previous = labelNode.textContent;
+      if (previous !== "Copied") {
+        labelNode.textContent = "Copied";
+        setTimeout(() => {
+          if (labelNode.textContent === "Copied") labelNode.textContent = previous;
+        }, 1500);
+      }
+    }
+  } catch (error) {
+    showActionResult(`Could not copy ${label}: ${error.message}`, "error");
+  }
+}
+
+function openAllLinks(links, project) {
+  let opened = 0;
+  for (const href of links) {
+    if (window.open(href, "_blank", "noopener,noreferrer")) opened += 1;
+  }
+  if (opened === links.length) {
+    showActionResult(`Opened ${opened} web interfaces for ${project}.`, "success");
+  } else {
+    showActionResult(`Opened ${opened} of ${links.length} web interfaces for ${project}. Allow pop-ups for localhost if the browser blocked additional tabs.`, "warning");
+  }
+}
+
+function copyInlineButton(text, label, caption = "Copy") {
+  const node = button(iconLabel("copy", caption), () => void copyText(text, node, label), {
+    name: `Copy ${label}`,
+    className: "button icon-action copy-inline",
+  });
+  return node;
+}
+
+function copyableCode(text, label) {
+  return element("span", [element("code", text), copyInlineButton(text, label)], "copy-row");
+}
+
+const infoDialog = byId("info-dialog");
+let infoOpener = null;
+
+function infoSection(title, content) {
+  const section = element("section", undefined, "info-section");
+  section.append(element("h3", title), ...(Array.isArray(content) ? content : [content]));
+  return section;
+}
+
+function infoDefinitionList(rows) {
+  const dl = element("dl", undefined, "info-dl");
+  for (const [label, value] of rows) {
+    if (value === undefined || value === null || value === "") continue;
+    const dd = element("dd");
+    if (Array.isArray(value)) dd.replaceChildren(...value);
+    else if (value instanceof Node) dd.append(value);
+    else dd.append(isolatedText(String(value)));
+    dl.append(element("dt", label), dd);
+  }
+  return dl;
+}
+
+function openInfoDialog(tier, row, opener) {
+  infoOpener = captureRowFocus(opener) ?? { node: opener, headings: sectionHeadings(opener) };
+  const label = tier === "unregistered" ? `Port ${row.port} (unregistered)` :
+    `${row.component ? `${row.project} · ${row.component}` : row.project} — port ${row.port}`;
+  setContent(byId("info-title"), [isolatedText(label)]);
+
+  const badges = byId("info-badges");
+  badges.replaceChildren();
+  const status = tier === "unregistered" ? "listening" : row.status;
+  if (status === "listening") badges.append(pill("Listening", "live"));
+  else if (status === "silent") badges.append(pill("Silent", "quiet"));
+  else badges.append(pill("Listener unknown", "quiet"));
+  const svcBadge = serviceBadge(row);
+  if (svcBadge) badges.append(svcBadge);
+
+  const headerActions = byId("info-header-actions");
+  headerActions.replaceChildren();
+  const href = (tier === "permanent" ? claimLink(row) : null) || detectedWebLink(tier, row);
+  if (href) {
+    headerActions.append(openLink(row, href, tier));
+    const copyUrl = button(iconLabel("copy", "Copy URL"), () => void copyText(href, copyUrl, `URL for port ${row.port}`), {
+      name: `Copy URL ${href}`,
+      className: "button icon-action",
+    });
+    headerActions.append(copyUrl);
+  } else {
+    const copyPort = button(iconLabel("copy", "Copy port"), () => void copyText(String(row.port), copyPort, `port ${row.port}`), {
+      name: `Copy port ${row.port}`,
+      className: "button icon-action",
+    });
+    headerActions.append(copyPort);
+  }
+  if (row.component) {
+    const envLine = componentEnvLine(row.component, row.port);
+    const copyEnv = button(iconLabel("copy", "Copy .env"), () => void copyText(envLine, copyEnv, envLine), {
+      name: `Copy ${envLine}`,
+      className: "button icon-action",
+    });
+    headerActions.append(copyEnv);
+  }
+
+  const sections = [];
+  const svc = row.service_info;
+  const serviceRows = [
+    ["Port", copyableCode(String(row.port), `port ${row.port}`)],
+    ["Bind", element("code", row.bind)],
+    ["Identified service", svc?.name ?? "Unidentified"],
+    ["Category", svc ? (SERVICE_CATEGORY_LABELS.get(svc.category) ?? svc.category) : "Unknown"],
+    ["Web interface", svc?.is_web ? "Yes (opens in new tab)" : "No"],
+    ["Detected by", svc?.detected_by],
+    ["Local URL", href ? copyableCode(href, `URL for port ${row.port}`) : null],
+  ];
+  sections.push(infoSection("Service", infoDefinitionList(serviceRows)));
+
+  const listeners = tier === "unregistered" ? [row] : (row.listeners ?? []);
+  const owners = listeners.flatMap(listener =>
+    listener.owners.map(owner => ({ listener, owner })));
+  if (owners.length) {
+    for (const { listener, owner } of owners) {
+      const procRows = [
+        ["Process", owner.name || "Unknown process"],
+        ["PID", copyableCode(String(owner.pid), `PID ${owner.pid}`)],
+        ["UID", owner.uid !== undefined ? element("code", String(owner.uid)) : null],
+        ["Socket inode", element("code", String(listener.id))],
+        ["Executable", owner.exe ? copyableCode(owner.exe, "executable path") : null],
+        ["Working dir", owner.cwd ? copyableCode(owner.cwd, "working directory") : null],
+        ["Project root", owner.project_root ? copyableCode(owner.project_root, "project root") : null],
+        ["Service unit", owner.unit ? copyableCode(owner.unit, "service unit") : null],
+        ["Package name", owner.package_name],
+      ];
+      sections.push(infoSection(`Process · PID ${owner.pid}`, infoDefinitionList(procRows)));
+      if (owner.files?.length) {
+        const list = element("ul", undefined, "file-list");
+        for (const file of owner.files) {
+          const item = element("li", undefined, "file-item");
+          item.append(
+            element("span", [isolatedText(file.name)], "file-name"),
+            element("span", [element("span", file.kind, "file-kind"), copyInlineButton(file.path, `path to ${file.name}`)], "file-meta"),
+            element("code", file.path, "file-path"),
+          );
+          list.append(item);
+        }
+        sections.push(infoSection(`Files in service directory (${owner.files.length})`, list));
+      }
+    }
+  } else {
+    sections.push(infoSection("Process", element("p", "No listening process is currently attached to this port.", "muted small")));
+  }
+
+  if (tier === "permanent") {
+    sections.push(infoSection("Registry claim", infoDefinitionList([
+      ["Project", row.project],
+      ["Component", row.component],
+      ["Description", row.service],
+      ["Role", row.role],
+      ["Claimed", row.claimed],
+      ["Claimed by", row.claimed_by],
+      ["Container", row.container],
+      ["Used by", row.used_by?.length ? row.used_by.join(", ") : null],
+      ["Entry tag", copyableCode(row.tag, "entry tag")],
+    ])));
+  } else if (tier === "lease") {
+    sections.push(infoSection("Registry lease", infoDefinitionList([
+      ["Project", row.project],
+      ["Component", row.component],
+      ["Stack group", row.group],
+      ["Purpose", row.purpose],
+      ["Holder", row.holder],
+      ["Holder PID", row.holder_pid ? element("code", String(row.holder_pid)) : null],
+      ["State", row.state],
+      ["Leased at", copyableCode(row.leased_at, "leased_at timestamp")],
+      ["Expires at", row.expires_at],
+      ["Entry tag", copyableCode(row.tag, "entry tag")],
+    ])));
+  }
+
+  byId("info-body").replaceChildren(...sections);
+  infoDialog.showModal();
+  byId("info-close").focus();
+}
+
+function closeInfoDialog() {
+  infoDialog.close();
+  restoreFocus(infoOpener);
+  infoOpener = null;
+}
+
+byId("info-close").addEventListener("click", closeInfoDialog);
+infoDialog.addEventListener("cancel", event => {
+  event.preventDefault();
+  closeInfoDialog();
+});
 
 const themePicker = byId("theme-picker");
 themePicker.value = readTheme();

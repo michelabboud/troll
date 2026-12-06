@@ -12,6 +12,7 @@ use crate::{
 pub(crate) mod app;
 mod doctor;
 pub(crate) mod edit;
+pub(crate) mod history;
 mod import;
 pub(crate) mod inspect;
 pub(crate) mod list;
@@ -108,6 +109,7 @@ fn read_config(path: &Path) -> Result<String, CliError> {
 }
 
 pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> {
+    let style = crate::style::Style::detect(crate::style::Stream::Stdout, color, json);
     match command {
         Command::Init { yes, service } => wizard::run(yes, service, json, color),
         Command::Setup { integration } => match integration {
@@ -115,7 +117,7 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             Integration::Codex { force } => setup::plugins::run("codex", force, json),
             Integration::Service { force } => setup::run(force, json),
         },
-        Command::Doctor => return doctor::run(json),
+        Command::Doctor => return doctor::run(json, style),
         Command::With {
             project,
             purpose,
@@ -143,6 +145,7 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             kind.map(Into::into),
             role.map(Into::into),
             json,
+            style,
         ),
         Command::Claim(args) => registry::claim(&Context::load()?, args, json),
         Command::Edit { port, changes } => edit::run_edit(&Context::load()?, port, changes, json),
@@ -167,10 +170,12 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             target,
             force_shared,
         } => registry::release(&Context::load()?, target, force_shared, json),
+        Command::History { action } => history::run(&Context::load()?, action, json, style),
         Command::Zone { action } => zone::run(&Context::load()?, action, json),
         Command::App { action } => app::run(&Context::load()?, action, json),
         Command::Env { app } => app::env(&Context::load()?, &app, json),
-        Command::Check { port } => inspect::check(&Context::load()?, port, json),
+        Command::Check { port } => inspect::check(&Context::load()?, port, json, style),
+        Command::Explain { port } => inspect::explain(&Context::load()?, port, json, style),
         Command::List {
             kind,
             role,
@@ -180,6 +185,7 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             kind.map(Into::into),
             role.map(Into::into),
             json,
+            style,
         ),
         Command::Sweep { dry_run } => registry::sweep(&Context::load()?, dry_run, json),
     }?;

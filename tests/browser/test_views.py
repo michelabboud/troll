@@ -1748,11 +1748,11 @@ class SummaryTests(SyntheticPage):
                     neighbours = [box for box in boxes[:3] if box[0] == zone[0]]
                     self.assertTrue(neighbours, boxes)
                     self.assertEqual({tuple(box) for box in neighbours}, {tuple(zone)}, boxes)
-            # The decorative cube and rack are hidden from assistive technology.
-            for selector in (".cube", ".rack-frame"):
+            # The decorative bridge mark and rack are hidden from assistive technology.
+            for selector in (".brand-mark", ".rack-frame"):
                 await expect(page.locator(selector).first).to_have_attribute("aria-hidden", "true")
             await expect(page.locator(".stat .rack i")).to_have_count(8)
-            await expect(page.locator(".brand .cube i")).to_have_count(3)
+            await expect(page.locator(".brand .brand-mark")).to_have_count(1)
 
             # A new registry read updates them on the next poll.
             ports["apps"].append(claim(41070, "extra", "Extra claim", status="silent"))
@@ -2028,14 +2028,12 @@ class PresentationTests(SyntheticPage):
             # The default look has depth: transforms, perspective and a transition.
             for kind in ("transform", "perspective", "transition"):
                 self.assertTrue(any(line.endswith(kind) for line in normal["moving"]), kind)
-            self.assertTrue(any(line.startswith("i.top") for line in normal["moving"]))
             await page.emulate_media(reduced_motion="reduce")
             reduced = await page.evaluate(MOTION)
             self.assertEqual(reduced["moving"], [])
             self.assertEqual(reduced["running"], 0)
-            # The cube keeps one face and the rack its slabs.
-            await expect(page.locator(".brand .cube .front")).to_be_visible()
-            await expect(page.locator(".brand .cube .top")).to_be_hidden()
+            # The bridge mark and rack stay visible without motion.
+            await expect(page.locator(".brand .brand-mark")).to_be_visible()
             await expect(page.locator(".stat .rack i").first).to_be_visible()
             # A card keeps its place with the hover too.
             card = entry(page, "permanent-port-41020-127-0-0-1")
@@ -2053,7 +2051,7 @@ class PresentationTests(SyntheticPage):
             await self.load(page)
             self.assertTrue(await page.evaluate("() => matchMedia('(forced-colors: active)').matches"))
             controls = page.locator(
-                "button, select, input, a.button, .brand .cube i, .stat .rack i")
+                "button, select, input, a.button, .brand .brand-mark, .stat .rack i")
             self.assertGreater(await controls.count(), 60)
             for index in range(await controls.count()):
                 node = controls.nth(index)

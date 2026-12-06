@@ -263,6 +263,8 @@ impl CliError {
                         Refused::ConfirmationMismatch { .. } => "ConfirmationMismatch",
                         Refused::AppHasDependents { .. } => "AppHasDependents",
                         Refused::GroupNotFound { .. } => "GroupNotFound",
+                        Refused::HistoryNotFound { .. } => "HistoryNotFound",
+                        Refused::PoolNotFound { .. } => "PoolNotFound",
                     };
                     (kind, 3)
                 }

@@ -30,6 +30,14 @@ pub struct Cli {
     #[arg(long = "color", global = true, value_enum)]
     pub color: Option<Color>,
 
+    /// Disable ANSI color everywhere
+    #[arg(
+        long = "no-ansi-colors",
+        visible_aliases = ["no-color", "no-colors"],
+        global = true
+    )]
+    pub no_color: bool,
+
     /// Print guidance for language models
     #[arg(long)]
     pub llm_guide: bool,
@@ -47,6 +55,15 @@ pub struct WithCommand {
     /// Lease a temporary stack for comma-separated component names
     #[arg(long, value_name = "COMPONENTS", value_delimiter = ',')]
     pub group: Option<Vec<String>>,
+    /// Duration for the acquired lease (defaults to lease_default)
+    #[arg(long = "for", value_parser = parse_duration, value_name = "DURATION")]
+    pub duration: Option<SignedDuration>,
+    /// Allocate from a named pool configured under [pools] in config.toml
+    #[arg(long, value_name = "NAME")]
+    pub pool: Option<String>,
+    /// Periodically renew the lease while the command runs (bounded by lease_max)
+    #[arg(long)]
+    pub heartbeat: bool,
     #[arg(last = true, required = true, value_name = "COMMAND", num_args = 1..)]
     pub arguments: Vec<OsString>,
 }
@@ -116,6 +133,11 @@ pub enum Command {
         #[arg(long, conflicts_with = "group")]
         force_shared: bool,
     },
+    /// Inspect or restore apps and ports removed within the last 30 days
+    History {
+        #[command(subcommand)]
+        action: Option<HistoryCommand>,
+    },
     /// Manage red zones that exclude ports from new allocations
     Zone {
         #[command(subcommand)]
@@ -139,6 +161,11 @@ pub enum Command {
     },
     /// Check whether a port is listening, claimed or free
     Check {
+        #[arg(value_parser = value_parser!(u16).range(1..))]
+        port: u16,
+    },
+    /// Explain a port's registry state, listeners, red zones, and 30-day history
+    Explain {
         #[arg(value_parser = value_parser!(u16).range(1..))]
         port: u16,
     },
@@ -287,6 +314,9 @@ pub struct LeaseArgs {
     pub pid: Option<u32>,
     #[arg(long, value_name = "ADDRESS")]
     pub bind: Option<IpAddr>,
+    /// Allocate from a named pool configured under [pools] in config.toml
+    #[arg(long, value_name = "NAME")]
+    pub pool: Option<String>,
 }
 
 #[derive(Args)]
@@ -309,6 +339,16 @@ pub struct ReleaseTargetArgs {
     /// Release a permanent claim only if this entry tag still matches
     #[arg(long, conflicts_with_all = ["group", "leased_at"])]
     pub if_tag: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum HistoryCommand {
+    /// List removed apps and ports kept from the last 30 days
+    List,
+    /// Show details for one history entry
+    Show { id: String },
+    /// Restore a removed app, claim, or lease back into the registry
+    Restore { id: String },
 }
 
 #[derive(Subcommand)]

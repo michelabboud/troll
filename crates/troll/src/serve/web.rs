@@ -128,6 +128,7 @@ mod tests {
             ("apps-project-", "`apps-project-${"),
             ("apps-claims-", "`apps-claims-${"),
             ("apps-leases-", "`apps-leases-${"),
+            ("history-row-", "`history-row-${"),
             ("field-", "`field-${"),
         ];
         for (_, source) in prefixes {

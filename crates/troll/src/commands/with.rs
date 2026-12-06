@@ -9,9 +9,10 @@ use std::{
 };
 
 use serde::Serialize;
+use time::{OffsetDateTime, SignedDuration};
 use troll_core::{
-    Lease, LeaseGroup, LeaseGroupRequest, LeaseRequest, OperationError, Refused, Store,
-    SystemClock, UpdateError, component_env_name,
+    Clock, Lease, LeaseGroup, LeaseGroupRequest, LeaseRequest, OperationError, Policy, Refused,
+    Store, SystemClock, UpdateError, component_env_name,
 };
 
 use crate::{
@@ -70,14 +71,14 @@ pub(super) fn run(
             purpose,
             holder: holder(),
             holder_pid: Some(process::id()),
-            duration: None,
+            duration: command.duration,
             bind: None,
         };
-        let policy = &context.config.policy;
+        let policy = context.config.policy_for_pool(command.pool.as_deref())?;
         let allocation = match &command.group {
             Some(components) => troll_core::lease_group(
                 &context.store,
-                policy,
+                &policy,
                 &|| allocation_snapshot(&probe),
                 &SystemClock,
                 LeaseGroupRequest {
@@ -86,7 +87,7 @@ pub(super) fn run(
                 },
             )
             .map(Allocation::Group),
-            None => troll_core::lease(&context.store, policy, &probe, &SystemClock, request)
+            None => troll_core::lease(&context.store, &policy, &probe, &SystemClock, request)
                 .map(Allocation::Single),
         };
         let cancelled = signals.pending_stop().await;
@@ -114,12 +115,19 @@ pub(super) fn run(
             }
         };
 
+        let heartbeat_duration = command
+            .duration
+            .unwrap_or(policy.lease_default)
+            .min(policy.lease_max);
+        let heartbeat = command
+            .heartbeat
+            .then(|| Heartbeat::new(&context.store, &policy, &allocation, heartbeat_duration));
         let group = allocation.group_report();
         // Keep the std child handle from spawn onwards. Inherited stdio needs
         // no async driver setup that could fail after starting the process.
-        let mut command = Command::new(program);
-        command.args(args);
-        allocation.set_env(&mut command);
+        let mut child_command = Command::new(program);
+        child_command.args(args);
+        allocation.set_env(&mut child_command);
         let cancelled = match cancelled {
             Some(received) => Some(received),
             None => signals.pending_stop().await,
@@ -131,7 +139,7 @@ pub(super) fn run(
                 Some(format!("Startup cancelled by {}.", received.name())),
             )
         } else {
-            match command.spawn() {
+            match child_command.spawn() {
                 Ok(mut child) => {
                     allocation.report_started(json, group.as_ref());
                     match wait_for_child(
@@ -139,6 +147,7 @@ pub(super) fn run(
                         async || signals.next().await,
                         json,
                         group.as_ref(),
+                        heartbeat,
                     )
                     .await
                     {
@@ -347,6 +356,55 @@ impl Allocation {
         }
     }
 
+    fn leased_at(&self) -> OffsetDateTime {
+        match self {
+            Self::Single(lease) => lease.leased_at,
+            Self::Group(group) => {
+                group
+                    .leases
+                    .first()
+                    .expect("a group has at least one lease")
+                    .leased_at
+            }
+        }
+    }
+
+    fn renew(
+        &self,
+        store: &Store,
+        policy: &Policy,
+        duration: SignedDuration,
+    ) -> Result<(), UpdateError<OperationError>> {
+        match self {
+            Self::Single(lease) => troll_core::renew(
+                store,
+                policy,
+                &SystemClock,
+                lease.port,
+                Some(&lease.holder),
+                Some(duration),
+                Some(lease.leased_at),
+            )
+            .map(|_| ()),
+            Self::Group(group) => {
+                let holder = &group
+                    .leases
+                    .first()
+                    .expect("a group has at least one lease")
+                    .holder;
+                troll_core::renew_group(
+                    store,
+                    policy,
+                    &SystemClock,
+                    &group.group,
+                    holder,
+                    Some(duration),
+                )
+                .map(|_| ())
+            }
+        }
+    }
+
     fn release(&self, store: &Store) -> Result<bool, CliError> {
         match self {
             Self::Single(lease) => release_lease(store, lease),
@@ -391,36 +449,125 @@ fn release_lease(store: &Store, lease: &Lease) -> Result<bool, CliError> {
     })?)
 }
 
+struct Heartbeat<'a> {
+    store: &'a Store,
+    policy: &'a Policy,
+    allocation: &'a Allocation,
+    duration: SignedDuration,
+    interval: Duration,
+    max_deadline: Option<OffsetDateTime>,
+    next_tick: tokio::time::Instant,
+    stopped: bool,
+}
+
+impl<'a> Heartbeat<'a> {
+    fn new(
+        store: &'a Store,
+        policy: &'a Policy,
+        allocation: &'a Allocation,
+        duration: SignedDuration,
+    ) -> Self {
+        let half_seconds = (duration.whole_seconds() / 2).max(1) as u64;
+        let interval = Duration::from_secs(half_seconds);
+        let max_deadline = allocation.leased_at().checked_add(policy.lease_max);
+        Self {
+            store,
+            policy,
+            allocation,
+            duration,
+            interval,
+            max_deadline,
+            next_tick: tokio::time::Instant::now() + interval,
+            stopped: false,
+        }
+    }
+
+    fn tick(&mut self) {
+        let Some(max_deadline) = self.max_deadline else {
+            self.stopped = true;
+            return;
+        };
+        let remaining = max_deadline - SystemClock.now();
+        if !remaining.is_positive() {
+            self.stopped = true;
+            return;
+        }
+        let renew_for = self.duration.min(remaining);
+        match self.allocation.renew(self.store, self.policy, renew_for) {
+            Ok(()) => {
+                if renew_for >= remaining {
+                    self.stopped = true;
+                } else {
+                    self.next_tick = tokio::time::Instant::now() + self.interval;
+                }
+            }
+            Err(UpdateError::Operation(OperationError::Refused(
+                Refused::NotFound { .. } | Refused::GroupNotFound { .. } | Refused::Changed { .. },
+            ))) => {
+                // Lease was released or replaced externally; stop renewing.
+                self.stopped = true;
+            }
+            Err(_) => {
+                // Transient error (e.g. lock busy); retry on the next interval without disturbing the child.
+                self.next_tick = tokio::time::Instant::now() + self.interval;
+            }
+        }
+    }
+}
+
+async fn sleep_until_heartbeat(heartbeat: Option<&Heartbeat<'_>>) {
+    match heartbeat {
+        Some(hb) if !hb.stopped => tokio::time::sleep_until(hb.next_tick).await,
+        _ => std::future::pending().await,
+    }
+}
+
 async fn wait_for_child(
     child: &mut Child,
     mut next_signal: impl AsyncFnMut() -> Option<StopSignal>,
     json: bool,
     group: Option<&GroupReport<'_>>,
+    mut heartbeat: Option<Heartbeat<'_>>,
 ) -> io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
-        let received = tokio::select! {
-            signal = next_signal() => signal,
+        enum Wake {
+            Signal(Option<StopSignal>),
+            Heartbeat,
+            Poll,
+        }
+        let wake = tokio::select! {
+            signal = next_signal() => Wake::Signal(signal),
+            () = sleep_until_heartbeat(heartbeat.as_ref()) => Wake::Heartbeat,
             // SIGCHLD can be missed or blocked by the launcher.
-            () = tokio::time::sleep(CHILD_POLL_INTERVAL) => None,
+            () = tokio::time::sleep(CHILD_POLL_INTERVAL) => Wake::Poll,
         };
-        if let Some(received) = received
-            && let Err(error) = platform::forward_stop_signal_to_own_child(child, received)
-            && error.kind() != io::ErrorKind::Unsupported
-        {
-            let signal = received.name();
-            let message = error.to_string();
-            report(
-                json,
-                Event::SignalForwardFailed {
-                    group,
-                    signal,
-                    message: &message,
-                },
-                format_args!("Could not forward {signal} to the child: {message}"),
-            );
+        match wake {
+            Wake::Heartbeat => {
+                if let Some(hb) = heartbeat.as_mut() {
+                    hb.tick();
+                }
+            }
+            Wake::Signal(Some(received)) => {
+                if let Err(error) = platform::forward_stop_signal_to_own_child(child, received)
+                    && error.kind() != io::ErrorKind::Unsupported
+                {
+                    let signal = received.name();
+                    let message = error.to_string();
+                    report(
+                        json,
+                        Event::SignalForwardFailed {
+                            group,
+                            signal,
+                            message: &message,
+                        },
+                        format_args!("Could not forward {signal} to the child: {message}"),
+                    );
+                }
+            }
+            Wake::Signal(None) | Wake::Poll => {}
         }
     }
 }
@@ -792,6 +939,7 @@ mod tests {
                         std::future::pending().await
                     },
                     false,
+                    None,
                     None,
                 ),
             )

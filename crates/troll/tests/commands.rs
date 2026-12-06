@@ -2658,3 +2658,243 @@ fn confirmed_cli_releases_use_the_supplied_tag() {
     ]));
     assert_eq!(removed["zone"], zone["zone"]);
 }
+
+#[test]
+fn history_records_releases_and_restores_claims_and_apps_while_enforcing_conflicts() {
+    let fixture = Fixture::new();
+    let _ = success(fixture.run(&[
+        "claim",
+        "8140",
+        "--project",
+        "studio",
+        "--service",
+        "Studio frontend",
+        "--web",
+        "/",
+        "--json",
+    ]));
+    let _ = success(fixture.run(&[
+        "app",
+        "reserve",
+        "portal",
+        "--components",
+        "frontend,api",
+        "--port",
+        "frontend=8141",
+        "--port",
+        "api=8142",
+        "--json",
+    ]));
+
+    let _ = success(fixture.run(&["release", "8140", "--json"]));
+    let _ = success(fixture.run(&["app", "release", "portal", "--confirm", "portal", "--json"]));
+
+    let listed = success(fixture.run(&["history", "list", "--json"]));
+    assert_eq!(listed["retention_days"], 30);
+    let entries = listed["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+
+    let app_entry = entries.iter().find(|e| e["project"] == "portal").unwrap();
+    let app_id = app_entry["id"].as_str().unwrap();
+    let shown = success(fixture.run(&["history", "show", app_id, "--json"]));
+    assert_eq!(shown["entry"]["kind"], "app");
+    assert_eq!(shown["entry"]["permanent"].as_array().unwrap().len(), 2);
+
+    let restored = success(fixture.run(&["history", "restore", app_id, "--json"]));
+    assert_eq!(restored["project"], "portal");
+    assert_eq!(restored["entries"].as_array().unwrap().len(), 2);
+    let app = success(fixture.run(&["app", "show", "portal", "--json"]));
+    assert_eq!(app["entries"].as_array().unwrap().len(), 2);
+
+    // Re-claiming 8140 causes restoring the earlier 8140 history entry to refuse cleanly.
+    let claim_entry = entries.iter().find(|e| e["project"] == "studio").unwrap();
+    let claim_id = claim_entry["id"].as_str().unwrap();
+    let _ = success(fixture.run(&[
+        "claim",
+        "8140",
+        "--project",
+        "other",
+        "--service",
+        "Other",
+        "--json",
+    ]));
+    failure(
+        fixture.run(&["history", "restore", claim_id, "--json"]),
+        3,
+        "PortTaken",
+    );
+}
+
+#[test]
+fn cli_list_and_doctor_emit_ansi_when_forced_and_raw_text_when_piped_or_disabled() {
+    let fixture = Fixture::new();
+    let _ = success(fixture.run(&[
+        "claim",
+        "8145",
+        "--project",
+        "alpha",
+        "--service",
+        "Alpha UI",
+        "--web",
+        "/",
+        "--json",
+    ]));
+    let piped = fixture.run(&["list"]);
+    assert!(piped.status.success());
+    assert!(!String::from_utf8(piped.stdout).unwrap().contains('\x1b'));
+
+    let no_color = fixture.run(&["--no-ansi-colors", "list"]);
+    assert!(no_color.status.success());
+    assert!(!String::from_utf8(no_color.stdout).unwrap().contains('\x1b'));
+
+    let colored = fixture.run(&["--color", "always", "list"]);
+    assert!(colored.status.success());
+    let colored_text = String::from_utf8(colored.stdout).unwrap();
+    assert!(colored_text.contains('\x1b'));
+    assert!(colored_text.contains("8145"));
+
+    let doctor_colored = fixture.run(&["--color", "always", "doctor"]);
+    let doctor_text = String::from_utf8(doctor_colored.stdout).unwrap();
+    assert!(doctor_text.contains('\x1b'));
+    assert!(doctor_text.contains("✓ ok"));
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn explain_reports_verdict_zone_and_recent_history() {
+    let fixture = Fixture::with_tcp_rows("");
+
+    let free = success(fixture.run(&["explain", "8210", "--json"]));
+    assert_eq!(free["port"], 8210);
+    assert_eq!(free["verdict"], "free");
+    assert!(free["next_step"].as_str().unwrap().contains("free"));
+
+    let _ = success(fixture.run(&[
+        "claim",
+        "8210",
+        "--project",
+        "portal",
+        "--service",
+        "Portal Web",
+        "--web",
+        "/",
+        "--json",
+    ]));
+    let claimed = success(fixture.run(&["explain", "8210", "--json"]));
+    assert_eq!(claimed["verdict"], "claimed");
+    assert_eq!(claimed["permanent"][0]["project"], "portal");
+    assert_eq!(claimed["service_info"]["is_web"], true);
+
+    let _ = success(fixture.run(&["release", "8210", "--json"]));
+    let after_release = success(fixture.run(&["explain", "8210", "--json"]));
+    assert_eq!(after_release["verdict"], "free");
+    assert_eq!(after_release["recent_history"].as_array().unwrap().len(), 1);
+    assert!(
+        after_release["next_step"]
+            .as_str()
+            .unwrap()
+            .contains("troll history restore")
+    );
+
+    let _ = success(fixture.run(&[
+        "zone",
+        "add",
+        "reserved",
+        "--ports",
+        "8210-8220",
+        "--reason",
+        "Hold for gateway",
+        "--json",
+    ]));
+    let zoned = success(fixture.run(&["explain", "8210", "--json"]));
+    assert_eq!(zoned["zone"]["label"], "reserved");
+    assert!(
+        zoned["next_step"]
+            .as_str()
+            .unwrap()
+            .contains("enabled red zone")
+    );
+
+    let human_out = human(fixture.run(&["explain", "8210"]));
+    assert!(human_out.contains("Port 8210 is free."));
+    assert!(human_out.contains("Red zone"));
+    assert!(human_out.contains("Next:"));
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn lease_supports_named_pools_and_refuses_unknown_pool() {
+    let fixture = Fixture::with_tcp_rows("");
+    fixture.config("lease_range = [20000, 20999]\n[pools]\npreview = [20500, 20505]\n");
+
+    let leased = success(fixture.lease(&["--pool", "preview", "--json"]));
+    assert_eq!(leased["port"], 20500);
+
+    let group = success(fixture.lease(&["--pool", "preview", "--group", "web,api", "--json"]));
+    assert_eq!(group["leases"][0]["port"], 20501);
+    assert_eq!(group["leases"][1]["port"], 20502);
+
+    failure(
+        fixture.lease(&["--pool", "nonexistent", "--json"]),
+        3,
+        "PoolNotFound",
+    );
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn with_heartbeat_renews_lease_within_lease_max_and_releases_on_exit() {
+    let fixture = Fixture::with_tcp_rows("");
+    fixture.config("lease_default = '2s'\nlease_max = '4s'\n");
+
+    let registry_path = fixture.registry_home().join("registry.toml");
+    let capture_path = fixture.registry_home().join("midrun.toml");
+    let script = format!(
+        "sleep 1.4; cp '{}' '{}'",
+        registry_path.display(),
+        capture_path.display()
+    );
+    let output = fixture.run(&[
+        "with",
+        "--for",
+        "2s",
+        "--heartbeat",
+        "--json",
+        "--",
+        "/bin/sh",
+        "-c",
+        &script,
+    ]);
+    assert_status(&output, 0);
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let events: Vec<Value> = stderr
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let started = events.iter().find(|e| e["event"] == "started").unwrap();
+    let finished = events.iter().find(|e| e["event"] == "finished").unwrap();
+    assert_eq!(finished["release"]["result"], "released");
+
+    let initial_leased_at =
+        OffsetDateTime::parse(started["lease"]["leased_at"].as_str().unwrap(), &Rfc3339).unwrap();
+    let initial_expires_at =
+        OffsetDateTime::parse(started["lease"]["expires_at"].as_str().unwrap(), &Rfc3339).unwrap();
+
+    let midrun = fs::read_to_string(&capture_path).unwrap();
+    let mid_expires_str = midrun
+        .lines()
+        .find_map(|line| line.strip_prefix("expires_at = "))
+        .unwrap()
+        .trim()
+        .trim_matches('"');
+    let mid_expires_at = OffsetDateTime::parse(mid_expires_str, &Rfc3339).unwrap();
+    assert!(
+        mid_expires_at > initial_expires_at,
+        "expected heartbeat renewal to extend expires_at past {initial_expires_at}, got {mid_expires_at}"
+    );
+    assert!(
+        mid_expires_at <= initial_leased_at + time::SignedDuration::seconds(4),
+        "heartbeat renewal must not exceed lease_max from original leased_at"
+    );
+}

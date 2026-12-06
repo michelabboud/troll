@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.1.2 — 2026-12-06
+
+CLI styling, 30-day removal history and restore, passive service detection,
+console UX upgrades, named lease pools, `troll explain`, atomic console
+snapshots, Git worktree attribution, and optional bounded heartbeats for
+`troll with`.
+
+### Added
+
+- **Human vs. machine CLI output** (`crates/troll/src/style.rs`, `help.rs`):
+  terminal sessions get a styled `TROLL` banner, quick-start guidance, aligned
+  ANSI tables, and semantic status colors (`list`, `doctor`, `check`, `explain`,
+  `history`), while pipes, `NO_COLOR`, `TERM=dumb`, `--no-ansi-colors`,
+  `TROLL_OUTPUT=plain`, `--json`, and detected agent environments emit clean raw
+  text with zero ANSI escapes.
+- **30-day removal history and restore** (`crates/troll-core/src/history.rs`,
+  `crates/troll/src/commands/history.rs`): released claims, removed components,
+  released apps, released leases/stacks, and swept leases are recorded
+  atomically in `history.toml` under `registry.lock` for 30 days and can be
+  inspected or atomically restored via `troll history [list|show|restore]`,
+  `GET /api/v1/history`, `POST /api/v1/history/{id}/restore`, MCP
+  `troll_history`, and the console's **History (30d)** tab.
+- **Passive service identification and process file inspection**
+  (`crates/troll-probe/src/service.rs`): identifies Web UIs, frontends,
+  databases, caches, brokers, APIs, proxies, and containers passively from
+  `/proc` metadata, cgroups, and bounded `package.json` reads without active
+  network probing or reading `.env` files or command-line arguments. Lists
+  service directory manifest/config files in JSON output and the console's
+  **Info** modal.
+- **Console visual and workflow upgrades** (`crates/troll/web/`): bridge-gate
+  favicon and brand logo, state-driven card and list-row accents (live, silent,
+  warning, danger, unregistered, history), service category icons and badges,
+  new-tab **Open** links for configured and detected loopback web UIs, Extra
+  Info modal with one-click copy buttons for URLs, ports, PIDs, paths, and
+  tags, and App header **Copy .env** and **Open web UIs** actions.
+- **`troll explain <port>`** (`crates/troll/src/commands/inspect.rs`): combines
+  verdict, permanent claims, leases, live listeners, detected service identity,
+  red zones, 30-day removal history, and a recommended next step in one view.
+- **Atomic snapshot endpoint** (`GET /api/v1/snapshot`): returns `ports`,
+  `drift`, `apps`, and `zones` from one registry load and one listener scan.
+- **Named port pools** (`[pools]` in `config.toml`): allocate leases and stacks
+  within named sub-ranges of `lease_range` via `troll lease --pool NAME`,
+  `troll with --pool NAME`, HTTP `POST /api/v1/leases`, and MCP `troll_lease`.
+- **Optional bounded heartbeat for `troll with`** (`--for DURATION`,
+  `--heartbeat`): periodically renews the acquired lease or stack while the
+  child runs, strictly capped at `lease_max` from the original `leased_at`,
+  disabled by default.
+- **Git worktree and self-service attribution**: linked Git worktree listeners
+  resolve to their main repository name, and `troll serve`'s own live listener
+  is classified as `ours` (`project: "troll"`).
+
 ## 0.1.1 — 2026-12-06
 
 The console redesign lands on `main` (`docs/plans/2026-12-04-console-redesign-plan.md`,

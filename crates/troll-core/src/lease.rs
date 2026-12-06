@@ -11,8 +11,9 @@ use time::{OffsetDateTime, SignedDuration};
 
 use crate::{
     Clock, DEFAULT_BIND, Entry, Lease, ListenerCheck, OperationError, ProbeError, ProcessCheck,
-    Refused, Registry, Store, Tier, UpdateError,
+    Refused, Registry, Store, SystemClock, Tier, UpdateError,
     app::validate_component_list,
+    history::{HistoryReason, PendingHistory},
     model::utc_timestamp::in_utc,
     ops::{check_holder, check_lease_identity, only_match},
     validate::validate_lease_fields,
@@ -403,7 +404,7 @@ fn release_group_matching(
     expected_tag: Option<&str>,
 ) -> Result<Vec<Lease>, UpdateError<OperationError>> {
     let expected = expected.map(|pairs| pairs.iter().copied().collect::<HashSet<_>>());
-    store.update(|registry| {
+    store.update_and_record_history(SystemClock.now(), |registry| {
         if let Some(expected_tag) = expected_tag {
             let members = registry
                 .lease
@@ -417,7 +418,7 @@ fn release_group_matching(
             }
         }
         check_group(registry, group, holder)?;
-        Ok(registry
+        let removed: Vec<_> = registry
             .lease
             .extract_if(.., |lease| {
                 lease.group.as_deref() == Some(group)
@@ -425,7 +426,16 @@ fn release_group_matching(
                         .as_ref()
                         .is_none_or(|pairs| pairs.contains(&(lease.port, lease.leased_at)))
             })
-            .collect())
+            .collect();
+        let history = if removed.is_empty() {
+            Vec::new()
+        } else {
+            vec![PendingHistory::lease_group(
+                removed.clone(),
+                HistoryReason::GroupReleased,
+            )]
+        };
+        Ok((removed, history))
     })
 }
 

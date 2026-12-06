@@ -23,7 +23,7 @@ use crate::{
         AppAllocationArgs, ClaimArgs, EditArgs, KindArg, LeaseArgs, RoleArg, WebArgs, WebScheme,
     },
     commands::{
-        Context, app, edit, inspect, list, registry,
+        Context, app, edit, history, inspect, list, registry,
         timestamp::{deserialize_leased_at, deserialize_required_leased_at, parse_leased_at},
         zone,
     },
@@ -47,6 +47,7 @@ pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log:
         .route("/api/v1/ports", get(ports))
         .route("/api/v1/ports/{port}", get(check))
         .route("/api/v1/drift", get(drift))
+        .route("/api/v1/snapshot", get(snapshot))
         .route(
             "/api/v1/claims",
             post(claim).route_layer(middleware::from_fn(require_json)),
@@ -98,6 +99,11 @@ pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log:
         .route(
             "/api/v1/sweep",
             post(sweep).route_layer(middleware::from_fn(require_json)),
+        )
+        .route("/api/v1/history", get(history_list))
+        .route(
+            "/api/v1/history/{id}/restore",
+            post(history_restore).route_layer(middleware::from_fn(require_json)),
         )
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
@@ -317,6 +323,28 @@ async fn drift(State(context): State<Arc<Context>>) -> Result<Response, ApiError
     reply(StatusCode::OK, result)
 }
 
+async fn snapshot(State(context): State<Arc<Context>>) -> Result<Response, ApiError> {
+    let result = blocking(context, inspect::build_snapshot).await?;
+    reply(StatusCode::OK, result)
+}
+
+async fn history_list(State(context): State<Arc<Context>>) -> Result<Response, ApiError> {
+    let result = blocking(context, history::build_history_list).await?;
+    reply(StatusCode::OK, result)
+}
+
+async fn history_restore(
+    State(context): State<Arc<Context>>,
+    id: Result<Path<String>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let id = path_value(id)?;
+    let result = blocking(context, move |context| {
+        history::build_history_restore(context, &id)
+    })
+    .await?;
+    reply(StatusCode::OK, result)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClaimBody {
@@ -441,6 +469,7 @@ struct LeaseBody {
     pid: Option<u32>,
     bind: Option<IpAddr>,
     group: Option<Vec<String>>,
+    pool: Option<String>,
 }
 
 async fn lease(
@@ -454,6 +483,7 @@ async fn lease(
         duration: duration(body.duration.as_deref())?,
         pid: body.pid,
         bind: body.bind,
+        pool: body.pool,
     };
     if let Some(components) = body.group {
         let result = blocking(context, move |context| {
@@ -1003,7 +1033,8 @@ impl From<CliError> for ApiError {
         let (kind, code) = error.kind_and_code();
         let status = match (kind, code) {
             (
-                "NotFound" | "AppNotFound" | "ComponentNotFound" | "ZoneNotFound" | "GroupNotFound",
+                "NotFound" | "AppNotFound" | "ComponentNotFound" | "ZoneNotFound" | "GroupNotFound"
+                | "HistoryNotFound" | "PoolNotFound",
                 _,
             ) => StatusCode::NOT_FOUND,
             ("Stale", _) => StatusCode::PRECONDITION_FAILED,
@@ -2926,5 +2957,169 @@ mod tests {
             let result = list_filters(Some(query));
             assert_eq!(result.err().unwrap().status, StatusCode::BAD_REQUEST);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn history_routes_list_and_restore_released_claims() {
+        let fixture = crate::test_support::TempDir::new();
+        let (app, token) = fixture_router(&fixture);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (status, _) = runtime.block_on(dispatch(
+            app.clone(),
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/claims")
+                .header(header::HOST, "127.0.0.1:8123")
+                .header(header::ORIGIN, "http://127.0.0.1:8123")
+                .header(TOKEN_HEADER, &token)
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(Body::from(
+                    r#"{"port":8199,"project":"hist-app","service":"Web UI","web":"/"}"#,
+                ))
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::CREATED);
+
+        let (status, _) = runtime.block_on(dispatch(
+            app.clone(),
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/v1/claims/8199")
+                .header(header::HOST, "127.0.0.1:8123")
+                .header(header::ORIGIN, "http://127.0.0.1:8123")
+                .header(TOKEN_HEADER, &token)
+                .body(Body::empty())
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, body) = runtime.block_on(dispatch(
+            app.clone(),
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/history")
+                .header(header::HOST, "127.0.0.1:8123")
+                .body(Body::empty())
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["retention_days"], 30);
+        let id = body["entries"][0]["id"].as_str().unwrap().to_owned();
+
+        // Restore requires token + origin + JSON content-type.
+        let (status, _) = runtime.block_on(dispatch(
+            app.clone(),
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/history/{id}/restore"))
+                .header(header::HOST, "127.0.0.1:8123")
+                .header(header::ORIGIN, "http://127.0.0.1:8123")
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(Body::from("{}"))
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (status, restored) = runtime.block_on(dispatch(
+            app.clone(),
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/history/{id}/restore"))
+                .header(header::HOST, "127.0.0.1:8123")
+                .header(header::ORIGIN, "http://127.0.0.1:8123")
+                .header(TOKEN_HEADER, &token)
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(Body::from("{}"))
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(restored["project"], "hist-app");
+        assert_eq!(restored["entries"][0]["port"], 8199);
+
+        // Restoring the same ID again returns 404.
+        let (status, _) = runtime.block_on(dispatch(
+            app,
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/history/{id}/restore"))
+                .header(header::HOST, "127.0.0.1:8123")
+                .header(header::ORIGIN, "http://127.0.0.1:8123")
+                .header(TOKEN_HEADER, &token)
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(Body::from("{}"))
+                .unwrap(),
+        ));
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn snapshot_returns_ports_drift_apps_and_zones_in_one_reply() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({"port": 8220, "project": "snap-app", "service": "Web", "component": "web"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        console
+            .call(
+                Method::POST,
+                "/zones",
+                Some(json!({"label": "snap-zone", "ports": ["8220"]})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+
+        let snap = console
+            .call(Method::GET, "/snapshot", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(snap["schema"], SCHEMA);
+        assert_eq!(snap["ports"]["apps"][0]["port"], 8220);
+        assert_eq!(snap["apps"]["apps"][0]["app"], "snap-app");
+        assert_eq!(snap["zones"]["zones"][0]["label"], "snap-zone");
+        assert_eq!(snap["drift"]["counts"]["zone_conflicts"], 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn lease_endpoint_honors_named_pool_and_rejects_unknown_pool() {
+        let fixture = crate::test_support::TempDir::new();
+        std::fs::write(
+            fixture.path().join("config.toml"),
+            "lease_range = [20000, 20999]\n[pools]\npreview = [20600, 20605]\n",
+        )
+        .unwrap();
+        let console = Console::new(&fixture);
+        let leased = console
+            .call(
+                Method::POST,
+                "/leases",
+                Some(json!({"project": "demo", "purpose": "web", "pool": "preview"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(leased["port"], 20600);
+
+        let missing = console
+            .call(
+                Method::POST,
+                "/leases",
+                Some(json!({"project": "demo", "purpose": "web", "pool": "missing"})),
+                None,
+                StatusCode::NOT_FOUND,
+            )
+            .await;
+        assert_eq!(missing["error"]["kind"], "PoolNotFound");
     }
 }

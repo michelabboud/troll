@@ -77,11 +77,12 @@ fn lease_request(args: LeaseArgs) -> LeaseRequest {
 
 pub(crate) fn build_lease(context: &Context, args: LeaseArgs) -> Result<LeaseOutput, CliError> {
     context.require_ephemeral_range()?;
+    let policy = context.config.policy_for_pool(args.pool.as_deref())?;
     let probe = context.probe()?;
     context.ensure_registry_home()?;
     let entry = troll_core::lease(
         &context.store,
-        &context.config.policy,
+        &policy,
         probe,
         &SystemClock,
         lease_request(args),
@@ -98,11 +99,12 @@ pub(crate) fn build_lease_group(
     components: Vec<String>,
 ) -> Result<LeaseGroupOutput, CliError> {
     context.require_ephemeral_range()?;
+    let policy = context.config.policy_for_pool(args.pool.as_deref())?;
     let probe = context.probe()?;
     context.ensure_registry_home()?;
     let result = troll_core::lease_group(
         &context.store,
-        &context.config.policy,
+        &policy,
         &|| allocation_snapshot(probe),
         &SystemClock,
         LeaseGroupRequest {

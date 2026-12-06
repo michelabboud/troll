@@ -92,9 +92,25 @@ fn uses_git_file_from_executable_path() {
         ..owner()
     }]);
 
+    // Linked Git worktrees resolve to the main repository name (`main`).
     assert_eq!(
-        config(vec![root]).classify(&socket),
-        expected(Kind::Ours, Some("worktree"))
+        config(vec![root.clone()]).classify(&socket),
+        expected(Kind::Ours, Some("main"))
+    );
+
+    // Non-worktree `.git` files (e.g. separate gitdir) keep the folder's own name.
+    let detached = root.join("group/detached");
+    fs::create_dir_all(detached.join("target/debug")).unwrap();
+    fs::create_dir_all(root.join("group/separate-gitdir")).unwrap();
+    fs::write(detached.join(".git"), "gitdir: ../separate-gitdir\n").unwrap();
+    let detached_socket = listener(vec![Owner {
+        cwd: Some("/tmp".into()),
+        exe: Some(detached.join("target/debug/binary")),
+        ..owner()
+    }]);
+    assert_eq!(
+        config(vec![root]).classify(&detached_socket),
+        expected(Kind::Ours, Some("detached"))
     );
 }
 
@@ -328,5 +344,35 @@ fn no_default_project_root_when_home_is_unset() {
         child.status.success() && stdout.contains("1 passed"),
         "{stdout}{}",
         String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+#[test]
+fn git_worktree_resolves_project_name_to_main_repository() {
+    let fixture = Fixture::new();
+    let root = project_root(&fixture);
+    let main_repo = root.join("main-repo");
+    let worktree_git_dir = main_repo.join(".git/worktrees/feature-lane");
+    fs::create_dir_all(&worktree_git_dir).unwrap();
+    fs::write(main_repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(worktree_git_dir.join("commondir"), "../..\n").unwrap();
+
+    let worktree = root.join("lanes/feature-lane");
+    let worktree_src = worktree.join("src");
+    fs::create_dir_all(&worktree_src).unwrap();
+    fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", worktree_git_dir.display()),
+    )
+    .unwrap();
+
+    let socket = listener(vec![Owner {
+        cwd: Some(worktree_src),
+        ..owner()
+    }]);
+
+    assert_eq!(
+        config(vec![root]).classify(&socket),
+        expected(Kind::Ours, Some("main-repo"))
     );
 }

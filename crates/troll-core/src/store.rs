@@ -10,6 +10,7 @@ use std::{
 
 use crate::{
     Registry, SCHEMA_VERSION, StoreError, UpdateError, ValidationError,
+    history::{HISTORY_SCHEMA_VERSION, HistoryFile, PendingHistory, prune_expired},
     model::LEGACY_SCHEMA_VERSION,
     validate,
     validate::{validate_toml_integers, validate_toml_schema_one},
@@ -19,7 +20,9 @@ pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 const REGISTRY_FILE: &str = "registry.toml";
 const BACKUP_FILE: &str = "registry.toml.bak";
+const HISTORY_FILE: &str = "history.toml";
 const LOCK_FILE: &str = "registry.lock";
+const HISTORY_HEADER: &str = "# history.toml — 30-day removal history managed by troll.\n\n";
 const HEADER: &str = "# registry.toml — managed by troll. Use `troll` to make changes.\n\
 # If a port is held twice, troll refuses to choose which entry moves.\n\
 # The maintainer decides and repairs this file with other troll writers stopped.\n\
@@ -142,6 +145,81 @@ impl Store {
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
         self.write(&home, &path, &backup, &registry, previous.as_ref())?;
+        Ok(result)
+    }
+
+    pub(crate) fn load_history(&self) -> Result<HistoryFile, StoreError> {
+        let home = match fs::canonicalize(&self.home) {
+            Ok(home) => home,
+            Err(mut source) => {
+                if source.kind() == io::ErrorKind::NotFound {
+                    match self.home.components().as_path().symlink_metadata() {
+                        Ok(_) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            return Ok(HistoryFile::default());
+                        }
+                        Err(error) => source = error,
+                    }
+                }
+                return Err(io_error(&self.home, "inspect registry home", source));
+            }
+        };
+        let _lock = self.acquire_lock(&home)?;
+        read_history_file(&home.join(HISTORY_FILE))
+    }
+
+    pub(crate) fn update_and_record_history<T, E>(
+        &self,
+        now: time::OffsetDateTime,
+        change: impl FnOnce(&mut Registry) -> Result<(T, Vec<PendingHistory>), E>,
+    ) -> Result<T, UpdateError<E>> {
+        let home = fs::canonicalize(&self.home)
+            .map_err(|source| io_error(&self.home, "inspect registry home", source))?;
+        let _lock = self.acquire_lock(&home)?;
+        let path = home.join(REGISTRY_FILE);
+        let backup = home.join(BACKUP_FILE);
+        let (mut registry, previous) = self.read_current(&path, &backup)?;
+        let (result, pending) = change(&mut registry).map_err(UpdateError::Operation)?;
+        if registry.schema == LEGACY_SCHEMA_VERSION {
+            registry.schema = SCHEMA_VERSION;
+        }
+        validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
+        self.write(&home, &path, &backup, &registry, previous.as_ref())?;
+        if !pending.is_empty() {
+            let history_path = home.join(HISTORY_FILE);
+            let mut history = read_history_file(&history_path)?;
+            prune_expired(&mut history, now);
+            for item in pending {
+                if let Some(entry) = item.into_entry(&history.entry, now) {
+                    history.entry.push(entry);
+                }
+            }
+            write_history_file(&home, &history_path, &history)?;
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn update_with_history<T, E>(
+        &self,
+        now: time::OffsetDateTime,
+        change: impl FnOnce(&mut Registry, &mut HistoryFile) -> Result<T, E>,
+    ) -> Result<T, UpdateError<E>> {
+        let home = fs::canonicalize(&self.home)
+            .map_err(|source| io_error(&self.home, "inspect registry home", source))?;
+        let _lock = self.acquire_lock(&home)?;
+        let path = home.join(REGISTRY_FILE);
+        let backup = home.join(BACKUP_FILE);
+        let history_path = home.join(HISTORY_FILE);
+        let (mut registry, previous) = self.read_current(&path, &backup)?;
+        let mut history = read_history_file(&history_path)?;
+        let result = change(&mut registry, &mut history).map_err(UpdateError::Operation)?;
+        if registry.schema == LEGACY_SCHEMA_VERSION {
+            registry.schema = SCHEMA_VERSION;
+        }
+        validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
+        self.write(&home, &path, &backup, &registry, previous.as_ref())?;
+        prune_expired(&mut history, now);
+        write_history_file(&home, &history_path, &history)?;
         Ok(result)
     }
 
@@ -484,6 +562,40 @@ fn io_error(path: &Path, operation: &'static str, source: io::Error) -> StoreErr
         operation,
         source,
     }
+}
+
+fn read_history_file(path: &Path) -> Result<HistoryFile, StoreError> {
+    if regular_file_metadata(path)?.is_none() {
+        return Ok(HistoryFile::default());
+    }
+    let text = fs::read_to_string(path).map_err(|source| io_error(path, "read history", source))?;
+    let history: HistoryFile = toml::from_str(&text).map_err(|source| StoreError::Parse {
+        path: path.to_owned(),
+        source,
+    })?;
+    if history.schema > HISTORY_SCHEMA_VERSION {
+        return Err(StoreError::NewerSchema {
+            path: path.to_owned(),
+            found: i64::from(history.schema),
+        });
+    }
+    Ok(history)
+}
+
+fn write_history_file(home: &Path, path: &Path, history: &HistoryFile) -> Result<(), StoreError> {
+    let body = toml::to_string(history).map_err(|source| StoreError::Serialize {
+        path: path.to_owned(),
+        source,
+    })?;
+    let text = format!("{HISTORY_HEADER}{body}");
+    let permissions = regular_file_metadata(path)?.map(|meta| meta.permissions());
+    let staged = write_temp(home, text.as_bytes(), permissions.as_ref())?;
+    staged.replace(path, "replace history")?;
+    let directory = File::open(home)
+        .map_err(|source| io_error(home, "open registry home for history sync", source))?;
+    directory
+        .sync_all()
+        .map_err(|source| io_error(home, "sync registry home after replacing history", source))
 }
 
 #[cfg(test)]

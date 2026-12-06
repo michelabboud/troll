@@ -523,7 +523,7 @@ fn lists_console_tools_with_strict_input_schemas() {
         let name = tool["name"].as_str().unwrap();
         names.push(name);
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
-        if matches!(name, "troll_app" | "troll_zone") {
+        if matches!(name, "troll_app" | "troll_zone" | "troll_history") {
             assert!(tool["inputSchema"]["oneOf"].is_array(), "{tool}");
         } else {
             assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{tool}");
@@ -575,6 +575,7 @@ fn lists_console_tools_with_strict_input_schemas() {
             "troll_check",
             "troll_claim",
             "troll_edit",
+            "troll_history",
             "troll_lease",
             "troll_lease_edit",
             "troll_list",
@@ -628,6 +629,7 @@ fn inline_discovery_and_lease_flow_without_initialize() {
             "troll_check",
             "troll_claim",
             "troll_edit",
+            "troll_history",
             "troll_lease",
             "troll_lease_edit",
             "troll_list",
