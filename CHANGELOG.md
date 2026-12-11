@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 — 2026-12-11
+
+### Security
+
+- Updated serde_json from 1.0.154 to 1.0.157 for:
+  - RUSTSEC-2026-0650: Parsing Value from untrusted input can overflow stack.
+  - RUSTSEC-2026-0649: Deserializing RawValue from Map skips JSON validation.
+  - RUSTSEC-2026-0659: Deserialization of `bool` in a map key can produce non-UTF-8 error message.
+
 ## 0.4.0 — 2026-12-06
 
 ### Added

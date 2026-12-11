@@ -9,7 +9,7 @@ Method: crates.io API, fetched 2026-11-29 by the coordinator; GitHub Advisory Da
 | clap | `=4.6.10` | 4.6.10 | troll | derive, env, std, help, usage, error-context (off) | none | add |
 | serde | `=1.0.229` | 1.0.229 | troll-core, troll-probe, troll | derive, std (off) | none | add |
 | toml | `=1.2.3` | 1.2.3+spec-1.1.0 | troll-core | parse, display, serde, std (off) | none | add |
-| serde_json | `=1.0.154` | 1.0.154 | troll | std (off) | none | add |
+| serde_json | `=1.0.157` | 1.0.157 (2026-12-11) | troll | std (off) | none | add |
 | tokio | `=1.54.1` | 1.54.1 | troll | rt, macros, net, time, io-std, io-util, process, signal (off) | none | add |
 | axum | `=0.8.9` | 0.8.9 | troll | http1, json, tokio (off) | none | add |
 | rmcp | `=3.12.0` | 3.12.0 | troll | server, macros, transport-io (off; server enables schemars) | none | add |
@@ -53,6 +53,7 @@ The named direct-crate advisory results below use the complete supplied GitHub A
 - **Advisories:** none found in either named database on 2026-11-29.
 - **Health:** [serde-rs/json](https://github.com/serde-rs/json), serde-rs, 2026-10-11; releases in January, May, July and October, with an October cluster; roughly 477 million downloads, 191 open issues.
 - **Alternative:** manual JSON escaping and parsing is fragile and duplicates serde integration. **Allowed:** troll.
+- **Note 2026-12-11:** pin moved to `=1.0.157` (published 2026-12-07, latest stable, Rust 1.71, MIT OR Apache-2.0) for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659, which affect 1.0.154; its dependency requirements are unchanged.
 
 ## tokio
 
