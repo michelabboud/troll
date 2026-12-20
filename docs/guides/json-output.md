@@ -860,7 +860,7 @@ curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
 | `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object with tagged entries, including for a free port |
 | `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
 | `GET /api/v1/history` | — | 200, `retention_days` (30) and `entries` removed within the last 30 days |
-| `POST /api/v1/history/{id}/restore` | Empty JSON object `{}` | 200, restored `id`, `kind`, `project`, and `entries` (404 `HistoryNotFound` if absent, 409 on port/zone conflict) |
+| `POST /api/v1/history/{id}/restore` | Empty JSON object `{}` | 200, restored `history_id`, `kind`, `project`, and `entries` (404 `HistoryNotFound` if absent, 409 on port/zone conflict) |
 | `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, protocol, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
 
 Omitting protocol selects TCP. Send `"protocol":"udp"` for UDP leases.
