@@ -22,6 +22,15 @@ Keep two independent, origin-scoped preferences in browser `localStorage`. Use t
 
 A different browser profile, hostname, scheme or service port can have different choices on the same machine. Clearing site data resets both. Another service subsequently served from the same origin could read or alter these two cosmetic values. The page must never put the token, registry data, search, drafts, identifiers or URLs in this storage. The API, registry format, configuration, CLI and MCP acquire no display-preference surface.
 
+## Workspace extension · 2026-12-20
+
+To keep appearance mode and accent independent, the workspace also accepts
+a theme identifier combining `system`, `daylight` or `graphite` with one
+of Mint, Harbor, Iris, Amber, Rose and Graphite. Both parts are allowlisted.
+Default Mint uses the original identifier, so Auto with Mint clears the key.
+The original six values remain readable. The same two keys and storage
+boundaries apply. Refresh timing stays in memory for this tab.
+
 ## Status
 
 Accepted 2026-12-05 with the [console redesign plan](../plans/2026-12-04-console-redesign-plan.md), which the maintainer approved that day.

@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Console | [v10 comparison follow-up](docs/reports/2026-12-20-console-parity.md) | Linux and Chromium verification | `checkpoint/0.4.5` |
 | Console | About and Web interfaces restored, [page comparison](docs/reports/2026-12-20-console-comparison.md) | Browser verification | `checkpoint/0.4.4` |
 | Upgrade | Managed CLI upgrades and recovery | Linux fixtures, native macOS and Windows qualification pending | `checkpoint/0.4.3` |
 | Console | Applications, parking, access policies, offline API docs and service plans | Linux integration, native macOS and Windows qualification pending | `checkpoint/0.4.2` |

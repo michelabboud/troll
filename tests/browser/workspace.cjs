@@ -68,10 +68,48 @@ async function test() {
         .locator(".app")
         .filter({ has: page.getByRole("heading", { name, exact: true }) });
     const atlas = app("atlas");
+    const demoListener = (bind, id, kind) => ({
+      port: kind === "system" ? 53 : 31055,
+      bind,
+      id,
+      kind,
+      owners: [{ name: id, pid: 95 }],
+    });
+    const listeners = [
+      demoListener("127.0.0.1", "resolver", "system"),
+      demoListener("127.0.0.1", "first", "ours"),
+      demoListener("127.0.0.2", "second", "ours"),
+    ];
+    await page.route("**/api/v1/snapshot", async (route) => {
+      const response = await route.fetch(),
+        json = await response.json();
+      json.ports.unregistered = listeners;
+      await route.fulfill({ response, json });
+    });
+    for (const port of [53, 31055]) {
+      await page.route("**/api/v1/ports/" + port + "?proto=tcp", (route) =>
+        route.fulfill({
+          json: {
+            schema: 1,
+            port,
+            verdict: "in use",
+            permanent: [],
+            lease: [],
+            listeners: listeners.filter((l) => l.port === port),
+          },
+        }),
+      );
+    }
     await page.goto(url);
     await atlas.waitFor();
     assert.equal(await atlas.locator(".chip").count(), 4);
     await click("List");
+    await atlas.getByRole("button", { name: "Collapse atlas" }).click();
+    assert.equal(await atlas.locator(".web-row:visible").count(), 0);
+    await atlas.getByRole("button", { name: "Expand atlas" }).click();
+    await page.getByRole("button", { name: /Needs attention/ }).click();
+    await page.locator("#sheet h2").getByText("Needs attention").waitFor();
+    await click("Close");
     await atlas.getByText("Park all").click();
     await page.locator("#sheet .primary").click();
     await atlas.locator(".parked").first().waitFor();
@@ -80,7 +118,7 @@ async function test() {
     await atlas.getByText("Reactivate").first().click();
     await page.locator("#sheet .primary").click();
     await atlas.locator(".parked").first().waitFor({ state: "detached" });
-    await page.locator("#toolbar button").first().click();
+    await page.locator("#toolbar [data-policy]").first().click();
     await page.getByLabel("External HTTP API").selectOption("off");
     await click("Save access");
     await click("API Off");
@@ -98,6 +136,18 @@ async function test() {
     await page.click("#dialog-submit");
     await app("example").getByText("temporary").waitFor();
     await page.goto(url + "/#/claims");
+    await page.getByLabel("All roles", { exact: true }).selectOption("service");
+    await atlas.locator(".claim-context").first().waitFor();
+    assert.equal(await atlas.getByText("worker", { exact: true }).count(), 0);
+    await page.getByLabel("All roles", { exact: true }).selectOption("");
+    await click("Check port");
+    await page.getByLabel("Port number", { exact: true }).fill("31234");
+    await page.locator("#sheet").getByText("Check", { exact: true }).click();
+    await page
+      .locator("#sheet")
+      .getByText(/31234 · Reserved/)
+      .waitFor();
+    await click("Close");
     await app("example").getByText("Release all").click();
     await page.locator("#sheet input").fill("example");
     await page.locator("#sheet button.danger").click();
@@ -157,9 +207,16 @@ async function test() {
     assert.equal(await page.locator("#sheet button.danger").isDisabled(), true);
     await click("Close");
     assert.deepEqual(requests, [["HEAD", "/"]]);
-    await page.getByLabel("Appearance").selectOption("graphite");
+    const appearance = page.getByRole("button", { name: /^Appearance/ });
+    await appearance.click();
+    await page.getByRole("button", { name: "Dark", exact: true }).click();
+    await page.getByRole("button", { name: "Iris", exact: true }).click();
+    await page.locator("#sheet").getByText("Close", { exact: true }).click();
     await page.reload();
-    assert.equal(await page.getByLabel("Appearance").inputValue(), "graphite");
+    assert.match(await appearance.innerText(), /Dark · Iris/);
+    await page.getByRole("button", { name: "Refresh settings" }).click();
+    await page.getByLabel("Refresh interval").selectOption("15");
+    await page.locator("#sheet").getByText("Close", { exact: true }).click();
     const about = workspace.locator("#page");
     const repo = "https://github.com/michelabboud/troll";
     const version = workspace.locator(".brand .version");
@@ -251,6 +308,28 @@ async function test() {
     await about.getByText("Install as a service", { exact: true }).click();
     await page.waitForURL(url + "/#/service");
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Navigation", exact: true }).click();
+    await page.locator("#navigation-drawer a[href='#/apps']").click();
+    await page.locator("#navigation-drawer").waitFor({ state: "hidden" });
+    await page.locator("#toolbar .docs-link").click();
+    await page.locator(".api-operations details").first().waitFor();
+    assert.equal(await page.locator(".api-operations details").count(), 32);
+    await page.locator(".api-operations summary").first().click();
+    await page
+      .locator('[data-path="/healthz"]')
+      .filter({ hasText: /independently/ })
+      .waitFor();
+    assert.match(
+      await page.locator('[data-path="/api/v1/ports"]').first().textContent(),
+      /Blocked/,
+    );
+    await page.locator(".doc-policy").filter({ hasText: /Off/ }).waitFor();
+    await page.locator("#page a[href='#/openapi.json']").click();
+    await page.locator(".api-reference > pre").waitFor();
+    assert.equal(
+      await page.locator("#page a[download]").getAttribute("href"),
+      "/openapi.json",
+    );
     for (const id of [
       "apps",
       "claims",
@@ -267,9 +346,52 @@ async function test() {
       await page.goto(url + "/#/" + id);
       await workspace
         .locator('nav a[aria-current="page"][href="#/' + id + '"]')
-        .waitFor();
+        .waitFor({ state: "attached" });
+      if (id === "unclaimed") {
+        await page
+          .locator(".listener-panel")
+          .filter({ hasText: "second" })
+          .getByText("Explain")
+          .click();
+        await page.locator("#sheet").getByText("Claim port").click();
+        await page.locator("#field-bind").waitFor();
+        assert.equal(
+          await page.locator("#field-bind").inputValue(),
+          "127.0.0.2",
+        );
+        await page.locator("#dialog-cancel").click();
+      }
+      if (id === "system") {
+        await page.locator(".listener-panel").getByText("resolver").waitFor();
+        await click("Explain");
+        await page
+          .locator("#sheet")
+          .getByText(/System listener/)
+          .waitFor();
+        assert.equal(
+          await page.locator("#sheet").getByText("Claim port").count(),
+          0,
+        );
+        await click("Close");
+        assert.equal(
+          await page
+            .locator("#page")
+            .getByText("Claim", { exact: true })
+            .count(),
+          0,
+        );
+      }
+      if (id === "leases") await page.locator(".lease-panel").first().waitFor();
       if (id === "about") await checkMethods(390);
       if (id === "tools") {
+        assert.equal(await page.locator("#page .tool").count(), 12);
+        await click("Doctor");
+        await page
+          .locator("#sheet")
+          .getByText(/Registry checks/)
+          .first()
+          .waitFor();
+        await click("Close");
         await click("Command reference");
         await page
           .getByLabel("CLI command", { exact: true })
@@ -281,6 +403,13 @@ async function test() {
         await click("Close");
       }
       if (id === "service") {
+        await page
+          .getByPlaceholder("Search service logs")
+          .fill("no_such_log_marker_901");
+        assert.equal(
+          await page.locator(".service-logs button").first().isDisabled(),
+          true,
+        );
         await page
           .getByRole("button", { name: /Review install|Installation options/ })
           .first()

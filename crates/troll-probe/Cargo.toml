@@ -15,7 +15,7 @@ readme = "README.md"
 exclude = ["tests/*"]
 
 [dependencies]
-troll-core = { version = "=0.4.4", path = "../troll-core" }
+troll-core = { version = "=0.4.5", path = "../troll-core" }
 
 [lints]
 workspace = true

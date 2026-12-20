@@ -9,6 +9,21 @@ to allocate a set of ports together, **Claim port** for a specific permanent
 reservation, or **Lease port** for a temporary allocation. The layout and
 theme are local display preferences. Auto follows the operating system.
 
+Use **Needs attention** to review expiring leases, conflicts and unclaimed
+listeners. **Open UIs** lets you choose an interface when an app has several.
+In **Claims & services**, filters keep other components marked **Context**.
+Parking and releasing an app still include those permanent claims.
+
+Use **Appearance** to set a mode and accent independently. **Refresh settings**
+lets you refresh immediately, pause or choose 5, 15, 30 or 60 seconds. The
+default is 30 seconds in the workspace. On phones, open **Navigation** for
+the complete menu. **System ports** offers inspection and explanations only.
+
+**API Docs** searches the bundled schema and shows the external access
+policy. Use **OpenAPI JSON** to view or download the contract. The service
+manager can filter and copy matching log lines. Choose another platform to
+read installation guidance without changing the current host.
+
 **Park all** frees the reservations but keeps the component settings.
 **Reactivate** proposes original ports first. Review replacements and update
 affected application configuration yourself. **Release all** removes both

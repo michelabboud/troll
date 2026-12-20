@@ -156,7 +156,7 @@
     access,
     query = "",
     revision = 0;
-  const expanded = new Set();
+
   const repo = "https://github.com/michelabboud/troll";
   const api = (path, body, method = "POST") =>
     requestJson("/api/v1/" + path, body ? { method, body } : {});
@@ -181,6 +181,52 @@
     return select;
   }
   function navigation() {
+    const side = root.querySelector("aside");
+    const drawer = element("dialog", [], "nav-drawer");
+    drawer.id = "navigation-drawer";
+    drawer.ariaLabel = "Navigation";
+    root.append(drawer);
+    const menu = btn(
+      [ico(9)],
+      () => {
+        drawer.append(side);
+        drawer.showModal();
+        menu.setAttribute("aria-expanded", "true");
+      },
+      "nav-opener",
+    );
+    menu.setAttribute("aria-controls", drawer.id);
+    menu.setAttribute("aria-expanded", "false");
+    menu.ariaLabel = "Navigation";
+    byId("toolbar").append(menu);
+    const close = btn(
+      [glyph("M5 5l14 14M5 19L19 5")],
+      () => drawer.close(),
+      "nav-close",
+    );
+    close.ariaLabel = "Close navigation";
+    side.querySelector(".brand").append(close);
+    drawer.addEventListener("close", () => {
+      root.insertBefore(side, root.querySelector(".desk"));
+      menu.setAttribute("aria-expanded", "false");
+    });
+    drawer.addEventListener("click", (event) => {
+      if (
+        event.target === drawer &&
+        event.clientX > drawer.getBoundingClientRect().right
+      )
+        drawer.close();
+      if (event.target.closest('a[href^="#/"]')) {
+        drawer.close();
+        byId("content").focus({ preventScroll: true });
+      }
+    });
+    window.addEventListener("hashchange", () => {
+      if (drawer.open) drawer.close();
+    });
+    matchMedia("(max-width: 760px)").addEventListener("change", () => {
+      if (drawer.open) drawer.close();
+    });
     const nav = root.querySelector("nav");
     for (const [id, [title, n]] of Object.entries(screens)) {
       if (id === "apps" || id === "claims" || id === "tools")
@@ -221,8 +267,11 @@
     http = btn("API …", accessPanel);
   function setAccess(data) {
     access = data;
+    mcp.dataset.policy = data?.mcp || "unknown";
+    http.dataset.policy = data?.http_api || "unknown";
     mcp.textContent = "MCP  " + (modes[data?.mcp] || "Unknown");
     http.textContent = "API  " + (modes[data?.http_api] || "Unknown");
+    refreshDocPolicy();
   }
   async function readAccess() {
     try {
@@ -288,42 +337,153 @@
       if (
         e.key === "/" &&
         !document.querySelector("dialog[open]") &&
-        e.target !== search
+        !search.closest("[hidden]") &&
+        !e.target.closest("input,select,textarea,[contenteditable]")
       ) {
         e.preventDefault();
         search.focus();
       }
     });
-    const theme = choose(
-      "Appearance",
+    const palettes = ACCENTS;
+    const theme = readTheme();
+    let mode =
+      theme === "system"
+        ? "Auto"
+        : ["daylight", "meridian", "parchment"].includes(theme)
+          ? "Light"
+          : "Dark";
+    let palette =
       {
-        system: "Auto",
-        graphite: "Dark · Mint",
-        slate: "Dark · Slate",
-        harbor: "Dark · Harbor",
-        daylight: "Light · Mint",
-        meridian: "Light · Meridian",
-        parchment: "Light · Parchment",
-      },
-      readTheme(),
-      (v) => {
-        themePicker.value = saveTheme(v);
-      },
+        harbor: "Harbor",
+        slate: "Graphite",
+        meridian: "Iris",
+        parchment: "Amber",
+      }[theme] || "Mint";
+    if (activeAccent) palette = activeAccent;
+    const appearance = btn([], appearancePanel, "appearance");
+    function paintAppearance() {
+      root.dataset.palette = palette;
+      appearance.replaceChildren(
+        element("span", [], "swatch"),
+        mode + " · " + palette,
+        glyph("M6 9l6 6 6-6"),
+      );
+      appearance.ariaLabel = "Appearance · " + mode + " · " + palette;
+    }
+    function appearancePanel() {
+      const modes = line();
+      const accents = box([], "accent-options");
+      function update() {
+        themePicker.value = saveTheme(
+          { Dark: "graphite", Light: "daylight", Auto: "system" }[mode],
+          palette,
+        );
+        paintAppearance();
+        select();
+      }
+      function select() {
+        for (const option of modes.children)
+          option.setAttribute(
+            "aria-pressed",
+            String(option.textContent === mode),
+          );
+        for (const option of accents.children)
+          option.setAttribute(
+            "aria-pressed",
+            String(option.dataset.palette === palette),
+          );
+      }
+      for (const value of ["Dark", "Light", "Auto"])
+        modes.append(
+          btn(value, () => {
+            mode = value;
+            update();
+          }),
+        );
+      for (const value of palettes) {
+        const option = btn([element("span", [], "swatch"), value], () => {
+          palette = value;
+          update();
+        });
+        option.dataset.palette = value;
+        accents.append(option);
+      }
+      modes.classList.add("mode-options");
+      select();
+      show(
+        "Appearance",
+        element("strong", "Mode"),
+        modes,
+        muted("Auto follows your device."),
+        element("strong", "Accent palette"),
+        accents,
+      );
+    }
+    paintAppearance();
+    const timer = btn([glyph(toolPaths[1])], refreshPanel, "timer-button");
+    timer.ariaLabel = "Refresh settings";
+    function updateTimer() {
+      timer.title = paused
+        ? "Automatic refresh paused"
+        : "Refresh every " + refreshSeconds + " seconds";
+      timer.replaceChildren(glyph(toolPaths[1]), ...(paused ? ["Paused"] : []));
+    }
+    function refreshPanel() {
+      const schedule = choose(
+        "Refresh interval",
+        {
+          5: "Every 5 seconds",
+          15: "Every 15 seconds",
+          30: "Every 30 seconds",
+          60: "Every minute",
+          0: "Paused",
+        },
+        String(paused ? 0 : refreshSeconds),
+        (value) => {
+          const seconds = Number(value);
+          if (seconds) scheduleRefresh(seconds);
+          if (paused !== !seconds) refreshToggle.click();
+          updateTimer();
+        },
+      );
+      const manual = btn(
+        "Refresh now",
+        async () => {
+          manual.disabled = true;
+          if (await refresh({ fresh: true })) {
+            if (sheet.contains(manual)) sheet.close();
+            showActionResult("Registry refreshed.");
+          }
+          manual.disabled = false;
+        },
+        "primary",
+      );
+      show(
+        "Refresh settings",
+        muted(
+          "Update the registry and listener status while this tab is visible.",
+        ),
+        line(element("label", ["Automatic refresh ", schedule])),
+        manual,
+      );
+    }
+    updateTimer();
+    const docs = link(
+      [glyph("M3 4q5-2 9 2 4-4 9-2v15q-5-2-9 2-4-4-9-2zM12 6v15"), "API Docs"],
+      "#/docs",
     );
-    const pause = btn("Pause", () => {
-      refreshToggle.click();
-      pause.textContent = paused ? "Resume" : "Pause";
-    });
-    pause.title = "Pause or resume automatic refresh";
+    docs.className = "docs-link";
     byId("toolbar").append(
-      box([ico(6), search], "find"),
+      box([ico(6), search, element("kbd", "/")], "find"),
       mcp,
       http,
-      pause,
-      theme,
+      docs,
+      timer,
+      appearance,
     );
   }
-  function checkPort() {
+  function checkPort(listener) {
+    const source = listener?.port ? listener : null;
     const port = element("input");
     port.type = "number";
     port.min = 1;
@@ -334,30 +494,149 @@
     const proto = choose(
       "Protocol",
       { tcp: "TCP", udp: "UDP" },
-      "tcp",
-      () => {},
+      source ? rowProtocol(source) : "tcp",
+      clear,
     );
-    const result = element("pre");
-    const check = btn(
-      "Check",
-      async () => {
-        if (!port.reportValidity()) return;
-        check.disabled = true;
-        try {
-          result.textContent = JSON.stringify(
-            await api("ports/" + port.valueAsNumber + "?proto=" + proto.value),
-            null,
-            2,
-          );
-        } catch (e) {
-          result.textContent = e.message;
-        } finally {
-          check.disabled = false;
+    const result = box([], "stacked");
+    result.setAttribute("aria-live", "polite");
+    function clear() {
+      result.replaceChildren();
+    }
+    port.oninput = clear;
+    async function inspect() {
+      if (!port.reportValidity()) return;
+      const n = port.valueAsNumber,
+        protocol = proto.value;
+      const label = protocol.toUpperCase() + " :" + n;
+      result.replaceChildren(muted("Checking " + label + "…"));
+      check.disabled = port.disabled = proto.disabled = true;
+      try {
+        const data = await api("ports/" + n + "?proto=" + protocol);
+        const registered = [...data.permanent, ...data.lease];
+        const system =
+          source?.kind === "system" ||
+          data.listeners.some((l) => l.kind === "system");
+        const zones = (snapshot?.zones || []).filter(
+          (z) =>
+            z.enabled &&
+            (!z.protocol || z.protocol === protocol) &&
+            z.ports.some((range) => {
+              const [first, last] = rangeBounds(String(range));
+              return n >= first && n <= last;
+            }),
+        );
+        const title = registered.length
+          ? "Reserved"
+          : system
+            ? "System listener"
+            : data.verdict === "in use"
+              ? "In use"
+              : zones.length
+                ? "Excluded"
+                : "Available";
+        result.replaceChildren(
+          element("h3", label + " · " + title),
+          muted(
+            [
+              data.listeners.length
+                ? "Listening"
+                : data.verdict === "in use"
+                  ? "In use · owner unavailable"
+                  : "No listener detected",
+              zones.length
+                ? "Red zone · " + zones.map((z) => z.label).join(", ")
+                : "No zone conflict",
+            ].join(" · "),
+          ),
+        );
+        for (const [tier, entries] of [
+          ["permanent", data.permanent],
+          ["lease", data.lease],
+        ]) {
+          for (const row of entries) {
+            const details = line(
+              element("strong", row.project),
+              muted(
+                (tier === "lease" ? "Leased" : "Claimed") + " · " + row.bind,
+              ),
+            );
+            const current = (
+              tier === "lease" ? snapshot?.ports.leases : snapshot?.permanent
+            )?.find(
+              (r) =>
+                r.tag === row.tag &&
+                r.bind === row.bind &&
+                r.port === n &&
+                rowProtocol(r) === protocol,
+            );
+            if (current)
+              details.append(
+                btn("Inspect port", (e) => {
+                  sheet.close();
+                  openInfoDialog(tier, current, e.currentTarget);
+                }),
+              );
+            result.append(details);
+          }
         }
-      },
-      "primary",
+        for (const l of data.listeners)
+          result.append(
+            muted(
+              [
+                l.bind,
+                ...l.owners.map((o) => o.name || "Unknown process"),
+              ].join(" · "),
+            ),
+          );
+        if (!registered.length && !system && !zones.length && snapshot) {
+          const candidates = snapshot.ports.unregistered.filter(
+            (r) =>
+              r.port === n &&
+              rowProtocol(r) === protocol &&
+              r.kind !== "system" &&
+              (!source || (source.id === r.id && source.bind === r.bind)) &&
+              data.listeners.some((l) => l.bind === r.bind && l.id === r.id),
+          );
+          if (candidates.length > 1)
+            result.append(
+              muted(
+                "Select the listener with the intended bind address in Unclaimed.",
+              ),
+            );
+          const candidate = candidates.length === 1 ? candidates[0] : null;
+          if (candidate || (!source && data.verdict === "free"))
+            result.append(
+              btn(
+                "Claim port",
+                (e) => {
+                  sheet.close();
+                  startAction(e.currentTarget, (opener) =>
+                    openClaimCreate(opener, candidate, { port: n, protocol }),
+                  );
+                },
+                "primary",
+              ),
+            );
+        }
+      } catch (e) {
+        result.replaceChildren(muted(e.message));
+      } finally {
+        check.disabled = port.disabled = proto.disabled = false;
+      }
+    }
+    const check = btn("Check", inspect, "primary");
+    port.onkeydown = (e) => {
+      if (e.key === "Enter") void inspect();
+    };
+    show(
+      source ? "Explain port" : "Check a local port",
+      ...(source ? [] : [line(port, proto, check)]),
+      result,
     );
-    show("Check a local port", line(port, proto, check), result);
+    if (source) {
+      port.value = source.port;
+      void inspect();
+    } else port.focus();
   }
   async function parking(app, verb, row) {
     const target = { app, scope: section === "claims" ? "claims" : "all" };
@@ -601,106 +880,258 @@
     );
     return rowBox;
   }
+  function zoneConflict({ tier, row, saved }) {
+    return !saved && snapshot.zonesByRow.has(rowKey(tier, row));
+  }
+  function chooseInterfaces(app, items) {
+    const urls = [...new Set(items.map((i) => i.url))];
+    show(
+      "Web interfaces · " + app,
+      ...items.map((i) =>
+        box(
+          [element("strong", i.name || app), link([i.url, ico(8)], i.url)],
+          "stacked",
+        ),
+      ),
+      btn("Open all UIs", () => openAllLinks(urls, app)),
+    );
+  }
+  function manageApplication(app, items, counts, card = false) {
+    const controls = line();
+    const permanent = items
+      .filter((i) => i.tier === "permanent")
+      .map((i) => i.row);
+    if (permanent.length)
+      controls.append(action("+ Component", openAppAllocation, app));
+    const env = envTextForRows(permanent);
+    if (env)
+      controls.append(
+        btn("Copy env", (e) => copyText(env, e.currentTarget, "Environment")),
+      );
+    const links = items.filter((i) => i.url);
+    if (links.length > 1)
+      controls.append(btn("Open UIs", () => chooseInterfaces(app, links)));
+    if (card) {
+      if (items.some((i) => !i.saved))
+        controls.append(btn("Park app", () => parking(app, "park")));
+      if (items.some((i) => i.saved))
+        controls.append(btn("Reactivate", () => parking(app, "reactivate")));
+      controls.append(
+        btn("Release all", () => parking(app, "release"), "secondary danger"),
+      );
+    }
+    show("Manage " + app, muted(counts), controls, ...items.map(details));
+  }
   function appGroup([app, items]) {
+    if (!cards) return webGroup([app, items], "apps");
     const saved = items.filter((i) => i.saved).length,
       active = items.length - saved;
     const live = items.filter((i) => i.live).length;
     const links = items
       .filter((i) => i.url)
       .sort((a, b) => Number(b.live) - Number(a.live));
-    const status = !active
-      ? "Parked"
-      : live === active
-        ? "Running"
-        : live
-          ? "Partial"
-          : items.some((i) => i.row.status === "unknown")
-            ? "Unknown"
-            : "Offline";
+    const status = items.some(zoneConflict)
+      ? "Zone conflict"
+      : !active
+        ? "Parked"
+        : live === items.length
+          ? "Running"
+          : live
+            ? "Partial"
+            : items.some((i) => i.row.status === "unknown")
+              ? "Unknown"
+              : "Offline";
     const summary = element(
       "span",
       "●  " + status,
-      live === active && active ? "good" : live ? "warm" : "sub",
+      status === "Running"
+        ? "good"
+        : ["Zone conflict", "Partial"].includes(status)
+          ? "warm"
+          : "sub",
     );
-    const logo = appLogo(app);
-    const name = element("h2", app);
+    const head = line(appLogo(app), summary);
+    head.classList.add("spread");
+    const leases = items.filter((i) => i.tier === "lease");
+    const mins = Math.ceil(
+      Math.min(...leases.map((i) => leaseTiming(i.row, Date.now()).seconds)) /
+        60,
+    );
+    const note =
+      mins <= 120
+        ? element(
+            "span",
+            mins <= 0 ? "Expired" : "Expires in " + mins + " min",
+            "warm",
+          )
+        : muted(
+            saved
+              ? saved + " parked"
+              : leases.length
+                ? leases.length + " leased"
+                : active + " permanent",
+          );
+    const counts = live + " of " + active + " listening";
+    const stats = line(muted(counts), note);
+    stats.classList.add("spread");
+    const manage = () => manageApplication(app, items, counts, true);
+    const rank = (i) => Number(matches(i.name, i.row.port));
+    const shown = items
+      .slice()
+      .sort((a, b) => rank(b) - rank(a))
+      .slice(0, 4);
+    const chips = line(...shown.map(portChip));
+    if (items.length > 4)
+      chips.append(btn("+" + (items.length - 4) + " more", manage, "plain"));
+    const permanent = items.find((i) => i.tier === "permanent");
+    const first = links[0];
+    const left =
+      links.length > 1
+        ? btn(["Open UIs", ico(8)], () => chooseInterfaces(app, links), "plain")
+        : first
+          ? link(
+              [first.live ? "Open UI" : "Configured link", ico(8)],
+              first.url,
+            )
+          : saved
+            ? btn("Reactivate", () => parking(app, "reactivate"), "plain")
+            : permanent
+              ? action("Set UI path", openClaimEdit, permanent.row, "plain")
+              : action("Claim port", openClaimCreate, undefined, "plain");
+    const footer = line(left, btn("Manage  ›", manage, "plain"));
+    footer.classList.add("foot");
     const subtitle = muted(
-      items
+      shown
         .map((i) => i.name)
         .filter(Boolean)
         .join(" · "),
     );
-    const content = box([], "panel app");
-    const manage = () => {
-      expanded.has(app) ? expanded.delete(app) : expanded.add(app);
-      render();
-    };
-    const open = expanded.has(app);
-    if (cards && section === "apps" && !open) {
-      const head = line(logo, summary);
-      head.classList.add("spread");
-      const chips = line(...items.map(portChip));
-      const expires = items
-        .filter((i) => i.tier === "lease")
-        .map((i) => leaseTiming(i.row, Date.now()).seconds);
-      const mins = Math.ceil(Math.min(...expires) / 60);
-      const note =
-        mins <= 120
-          ? element(
-              "span",
-              mins <= 0 ? "Expired" : "Expires in " + mins + " min",
-              "warm",
-            )
-          : muted(saved ? saved + " parked" : active + " reserved");
-      const stats = line(muted(live + " of " + active + " listening"), note);
-      stats.classList.add("spread");
-      const first = links[0];
-      const left = first
-        ? link([first.live ? "Open UI" : "Configured link", ico(8)], first.url)
-        : items.some((i) => i.tier === "permanent")
-          ? action(
-              "Set UI path",
-              openClaimEdit,
-              items.find((i) => i.tier === "permanent").row,
-              "plain",
-            )
-          : saved
-            ? btn("Reactivate", () => parking(app, "reactivate"), "plain")
-            : action("Claim port", openClaimCreate, undefined, "plain");
-      const footer = line(left, btn("Manage  ›", manage, "plain"));
-      footer.classList.add("foot");
-      content.append(head, name, subtitle, chips, stats, footer);
-    } else {
-      content.classList.add("wide");
-      const head = line(logo, box([name, summary], "grow"));
-      if (items.some((i) => i.tier === "permanent"))
-        head.append(action("+ Component", openAppAllocation, app));
-      const env = envTextForRows(
-        items.filter((i) => i.tier === "permanent").map((i) => i.row),
-      );
-      if (env)
-        head.append(
-          btn("Copy env", (e) => copyText(env, e.currentTarget, "Environment")),
-        );
-      if (links.length > 1)
-        head.append(
-          btn("Open all UIs", () =>
-            openAllLinks(
-              links.map((i) => i.url),
-              app,
-            ),
+    return element(
+      "article",
+      [head, element("h2", app), subtitle, chips, stats, footer],
+      "panel app",
+    );
+  }
+
+  const claimFilters = { protocol: "", state: "", role: "", kind: "" };
+  function matchesClaim(item) {
+    const { row, saved, live } = item;
+    const claim = saved ? row.reservation.entry : row;
+    const { protocol, state, role, kind } = claimFilters;
+    const status = saved ? "parked" : live ? "listening" : row.status;
+    const kinds = listenerKinds(saved ? [] : row.listeners);
+    return (
+      (!protocol || rowProtocol(row) === protocol) &&
+      (!state ||
+        (state === "conflicts" ? zoneConflict(item) : status === state)) &&
+      (!role || (claim.role || "app") === role) &&
+      (!kind || kinds.includes(kind)) &&
+      matches(
+        row.project,
+        row.port,
+        item.name,
+        claim.bind,
+        claim.service,
+        ...(saved ? [] : searchFields("permanent", row)),
+      )
+    );
+  }
+  function claimsPage(rows) {
+    const picker = (key, label, values) =>
+      choose(label, { "": label, ...values }, claimFilters[key], (value) => {
+        claimFilters[key] = value;
+        foldedLists.claims.clear();
+        render();
+        page
+          .querySelector('.claim-filters select[aria-label="' + label + '"]')
+          .focus({ preventScroll: true });
+      });
+    const controls = line(
+      picker("protocol", "All protocols", { tcp: "TCP", udp: "UDP" }),
+      picker("state", "All states", {
+        listening: "Listening",
+        silent: "Silent",
+        conflicts: "Conflicts",
+        parked: "Parked",
+        unknown: "Unknown",
+      }),
+      picker("role", "All roles", { app: "App", service: "Service" }),
+      picker(
+        "kind",
+        "All kinds",
+        Object.fromEntries([...PROCESS_KINDS, ["unknown", "Unknown"]]),
+      ),
+      btn("Check port", checkPort),
+    );
+    controls.classList.add("claim-filters");
+    for (const select of controls.querySelectorAll("select"))
+      select.dataset.focusKey = "claims-" + select.ariaLabel;
+    page.append(
+      heading(
+        "Grouped by app. Bulk actions affect all permanent claims in the app, including context rows.",
+        action("+ Claim port", openClaimCreate, undefined, "primary"),
+      ),
+      controls,
+    );
+    const groups = rows.filter(([, items]) => items.some(matchesClaim));
+    if (!groups.length) page.append(muted("No matching claims."));
+    for (const group of groups) page.append(webGroup(group, "claims"));
+  }
+  function attention(rows) {
+    const items = rows.flatMap(([, items]) => items).filter((i) => !i.saved);
+    const leases = items.filter((i) => i.tier === "lease");
+    const now = Date.now();
+    const groups = [
+      [
+        "Expiring within two hours",
+        leases.filter((i) => {
+          const { seconds } = leaseTiming(i.row, now);
+          return seconds > 0 && seconds <= 7200;
+        }),
+      ],
+      [
+        "Expired leases",
+        leases.filter((i) => leaseTiming(i.row, now).seconds <= 0),
+      ],
+      ["Zone conflicts", items.filter(zoneConflict)],
+      [
+        "Silent claims",
+        items.filter(
+          (i) => i.tier === "permanent" && i.row.status === "silent",
+        ),
+      ],
+      [
+        "Unclaimed listeners",
+        snapshot.ports.unregistered
+          .filter((r) => r.kind !== "system")
+          .map((row) => ({ tier: "unregistered", row })),
+      ],
+    ];
+    const parts = [];
+    for (const [name, entries] of groups) {
+      if (!entries.length) continue;
+      parts.push(element("h3", name + " · " + entries.length));
+      for (const { row, tier } of entries) {
+        const entry = line(
+          element(
+            "strong",
+            row.project || row.service_info?.name || row.bind,
+            "grow",
           ),
+          element("code", ":" + portDisplay(row)),
+          btn("Inspect", (e) => openInfoDialog(tier, row, e.currentTarget)),
         );
-      if (active) head.append(btn("Park all", () => parking(app, "park")));
-      if (saved)
-        head.append(btn("Reactivate", () => parking(app, "reactivate")));
-      head.append(
-        btn("Release all", () => parking(app, "release"), "secondary danger"),
-      );
-      if (cards && section === "apps") head.append(btn("Collapse", manage));
-      content.append(head, ...items.map(details));
+        if (tier === "lease")
+          entry.append(action("Renew", openLeaseRenew, row));
+        if (tier === "unregistered")
+          entry.append(action("Claim", openClaimCreate, row));
+        parts.push(entry);
+      }
     }
-    return content;
+    show(
+      "Needs attention",
+      ...(parts.length ? parts : [muted("No current issues.")]),
+    );
   }
   function appLogo(app) {
     const tone =
@@ -726,8 +1157,8 @@
     return [...groups].sort(([a], [b]) => a.localeCompare(b));
   }
   function applications() {
-    const claims = section === "claims";
-    const rows = applicationRows(claims);
+    if (section === "claims") return claimsPage(applicationRows(true));
+    const rows = applicationRows(false);
     const filters = {
       "All apps": () => true,
       Running: (x) => x.some((i) => i.live),
@@ -738,9 +1169,7 @@
       Parked: (x) => x.some((i) => i.saved),
     };
     const count = (k) => rows.filter(([, x]) => filters[k](x)).length;
-    const summary = claims
-      ? "Permanent reservations by application"
-      : `${rows.length} applications · ${count("Running")} running · ${count("Web UI")} with web interfaces`;
+    const summary = `${rows.length} applications · ${count("Running")} running · ${count("Web UI")} with web interfaces`;
     const actions = line(
       action("+ Claim port", openClaimCreate),
       action("+ Lease port", openLeaseCreate, false),
@@ -763,7 +1192,13 @@
       ),
     );
     const exp = snapshot.drift.counts.leases_expiring;
-    if (exp) actions.append(link(exp + " expiring soon ›", "#/leases"));
+    actions.append(
+      btn(
+        exp ? "Needs attention · " + exp + " expiring soon" : "Needs attention",
+        () => attention(rows),
+        exp ? "plain warm" : "plain",
+      ),
+    );
     const tabs = line(
       ...Object.entries(filters).map(([k, fn]) =>
         btn(
@@ -777,22 +1212,21 @@
       ),
     );
     tabs.classList.add("tabs");
-    if (!claims)
-      tabs.append(
-        box([], "grow"),
-        ...["Cards", "List"].map((t, i) =>
-          btn(
-            [ico(i ? 9 : 0), t],
-            () => {
-              cards = !i;
-              saveDensity(cards ? "cards" : "list");
-              expanded.clear();
-              render();
-            },
-            cards === !i ? "selected" : "secondary",
-          ),
+    tabs.append(
+      box([], "grow"),
+      ...["Cards", "List"].map((t, i) =>
+        btn(
+          [ico(i ? 9 : 0), t],
+          () => {
+            cards = !i;
+            saveDensity(cards ? "cards" : "list");
+            foldedLists.apps.clear();
+            render();
+          },
+          cards === !i ? "selected" : "secondary",
         ),
-      );
+      ),
+    );
     const filtered = rows.filter(
       ([app, x]) =>
         filters[filter](x) &&
@@ -812,9 +1246,7 @@
       tabs,
     );
     if (filtered.length)
-      page.append(
-        box(filtered.map(appGroup), cards && !claims ? "cards" : "stacked"),
-      );
+      page.append(box(filtered.map(appGroup), cards ? "cards" : "stacked"));
     else
       page.append(
         box(
@@ -837,12 +1269,9 @@
   }
   function heading(description, ...buttons) {
     const head = line(
-      box([element("h1", screens[section][0]), muted(description)], "grow"),
+      box([element("h1", screenTitle()), muted(description)], "grow"),
     );
-    if (
-      snapshot &&
-      !["tools", "service", "about", "history"].includes(section)
-    ) {
+    if (snapshot && ["apps", "web"].includes(section)) {
       const scan = btn([ico(7), "Scan local ports"], async () => {
         scan.disabled = true;
         if (await refresh({ fresh: true }))
@@ -859,7 +1288,7 @@
     head.append(...buttons);
     return head;
   }
-  const foldedWeb = new Set();
+  const foldedLists = { apps: new Set(), claims: new Set(), web: new Set() };
   const knownWebApps = new Set();
   const canCheckUI = ({ live, row }) =>
     live &&
@@ -867,7 +1296,7 @@
     loopbackHost(row.bind) &&
     row.web?.scheme !== "https";
 
-  function webRow(item) {
+  function webRow(item, mode) {
     const { row, name, tier, saved, live, url, verifiedLink } = item;
     const lease = tier === "lease";
     const component = box([
@@ -898,6 +1327,23 @@
       live ? "web-state good" : "web-state sub",
     );
     const target = box([], "web-target");
+    const context = mode === "claims" && !matchesClaim(item);
+    if (mode === "claims") {
+      const claim = saved ? row.reservation.entry : row;
+      component.lastChild.textContent = saved
+        ? "Parked"
+        : claim.role === "service"
+          ? "Service"
+          : "Permanent";
+      if (context)
+        component.append(element("small", "Context", "context-label"));
+      target.append(
+        element("small", claim.service || name, "claim-label"),
+        element("small", claim.bind),
+      );
+    }
+    if (zoneConflict(item))
+      target.append(element("small", "Zone conflict", "warm"));
     if (url) {
       const open = link([live ? "Open UI" : "Configured link", ico(8)], url);
       open.title = url;
@@ -913,7 +1359,7 @@
         ),
       );
     } else if (saved) target.append(muted("Preferred port"));
-    else if (!canCheckUI(item) && !lease)
+    else if (mode !== "claims" && !canCheckUI(item) && !lease)
       target.append(muted(row.service || "Reserved"));
     if (canCheckUI(item) && !verifiedLink)
       target.append(btn("Check UI", () => verifyUI(row), "plain"));
@@ -967,10 +1413,14 @@
           "danger",
         ),
       );
-    return box([component, chip, status, target, controls], "web-row");
+    return box(
+      [component, chip, status, target, controls],
+      context ? "web-row claim-context" : "web-row",
+    );
   }
 
-  function webGroup([app, items]) {
+  function webGroup([app, items], mode = "web") {
+    const folded = foldedLists[mode];
     const parked = items.filter((item) => item.saved).length;
     const leases = items.filter((item) => item.tier === "lease").length;
     const counts = [
@@ -981,29 +1431,39 @@
     ]
       .filter(Boolean)
       .join(" · ");
-    const rows = box(items.map(webRow), "web-rows");
+    const rows = box(
+      items.map((item) => webRow(item, mode)),
+      "web-rows",
+    );
     const fold = btn(
       [glyph("M5 9l7 7 7-7")],
       () => {
-        if (foldedWeb.has(app)) foldedWeb.delete(app);
-        else foldedWeb.add(app);
+        if (folded.has(app)) folded.delete(app);
+        else folded.add(app);
         updateFold();
       },
       "web-fold",
     );
     function updateFold() {
-      rows.hidden = foldedWeb.has(app);
+      rows.hidden = folded.has(app);
       fold.setAttribute("aria-expanded", String(!rows.hidden));
       fold.ariaLabel = (rows.hidden ? "Expand " : "Collapse ") + app;
     }
     updateFold();
     const reactivate = btn("Reactivate", () => parking(app, "reactivate"));
     reactivate.disabled = !parked;
-    const park = btn("Park app", () => parking(app, "park"));
+    const park = btn(
+      mode === "claims"
+        ? "Park claims"
+        : mode === "apps"
+          ? "Park all"
+          : "Park app",
+      () => parking(app, "park"),
+    );
     park.disabled = parked === items.length;
     const manage = btn(
       [glyph("M4 12h.4M12 12h.4M20 12h.4")],
-      () => show("Manage " + app, muted(counts), ...items.map(details)),
+      () => manageApplication(app, items, counts),
       "web-manage",
     );
     manage.ariaLabel = "Manage " + app;
@@ -1059,11 +1519,11 @@
         detectedWebLink("unregistered", row) &&
         matches(...searchFields("unregistered", row)),
     );
-    page.append(...groups.map(webGroup));
+    page.append(...groups.map((group) => webGroup(group)));
     if (unclaimed.length)
       page.append(
         element("h2", "Unclaimed interfaces"),
-        ...unclaimed.map(listenerEntry),
+        ...unclaimed.map(listenerPanel),
       );
     if (!groups.length && !unclaimed.length)
       page.append(
@@ -1076,67 +1536,233 @@
       );
   }
 
+  function leasePanel(rows, now) {
+    const { project, group } = rows[0];
+    const title = line(element("h2", project, "grow"));
+    if (group)
+      title.append(
+        element("code", "Stack " + group),
+        action("Renew stack", openStackRenew, group),
+        action("Release stack", openStackRelease, group, "secondary danger"),
+      );
+    const items = rows.map((row) => {
+      const meta = [
+        row.component && row.purpose,
+        row.pool,
+        row.bind,
+        row.holder,
+        row.holder_pid && "PID " + row.holder_pid,
+        row.status,
+      ].filter(Boolean);
+      const entry = line(
+        portChip(record("lease", row)),
+        box(
+          [
+            element("strong", row.component || row.purpose),
+            element("small", meta.join(" · ")),
+            expiryFacts(row, now),
+          ],
+          "grow",
+        ),
+      );
+      const href = detectedWebLink("lease", row);
+      if (href) entry.append(link(["Open UI", ico(8)], href));
+      entry.append(
+        action("Renew", openLeaseRenew, row),
+        action("Edit", openLeaseEdit, row),
+        action("Release", openLeaseRelease, row, "secondary danger"),
+      );
+      entry.classList.add("lease-line");
+      return entry;
+    });
+    return box([title, ...items], "panel stacked lease-panel");
+  }
+
+  function zonePanel(zone) {
+    const title = line(
+      element("h2", zone.label, "grow"),
+      element(
+        "span",
+        zone.enabled ? "Enabled" : "Disabled",
+        zone.enabled ? "warm" : "sub",
+      ),
+    );
+    if ([".", ".."].includes(zone.label))
+      title.append(muted("Manage this zone with the command line."));
+    else
+      title.append(
+        action(zone.enabled ? "Disable" : "Enable", openZoneToggle, zone),
+        action("Edit", openZoneEdit, zone),
+        action("Remove", openZoneRemove, zone, "secondary danger"),
+      );
+    const conflicts = snapshot.conflictsByZone.get(zoneKey(zone.label)) || [];
+    const info = [
+      zone.ports.join(", "),
+      zone.protocol?.toUpperCase() || "TCP and UDP",
+      zone.reason,
+    ].filter(Boolean);
+    const panel = box([title, muted(info.join(" · "))], "panel stacked");
+    if (conflicts.length)
+      panel.append(
+        line(
+          element("strong", "Conflicts"),
+          ...conflicts.map(({ tier, row }) =>
+            btn(
+              row.project + " · :" + portDisplay(row) + " · " + row.bind,
+              (e) => openInfoDialog(tier, row, e.currentTarget),
+              "chip",
+            ),
+          ),
+        ),
+      );
+    else if (zone.enabled) panel.append(muted("No conflicts"));
+    return panel;
+  }
+
+  function releasePanel(item, now) {
+    const days = Math.max(
+      0,
+      Math.ceil((instant(item.expires_at) - now) / 86400000),
+    );
+    const ports = [...(item.permanent || []), ...(item.lease || [])].map(
+      (row) =>
+        ":" +
+        row.port +
+        " " +
+        rowProtocol(row).toUpperCase() +
+        (row.component ? " · " + row.component : ""),
+    );
+    const title = [
+      item.project,
+      HISTORY_KINDS.get(item.kind) || item.kind,
+      HISTORY_REASONS.get(item.reason) || item.reason,
+    ];
+    return box(
+      [
+        box(
+          [
+            element("strong", title.join(" · ")),
+            element("small", ports.join(", ")),
+            element("small", "Removed " + item.removed_at),
+          ],
+          "grow",
+        ),
+        element("span", days + "d left to restore", days <= 3 ? "warm" : "sub"),
+        action("Review & restore", openHistoryRestore, item),
+      ],
+      "line panel",
+    );
+  }
+
+  function listenerPanel(row) {
+    const owners = [
+      ...new Set(row.owners.map((owner) => owner.name || "Unknown process")),
+    ];
+    const label =
+      owners.join(", ") || row.service_info?.name || "Unknown process";
+    const panel = box(
+      [
+        box(
+          [
+            element("strong", label),
+            element(
+              "small",
+              [
+                row.bind,
+                PROCESS_KINDS.get(row.kind) || "Unknown",
+                row.service_info?.name,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            ),
+          ],
+          "grow",
+        ),
+        btn(
+          ":" + row.port + " " + rowProtocol(row).toUpperCase(),
+          (e) => openInfoDialog("unregistered", row, e.currentTarget),
+          "chip",
+        ),
+        btn("Explain", () => checkPort(row)),
+      ],
+      "line panel listener-panel",
+    );
+    if (row.kind !== "system") {
+      const url = detectedWebLink("unregistered", row);
+      if (url) panel.append(link(["Open UI", ico(8)], url));
+      panel.append(action("Claim", openClaimCreate, row, "primary"));
+    }
+    return panel;
+  }
+
   function registry() {
     const now = Date.now(),
-      match = matchingRows(now);
-    const p = snapshot.ports;
+      p = snapshot.ports;
     let rows = [];
+    let empty;
     if (section === "leases") {
       page.append(
         heading(
-          "Temporary allocations and renewal",
-          action("Lease stack", openLeaseCreate, true),
+          "Temporary reservations, renewal and expiry.",
           action("+ Lease port", openLeaseCreate, false, "primary"),
-          action("Sweep", openSweep),
+          action("Lease stack", openLeaseCreate, true),
+          action("Preview sweep", openSweep),
         ),
       );
-      rows = [
-        ...[...snapshot.stacks.values()]
-          .filter((x) => x.some((r) => matches(...searchFields("lease", r))))
-          .map((x) => stackPanel(x, match)),
-        ...p.leases
-          .filter((r) => !r.group && matches(...searchFields("lease", r)))
-          .map((r) => leaseEntry(r, false, match)),
+      const groups = [
+        ...snapshot.stacks.values(),
+        ...p.leases.filter((r) => !r.group).map((r) => [r]),
       ];
+      rows = groups
+        .filter((group) =>
+          group.some((row) =>
+            matches(...searchFields("lease", row), row.pool, row.group),
+          ),
+        )
+        .map((group) => leasePanel(group, now));
+      empty = "No matching leases.";
     } else if (section === "zones") {
       page.append(
         heading(
-          "Protect reserved ranges from automatic allocation",
+          "Exclude ports from new allocations.",
           action("+ Add zone", openZoneCreate, undefined, "primary"),
         ),
       );
       rows = snapshot.zones
-        .filter((z) => matches(z.label, JSON.stringify(z)))
-        .map(zoneEntry);
+        .filter((z) => matches(z.label, z.reason, z.ports, z.protocol))
+        .map(zonePanel);
+      empty = "No matching zones.";
     } else if (section === "history") {
-      page.append(heading("Removed entries from the last 30 days"));
+      page.append(heading("Restore released reservations for 30 days."));
       if (!historySnapshot) {
         page.append(muted("Loading history…"));
         return;
       }
       rows = historySnapshot.entries
         .filter((r) => matches(JSON.stringify(r)))
-        .map((r) => historyEntry(r, now));
+        .map((r) => releasePanel(r, now));
+      empty = "No matching releases.";
     } else {
+      const system = section === "system";
       page.append(
         heading(
-          "Local listeners outside the registry",
-          btn("Check port", checkPort),
+          system
+            ? "Operating system listeners · Read only"
+            : "Listening without a reservation.",
+          ...(system ? [] : [btn("Check port", () => checkPort())]),
         ),
       );
       rows = p.unregistered
         .filter(
-          (r) =>
-            (r.kind === "system") === (section === "system") &&
-            matches(...searchFields("unregistered", r)),
+          (row) =>
+            (row.kind === "system") === system &&
+            matches(...searchFields("unregistered", row)),
         )
-        .map(listenerEntry);
+        .map(listenerPanel);
+      empty = "No matching listeners.";
     }
-    page.append(
-      box(rows.length ? rows : [muted("No matching entries.")], "stacked"),
-    );
+    page.append(box(rows.length ? rows : [muted(empty)], "stacked"));
   }
-
   function command(text) {
     return line(
       element("code", text, "grow"),
@@ -1149,26 +1775,98 @@
   }
   function tools() {
     page.append(
-      heading(
-        "Copy terminal commands for tasks that need a local shell or project files.",
-      ),
+      heading("Diagnostics, migration and command guides."),
       line(
-        link("Swagger UI ↗", "/docs"),
-        link("OpenAPI JSON", "/openapi.json"),
+        link("OpenAPI JSON", "#/openapi.json"),
         link("Detailed registry ↗", "/?screen=console"),
-        link("Service manager", "#/service"),
       ),
     );
-    const grid = box([], "cards");
-    toolsCatalog.forEach(([title, description, , ...commands], i) => {
-      if (!matches(title, description, ...commands)) return;
+    const grid = box([], "tools-grid");
+    const entries = [
+      ...toolsCatalog,
+      [
+        "API Docs",
+        "Explore the HTTP API in Swagger UI and review the OpenAPI schema.",
+        "Browse /docs",
+      ],
+      [
+        "Install as a service",
+        "Start Troll automatically on Linux, macOS or Windows.",
+        "Service options",
+      ],
+    ];
+    const icons = [
+      ...toolPaths.slice(0, 10),
+      "M3 4q5-2 9 2 4-4 9-2v15q-5-2-9 2-4-4-9-2zM12 6v15",
+      "M3 4h18v6H3zM3 14h9v6H3zM7 7h.1M7 17h.1M16 14v7l6-3.5Z",
+    ];
+    const guidance = {
+      1: "Run this dry run in the directory containing troll.toml. Review proposed changes in the terminal before syncing.",
+      2: "Replace ./claims with the legacy claims directory. Review skipped and occupied ports in the terminal before importing.",
+      3: "The first command is interactive. The other commands accept defaults.",
+      4: "Review generated files and follow the printed registration steps.",
+      7: "The examples use printenv on Unix. Replace it with your own command.",
+      8: "Write commands change files. Sync also updates the registry. Check your project directory first.",
+    };
+    entries.forEach(([title, summary, label, ...commands], i) => {
+      const description =
+        i === 4
+          ? "Prepare a Codex or Claude Code plugin, or generate a service definition."
+          : summary;
+      if (!matches(title, description, label, ...commands)) return;
       const open = () => {
+        if (i === 10 || i === 11) {
+          location.hash = i === 10 ? "/docs" : "/service";
+          return;
+        }
         const body = [
-          muted(
-            description + " Review paths and example names before running.",
-          ),
+          muted(guidance[i] || description),
           ...commands.map(command),
         ];
+        if (i === 0) {
+          const report = box([muted("Reading the registry…")], "panel stacked");
+          report.setAttribute("role", "status");
+          body.unshift(
+            report,
+            muted(
+              "Run the full doctor command for configuration and service diagnostics.",
+            ),
+          );
+          api("snapshot")
+            .then(({ ports, drift }) => {
+              const claims = [...ports.apps, ...ports.services];
+              const all = [...claims, ...ports.leases];
+              const keys = new Set(
+                all.map((r) =>
+                  JSON.stringify([rowProtocol(r), r.bind, r.port]),
+                ),
+              );
+              report.replaceChildren(
+                element("strong", "Registry checks"),
+                muted(
+                  claims.length +
+                    " claims · " +
+                    ports.leases.length +
+                    " leases",
+                ),
+                muted(
+                  all.length -
+                    keys.size +
+                    " duplicate allocations · " +
+                    claims.filter((r) => r.status === "silent").length +
+                    " silent claims",
+                ),
+                muted(
+                  drift.listening_unclaimed.length + " unclaimed listeners",
+                ),
+              );
+              if (ports.skipped_rows || drift.skipped_rows)
+                report.append(muted("Some listener rows could not be read."));
+            })
+            .catch((error) => {
+              report.textContent = error.message;
+            });
+        }
         if (i === 9) {
           const output = box([muted("Loading command reference…")]);
           body.push(output);
@@ -1202,16 +1900,26 @@
       grid.append(
         btn(
           [
-            box([glyph(toolPaths[i])], "tile tone" + (i % 6)),
-            element("strong", title),
-            muted(description),
+            box([glyph(icons[i])], "tile tone" + (i % 6)),
+            box(
+              [
+                element("strong", title),
+                muted(description),
+                element(
+                  "span",
+                  [label, glyph("M4 12h16m-6-6 6 6-6 6")],
+                  "tool-action",
+                ),
+              ],
+              "tool-copy",
+            ),
           ],
           open,
           "panel tool",
         ),
       );
     });
-    page.append(grid);
+    page.append(grid.childElementCount ? grid : muted("No matching tools."));
   }
   const installers = [
     [
@@ -1422,6 +2130,141 @@
       ),
     );
   }
+  let spec;
+  function refreshDocPolicy() {
+    const policy = access?.http_api;
+    for (const node of page.querySelectorAll(".doc-policy"))
+      node.textContent = "External API · " + (modes[policy] || "Unknown");
+    for (const node of page.querySelectorAll("[data-method]")) {
+      if (node.dataset.path === "/healthz") {
+        node.textContent = "Available independently of API policy";
+        continue;
+      }
+      const allowed =
+        policy === "read-write" ||
+        (policy === "read-only" && node.dataset.method === "get");
+      node.textContent = !policy
+        ? "Access policy unavailable"
+        : allowed
+          ? "Allowed by API policy"
+          : "Blocked by API policy";
+      node.classList.toggle("warm", !allowed);
+    }
+  }
+  async function reference() {
+    const raw = section === "openapi.json";
+    const download = link("Download JSON", "/openapi.json");
+    download.download = "troll-openapi.json";
+    download.className = "primary";
+    const content = box(
+      [muted("Loading API reference…")],
+      "stacked api-reference",
+    );
+    page.append(
+      heading(
+        raw
+          ? "Machine-readable API contract."
+          : "Browse local operations or try a request in Swagger UI.",
+        link(
+          raw ? "Back to API Docs" : "OpenAPI JSON",
+          raw ? "#/docs" : "#/openapi.json",
+        ),
+        download,
+      ),
+      line(
+        muted("Reference only · No operations run here"),
+        btn("External API", accessPanel, "secondary doc-policy"),
+        outside("Swagger UI", "/docs"),
+      ),
+      content,
+    );
+    refreshDocPolicy();
+    try {
+      if (!spec) {
+        const response = await fetch("/openapi.json", {
+          mode: "same-origin",
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!response.ok)
+          throw new Error("OpenAPI unavailable · HTTP " + response.status);
+        spec = await response.json();
+      }
+      if (!content.isConnected) return;
+      if (raw) {
+        content.replaceChildren(
+          element("pre", JSON.stringify(spec, null, 2), "panel"),
+        );
+        return;
+      }
+      content.replaceChildren();
+      const groups = new Map();
+      for (const [path, ops] of Object.entries(spec.paths)) {
+        for (const [method, op] of Object.entries(ops)) {
+          if (!op.operationId) continue;
+          const name = op.tags?.[0] || "Other";
+          if (!matches(name, path, method, op.summary, op.description))
+            continue;
+          const summary = element("summary", [
+            element("strong", method.toUpperCase()),
+            element("code", path),
+            element("span", op.summary),
+          ]);
+          const status = element("span");
+          status.dataset.method = method;
+          status.dataset.path = path;
+          const params = (op.parameters || []).map(
+            (p) =>
+              p.name + " (" + p.in + (p.required ? ", required" : "") + ")",
+          );
+          const request = op.requestBody?.content?.["application/json"]?.schema;
+          const responses = Object.entries(op.responses).map(([code, r]) =>
+            element("p", [
+              element("code", code),
+              " " + (r.description || r.$ref?.split("/").pop() || ""),
+            ]),
+          );
+          const body = box(
+            [
+              muted(op.description || op.summary),
+              element("h3", "Request"),
+              element(
+                "p",
+                params.join(" · ") ||
+                  (request ? "JSON body" : "No parameters required."),
+              ),
+            ],
+            "stacked",
+          );
+          if (method !== "get")
+            body.append(
+              muted(
+                "Requires the external API token and matching origin. Review the request before running it.",
+              ),
+            );
+          if (request) {
+            const schema = request.$ref
+              ? spec.components.schemas[request.$ref.split("/").pop()]
+              : request;
+            body.append(element("pre", JSON.stringify(schema, null, 2)));
+          }
+          body.append(element("h3", "Responses"), ...responses, status);
+          if (!groups.has(name)) groups.set(name, []);
+          groups.get(name).push(element("details", [summary, body]));
+        }
+      }
+      for (const [name, entries] of groups)
+        content.append(
+          element("h2", name + " · " + entries.length),
+          box(entries, "api-operations"),
+        );
+      if (!groups.size) content.append(muted("No matching operations."));
+      refreshDocPolicy();
+    } catch (e) {
+      content.replaceChildren(muted(e.message), btn("Retry", render));
+    }
+  }
+
   function render() {
     const focus = page.contains(document.activeElement)
       ? document.activeElement
@@ -1431,7 +2274,8 @@
       ? [...page.querySelectorAll("button,a")].indexOf(focus)
       : -1;
     page.replaceChildren();
-    if (section === "tools") tools();
+    if (Object.hasOwn(references, section)) void reference();
+    else if (section === "tools") tools();
     else if (section === "about") about();
     else if (section === "service") {
       const target = box([]);
@@ -1457,17 +2301,37 @@
         next.focus({ preventScroll: true });
     }
   }
+  const references = { docs: "API Docs", "openapi.json": "OpenAPI JSON" };
+  function screenTitle() {
+    return references[section] || screens[section][0];
+  }
   function route() {
     if (location.hash === "#content") {
       byId("content").focus();
       return;
     }
     const id = location.hash.slice(2);
-    section = Object.hasOwn(screens, id) ? id : "apps";
+    section =
+      Object.hasOwn(screens, id) || Object.hasOwn(references, id) ? id : "apps";
     filter = "All apps";
     query = "";
-    root.querySelector(".find input").value = "";
-    root.querySelector(".find").hidden = ["about", "service"].includes(section);
+    const search = root.querySelector(".find input");
+    search.value = "";
+    search.ariaLabel = search.placeholder =
+      section === "docs"
+        ? "Search API operations"
+        : "Search apps, ports or services";
+    root
+      .querySelector(".docs-link")
+      .setAttribute(
+        "aria-current",
+        Object.hasOwn(references, section) ? "page" : "false",
+      );
+    root.querySelector(".find").hidden = [
+      "about",
+      "service",
+      "openapi.json",
+    ].includes(section);
     root
       .querySelectorAll("nav a")
       .forEach((a) =>
@@ -1476,7 +2340,7 @@
           a.hash === "#/" + section ? "page" : "false",
         ),
       );
-    document.title = screens[section][0] + " · Troll";
+    document.title = screenTitle() + " · Troll";
     sheet.close();
     render();
     if (section === "history") void readHistory();
@@ -1508,7 +2372,10 @@
     refresh() {
       if (++revision % 3 === 0) void readAccess();
       if (section === "history") void readHistory();
-      else if (!["tools", "about", "service"].includes(section)) render();
+      else if (
+        !["tools", "about", "service", "docs", "openapi.json"].includes(section)
+      )
+        render();
     },
   };
   route();

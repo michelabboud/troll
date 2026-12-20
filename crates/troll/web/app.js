@@ -1,6 +1,12 @@
 "use strict";
 
-const REFRESH_INTERVAL_MS = 5_000;
+let refreshSeconds = new URLSearchParams(location.search).has("screen") ? 5 : 30;
+let refreshTimer;
+function scheduleRefresh(seconds) {
+  refreshSeconds = seconds;
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(refreshIfRunning, seconds * 1000);
+}
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_PORT = 65_535;
 const MAX_PID = 4_294_967_295;
@@ -24,7 +30,16 @@ const HISTORY_URL = "/api/v1/history";
 const THEME_KEY = "troll.console.theme";
 const THEMES = new Set(["slate", "graphite", "harbor", "daylight", "meridian", "parchment"]);
 
+const ACCENTS = ["Mint", "Harbor", "Iris", "Amber", "Rose", "Graphite"];
+let activeAccent;
+
 function applyTheme(value) {
+  activeAccent = undefined;
+  const [base, accent, extra] = String(value).split("/");
+  if (extra === undefined && ["system", "daylight", "graphite"].includes(base) && ACCENTS.includes(accent)) {
+    activeAccent = accent;
+    value = base;
+  }
   const theme = THEMES.has(value) ? value : "system";
   if (theme === "system") document.documentElement.removeAttribute("data-theme");
   else document.documentElement.dataset.theme = theme;
@@ -39,15 +54,16 @@ function readTheme() {
   }
 }
 
-function saveTheme(value) {
-  const theme = applyTheme(value);
+function saveTheme(value, accent = "Mint") {
+  const base = applyTheme(value);
+  const theme = accent !== "Mint" && ACCENTS.includes(accent) ? base + "/" + accent : base;
   try {
     if (theme === "system") localStorage.removeItem(THEME_KEY);
     else localStorage.setItem(THEME_KEY, theme);
   } catch (_) {
     // The selection still applies in this page when storage is unavailable.
   }
-  return theme;
+  return base;
 }
 
 const byId = id => document.getElementById(id);
@@ -1273,6 +1289,8 @@ function listenerEntry(row) {
   const actions = href ? [openLink(row, href, "unregistered")] : [];
   actions.push(
     infoButton("unregistered", row, `unregistered listener ${onPort(row)}`, id),
+  );
+  if (row.kind !== "system") actions.push(
     writeButton("Claim", `Claim unregistered port ${row.port} on ${row.bind}`,
       `claim-${id}`, openClaimCreate, row, { icon: "claim", primary: true }),
   );

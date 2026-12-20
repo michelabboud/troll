@@ -744,14 +744,15 @@ function creationRead(rows, describe) {
   return rows.length ? element("p", summaryLines(rows.map(describe))) : "No matching entry is currently registered.";
 }
 
-function openClaimCreate(opener, listener) {
+function openClaimCreate(opener, listener, defaults = {}) {
+  if (listener?.kind === "system") throw new Error("System listeners are read-only.");
   if (listener && !snapshot.ports.unregistered.some(row =>
     rowId("unregistered", row) === rowId("unregistered", listener))) {
     throw new Error("This listener is no longer unregistered. Check the current registry before claiming it.");
   }
   openAction(opener, {
     title: "Claim port", submit: "Claim port",
-    renderFields: () => claimForm({ port: listener?.port, protocol: listener?.protocol, bind: listener?.bind, container: listener?.container?.name }, false),
+    renderFields: () => claimForm({ port: listener?.port ?? defaults.port, protocol: listener?.protocol ?? defaults.protocol, bind: listener?.bind, container: listener?.container?.name }, false),
     request: values => ({ path: endpoint("claims"), method: "POST", body: claimBody(values) }),
     result: row => claimResult(row, "Claim registered."),
     observed: values => creationRead(snapshot.permanent.filter(row => row.port === Number(values.port) && rowProtocol(row) === (values.protocol || "tcp")), claimSummary),
@@ -1593,5 +1594,5 @@ renderAccess();
 refreshToggle.disabled = false;
 byId("refresh-now").disabled = false;
 document.addEventListener("visibilitychange", refreshIfRunning);
-setInterval(refreshIfRunning, REFRESH_INTERVAL_MS);
+scheduleRefresh(refreshSeconds);
 void refresh();

@@ -1,5 +1,11 @@
 # PLAN.md — the plan that is running
 
+## Console parity · implemented 2026-12-20
+
+Implement the [remaining v10 comparison items](docs/reports/2026-12-20-console-comparison.md)
+in 0.4.5. Keep real permissions, lifecycle review, Swagger UI and registry
+actions. Exercise both responsive layouts against isolated fixture data.
+
 ## About and console comparison · implemented 2026-12-20
 
 Restore the approved v10 About layout with live version and upgrade controls.

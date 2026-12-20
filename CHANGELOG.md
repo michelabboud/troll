@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.5 — 2026-12-20
+
+- Restore application and claim filters, collapsible groups, issue summaries,
+  multi-interface selection and purpose-specific registry panels.
+- Keep system listeners read-only and explain checks by address and protocol.
+- Add a mobile drawer, independent appearance and accent controls, refresh
+  settings, twelve tool cards, service log filtering and platform guides.
+- Browse API operations, policy status and downloadable OpenAPI inside the
+  workspace. Swagger UI remains at `/docs`.
+
 ## 0.4.4 — 2026-12-20
 
 - Restore About with installation choices, version copying, feedback links
