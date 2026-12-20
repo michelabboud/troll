@@ -66,6 +66,12 @@ fn verify_references(spec: &Value, value: &Value) {
 #[test]
 fn openapi_covers_actual_external_routes_and_mutation_credentials() {
     let spec: Value = serde_json::from_str(include_str!("../web/openapi.json")).unwrap();
+    for (schema, field) in [("SweepRequest", "leases"), ("SweepResult", "kept")] {
+        let protocol = &spec["components"]["schemas"][schema]["properties"][field]["items"]["properties"]
+            ["protocol"];
+        assert_eq!(protocol["default"], "tcp");
+        assert_eq!(protocol["enum"], serde_json::json!(["tcp", "udp"]));
+    }
     assert_eq!(spec["openapi"], "3.0.3");
     assert_eq!(spec["info"]["version"], env!("CARGO_PKG_VERSION"));
     verify_references(&spec, &spec);

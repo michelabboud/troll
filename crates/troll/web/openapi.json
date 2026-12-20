@@ -4139,6 +4139,14 @@
                   "minimum": 1,
                   "maximum": 65535
                 },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "tcp",
+                    "udp"
+                  ],
+                  "default": "tcp"
+                },
                 "bind": {
                   "type": "string"
                 },
@@ -4508,6 +4516,14 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 65535
+                },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "tcp",
+                    "udp"
+                  ],
+                  "default": "tcp"
                 },
                 "bind": {
                   "type": "string"

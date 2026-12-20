@@ -39,17 +39,27 @@ impl Context {
     pub(crate) fn load_from(config_home: &Path, probe: SystemProbe) -> Result<Self, CliError> {
         let path = config_home.join("config.toml");
         let text = read_config(&path)?;
-        let (range, range_error) = match probe.ephemeral_range() {
+        let (range, mut range_error) = match probe.ephemeral_range() {
             Ok(range) => (range, None),
             Err(error) => (None, Some(error)),
         };
         let mut config = Config::parse(config_home, &text, range.clone())
             .map_err(|error| CliError::Config(path, error))?;
-        if let Ok(excluded) = probe.excluded_ranges() {
-            config.policy.excluded_ranges = excluded;
-        }
-        if let Ok(excluded_udp) = probe.excluded_udp_ranges() {
-            config.policy.excluded_udp_ranges = excluded_udp;
+        // Exclusion failures must block allocation just like a missing dynamic
+        // range. Keep read-only commands available for diagnostics.
+        for (result, ranges) in [
+            (probe.excluded_ranges(), &mut config.policy.excluded_ranges),
+            (
+                probe.excluded_udp_ranges(),
+                &mut config.policy.excluded_udp_ranges,
+            ),
+        ] {
+            match result {
+                Ok(excluded) => *ranges = excluded,
+                Err(error) => {
+                    range_error.get_or_insert(error);
+                }
+            }
         }
         if range_error.is_none()
             && let Some(notice) = config.app_range_notice()
