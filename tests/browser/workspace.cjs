@@ -19,6 +19,16 @@ async function test() {
   run("init", "--yes");
   run("app", "reserve", "atlas", "--components", "web,db:service");
   run("lease", "--project", "atlas", "--purpose", "worker", "--for", "1h");
+  run(
+    "claim",
+    "31234",
+    "--project",
+    "atlas",
+    "--service",
+    "admin",
+    "--web",
+    "/admin",
+  );
   const requests = [];
   const web = http.createServer((req, res) => {
     requests.push([req.method, req.url]);
@@ -60,12 +70,12 @@ async function test() {
     const atlas = app("atlas");
     await page.goto(url);
     await atlas.waitFor();
-    assert.equal(await atlas.locator(".chip").count(), 3);
+    assert.equal(await atlas.locator(".chip").count(), 4);
     await click("List");
     await atlas.getByText("Park all").click();
     await page.locator("#sheet .primary").click();
     await atlas.locator(".parked").first().waitFor();
-    assert.equal(await atlas.locator(".parked").count(), 3);
+    assert.equal(await atlas.locator(".parked").count(), 4);
     await atlas.getByText("worker", { exact: true }).waitFor();
     await atlas.getByText("Reactivate").first().click();
     await page.locator("#sheet .primary").click();
@@ -104,9 +114,142 @@ async function test() {
     await page.getByText(/HTML confirmed/).waitFor();
     assert.deepEqual(requests, [["HEAD", "/"]]);
     await click("Close");
+    await page.goto(url + "/#/web");
+    await atlas.locator(".web-row").first().waitFor();
+    await app("sample").getByText("Park app").click();
+    await page.locator("#sheet .primary").click();
+    await app("sample").getByRole("switch", { checked: false }).waitFor();
+    await app("sample").getByText("Reactivate", { exact: true }).click();
+    await page.locator("#sheet .primary").click();
+    await page.locator("#sheet").waitFor({ state: "hidden" });
+    assert.equal(await atlas.locator(".web-row").count(), 4);
+    await atlas.locator('a[href="http://127.0.0.1:31234/admin"]').waitFor();
+    await atlas.getByRole("button", { name: "Collapse atlas" }).click();
+    assert.equal(await atlas.locator(".web-row:visible").count(), 0);
+    await atlas.getByRole("button", { name: "Expand atlas" }).click();
+    const firstSwitch = atlas.getByRole("switch").first();
+    await page.route(
+      "**/parking/preview",
+      (route) => route.fulfill({ json: { entries: [{}, {}], complete: true } }),
+      { times: 1 },
+    );
+    await firstSwitch.click();
+    await page.locator("#sheet").getByText("Ambiguous port").waitFor();
+    await click("Close");
+    await firstSwitch.click();
+    await page.locator("#sheet .primary").waitFor();
+    await click("Close");
+    await atlas.getByText("Park app", { exact: true }).click();
+    await page.locator("#sheet .primary").click();
+    await atlas.getByRole("switch", { checked: false }).first().waitFor();
+    assert.equal(
+      await atlas.getByRole("switch", { checked: false }).count(),
+      4,
+    );
+    await atlas.getByText("Reactivate", { exact: true }).click();
+    await page.locator("#sheet .primary").click();
+    await atlas.getByRole("switch", { checked: true }).first().waitFor();
+    await atlas.getByRole("button", { name: "Manage atlas" }).click();
+    await page.locator("#sheet").getByText("worker", { exact: true }).waitFor();
+    await click("Close");
+    await atlas.getByText("Release all").click();
+    await page.locator("#sheet input").waitFor();
+    assert.equal(await page.locator("#sheet button.danger").isDisabled(), true);
+    await click("Close");
+    assert.deepEqual(requests, [["HEAD", "/"]]);
     await page.getByLabel("Appearance").selectOption("graphite");
     await page.reload();
     assert.equal(await page.getByLabel("Appearance").inputValue(), "graphite");
+    const about = workspace.locator("#page");
+    const repo = "https://github.com/michelabboud/troll";
+    const version = workspace.locator(".brand .version");
+    await version.click();
+    await about.getByRole("heading", { name: "About Troll" }).waitFor();
+    await about.locator('img[src="/hero.webp"]').waitFor();
+    for (const href of [
+      repo,
+      "https://crates.io/crates/troll",
+      repo + "/releases",
+      repo + "/issues",
+      repo + "/issues/new",
+      repo + "/security/policy",
+      repo + "/blob/main/CONTRIBUTING.md",
+      "/docs",
+    ]) {
+      await about
+        .locator('a[href="' + href + '"]')
+        .first()
+        .waitFor();
+    }
+    const checkMethods = async (width) => {
+      for (const [name, command] of [
+        ["macOS / Linux", "install.sh"],
+        ["Windows", "install.ps1"],
+        ["Homebrew", "brew install michelabboud/troll/troll"],
+        ["Cargo", "cargo install troll --locked"],
+        ["Downloads", null],
+      ]) {
+        const button = about.getByRole("button", { name, exact: true });
+        await button.click();
+        assert.equal(await button.getAttribute("aria-pressed"), "true");
+        if (command) {
+          await about.locator("code").filter({ hasText: command }).waitFor();
+        } else {
+          await about
+            .locator('a[href="' + repo + '/releases/latest"]')
+            .first()
+            .waitFor();
+        }
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          width,
+          "About " + name,
+        );
+      }
+    };
+    await checkMethods(1440);
+    await about.getByText("Verify your installation", { exact: true }).click();
+    await about.getByText("Upgrade Troll", { exact: true }).click();
+    for (const cmd of [
+      "troll --version",
+      "troll upgrade --check",
+      "troll upgrade",
+    ]) {
+      await about.getByText(cmd, { exact: true }).waitFor();
+    }
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: url,
+      });
+    await about.getByRole("button", { name: "Copy version details" }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(
+      copied,
+      "Troll " + (await version.textContent()) + " · Web UI",
+    );
+    await about.getByText("Version copied", { exact: true }).waitFor();
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => {
+        throw new Error("Denied");
+      };
+    });
+    await about.getByRole("button", { name: "Copy version details" }).click();
+    await page.locator("#sheet").getByText(copied, { exact: true }).waitFor();
+    await page.locator("#sheet").getByText("Close", { exact: true }).click();
+    await page.evaluate(() => {
+      delete navigator.clipboard.writeText;
+    });
+    const token = await page
+      .locator('meta[name="troll-token"]')
+      .getAttribute("content");
+    assert.ok(
+      token && !copied.includes(token),
+      "Clipboard must exclude the token",
+    );
+    assert.ok(!/atlas|sample|troll-workspace-/i.test(copied));
+    await about.getByText("Install as a service", { exact: true }).click();
+    await page.waitForURL(url + "/#/service");
     await page.setViewportSize({ width: 390, height: 844 });
     for (const id of [
       "apps",
@@ -125,6 +268,7 @@ async function test() {
       await workspace
         .locator('nav a[aria-current="page"][href="#/' + id + '"]')
         .waitFor();
+      if (id === "about") await checkMethods(390);
       if (id === "tools") {
         await click("Command reference");
         await page

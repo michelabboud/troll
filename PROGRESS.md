@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Console | About and Web interfaces restored, [page comparison](docs/reports/2026-12-20-console-comparison.md) | Browser verification | `checkpoint/0.4.4` |
 | Upgrade | Managed CLI upgrades and recovery | Linux fixtures, native macOS and Windows qualification pending | `checkpoint/0.4.3` |
 | Console | Applications, parking, access policies, offline API docs and service plans | Linux integration, native macOS and Windows qualification pending | `checkpoint/0.4.2` |
 | 1 core | 1.1 repository skeleton | done 2026-11-29 | `checkpoint/0.0.1` |

@@ -1,5 +1,12 @@
 # PLAN.md — the plan that is running
 
+## About and console comparison · implemented 2026-12-20
+
+Restore the approved v10 About layout with live version and upgrade controls.
+Restore grouped Web interfaces with app actions, port controls and checks.
+Compare all remaining pages at desktop and phone widths, retaining working
+service and API controls. Record remaining differences by page.
+
 ## Managed upgrade · implemented 2026-12-20
 
 Implement the approved CLI upgrade with stable-version lookup, package ownership

@@ -15,7 +15,7 @@
     "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2M19 2v5M16.5 4.5h5",
     "M12 2L22 8 12 14 2 8ZM2 13l10 6 10-6M2 17l10 6 10-6",
     "M2 16l4-8 4 12 4-16 4 12 4-8",
-    "M3 4q5-2 9 2 4-4 9-2v15q-5-2-9 2-4-4-9-2zM12 6v15",
+    "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 11v5M12 8h.01",
     "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10",
     "M4 4h16v16H4ZM4 16l6-6 4 4 2-2 4 4M16 8h.1",
     "M3 4h18v13H3zM8 21h8M12 17v4",
@@ -148,7 +148,7 @@
     tools: ["Tools & setup", 14],
     service: ["Service manager", 5],
     system: ["System ports", 16],
-    about: ["About", 13],
+    about: ["About Troll", 13],
   };
   let section,
     filter = "All apps",
@@ -371,6 +371,15 @@
     }[verb];
     try {
       const plan = await api("parking/preview", { ...target, action: verb });
+      if (row && plan.entries.length > 1) {
+        show(
+          "Ambiguous port",
+          muted(
+            "More than one reservation matches this port and protocol. Review the application before making changes.",
+          ),
+        );
+        return;
+      }
       const confirm = element("input");
       confirm.placeholder = app;
       confirm.ariaLabel = "Type the application name to release";
@@ -563,13 +572,7 @@
           url,
         ),
       );
-    if (
-      live &&
-      rowProtocol(row) === "tcp" &&
-      loopbackHost(row.bind) &&
-      row.web?.scheme !== "https"
-    )
-      rowBox.append(btn("Check UI", () => verifyUI(row)));
+    if (canCheckUI(item)) rowBox.append(btn("Check UI", () => verifyUI(row)));
     if (lease)
       rowBox.append(
         expiryFacts(row, Date.now()),
@@ -619,12 +622,7 @@
       "●  " + status,
       live === active && active ? "good" : live ? "warm" : "sub",
     );
-    const tone =
-      [...app].reduce(
-        (n, c) => (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0,
-        17,
-      ) % 6;
-    const logo = box([ico(10 + tone)], "tile tone" + tone);
+    const logo = appLogo(app);
     const name = element("h2", app);
     const subtitle = muted(
       items
@@ -704,8 +702,15 @@
     }
     return content;
   }
-  function applications() {
-    const claims = section === "claims";
+  function appLogo(app) {
+    const tone =
+      [...app].reduce(
+        (n, c) => (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0,
+        17,
+      ) % 6;
+    return box([ico(10 + tone)], "tile tone" + tone);
+  }
+  function applicationRows(claims) {
     const items = [
       ...snapshot.permanent.map((r) => record("permanent", r)),
       ...(claims ? [] : snapshot.ports.leases.map((r) => record("lease", r))),
@@ -718,7 +723,11 @@
       if (!groups.has(item.row.project)) groups.set(item.row.project, []);
       groups.get(item.row.project).push(item);
     }
-    const rows = [...groups].sort(([a], [b]) => a.localeCompare(b));
+    return [...groups].sort(([a], [b]) => a.localeCompare(b));
+  }
+  function applications() {
+    const claims = section === "claims";
+    const rows = applicationRows(claims);
     const filters = {
       "All apps": () => true,
       Running: (x) => x.some((i) => i.live),
@@ -844,11 +853,229 @@
           );
         scan.disabled = false;
       });
+      if (section === "web") scan.className = "primary";
       head.append(scan);
     }
     head.append(...buttons);
     return head;
   }
+  const foldedWeb = new Set();
+  const knownWebApps = new Set();
+  const canCheckUI = ({ live, row }) =>
+    live &&
+    rowProtocol(row) === "tcp" &&
+    loopbackHost(row.bind) &&
+    row.web?.scheme !== "https";
+
+  function webRow(item) {
+    const { row, name, tier, saved, live, url, verifiedLink } = item;
+    const lease = tier === "lease";
+    const component = box([
+      element("strong", name || row.project),
+      element(
+        "small",
+        lease
+          ? "Lease"
+          : saved
+            ? "Parked"
+            : row.role === "service"
+              ? "Service"
+              : "Permanent",
+      ),
+    ]);
+    const chip = portChip(item);
+    chip.textContent = ":" + row.port + " " + rowProtocol(row).toUpperCase();
+    const state = saved
+      ? "Parked"
+      : live
+        ? "Listening"
+        : row.status === "silent"
+          ? "Silent"
+          : "Unknown";
+    const status = element(
+      "span",
+      state,
+      live ? "web-state good" : "web-state sub",
+    );
+    const target = box([], "web-target");
+    if (url) {
+      const open = link([live ? "Open UI" : "Configured link", ico(8)], url);
+      open.title = url;
+      open.ariaLabel =
+        open.textContent + " for " + row.project + " " + name + " at " + url;
+      target.append(
+        open,
+        element(
+          "small",
+          (verifiedLink ? "Verified" : row.web ? "Configured" : "Likely") +
+            " · " +
+            new URL(url).pathname,
+        ),
+      );
+    } else if (saved) target.append(muted("Preferred port"));
+    else if (!canCheckUI(item) && !lease)
+      target.append(muted(row.service || "Reserved"));
+    if (canCheckUI(item) && !verifiedLink)
+      target.append(btn("Check UI", () => verifyUI(row), "plain"));
+    if (lease) {
+      const minutes = Math.ceil(leaseTiming(row, Date.now()).seconds / 60);
+      target.append(
+        element(
+          "small",
+          minutes > 0 ? "Expires in " + minutes + " min" : "Expired",
+          "warm",
+        ),
+      );
+    }
+    const toggle = btn(
+      [],
+      () => parking(row.project, saved ? "reactivate" : "park", row),
+      "web-switch",
+    );
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-checked", String(!saved));
+    toggle.ariaLabel =
+      (saved ? "Reactivate " : "Park ") +
+      name +
+      " port " +
+      row.port +
+      " in Troll";
+    toggle.title = toggle.ariaLabel;
+    const controls = line(toggle);
+    if (lease) controls.append(action("Renew", openLeaseRenew, row, "plain"));
+    if (saved)
+      controls.append(
+        btn(
+          "Info",
+          () =>
+            show(
+              name || row.project,
+              muted("Parked · Preferred port " + row.port),
+              btn("Reactivate", () => parking(row.project, "reactivate", row)),
+            ),
+          "plain",
+        ),
+        btn("Remove", () => parking(row.project, "release", row), "danger"),
+      );
+    else
+      controls.append(
+        action("Edit", lease ? openLeaseEdit : openClaimEdit, row, "plain"),
+        action(
+          "Release",
+          lease ? openLeaseRelease : openClaimRelease,
+          row,
+          "danger",
+        ),
+      );
+    return box([component, chip, status, target, controls], "web-row");
+  }
+
+  function webGroup([app, items]) {
+    const parked = items.filter((item) => item.saved).length;
+    const leases = items.filter((item) => item.tier === "lease").length;
+    const counts = [
+      items.length + (items.length === 1 ? " port" : " ports"),
+      items.filter((item) => item.live).length + " listening",
+      leases && leases + " leased",
+      parked && parked + " parked",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const rows = box(items.map(webRow), "web-rows");
+    const fold = btn(
+      [glyph("M5 9l7 7 7-7")],
+      () => {
+        if (foldedWeb.has(app)) foldedWeb.delete(app);
+        else foldedWeb.add(app);
+        updateFold();
+      },
+      "web-fold",
+    );
+    function updateFold() {
+      rows.hidden = foldedWeb.has(app);
+      fold.setAttribute("aria-expanded", String(!rows.hidden));
+      fold.ariaLabel = (rows.hidden ? "Expand " : "Collapse ") + app;
+    }
+    updateFold();
+    const reactivate = btn("Reactivate", () => parking(app, "reactivate"));
+    reactivate.disabled = !parked;
+    const park = btn("Park app", () => parking(app, "park"));
+    park.disabled = parked === items.length;
+    const manage = btn(
+      [glyph("M4 12h.4M12 12h.4M20 12h.4")],
+      () => show("Manage " + app, muted(counts), ...items.map(details)),
+      "web-manage",
+    );
+    manage.ariaLabel = "Manage " + app;
+    const header = line(
+      fold,
+      appLogo(app),
+      box([element("h2", app), element("small", counts)], "grow"),
+      reactivate,
+      park,
+      btn("Release all", () => parking(app, "release"), "secondary danger"),
+      manage,
+    );
+    header.classList.add("web-head");
+    return element("article", [header, rows], "app web-group");
+  }
+
+  function webInterfaces() {
+    page.append(
+      heading(
+        "Review web paths and open local interfaces. Group actions include all ports of the app.",
+      ),
+    );
+    const apps = applicationRows(false);
+    // A parked, previously detected interface can lose its listener and URL.
+    // Retain the group for reactivation without assigning a URL to saved ports.
+    const present = new Set(apps.map(([app]) => app));
+    for (const app of knownWebApps)
+      if (!present.has(app)) knownWebApps.delete(app);
+    const groups = apps.filter(([app, items]) => {
+      if (
+        items.some(
+          (i) => i.url || canCheckUI(i) || i.row.reservation?.entry.web,
+        )
+      )
+        knownWebApps.add(app);
+      else if (!items.some((i) => i.saved)) knownWebApps.delete(app);
+      return (
+        knownWebApps.has(app) &&
+        matches(
+          app,
+          ...items.flatMap((i) => [
+            i.name,
+            i.row.port,
+            i.url,
+            ...(i.saved ? [] : searchFields(i.tier, i.row)),
+          ]),
+        )
+      );
+    });
+    const unclaimed = snapshot.ports.unregistered.filter(
+      (row) =>
+        row.kind !== "system" &&
+        detectedWebLink("unregistered", row) &&
+        matches(...searchFields("unregistered", row)),
+    );
+    page.append(...groups.map(webGroup));
+    if (unclaimed.length)
+      page.append(
+        element("h2", "Unclaimed interfaces"),
+        ...unclaimed.map(listenerEntry),
+      );
+    if (!groups.length && !unclaimed.length)
+      page.append(
+        line(
+          muted(
+            "No matching interfaces. Edit a claim to set its web scheme and path.",
+          ),
+          link("Find parked apps", "#/apps"),
+        ),
+      );
+  }
+
   function registry() {
     const now = Date.now(),
       match = matchingRows(now);
@@ -890,37 +1117,6 @@
       rows = historySnapshot.entries
         .filter((r) => matches(JSON.stringify(r)))
         .map((r) => historyEntry(r, now));
-    } else if (section === "web") {
-      page.append(
-        heading(
-          "Check a listening app for HTML, or edit a claim to set its scheme and path.",
-        ),
-      );
-      rows = [
-        ...snapshot.permanent.map((r) => record("permanent", r)),
-        ...p.leases.map((r) => record("lease", r)),
-      ]
-        .filter(
-          (i) =>
-            (i.url ||
-              (i.live &&
-                rowProtocol(i.row) === "tcp" &&
-                loopbackHost(i.row.bind))) &&
-            matches(...searchFields(i.tier, i.row)),
-        )
-        .map((i) =>
-          box([element("strong", i.row.project), details(i)], "panel"),
-        );
-      rows.push(
-        ...p.unregistered
-          .filter(
-            (r) =>
-              r.kind !== "system" &&
-              detectedWebLink("unregistered", r) &&
-              matches(...searchFields("unregistered", r)),
-          )
-          .map(listenerEntry),
-      );
     } else {
       page.append(
         heading(
@@ -944,7 +1140,11 @@
   function command(text) {
     return line(
       element("code", text, "grow"),
-      btn("Copy", (e) => copyText(text, e.currentTarget, "Command")),
+      button(
+        [element("span", "Copy", "action-label")],
+        (e) => copyText(text, e.currentTarget, "Command"),
+        { className: "secondary", name: "Copy " + text },
+      ),
     );
   }
   function tools() {
@@ -1013,56 +1213,212 @@
     });
     page.append(grid);
   }
-  function about() {
-    const art = element("img");
-    art.src = "/hero.webp";
-    art.alt = "Troll · local port management";
-    page.append(
-      heading(
-        "Local port registry · " +
-          root.querySelector(".version").textContent +
-          " · MIT · Michel Abboud",
-      ),
-      art,
-      line(
-        link("GitHub ↗", repo),
-        link("crates.io ↗", "https://crates.io/crates/troll"),
-        link("Releases ↗", repo + "/releases"),
-        link("Swagger UI ↗", "/docs"),
-      ),
-      box(
-        [
-          element("h2", "Install Troll"),
-          muted(
-            "Download the release for Linux, macOS or Windows, or install with a package manager.",
-          ),
-          line(
-            link("Download binaries ↗", repo + "/releases/latest"),
-            link("Installation guide ↗", repo + "#quick-start"),
-          ),
-          command("brew install michelabboud/troll/troll"),
-          command("cargo install troll --locked"),
+  const installers = [
+    [
+      "Downloads",
+      "Choose the archive for your operating system and processor. Verify it against SHA256SUMS.txt before extracting it.",
+    ],
+    [
+      "macOS / Linux",
+      "Review the installer before running it in your terminal.",
+      "curl -fsSL https://raw.githubusercontent.com/michelabboud/troll/main/scripts/install.sh | sh",
+      "install.sh",
+    ],
+    [
+      "Windows",
+      "Review the installer before running it in PowerShell.",
+      "irm https://raw.githubusercontent.com/michelabboud/troll/main/scripts/install.ps1 | iex",
+      "install.ps1",
+    ],
+    [
+      "Homebrew",
+      "Use Homebrew on macOS or Linux.",
+      "brew tap michelabboud/troll https://github.com/michelabboud/troll\nbrew install michelabboud/troll/troll",
+    ],
+    [
+      "Cargo",
+      "Install the published Rust package using Cargo.",
+      "cargo install troll --locked",
+    ],
+  ];
+  let installChoice = 0;
+
+  function outside(label, url, primary = false) {
+    const anchor = link([label, ico(8)], url);
+    anchor.className = primary ? "outside primary" : "outside";
+    return anchor;
+  }
+
+  function installPanel() {
+    const methods = box([], "install-methods");
+    methods.setAttribute("role", "group");
+    methods.setAttribute("aria-label", "Installation method");
+    const body = box([], "install-body");
+    function select(index) {
+      installChoice = index;
+      Array.from(methods.children).forEach((control, i) =>
+        control.setAttribute("aria-pressed", String(i === index)),
+      );
+      const [, note, cmd, file] = installers[index];
+      body.replaceChildren(element("p", note));
+      if (cmd) body.append(command(cmd));
+      else
+        body.append(
+          outside("Download from GitHub", repo + "/releases/latest", true),
+          element("small", [
+            "Linux and macOS · x64 / ARM64",
+            element("br"),
+            "Windows · x64",
+          ]),
+        );
+      if (file)
+        body.append(
+          outside("Review " + file, repo + "/blob/main/scripts/" + file),
+        );
+    }
+    installers.forEach(([name], i) =>
+      methods.append(btn(name, () => select(i), "method")),
+    );
+    select(installChoice);
+    const serviceLink = link(
+      [
+        glyph(toolPaths[5]),
+        box([
+          element("strong", "Install as a service"),
+          element("small", "Linux · macOS · Windows"),
+        ]),
+        glyph("M9 5l7 7-7 7"),
+      ],
+      "#/service",
+    );
+    serviceLink.className = "service-link";
+    return box(
+      [
+        element("h2", [glyph(toolPaths[2]), "Install Troll"]),
+        methods,
+        body,
+        serviceLink,
+        element("details", [
+          element("summary", "Verify your installation"),
+          command("troll --version"),
+          element("p", [
+            "For first-time setup, follow the ",
+            outside("quick start guide", repo + "#quick-start"),
+            ".",
+          ]),
           command("troll init"),
-          element("h2", "Upgrade Troll"),
-          muted("Check the latest stable release. Run the upgrade in a terminal to review the installation and restart the managed service."),
+        ]),
+        element("details", [
+          element("summary", "Upgrade Troll"),
+          element(
+            "p",
+            "Check for a stable release, then confirm the upgrade in your terminal. A running managed service will restart.",
+          ),
           command("troll upgrade --check"),
           command("troll upgrade"),
-          link("Install as a service ›", "#/service"),
-        ],
-        "panel stacked",
-      ),
+        ]),
+      ],
+      "panel",
+    );
+  }
+
+  function about() {
+    const version = root.querySelector(".brand .version").textContent;
+    const art = element("img");
+    art.src = "/hero.webp";
+    art.width = 1200;
+    art.height = 600;
+    art.alt =
+      "A green troll checks tickets at the PORTS booth as travelers queue with numbered flags.";
+    const intro = box(
+      [
+        line(element("h1", "About Troll"), element("span", version, "version")),
+        element(
+          "p",
+          "Manage local ports by application. Reserve permanent ports, lease temporary ones and see what’s listening.",
+        ),
+        box(
+          [
+            outside("GitHub", repo),
+            outside("crates.io", "https://crates.io/crates/troll"),
+            outside("Release notes", repo + "/releases"),
+          ],
+          "about-links",
+        ),
+        element("small", [
+          "Created by Michel Abboud · ",
+          outside("MIT license", repo + "/blob/main/LICENSE"),
+        ]),
+      ],
+      "about-intro",
+    );
+    const issues = repo + "/issues";
+    const versionInfo = "Troll " + version + " · Web UI";
+    const copyVersion = btn("Copy version details", async () => {
+      try {
+        await navigator.clipboard.writeText(versionInfo);
+        copyVersion.textContent = "Version copied";
+        setTimeout(() => {
+          copyVersion.textContent = "Copy version details";
+        }, 1500);
+      } catch {
+        show(
+          "Version details",
+          element("p", "Select and copy this text."),
+          element("code", versionInfo),
+        );
+      }
+    });
+    copyVersion.setAttribute("aria-live", "polite");
+    const feedback = box(
+      [
+        element("h2", [
+          glyph(
+            "M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 1-2z",
+          ),
+          "Questions & feedback",
+        ]),
+        element("p", [
+          "Have a question, a bug to report or a feature request? Please ",
+          outside("search existing issues", issues),
+          " first, then open a GitHub issue.",
+        ]),
+        box(
+          [outside("Open an issue", issues + "/new", true), copyVersion],
+          "about-links",
+        ),
+        element(
+          "small",
+          "Review details before posting. Leave out tokens and private project names.",
+        ),
+        box(
+          [
+            outside(
+              "Report a security issue privately",
+              repo + "/security/policy",
+            ),
+          ],
+          "security-line",
+        ),
+      ],
+      "panel",
+    );
+    page.append(
       box(
         [
-          element("h2", "Questions or requests?"),
-          muted(
-            "Open a GitHub issue for questions, bug reports and feature requests. Remove private registry data first.",
-          ),
-          line(
-            link("Open an issue ↗", repo + "/issues/new"),
-            link("Report a security concern ↗", repo + "/security/policy"),
+          box([art, intro], "about-banner"),
+          box([installPanel(), feedback], "about-columns"),
+          element(
+            "footer",
+            [
+              element("span", "© 2026 Michel Abboud"),
+              link("API Docs", "/docs"),
+              outside("Contribute", repo + "/blob/main/CONTRIBUTING.md"),
+            ],
+            "about-footer",
           ),
         ],
-        "panel stacked",
+        "about-content",
       ),
     );
   }
@@ -1086,6 +1442,7 @@
       window.TrollService.render(target);
     } else if (!snapshot) page.append(heading("Reading the local registry…"));
     else if (["apps", "claims"].includes(section)) applications();
+    else if (section === "web") webInterfaces();
     else registry();
     // Native registry rows are also used by the detailed view. Keep anchors unique.
     for (const node of page.querySelectorAll("[id]"))

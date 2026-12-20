@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4 — 2026-12-20
+
+- Restore About with installation choices, version copying, feedback links
+  and expandable verification and upgrade instructions.
+- Group Web interfaces by application with collapsible rows, port controls,
+  and previews for parking, reactivation and release.
+
 ## 0.4.3 — 2026-12-20
 
 - Add managed CLI upgrades for Cargo, Homebrew and standalone installations,
