@@ -1,5 +1,13 @@
 # PLAN.md — the plan that is running
 
+## Managed upgrade · implemented 2026-12-20
+
+Implement the approved CLI upgrade with stable-version lookup, package ownership
+checks, a private binary and registry backup, named service manager restart,
+health verification and recovery. Reject stale or ambiguous identity, arbitrary
+download sources and automatic downgrades. Verify in isolated test homes.
+See [ADR 0022](docs/adr/0022-managed-upgrade.md).
+
 ## Application console · implemented 2026-12-20
 
 MVP threat sketch. Protect local registry, service identity and session credentials

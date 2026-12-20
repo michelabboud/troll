@@ -253,6 +253,18 @@ These are troll's promises:
 | 0.3.x | Cross-platform release supporting Linux, macOS (arm64 + x86_64), and Windows (x86_64) with zero-`unsafe` OS probes, `launchd` and Task Scheduler service installers, Windows `netsh` excluded port range enforcement, live 3-OS CI QA, crates.io publication (`troll`, `troll-core`, `troll-probe`), and 4-target prebuilt GitHub Release binaries. |
 | 0.4.0 | Full **TCP + UDP** port management (Schema 3) across Linux, macOS, and Windows and all four surfaces (CLI, HTTP API, MCP, Web Console), passive read-only Docker/Podman container attribution, declarative `troll.toml` (`troll sync`) & atomic `troll env --write`, Linux ARM64 (`aarch64-linux`) release builds, automated release package manifests & crates.io publishing, and local Markdown link/anchor verification (current). |
 
+## Upgrade Troll
+
+Starting with 0.4.3, run `troll upgrade --check` to check the latest stable
+GitHub release. Run `troll upgrade` to confirm an upgrade or use
+`troll upgrade --yes` for automation. Older versions need one update through
+the original installer or package manager first.
+
+Troll backs up the executable and local settings before switching versions.
+It restarts a verified running service and checks the dashboard version and
+health. See the [upgrade guide](docs/llm-guide-full.md#upgrade) for recovery
+and package manager details.
+
 ## Quick start
 
 Linux (`x86_64` & `arm64`), macOS (`arm64` Apple Silicon & `x86_64` Intel), and Windows (`x86_64`) are supported.

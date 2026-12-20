@@ -73,6 +73,18 @@ pub struct WithCommand {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Check for a stable release or upgrade this installation
+    Upgrade {
+        /// Show version availability without downloading or installing the package
+        #[arg(long, conflicts_with = "yes")]
+        check: bool,
+        /// Apply the upgrade without an interactive confirmation
+        #[arg(long)]
+        yes: bool,
+        /// Identify a custom user-owned standalone installation
+        #[arg(long)]
+        standalone: bool,
+    },
     /// Configure the lease range and claim troll's service port
     Init {
         /// Use defaults without prompting and keep any existing configuration

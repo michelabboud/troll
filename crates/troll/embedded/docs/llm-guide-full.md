@@ -187,6 +187,25 @@ Example command strings printed by setup are `systemctl --user daemon-reload` an
 
 Setup prints the marketplace and plugin installation commands. Before using those commands, verify the host, account and staged `troll-local` marketplace and `troll@troll-local` plugin. For any existing registration, verify what the host would replace and what it would preserve before proceeding. Follow the [quick start](../README.md#quick-start) for the Troll binary and open a fresh host session after installation.
 
+## upgrade
+
+Run `troll upgrade --check --json` to compare the installed version with the
+latest stable GitHub release without changing files. Use `troll upgrade` for
+interactive confirmation or `troll upgrade --yes` for unattended installation.
+A newer local build stays in place. Use `--standalone` only for a manually
+installed user binary outside the usual install directory.
+
+Homebrew and Cargo installations use their own package managers. Cargo
+installs the matching crates.io version, including for a local path install.
+Standalone installs require curl, tar and a SHA-256 tool. The release must be
+available through the selected channel. The CLI saves the executable and
+available configuration and registry files under the Troll state directory
+in `upgrades/`. Keep these private. Only a verified active service restarts.
+Refresh dashboard sessions afterwards. If activation fails, Troll attempts
+to restore the old executable and service. Registry files remain untouched.
+Check the error for recovery instructions if Cargo metadata differs or a
+newer Homebrew keg remains installed.
+
 ## doctor
 
 `troll doctor [--json]` checks configuration, ranges (including OS-excluded TCP port blocks when present), registry, locking, hard links, listener probe, service state and drift counts. The service row reads `serve.status` without opening `serve.lock`. It reports `running on port P` when the current boot ID matches and the OS process probe confirms a live PID with the recorded start time, `not running` when the file is absent, and `not running (stale status file)` when the boot ID differs, the PID is dead, or the start time differs. An unreadable or malformed file, an unreadable boot ID, or a process probe error produces a warning naming `serve.status`.

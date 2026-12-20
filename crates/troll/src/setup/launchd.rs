@@ -44,7 +44,7 @@ impl LaunchdAgent {
             .filter(|p| p.is_absolute())
             .ok_or(CliError::MissingConfigHome)?;
         let path = home.join("Library/LaunchAgents").join(PLIST_FILE);
-        let executable = env::current_exe()
+        let executable = crate::upgrade::service_executable()
             .map_err(|error| CliError::SetupIo("locate the executable for", path.clone(), error))?;
         // Preserve the resolved homes, even when the invoking shell has no
         // XDG overrides. launchd may inherit a different manager environment.

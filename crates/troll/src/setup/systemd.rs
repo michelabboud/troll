@@ -41,7 +41,7 @@ impl SystemdUnit {
             .parent()
             .expect("troll state home has an XDG base directory");
         let path = config_base.join("systemd/user").join(UNIT_FILE);
-        let executable = env::current_exe()
+        let executable = crate::upgrade::service_executable()
             .map_err(|error| CliError::SetupIo("locate the executable for", path.clone(), error))?;
         let command = executable_word(&executable)?;
         let contents = unit_contents(&command, Some(config_base), Some(state_base))

@@ -43,6 +43,7 @@ const QUICK_START: &[(&str, &str)] = &[
     ),
 ];
 const BUILT: &[(&str, &str)] = &[
+    ("upgrade", "Check for updates or upgrade this installation."),
     ("doctor", "Inspect registry health and drift."),
     ("claim", "Register a permanent port."),
     ("edit", "Edit a permanent claim in place."),

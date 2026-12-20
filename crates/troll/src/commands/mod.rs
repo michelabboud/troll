@@ -123,6 +123,11 @@ fn read_config(path: &Path) -> Result<String, CliError> {
 pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> {
     let style = crate::style::Style::detect(crate::style::Stream::Stdout, color, json);
     match command {
+        Command::Upgrade {
+            check,
+            yes,
+            standalone,
+        } => crate::upgrade::run(check, yes, standalone, json),
         Command::Init { yes, service } => wizard::run(yes, service, json, color),
         Command::Setup { integration } => match integration {
             Integration::Claude { force } => setup::plugins::run("claude", force, json),

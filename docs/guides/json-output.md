@@ -1258,3 +1258,10 @@ registry.
 `doctor` reports a failed range check. Other commands can proceed without
 checking for overlap. The registry lock uses the store's 10-second default
 timeout.
+
+## Upgrade
+
+`troll upgrade --check --json` returns schema 1 with `current`, `latest`,
+`channel`, `executable`, `status` and `restarted`. Status is `current` for
+equal or newer builds and `available` for older builds. Use `--yes --json`
+to apply. Success after replacement reports `upgraded` and a `backup` path.

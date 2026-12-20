@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3 — 2026-12-20
+
+- Add managed CLI upgrades for Cargo, Homebrew and standalone installations,
+  with backups, service health checks and rollback on activation failure.
+- Show upgrade commands in About and use stable Homebrew service paths.
+
 ## 0.4.2 — 2026-12-20
 
 - Group claims and leases by application with cards, filters, bulk actions,

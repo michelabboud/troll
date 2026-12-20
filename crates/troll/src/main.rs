@@ -20,6 +20,7 @@ mod platform;
 mod serve;
 mod setup;
 mod style;
+mod upgrade;
 mod wizard;
 
 #[cfg(test)]

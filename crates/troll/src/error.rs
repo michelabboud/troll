@@ -24,6 +24,7 @@ pub enum CliError {
     EphemeralRange(ProbeError),
     WithSetup(&'static str, io::Error),
     Serve(&'static str, io::Error),
+    Upgrade(String),
     InitRequiresTerminal,
     InvalidInit(String),
     InitConfigChanged(PathBuf),
@@ -93,7 +94,7 @@ impl fmt::Display for CliError {
             Self::InitRequiresTerminal => {
                 f.write_str("`troll init` requires a terminal; use `troll init --yes` for defaults")
             }
-            Self::InvalidInit(message) => f.write_str(message),
+            Self::Upgrade(message) | Self::InvalidInit(message) => f.write_str(message),
             Self::InitConfigChanged(path) => write!(
                 f,
                 "configuration {:?} changed during init; review it and rerun `troll init`",
@@ -282,6 +283,7 @@ impl CliError {
             Self::Probe(_) => ("Probe", 1),
             Self::EphemeralRange(_) => ("EphemeralRange", 1),
             Self::WithSetup(..) => ("WithSetup", 1),
+            Self::Upgrade(..) => ("Upgrade", 1),
             Self::Serve(..) => ("Serve", 1),
             Self::InitRequiresTerminal => ("Usage", 2),
             Self::InvalidInit(..) => ("InvalidRequest", 2),

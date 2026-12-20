@@ -23,3 +23,4 @@
 | [0019](0019-resolve-the-registry-home-once-per-transaction.md) | Resolve the registry home once per store transaction | accepted 2026-12-05; supersedes one sentence of 0001 |
 | [0020](0020-udp-protocol-support.md) | UDP protocol support | accepted 2026-12-06 |
 | [0021](0021-application-console.md) | Application console and integration boundaries | accepted 2026-12-20 |
+| [0022](0022-managed-upgrade.md) | Managed upgrade and service identity | accepted 2026-12-20 |
