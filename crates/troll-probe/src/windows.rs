@@ -71,12 +71,11 @@ impl WindowsProbe {
     ) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
         let mut ranges = Vec::new();
         for family in ["ipv4", "ipv6"] {
-            if let Ok(text) = run_hidden(
+            let text = run_hidden(
                 "netsh",
                 &["int", family, "show", "excludedportrange", proto_arg],
-            ) {
-                ranges.extend(parse_netsh_excluded_ranges(&text));
-            }
+            )?;
+            ranges.extend(parse_netsh_excluded_ranges(&text));
         }
         ranges.sort_by_key(|r| (*r.start(), *r.end()));
         ranges.dedup();
@@ -96,15 +95,14 @@ impl WindowsProbe {
         };
         let mut combined = String::new();
         for proto in protos {
-            if let Ok(text) = run_hidden("netstat", &["-ano", "-p", proto]) {
-                combined.push_str(&text);
-                combined.push('\n');
+            let text = run_hidden("netstat", &["-ano", "-p", proto])?;
+            if text.trim().is_empty() {
+                return Err(ProbeError::new(format!(
+                    "netstat returned no output for {proto}"
+                )));
             }
-        }
-        if combined.is_empty() {
-            return Err(ProbeError::new(format!(
-                "netstat returned no output for {protocol}"
-            )));
+            combined.push_str(&text);
+            combined.push('\n');
         }
         let report = parse_netstat_listeners(&combined);
         if report.unreadable_rows != 0 {

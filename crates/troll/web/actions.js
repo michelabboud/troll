@@ -1186,8 +1186,8 @@ function sweepScopeFromRows() {
 }
 
 function sweepLease(row) {
-  const { port, bind, project, purpose, leased_at } = row;
-  return { port, bind, project, purpose, leased_at };
+  const { port, protocol, bind, project, purpose, leased_at } = row;
+  return { port, protocol, bind, project, purpose, leased_at };
 }
 
 function sweepScopeFromReply(reply) {
@@ -1245,11 +1245,11 @@ function openSweep(opener) {
     verify: verifySweep,
     request: (_, session) => ({
       path: SWEEP_URL, method: "POST",
-      body: { dry_run: false, leases: session.preview.removed.map(({ port, bind, leased_at }) => ({ port, bind, leased_at })) },
+      body: { dry_run: false, leases: session.preview.removed.map(({ port, protocol, bind, leased_at }) => ({ port, protocol, bind, leased_at })) },
     }),
     result: reply => summaryLines([
       [sweepCounts(sweepScopeFromReply(reply), "Removed")], ...reply.removed.map(leaseSummary),
-      ...reply.kept.map(({ port, bind, leased_at }) => [`Skipped port ${port} on ${bind} · Leased at ${leased_at}`]),
+      ...reply.kept.map(row => [`Skipped port ${portDisplay(row)} on ${row.bind} · Leased at ${row.leased_at}`]),
     ]),
   });
   setPending(session, true);

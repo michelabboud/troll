@@ -1090,6 +1090,8 @@ struct SweepBody {
 #[serde(deny_unknown_fields)]
 struct SweepLeaseBody {
     port: NonZeroU16,
+    #[serde(default)]
+    protocol: Protocol,
     bind: IpAddr,
     #[serde(deserialize_with = "deserialize_required_leased_at")]
     leased_at: OffsetDateTime,
@@ -1114,7 +1116,14 @@ async fn sweep(
     let approved = body.leases.map(|leases| {
         leases
             .into_iter()
-            .map(|JsonObject(lease)| (lease.port.get(), lease.bind, lease.leased_at))
+            .map(|JsonObject(lease)| {
+                (
+                    lease.port.get(),
+                    lease.protocol,
+                    lease.bind,
+                    lease.leased_at,
+                )
+            })
             .collect::<Vec<_>>()
     });
     let result = blocking(context, move |context| {

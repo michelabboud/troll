@@ -3,6 +3,10 @@
 ## Public distribution · 2026-12-20
 
 Repair macOS validation and the yanked Serde pins in checkpoint 0.4.6.
+Before tagging, persist recovery history before removals, check live lease
+restores by protocol, reject partial Windows snapshots, and bind sweep and
+parking actions to the reviewed reservations. Update the pre-1.0 core restore
+API to require a protocol snapshot callback.
 Verify the 0.5.0 distribution on all three hosts, publish the five GitHub
 archives and all three crates, then verify downloads and installation.
 

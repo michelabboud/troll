@@ -373,7 +373,7 @@ pub(super) fn release(
 pub(crate) fn build_sweep(
     context: &Context,
     dry_run: bool,
-    approved: Option<&[(u16, IpAddr, OffsetDateTime)]>,
+    approved: Option<&[(u16, Protocol, IpAddr, OffsetDateTime)]>,
 ) -> Result<SweepOutput, CliError> {
     let probe = context.probe()?;
     if !dry_run {
@@ -404,8 +404,9 @@ pub(crate) fn build_sweep(
             report
                 .kept
                 .into_iter()
-                .map(|(port, bind, leased_at)| LeaseIdentity {
+                .map(|(port, protocol, bind, leased_at)| LeaseIdentity {
                     port,
+                    protocol,
                     bind,
                     leased_at,
                 })

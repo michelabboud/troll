@@ -11,6 +11,13 @@ The first park changes the registry to schema 4. Back up the registry first.
 Parking keeps component settings and frees reservations. Processes continue
 running. Review replacement ports and update application settings if needed.
 
+**Rust API changes.** In `troll-core`, pass a listener snapshot callback as
+the first argument to `restore_history`. Sweep approvals and skipped entries
+now use `(port, protocol, bind, leased_at)`. HTTP sweep requests default to
+TCP when the protocol is omitted. Restoring a lease refuses occupied ports.
+Recovery history is saved before removals. If a registry write fails, check
+the registry before retrying because history may contain an extra entry.
+
 ## 0.4.6 — 2026-12-20
 
 - Use Serde 1.0.230 in fresh builds after 1.0.229 was yanked.

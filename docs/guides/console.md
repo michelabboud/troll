@@ -407,7 +407,7 @@ In **Sweep**, which is on the Console screen only, click **Preview sweep**. The
 **Sweep leases** dialog reads, for example, `Would remove 1 lease · 0 overdue
 kept · 0 unknown kept` and lists the leases Troll would remove. Choose **Run sweep** only
 if you manage every lease in the preview. The console sends the reviewed
-port, bind and `leased_at` for each lease and removes it only if that identity
+port, protocol, bind and `leased_at` for each lease and removes it only if that identity
 still matches and the lease is still reclaimable. An expired lease on a
 listening port stays allocated as overdue. Permanent claims and all processes
 remain in place.

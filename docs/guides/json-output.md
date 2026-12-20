@@ -861,15 +861,16 @@ curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
 | `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
 | `GET /api/v1/history` | — | 200, `retention_days` (30) and `entries` removed within the last 30 days |
 | `POST /api/v1/history/{id}/restore` | Empty JSON object `{}` | 200, restored `id`, `kind`, `project`, and `entries` (404 `HistoryNotFound` if absent, 409 on port/zone conflict) |
-| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
+| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, protocol, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
 
-A scoped sweep removes leases whose port, bind and start time match the
+Omitting protocol selects TCP. Send `"protocol":"udp"` for UDP leases.
+A scoped sweep removes leases whose port, protocol, bind and start time match the
 preview and that are still reclaimable when the registry is locked. The
 `kept` array contains requested identities that were absent or no longer
 reclaimable. The `kept_overdue` and `kept_unknown` arrays cover all leases
 with those states. An empty `leases` array removes nothing. Omitting `leases`
 sweeps all reclaimable leases at execution time. Preview with `dry_run: true`,
-review which leases you manage, and send their exact `{port, bind, leased_at}`
+review which leases you manage, and send their exact `{port, protocol, bind, leased_at}`
 identities in `leases` with `dry_run: false`. Use an unscoped request only if
 you administer the entire selected registry and intend to remove every lease
 that is reclaimable at execution. Both forms leave permanent claims and all

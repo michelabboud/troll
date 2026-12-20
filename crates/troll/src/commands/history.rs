@@ -71,8 +71,13 @@ pub(crate) fn build_history_restore(
     id: &str,
 ) -> Result<HistoryRestoreOutput, CliError> {
     context.ensure_registry_home()?;
-    let (record, restored) =
-        troll_core::restore_history(&context.store, &context.config.policy, &SystemClock, id)?;
+    let (record, restored) = troll_core::restore_history(
+        &|protocol| context.probe()?.listening_ports_proto(protocol),
+        &context.store,
+        &context.config.policy,
+        &SystemClock,
+        id,
+    )?;
     let restored = match restored {
         Restored::Permanent(entries) => RestoredEntries::Permanent {
             entries: entries.into_iter().map(Into::into).collect(),

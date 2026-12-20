@@ -349,7 +349,7 @@ fn confirmed_sweep_removes_only_approved_unchanged_and_still_reclaimable_leases(
     let approved: Vec<_> = preview
         .removed
         .iter()
-        .map(|lease| (lease.port, lease.bind, lease.leased_at))
+        .map(|lease| (lease.port, lease.protocol, lease.bind, lease.leased_at))
         .collect();
     assert_eq!(approved.len(), 4);
     let after = FixedClock(clock.now() + SignedDuration::HOUR);
@@ -411,7 +411,12 @@ fn confirmed_sweep_reports_unapproved_overdue_and_unknown_leases() {
         ..Probes::default()
     };
 
-    let approved = [(reclaimable.port, reclaimable.bind, reclaimable.leased_at)];
+    let approved = [(
+        reclaimable.port,
+        reclaimable.protocol,
+        reclaimable.bind,
+        reclaimable.leased_at,
+    )];
     let result = sweep(&store, &probes, &probes, &clock, false, Some(&approved)).unwrap();
 
     assert_eq!(result.removed, [reclaimable]);
@@ -419,6 +424,37 @@ fn confirmed_sweep_reports_unapproved_overdue_and_unknown_leases() {
     assert_eq!(result.kept_unknown, std::slice::from_ref(&unknown));
     assert!(result.kept.is_empty());
     assert_eq!(store.load().unwrap().lease, [overdue, unknown]);
+}
+
+#[test]
+fn sweep_approval_does_not_cross_protocols_with_identical_port_bind_and_start() {
+    let home = TestHome::new();
+    let store = home.store();
+    let clock = clock();
+    let tcp = lease_at(PORT, clock.now(), None);
+    let udp = Lease {
+        protocol: troll_core::Protocol::Udp,
+        ..tcp.clone()
+    };
+    seed(&home, vec![tcp.clone(), udp.clone()]);
+    let quiet = Probes::default();
+    let listening = Probes {
+        listening: &[PORT],
+        ..Probes::default()
+    };
+    let approved = [(tcp.port, tcp.protocol, tcp.bind, tcp.leased_at)];
+    let result = sweep(&store, &listening, &quiet, &clock, false, Some(&approved)).unwrap();
+    assert!(result.removed.is_empty());
+    assert_eq!(result.kept, approved);
+    assert_eq!(store.load().unwrap().lease, [tcp.clone(), udp.clone()]);
+
+    let both = [
+        approved[0],
+        (udp.port, udp.protocol, udp.bind, udp.leased_at),
+    ];
+    let result = sweep(&store, &quiet, &quiet, &clock, false, Some(&both)).unwrap();
+    assert_eq!(result.removed, [tcp, udp]);
+    assert!(result.kept.is_empty());
 }
 
 #[test]
@@ -431,7 +467,7 @@ fn confirmed_sweep_removes_only_the_approved_bind_of_two_legacy_leases() {
         ..first.clone()
     };
     seed(&home, vec![first.clone(), second.clone()]);
-    let approved = [(second.port, second.bind, second.leased_at)];
+    let approved = [(second.port, second.protocol, second.bind, second.leased_at)];
     let probes = Probes::default();
     let result = sweep(
         &home.store(),
@@ -462,7 +498,7 @@ fn confirmed_sweep_reports_a_legacy_bind_that_disappeared_after_preview() {
 
     let preview = sweep(&store, &probes, &probes, &clock, true, None).unwrap();
     assert_eq!(preview.removed, [first.clone(), second.clone()]);
-    let approved = [(second.port, second.bind, second.leased_at)];
+    let approved = [(second.port, second.protocol, second.bind, second.leased_at)];
     store
         .update(|registry| {
             assert_eq!(registry.lease.pop(), Some(second));

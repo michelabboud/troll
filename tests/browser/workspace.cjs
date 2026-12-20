@@ -186,6 +186,29 @@ async function test() {
     await firstSwitch.click();
     await page.locator("#sheet").getByText("Ambiguous port").waitFor();
     await click("Close");
+    for (const component of ["admin", "worker"]) {
+      const toggle = atlas.getByRole("switch", {
+        name: new RegExp("Park " + component + " port"),
+      });
+      await page.route(
+        "**/parking/preview",
+        async (route) => {
+          const response = await route.fetch();
+          const plan = await response.json();
+          // Another client replaced this reservation at the same port.
+          plan.entries[0].id += "-replacement";
+          await route.fulfill({ response, json: plan });
+        },
+        { times: 1 },
+      );
+      await toggle.click();
+      await page.locator("#sheet").getByText("Reservation changed").waitFor();
+      assert.equal(await page.locator("#sheet .primary").count(), 0);
+      await click("Close");
+      await toggle.click();
+      await page.locator("#sheet .primary").waitFor();
+      await click("Close");
+    }
     await firstSwitch.click();
     await page.locator("#sheet .primary").waitFor();
     await click("Close");

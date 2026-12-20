@@ -199,18 +199,28 @@ impl Store {
             registry.schema = registry.schema.max(SAVED_SCHEMA_VERSION);
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
-        self.write(&home, &path, &backup, &registry, previous.as_ref())?;
+        // Persist recovery records first. If the registry replacement fails,
+        // history can have an extra entry, but a removal never loses its backup.
         if !pending.is_empty() {
             let history_path = home.join(HISTORY_FILE);
             let mut history = read_history_file(&history_path)?;
             prune_expired(&mut history, now);
             for item in pending {
-                if let Some(entry) = item.into_entry(&history.entry, now) {
-                    history.entry.push(entry);
-                }
+                let entry = item.into_entry(&history.entry, now).ok_or_else(|| {
+                    io_error(
+                        &history_path,
+                        "calculate history expiry",
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "history timestamp out of range",
+                        ),
+                    )
+                })?;
+                history.entry.push(entry);
             }
             write_history_file(&home, &history_path, &history, self.sync_directories)?;
         }
+        self.write(&home, &path, &backup, &registry, previous.as_ref())?;
         Ok(result)
     }
 

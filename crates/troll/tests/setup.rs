@@ -677,13 +677,25 @@ fn setup_service_refuses_an_unloadable_executable_path_before_writing() {
     for name in ["troll's bin", "troll*bin"] {
         let binary = f.root().join(name);
         fs::copy(env!("CARGO_BIN_EXE_troll"), &binary).unwrap();
-        let output = Command::new(binary)
+        let mut command = Command::new(binary);
+        command
             .args(["setup", "service", "--json"])
             .env("HOME", f.home())
             .env("XDG_CONFIG_HOME", f.xdg_config())
-            .env_remove("XDG_STATE_HOME")
-            .output()
-            .unwrap();
+            .env_remove("XDG_STATE_HOME");
+        // A concurrent fork may briefly inherit the writable copy descriptor.
+        let mut retries = 10;
+        let output = loop {
+            match command.output() {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::ExecutableFileBusy && retries > 0 =>
+                {
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                result => break result.unwrap(),
+            }
+        };
         let result = json(output, 3);
         assert_eq!(result["error"]["kind"], "InvalidExecutablePath");
         let hint = result["error"]["message"]

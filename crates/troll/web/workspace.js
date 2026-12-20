@@ -287,6 +287,7 @@
         "Access unavailable",
         muted("Reload the dashboard or check the local policy file."),
       );
+    const original = access;
     const a = choose("External HTTP API", modes, access.http_api, () => {});
     const b = choose("MCP tools", modes, access.mcp, () => {});
     const warning = box([], "danger");
@@ -295,6 +296,12 @@
       async () => {
         save.disabled = true;
         try {
+          const latest = await api("access");
+          if (latest.http_api !== original.http_api || latest.mcp !== original.mcp) {
+            setAccess(latest);
+            warning.textContent = "Access changed elsewhere. Reopen this panel to review it.";
+            return;
+          }
           setAccess(
             await api("access", { http_api: a.value, mcp: b.value }, "PATCH"),
           );
@@ -638,7 +645,8 @@
       void inspect();
     } else port.focus();
   }
-  async function parking(app, verb, row) {
+  async function parking(app, verb, item) {
+    const row = item?.row;
     const target = { app, scope: section === "claims" ? "claims" : "all" };
     if (row?.reservation) target.id = row.id;
     else if (row)
@@ -658,6 +666,20 @@
           ),
         );
         return;
+      }
+      if (row) {
+        // Active preview IDs include the entry tag. A port can be reused
+        // between rendering the list and requesting the preview.
+        const expectedId = item.saved
+          ? row.id
+          : (item.tier === "lease" ? "lease-" : "claim-") + row.tag;
+        if (!expectedId || plan.entries[0]?.id !== expectedId) {
+          show(
+            "Reservation changed",
+            muted("Refresh the list and review this reservation again."),
+          );
+          return;
+        }
       }
       const confirm = element("input");
       confirm.placeholder = app;
@@ -805,12 +827,13 @@
       : verifiedLink || claimLink(row) || detectedWebLink(tier, row);
     return { tier, row, name, saved, live, url, verifiedLink };
   }
-  function portChip({ row, tier, saved, name }) {
+  function portChip(item) {
+    const { row, tier, saved, name } = item;
     const b = btn(
       [...(tier === "lease" ? [ico(3)] : []), ":" + portDisplay(row)],
       (e) =>
         saved
-          ? parking(row.project, "reactivate", row)
+          ? parking(row.project, "reactivate", item)
           : openInfoDialog(tier, row, e.currentTarget),
       saved ? "chip parked" : "chip",
     );
@@ -861,14 +884,14 @@
       rowBox.append(action("Edit", lease ? openLeaseEdit : openClaimEdit, row));
     rowBox.append(
       btn(saved ? "Reactivate" : "Park", () =>
-        parking(row.project, saved ? "reactivate" : "park", row),
+        parking(row.project, saved ? "reactivate" : "park", item),
       ),
     );
     rowBox.append(
       saved
         ? btn(
             "Release",
-            () => parking(row.project, "release", row),
+            () => parking(row.project, "release", item),
             "secondary danger",
           )
         : action(
@@ -1375,7 +1398,7 @@
     }
     const toggle = btn(
       [],
-      () => parking(row.project, saved ? "reactivate" : "park", row),
+      () => parking(row.project, saved ? "reactivate" : "park", item),
       "web-switch",
     );
     toggle.setAttribute("role", "switch");
@@ -1397,11 +1420,11 @@
             show(
               name || row.project,
               muted("Parked · Preferred port " + row.port),
-              btn("Reactivate", () => parking(row.project, "reactivate", row)),
+              btn("Reactivate", () => parking(row.project, "reactivate", item)),
             ),
           "plain",
         ),
-        btn("Remove", () => parking(row.project, "release", row), "danger"),
+        btn("Remove", () => parking(row.project, "release", item), "danger"),
       );
     else
       controls.append(

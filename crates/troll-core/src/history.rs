@@ -215,8 +215,10 @@ pub fn show_history(
 }
 
 /// Restore a removed claim, component, app, lease, or lease group back into the registry
-/// under one lock. Refuses if any port is now taken or falls inside an enabled red zone.
+/// under one lock. Refuses conflicts and enabled red zones. For leases, also
+/// require a complete listener snapshot for each affected protocol.
 pub fn restore_history(
+    scan: &dyn Fn(crate::Protocol) -> Result<HashSet<u16>, crate::ProbeError>,
     store: &Store,
     policy: &Policy,
     clock: &dyn Clock,
@@ -233,6 +235,23 @@ pub fn restore_history(
             return Err(Refused::HistoryNotFound { id: id.to_owned() }.into());
         };
         let record = history.entry[index].clone();
+        let mut snapshots = std::collections::HashMap::new();
+        for lease in &record.lease {
+            let busy = match snapshots.entry(lease.protocol) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
+                    scan(lease.protocol)
+                        .map_err(|error| OperationError::Probe(error.to_string()))?,
+                ),
+            };
+            if busy.contains(&lease.port) {
+                return Err(Refused::PortTaken {
+                    port: lease.port,
+                    by: "a live listener".into(),
+                }
+                .into());
+            }
+        }
         let restored = apply_restore(registry, policy, now, &record)?;
         history.entry.remove(index);
         Ok((record, restored))
@@ -430,7 +449,14 @@ mod tests {
         assert_eq!(entries[0].project, "notes");
         let id = entries[0].id.clone();
 
-        let (_, restored) = restore_history(&store, &policy, &crate::SystemClock, &id).unwrap();
+        let (_, restored) = restore_history(
+            &|_| Ok(HashSet::new()),
+            &store,
+            &policy,
+            &crate::SystemClock,
+            &id,
+        )
+        .unwrap();
         assert!(
             matches!(restored, Restored::Permanent(ref rows) if rows.len() == 1 && rows[0].port == 8123)
         );
@@ -474,7 +500,14 @@ mod tests {
         let entries = list_history(&store, &crate::SystemClock).unwrap();
         assert_eq!(entries.len(), 2);
         for item in entries {
-            restore_history(&store, &policy, &crate::SystemClock, &item.id).unwrap();
+            restore_history(
+                &|_| Ok(HashSet::new()),
+                &store,
+                &policy,
+                &crate::SystemClock,
+                &item.id,
+            )
+            .unwrap();
         }
         assert_eq!(store.load().unwrap().app("portal").unwrap().len(), 2);
     }
@@ -524,7 +557,8 @@ mod tests {
             },
         )
         .unwrap();
-        let err = restore_history(&store, &policy, &clock, &id).unwrap_err();
+        let err =
+            restore_history(&|_| Ok(HashSet::new()), &store, &policy, &clock, &id).unwrap_err();
         assert!(matches!(
             err,
             UpdateError::Operation(OperationError::Refused(Refused::InZone { .. }))
@@ -534,7 +568,8 @@ mod tests {
         // After 30 days the entry expires and is no longer listed or restorable.
         clock.advance_days(30);
         assert!(list_history(&store, &clock).unwrap().is_empty());
-        let err = restore_history(&store, &policy, &clock, &id).unwrap_err();
+        let err =
+            restore_history(&|_| Ok(HashSet::new()), &store, &policy, &clock, &id).unwrap_err();
         assert!(matches!(
             err,
             UpdateError::Operation(OperationError::Refused(Refused::HistoryNotFound { .. }))
@@ -567,15 +602,47 @@ mod tests {
             },
         )
         .unwrap();
+        let before = store.load().unwrap();
+        std::fs::write(dir.0.join("history.toml"), "invalid [").unwrap();
+        assert!(release_group(&store, &group.group, "tester", None).is_err());
+        assert_eq!(store.load().unwrap(), before);
+        std::fs::remove_file(dir.0.join("history.toml")).unwrap();
         release_group(&store, &group.group, "tester", None).unwrap();
 
         let entries = list_history(&store, &crate::SystemClock).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].kind, HistoryKind::LeaseGroup);
         assert_eq!(entries[0].lease.len(), 2);
+        let occupied = entries[0].lease[1].port;
+        for snapshot in [
+            Ok(HashSet::from([occupied])),
+            Err(ProbeError::new("incomplete")),
+        ] {
+            assert!(
+                restore_history(
+                    &|proto| {
+                        assert_eq!(proto, Protocol::Tcp);
+                        snapshot.clone()
+                    },
+                    &store,
+                    &policy,
+                    &crate::SystemClock,
+                    &entries[0].id
+                )
+                .is_err()
+            );
+            assert!(store.load().unwrap().lease.is_empty());
+            assert_eq!(list_history(&store, &crate::SystemClock).unwrap(), entries);
+        }
 
-        let (_, restored) =
-            restore_history(&store, &policy, &crate::SystemClock, &entries[0].id).unwrap();
+        let (_, restored) = restore_history(
+            &|_| Ok(HashSet::new()),
+            &store,
+            &policy,
+            &crate::SystemClock,
+            &entries[0].id,
+        )
+        .unwrap();
         assert!(matches!(restored, Restored::Lease(ref rows) if rows.len() == 2));
         let reg = store.load().unwrap();
         assert_eq!(reg.lease.len(), 2);

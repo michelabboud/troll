@@ -457,6 +457,8 @@ pub struct SweepOutput {
 #[derive(Serialize)]
 pub struct LeaseIdentity {
     pub port: u16,
+    #[serde(skip_serializing_if = "Protocol::is_tcp")]
+    pub protocol: Protocol,
     pub bind: IpAddr,
     #[serde(serialize_with = "serialize_lease_start")]
     pub leased_at: OffsetDateTime,

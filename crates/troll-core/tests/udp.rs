@@ -140,8 +140,14 @@ fn tcp_and_udp_coexist_on_same_port_and_conflict_independently() {
 
     let history = list_history(&store, &SystemClock).unwrap();
     assert_eq!(history.len(), 1);
-    let (_, restored) =
-        restore_history(&store, &Policy::default(), &SystemClock, &history[0].id).unwrap();
+    let (_, restored) = restore_history(
+        &|_| panic!("claim restore must not scan"),
+        &store,
+        &Policy::default(),
+        &SystemClock,
+        &history[0].id,
+    )
+    .unwrap();
     assert!(matches!(restored, Restored::Permanent(ref rows) if rows[0].protocol == Protocol::Udp));
     assert_eq!(store.load().unwrap().permanent.len(), 2);
 

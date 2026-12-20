@@ -6,7 +6,7 @@ use std::{
 use time::OffsetDateTime;
 
 use crate::{
-    Clock, Lease, LeaseState, ListenerCheck, ProcessCheck, Registry, Store, StoreError,
+    Clock, Lease, LeaseState, ListenerCheck, ProcessCheck, Protocol, Registry, Store, StoreError,
     UpdateError,
     history::{HistoryReason, PendingHistory},
     lease_state,
@@ -38,7 +38,7 @@ pub struct SweepReport {
     pub kept_overdue: Vec<Lease>,
     pub kept_unknown: Vec<Lease>,
     /// Requested identities that were not removed, including ones no longer present.
-    pub kept: Vec<(u16, IpAddr, OffsetDateTime)>,
+    pub kept: Vec<(u16, Protocol, IpAddr, OffsetDateTime)>,
 }
 
 /// Sweep reclaimable leases in one locked update, or preview it without saving.
@@ -48,7 +48,7 @@ pub fn sweep(
     processes: &dyn ProcessCheck,
     clock: &dyn Clock,
     dry_run: bool,
-    approved: Option<&[(u16, IpAddr, OffsetDateTime)]>,
+    approved: Option<&[(u16, Protocol, IpAddr, OffsetDateTime)]>,
 ) -> Result<SweepReport, StoreError> {
     if dry_run || approved.is_none() {
         let preview = evaluate(&mut store.load()?, listeners, processes, clock.now(), None);
@@ -92,7 +92,7 @@ fn evaluate(
     listeners: &dyn ListenerCheck,
     processes: &dyn ProcessCheck,
     now: OffsetDateTime,
-    approved: Option<&[(u16, IpAddr, OffsetDateTime)]>,
+    approved: Option<&[(u16, Protocol, IpAddr, OffsetDateTime)]>,
 ) -> SweepReport {
     let mut remaining = approved.map(|leases| leases.iter().copied().collect::<HashSet<_>>());
     let mut report = SweepReport::default();
@@ -102,7 +102,7 @@ fn evaluate(
             match lease_state(lease, listeners, processes, now) {
                 // Legacy registries can hold the same port on distinct binds.
                 LeaseState::Reclaimable => remaining.as_mut().is_none_or(|identities| {
-                    identities.remove(&(lease.port, lease.bind, lease.leased_at))
+                    identities.remove(&(lease.port, lease.protocol, lease.bind, lease.leased_at))
                 }),
                 LeaseState::Active => false,
                 LeaseState::Overdue => {
