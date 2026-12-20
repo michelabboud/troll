@@ -359,27 +359,26 @@ fn observe() -> Vec<Service> {
                         .diagnostics
                         .push("LaunchAgent definition is not a regular file or link.".into()),
                 }
-                if service.auto_start.is_none() && service.installed == Some(true) {
-                    if let Some(path) = unit.path.to_str() {
-                        if let Ok(value) =
-                            query("plutil", &["-extract", "RunAtLoad", "raw", "-o", "-", path])
-                        {
-                            service.auto_start = match value.trim() {
-                                "true" => Some(true),
-                                "false" => Some(false),
-                                _ => None,
-                            };
-                        }
-                    }
+                if service.auto_start.is_none()
+                    && service.installed == Some(true)
+                    && let Some(path) = unit.path.to_str()
+                    && let Ok(value) =
+                        query("plutil", &["-extract", "RunAtLoad", "raw", "-o", "-", path])
+                {
+                    service.auto_start = match value.trim() {
+                        "true" => Some(true),
+                        "false" => Some(false),
+                        _ => None,
+                    };
                 }
             }
             Err(error) => service.diagnostics.push(error.to_string()),
         }
     }
-    if let Some(pid) = service.pid {
-        if let Ok(text) = query("ps", &["-p", &pid.to_string(), "-o", "etime="]) {
-            service.uptime_seconds = elapsed_time(text.trim());
-        }
+    if let Some(pid) = service.pid
+        && let Ok(text) = query("ps", &["-p", &pid.to_string(), "-o", "etime="])
+    {
+        service.uptime_seconds = elapsed_time(text.trim());
     }
     service.hosts_this_console = service.pid == Some(std::process::id());
     if let Ok(home) = platform::state_home() {

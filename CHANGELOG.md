@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.6 — 2026-12-20
+
+- Use Serde 1.0.230 in fresh builds after 1.0.229 was yanked.
+- Simplify macOS LaunchAgent and uptime checks to satisfy Clippy.
+
 ## 0.4.5 — 2026-12-20
 
 - Restore application and claim filters, collapsible groups, issue summaries,

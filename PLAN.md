@@ -1,5 +1,11 @@
 # PLAN.md — the plan that is running
 
+## Public distribution · 2026-12-20
+
+Repair macOS validation and the yanked Serde pins in checkpoint 0.4.6.
+Verify the 0.5.0 distribution on all three hosts, publish the five GitHub
+archives and all three crates, then verify downloads and installation.
+
 ## Console parity · implemented 2026-12-20
 
 Implement the [remaining v10 comparison items](docs/reports/2026-12-20-console-comparison.md)
