@@ -7,7 +7,7 @@ The port manager that guards the bridge: nothing crosses without paying the toll
 > **Status** — Cross-platform Rust binary supporting **Linux (`x86_64` & `arm64`), macOS (`arm64` & `x86_64`), and Windows (`x86_64`)**: manages **TCP and UDP** claims, leases, named `[pools]`, apps, declarative `troll.toml` (`sync`), atomic `env --write`, red zones,
 > and 30-day removal `history` (with atomic restore), inspects drift and diagnoses ports (`explain`) with passive read-only Docker/Podman container attribution,
 > and provides `doctor`, `serve`, `mcp` and `--llm-guide`.
-> `troll serve` serves the local HTTP API and three-screen browser console (Console, Apps, History).
+> `troll serve` serves the local HTTP API and application dashboard, with Swagger UI at `/docs`.
 > `troll mcp` serves the Model Context Protocol over standard input and output.
 > `troll init` configures the registry and `troll setup service` writes a user service definition
 > (systemd user unit on Linux, `launchd` LaunchAgent on macOS, Task Scheduler XML on Windows).

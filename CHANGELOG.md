@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-12-20
+
+This release combines the 0.4.2–0.4.6 checkpoints below. It adds the
+application dashboard, component parking, separate API and MCP controls,
+embedded Swagger UI, service management and the managed upgrade command.
+
+**Compatibility.** Upgrade every client sharing the registry before parking.
+The first park changes the registry to schema 4. Back up the registry first.
+Parking keeps component settings and frees reservations. Processes continue
+running. Review replacement ports and update application settings if needed.
+
 ## 0.4.6 — 2026-12-20
 
 - Use Serde 1.0.230 in fresh builds after 1.0.229 was yanked.

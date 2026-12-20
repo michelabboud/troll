@@ -2,7 +2,7 @@
 
 # troll
 
-The port manager for one machine: permanent **TCP & UDP** claims, expiring leases, and a live view of who listens where (including passive read-only Docker/Podman container attribution). One Rust binary providing the CLI, local HTTP API, embedded three-screen web console, and MCP stdio server across **Linux (`x86_64` & `arm64`), macOS (`arm64` & `x86_64`), and Windows (`x86_64`)**.
+The port manager for one machine: permanent **TCP & UDP** claims, expiring leases, and a live view of who listens where (including passive read-only Docker/Podman container attribution). One Rust binary providing the CLI, local HTTP API, embedded application dashboard, and MCP stdio server across **Linux (`x86_64` & `arm64`), macOS (`arm64` & `x86_64`), and Windows (`x86_64`)**.
 
 ## Install
 
@@ -47,10 +47,18 @@ troll doctor
 troll serve
 ```
 
+## Upgrades and compatibility
+
+Run `troll upgrade --check` to check the latest public release and
+`troll upgrade` to review an upgrade. Older versions can use the original
+installer or package manager. Upgrade all clients sharing a registry before
+parking components. The first park writes schema 4. See the
+[parking guide](https://github.com/michelabboud/troll/blob/main/docs/guides/parking.md).
+
 ## Four surfaces, one locked registry
 
 - **Command line (`troll ...`):** manage TCP & UDP claims (`--proto tcp|udp`), leases, named `[pools]`, apps, declarative `troll.toml` (`sync`), atomic `env --write`, red zones, 30-day removal `history` (with atomic restore), drift inspection, `explain`, and `doctor`. Add `--json` for machine output or `--llm-guide` for agent instructions.
-- **Web console (`troll serve`):** local loopback HTTP API and embedded three-screen browser console (**Console**, **Apps**, **History**) with six themes, passive service detection, and one-click copy/restore actions.
+- **Web console (`troll serve`):** group claims and leases by application, check local web interfaces and manage service settings. Open Swagger UI at `/docs`. Control external HTTP and MCP access independently.
 - **MCP server (`troll mcp`):** Model Context Protocol server over stdio for coding agents (`troll setup claude` / `troll setup codex`).
 - **Background service (`troll setup service`):** writes a systemd user unit on Linux, a `launchd` user agent plist on macOS, or a Task Scheduler XML definition on Windows.
 
