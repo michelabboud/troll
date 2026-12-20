@@ -8,10 +8,27 @@
   <title>Troll console</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNyIgZmlsbD0iIzFiMzU3NiIvPjxwYXRoIGQ9Ik01IDEwaDIydjNINXoiIGZpbGw9IiM4NmI5ZmIiLz48cGF0aCBkPSJNNyAxM2g1djEzSDd6bTEzIDBoNXYxM2gtNXoiIGZpbGw9IiM0ZjhiZGQiLz48cGF0aCBkPSJNMTIgMTlhNCA0IDAgMCAxIDggMHYtNmgtOHoiIGZpbGw9IiM0ZjhiZGQiLz48Y2lyY2xlIGN4PSIxNiIgY3k9IjIyIiByPSIyLjYiIGZpbGw9IiM1ZmQzYTgiLz48L3N2Zz4=">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/service.css">
   <script src="/app.js" defer></script>
   <script src="/actions.js" defer></script>
+  <script src="/service.js" defer></script>
+  <script src="/workspace.js" defer></script>
 </head>
 <body>
+  <div id="workspace" hidden>
+    <a class="skip" href="#content">Skip to applications</a>
+    <aside><div class=brand><svg viewBox="0 0 48 48"><path fill="#70efd0" d="M3 5Q4 14 15 12L24 8 33 12Q44 14 45 5Q49 21 41 23L40 35 30 43H18L8 35 7 23Q-1 21 3 5"/><path fill="#14181b" d="M10 20L21 23 20 27 14 27ZM38 20L27 23 28 27 34 27ZM15 34H33L30 38H18Z"/><path fill="white" d="M16 36V29L20 36M32 36V29L28 36"/></svg>Troll<a class=version title="About Troll" href="#/about">v{{TROLL_VERSION}}</a></div><nav></nav><svg class=land viewBox="0 0 232 178" aria-hidden=true><defs><linearGradient id=g x2="0" y2="1"><stop stop-color="#27534b"/><stop offset="1" stop-color="#14181b"/></linearGradient></defs><circle cx="153" cy="70" r="28" fill="#88e3cc"/><path fill="#21403d" d="M0 110L42 74 62 88 110 42 163 94 199 73 232 98V178H0"/><path fill="#458778" d="M72 79L110 42 136 68 111 53 114 64 104 58Z"/><path fill="url(#g)" d="M0 93L46 115 86 99 134 116 196 87 232 72V178H0"/><g id=trees></g></svg><div class=host id=host></div></aside>
+    <div class="desk">
+      <div class="top" id="toolbar"></div>
+      <main id="content" tabindex="-1">
+        <div id="notices"></div>
+        <div id="page"></div>
+      </main>
+    </div>
+    <dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
+  </div>
+  <div id="advanced">
   <a class="skip" href="#console">Skip to registry</a>
   <header class="masthead">
     <div class="wrap masthead-inner">
@@ -49,10 +66,11 @@
 
   <main class="wrap" id="console" tabindex="-1">
     <nav id="screen-nav" class="segmented screens" aria-label="Screens">
-      <a class="button" href="/" data-screen="console" aria-current="page">Console</a>
+      <a class="button" href="/?screen=console" data-screen="console" aria-current="page">Console</a>
       <a class="button" href="/?screen=apps" data-screen="apps">Apps and local ports</a>
       <a class="button" href="/?screen=history" data-screen="history">History (30d)</a>
     </nav>
+    <a href="/">Return to Applications</a>
     <h1 id="screen-title">Port registry</h1>
     <div id="drift-filters" class="summary" role="group" aria-label="Registry summary and filters">
       <div class="stat">
@@ -227,6 +245,7 @@
     </section>
   </main>
 
+  </div>
   <dialog id="action-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
     <h2 id="dialog-title"></h2>
     <p id="dialog-description" class="muted"></p>

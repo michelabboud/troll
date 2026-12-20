@@ -16,6 +16,7 @@ pub(crate) mod history;
 mod import;
 pub(crate) mod inspect;
 pub(crate) mod list;
+mod parking;
 pub(crate) mod registry;
 pub(crate) mod sync;
 pub(crate) mod timestamp;
@@ -24,7 +25,7 @@ pub(crate) mod zone;
 
 pub(crate) struct Context {
     pub(crate) config: Config,
-    store: Store,
+    pub(crate) store: Store,
     probe: SystemProbe,
     ephemeral_range: Option<RangeInclusive<u16>>,
     range_error: Option<ProbeError>,
@@ -81,19 +82,19 @@ impl Context {
         Ok(context)
     }
 
-    fn require_ephemeral_range(&self) -> Result<(), CliError> {
+    pub(crate) fn require_ephemeral_range(&self) -> Result<(), CliError> {
         match &self.range_error {
             Some(error) => Err(CliError::EphemeralRange(error.clone())),
             None => Ok(()),
         }
     }
 
-    fn probe(&self) -> Result<&SystemProbe, ProbeError> {
+    pub(crate) fn probe(&self) -> Result<&SystemProbe, ProbeError> {
         platform::require_listener_probe(&self.probe)?;
         Ok(&self.probe)
     }
 
-    fn ensure_registry_home(&self) -> Result<(), CliError> {
+    pub(crate) fn ensure_registry_home(&self) -> Result<(), CliError> {
         let home = &self.config.registry_home;
         fs::create_dir_all(home).map_err(|error| CliError::RegistryHome(home.clone(), error))
     }
@@ -192,6 +193,7 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             force_shared,
         } => registry::release(&Context::load()?, target, force_shared, json),
         Command::History { action } => history::run(&Context::load()?, action, json, style),
+        Command::Parking { action } => parking::run(&Context::load()?, action, json, style),
         Command::Zone { action } => zone::run(&Context::load()?, action, json),
         Command::App { action } => app::run(&Context::load()?, action, json),
         Command::Env { app, write } => app::env(&Context::load()?, &app, write.as_deref(), json),

@@ -229,6 +229,59 @@ fn entry_with_schema(mut entry: Value) -> Value {
 }
 
 #[test]
+fn persisted_access_policy_reaches_running_mcp_clients_and_leaves_cli_independent() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    client.call("troll_check", json!({"port": CLAIM_PORT}), false);
+    let before = fixture.registry();
+    let state = fixture.0.path().join("state/troll");
+    fs::create_dir_all(&state).unwrap();
+    let policy_path = state.join("access-policy.json");
+    let policy = |http_api: &str, mcp: &str| {
+        fs::write(
+            &policy_path,
+            json!({"schema":1,"http_api":http_api,"mcp":mcp}).to_string(),
+        )
+        .unwrap();
+    };
+    policy("off", "read-only");
+    client.call("troll_check", json!({"port": CLAIM_PORT}), false);
+    client.call("troll_zone", json!({"action":"list"}), false);
+    client.call("troll_history", json!({"action":"list"}), false);
+    let refused = client.call(
+        "troll_claim",
+        json!({"port":CLAIM_PORT,"project":"policy","service":"web"}),
+        true,
+    );
+    assert_eq!(refused["error"]["kind"], "AccessDenied");
+    assert_eq!(refused["error"]["exit_code"], 3);
+    assert_eq!(fixture.registry(), before);
+
+    policy("read-write", "off");
+    let refused = client.call("troll_check", json!({"port":CLAIM_PORT}), true);
+    assert_eq!(refused["error"]["kind"], "AccessDenied");
+    // CLI reads remain usable while MCP is Off.
+    fixture.check(CLAIM_PORT);
+    client.finish();
+
+    // A client-launched replacement observes the persisted setting too.
+    let mut client = Client::start(&fixture);
+    let refused = client.call("troll_check", json!({"port":CLAIM_PORT}), true);
+    assert_eq!(refused["error"]["kind"], "AccessDenied");
+    policy("off", "read-write");
+    client.call(
+        "troll_claim",
+        json!({"port":CLAIM_PORT,"project":"policy","service":"web"}),
+        false,
+    );
+    assert!(fixture.registry().is_some());
+    fs::write(&policy_path, b"{").unwrap();
+    let invalid = client.call("troll_check", json!({"port":CLAIM_PORT}), true);
+    assert_eq!(invalid["error"]["kind"], "AccessPolicyError");
+    client.finish();
+}
+
+#[test]
 fn mutation_tool_descriptions_require_an_identity_from_your_own_lease_reply() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);

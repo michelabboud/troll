@@ -214,9 +214,18 @@ The file under a lock is the source of truth. The command line and MCP server wo
 
 ### The web console
 
-The console has three screens. **Console** lists **Claims** (**Apps**, and **Services and single claims**), **Leases**, **Listening with no claim**, **Red zones** and **Sweep**. **Apps and local ports** shows one section per project with its claims and leases, plus **Copy .env** and **Open web UIs** group actions. **History (30d)** lists apps, claims, components, leases and stacks removed within the last 30 days with one-click atomic **Restore**. Cards and list rows are color-accented by live state, display passively detected service badges and safe new-tab **Open** links for web interfaces, and open an **Info** modal showing process paths, service units, directory manifest/config files, and one-click copy buttons. The masthead displays the running `troll` version badge alongside the theme picker (six colour palettes) and Cards/List layout switch. The [console guide](docs/guides/console.md) walks through a private registry in the browser and gives terminal commands for the same workflows.
+Open the local address printed by `troll serve`. **Applications** groups each
+project's ports in one card or expandable list. Claim or lease ports, inspect
+listeners, check a local web interface, and [park or reactivate](docs/guides/parking.md)
+a whole application. The first park upgrades the registry to schema 4.
+Upgrade all clients sharing the registry before using it.
 
-![Troll console in the Daylight theme, Console screen, Cards layout: summary tiles, filters, an app, single claims and leases](docs/assets/console/console-light.png)
+Set API and MCP permissions independently, open Swagger UI at `/docs`, or
+review [service installation](docs/guides/service-management.md). The
+[console guide](docs/guides/console.md) covers both the new dashboard and
+the detailed registry at `/?screen=console`.
+
+![Applications dashboard with grouped ports, leases and listener status](docs/assets/console/applications.png)
 
 ## Chapter 6 · The troll's oath
 

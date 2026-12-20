@@ -1,5 +1,19 @@
 # PLAN.md — the plan that is running
 
+## Application console · implemented 2026-12-20
+
+MVP threat sketch. Protect local registry, service identity and session credentials
+against stale writes, unrelated sites and accidental external disclosure. Only
+the trusted local account administers Troll. Avoid remote assets and process
+control. Keep dashboard actions independent of integration policy.
+
+- Integrate app cards, grouped lists, existing actions, themes, tools and About.
+- Store parked components under lock, recheck replacements, retain shared-use checks.
+- Separate HTTP and MCP access, embed offline API documentation and service guidance.
+- Verify in disposable registries, run just ci and build the binary. Existing
+  installations and real reservations stay untouched. See ADR 0021.
+
+
 | Plan | Path | What | Status | Dates |
 |---|---|---|---|---|
 | UDP support & v0.4.0 enhancements | `docs/plans/2026-12-06-udp-and-v04-plan.md` | Schema 3 UDP protocol support across core/probe/CLI/HTTP/MCP/web, read-only container attribution, `troll.toml` sync & `env --write`, Linux ARM64, automated release pipeline, link checker, and 3-OS UDP QA | **released 2026-12-06 (`v0.4.0`)** | written 2026-12-06 · approved 2026-12-06 · released 2026-12-06 |

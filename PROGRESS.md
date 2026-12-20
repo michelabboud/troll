@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Console | Applications, parking, access policies, offline API docs and service plans | Linux integration, native macOS and Windows qualification pending | `checkpoint/0.4.2` |
 | 1 core | 1.1 repository skeleton | done 2026-11-29 | `checkpoint/0.0.1` |
 | 1 core | 1.2 dependency vetting report | done 2026-11-29 | `checkpoint/0.0.2` |
 | 1 core | 1.3 registry model and locked store | done 2026-11-29, deep review ruled | `checkpoint/0.0.6`, fixes `checkpoint/0.0.8` |

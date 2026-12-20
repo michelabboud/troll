@@ -1,6 +1,8 @@
 # HANDOFF.md
 
-Current tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
+Current console handoff: [0.4.2](docs/handoffs/2026-12-20-application-console.md).
+
+Earlier tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
 - **Release line.** `v0.4.0` released 2026-12-06 on GitHub Releases
   (5-target prebuilt binaries: Linux `x86_64`/`arm64`, macOS `arm64`/`x86_64`,

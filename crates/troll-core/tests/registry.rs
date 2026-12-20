@@ -171,7 +171,7 @@ fn unknown_fields_are_rejected_at_every_level() {
 }
 
 #[test]
-fn schema_accepts_only_versions_one_through_three() {
+fn schema_accepts_only_versions_one_through_four() {
     let mut registry = example();
     assert_eq!(validate(&registry), Ok(()));
     registry.schema = 2;
@@ -183,11 +183,11 @@ fn schema_accepts_only_versions_one_through_three() {
         validate(&registry),
         Err(ValidationError::Schema { found: 0 })
     );
-    registry.schema = SCHEMA_VERSION + 1;
+    registry.schema = troll_core::MAX_SCHEMA_VERSION + 1;
     assert_eq!(
         validate(&registry),
         Err(ValidationError::NewerSchema {
-            found: i64::from(SCHEMA_VERSION) + 1
+            found: i64::from(troll_core::MAX_SCHEMA_VERSION) + 1
         })
     );
 }

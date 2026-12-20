@@ -673,8 +673,8 @@ Every request requires an exact `Host` of `127.0.0.1:<port>` or
 and `localhost` are also allowed. An absolute request target's authority
 must be on the same allowlist.
 
-Every `POST`, `PATCH` and `DELETE` requires exactly one `X-Troll-Token`
-header with the current session token and one `Origin` header matching
+Every external API `POST`, `PATCH` and `DELETE` requires exactly one `X-Troll-Token`
+header with the current external API session token and one `Origin` header matching
 the served HTTP origin for the request's `Host`. The port may be omitted
 on either side for port 80. The two allowed hostnames are distinct origins.
 The service sends no cross-origin resource sharing (CORS) headers.
@@ -718,9 +718,13 @@ to remove `serve.status`. The token and lock files remain.
 | `GET /actions.js` | 200, `text/javascript; charset=utf-8` |
 | `GET /style.css` | 200, `text/css; charset=utf-8` |
 
-The page's `<meta name="troll-token" content="…">` holds the startup session
-token. The browser sends it on every mutation, including sweep previews.
-Keep it private. The page and its assets use the same `Host` allowlist as
+The page's `<meta name="troll-token" content="…">` holds a separate dashboard
+token generated at startup. It differs from `serve.token`. The browser uses
+`/dashboard/api/v1/...` for console operations and sends the dashboard token
+on every request, including reads. Dashboard mutations require the exact
+served `Origin`; a read may omit `Origin`, but any supplied origin must match.
+The external API token cannot authorize dashboard requests, and the dashboard
+token cannot authorize external API mutations. Keep both private. The page and its assets use the same `Host` allowlist as
 the API. These headers apply to final responses produced by the
 router, including pages, API replies and errors, and the Host guard's 403.
 Responses emitted by the HTTP library before the router, such as a malformed
@@ -732,6 +736,86 @@ request line's 400 or an interim `100 Continue`, do not necessarily carry them.
 | `X-Content-Type-Options` | `nosniff` |
 | `Referrer-Policy` | `no-referrer` |
 | `X-Frame-Options` | `DENY` |
+
+### Independent API and MCP access
+
+The dashboard controls HTTP API and MCP tool access separately:
+
+| Setting | External HTTP API | MCP tools |
+|---|---|---|
+| `off` | Refuses every `/api/v1/...` request | Refuses every tool call |
+| `read-only` | Allows `GET`; refuses all mutations, including `POST` previews | Allows check, list, zone list, app show, history list and history show |
+| `read-write` | Allows reads and mutations with the existing guards | Allows all tools |
+
+Both default to `read-write` when no settings file exists, preserving existing
+clients. `GET /healthz` stays available with HTTP API access off. Dashboard
+operations, the command line, and the automatic registry sweep operate
+independently of these switches. Turning an interface off does not release
+reservations, stop processes, uninstall integrations, or terminate MCP.
+MCP clients launch and manage their own `troll mcp` processes.
+
+`GET /dashboard/api/v1/access` returns:
+
+```json
+{"schema":1,"http_api":"read-write","mcp":"read-only"}
+```
+
+`PATCH /dashboard/api/v1/access` accepts both fields in one JSON object,
+without `schema`. It requires the dashboard token, matching `Origin`, and
+`Content-Type: application/json`; it does not require `If-Match`. Unknown,
+repeated or missing fields and unknown mode names are rejected. A successful
+reply has the same shape as the read. The dashboard stays usable while either
+or both external interfaces are off, so settings can be restored there.
+
+Settings are atomically written to `access-policy.json` beside `serve.token`
+in the private state directory. Each HTTP request and MCP tool call reloads
+the file, including calls on already-running MCP connections. A call admitted
+before a settings change may still finish. The settings survive service and
+client restarts. Invalid or unreadable settings fail closed with
+`AccessPolicyError` (HTTP 500, or an MCP structured tool error); a denied
+request returns `AccessDenied` (HTTP 403, or an MCP structured tool error,
+exit code 3).
+
+These are application access settings for the local user, not an operating
+system sandbox. A process running as that user can read the dashboard token
+from the page, change the state file, or invoke the unrestricted command line.
+The Host, Origin and separate-token checks protect the browser boundary;
+they do not isolate programs sharing the account.
+
+### Console service observations and command plans
+
+Service details and bounded logs are available only through dashboard-token
+routes, outside the external API and its OpenAPI document:
+
+| Method and path | Request | Successful reply |
+|---|---|---|
+| `GET /dashboard/api/v1/service` | — | `schema`, `platform`, the serving `console` (PID, uptime, registry and configured port), and OS `services` |
+| `POST /dashboard/api/v1/service/plan` | `action`: `install`, `start`, `stop`, `restart`, `uninstall`, `enable` or `disable`; optional `manager`: `systemd`, `launchd`, `windows-task` or `windows-service` | `schema`, `action`, `manager`, `execution: "operator"`, `explanation`, `reconnect`, `prerequisites`, `commands` and definition `artifacts` |
+
+Each observed service reports `installed`, `running` and `auto_start` as
+booleans or `null` when unverified, plus its manager, identity, diagnostics,
+log source, bounded log lines, and whether its PID hosts this console.
+An OS query has a five-second response deadline; an unfinished observation
+blocks another observation until its worker finishes. The service does not
+signal or terminate that query process.
+
+The plan route produces commands and definition contents for review and
+execution in an operator's terminal. It does not install a service, run the
+commands, start or stop a process, or change startup configuration. Stopping
+the service serving this dashboard disconnects the browser; restart and
+reconnect through the operating system. The plan response includes that
+recovery guidance.
+
+### OpenAPI reference
+
+`GET /openapi.json` serves the bundled OpenAPI 3.0.3 document. It covers all
+32 external operations, including parking, with request and response schemas,
+path and query parameters, token authentication, origin requirements and
+error responses. `GET /docs` serves the locally bundled Swagger interface;
+`/swagger` redirects there. The documentation stays readable when HTTP API
+access is off. The separate dashboard control and service routes above are
+not external API operations. Mutation requests made through the reference
+still require the external token from `serve.token` and a matching `Origin`.
 
 ### JSON endpoints
 
@@ -897,6 +981,31 @@ tag for whole-app deletion in `If-Match`. Review a shared component's
 dependents before forcing its removal. Both actions leave every process
 running.
 
+#### Park and reactivate components
+
+Parking saves configuration and releases reservations. It never stops a
+process; reactivation reserves ports without starting one. Saved components
+do not reserve their former ports. See the [parking guide](parking.md) for
+the full workflow and conflict rules.
+
+| Method and path | Request | Successful reply |
+|---|---|---|
+| `GET /api/v1/parking` | — | 200, `saved` components with their saved reservation, ID, project, port, protocol, component and kind |
+| `POST /api/v1/parking/preview` | Required `app`. Optional `action`: `park`, `reactivate` (default) or `release`; optional `scope`: `all` (default) or `claims`; optional `port`, `protocol` (`tcp` default) and saved `id` select a component | 200, `app`, `expected_tag`, `changed`, `complete`, and proposed `entries` |
+| `POST /api/v1/parking/park` | Selection as above and `expected_tag` from the accepted park preview | 200, the `saved` components |
+| `POST /api/v1/parking/reactivate` | Selection, `expected_tag`, and `entries` from the accepted reactivation preview; optional `confirm_replacements` (default `false`) | 200, the committed preview result |
+| `POST /api/v1/parking/release` | Selection, `expected_tag` from the accepted release preview and `confirm` equal to the exact app name | 200, the `released` components |
+
+All replies include `schema: 1`. Each preview entry carries `id`, `kind`,
+`component`, `protocol`, `old_port`, proposed `port` (or `null`), and `reason`.
+Copy the complete reviewed entries into reactivation. If a former port is
+unavailable, review proposed replacements and explicitly confirm them.
+The preview tag checks the selected registry state under the mutation lock;
+a concurrent change refuses the operation instead of applying stale choices.
+Changes are atomic across the selected components. Shared services with
+external dependents are refused. These `POST` routes require normal external
+API write access and credentials even for a preview.
+
 #### Entry tags and web links
 
 `tag` represents the current contents of a claim, lease, zone or app.
@@ -921,8 +1030,8 @@ codes as the CLI where applicable.
 | Status | Meaning |
 |---|---|
 | 400 | Usage or `InvalidRequest`, including malformed JSON, invalid proposed changes, invalid path or query parameters, or an invalid `If-Match` header |
-| 401 | `Unauthorized` because the mutation token is missing, repeated or incorrect, with exit code 3 |
-| 403 | `Forbidden` for a missing, repeated or disallowed `Host`, a disallowed request target authority, or a missing, disallowed or repeated mutation `Origin`, with exit code 3 |
+| 401 | `Unauthorized` because the required external mutation or dashboard request token is missing, repeated or incorrect, with exit code 3 |
+| 403 | `Forbidden` for a missing, repeated or disallowed `Host`, a disallowed request target authority, or a missing, disallowed or repeated mutation `Origin`; `AccessDenied` when the external API policy refuses a request, with exit code 3 |
 | 404 | Missing claim, lease, stack, app, component or zone, or an unlisted route or method apart from `OPTIONS`. A valid port lookup still returns 200 when the port is free. |
 | 405 | `MethodNotAllowed` for `OPTIONS`, with exit code 2 |
 | 409 | Refused mutation, including `PortTaken`, `InZone`, `SharedService`, `AppHasDependents`, `ConfirmationMismatch`, `NotHolder` or `Changed` |
@@ -930,7 +1039,7 @@ codes as the CLI where applicable.
 | 413 | `PayloadTooLarge` because the body exceeds 64 KiB, with exit code 2 |
 | 415 | `UnsupportedMediaType` for a missing or invalid JSON content type, with exit code 2 |
 | 428 | `PreconditionRequired` because a `PATCH` lacks `If-Match`, with exit code 2 |
-| 500 | Stored registry or operational failure, including `InvalidRegistry` for invalid stored fields and `RegistryParse` for unreadable TOML syntax |
+| 500 | Stored registry or operational failure, including `InvalidRegistry` for invalid stored fields, `RegistryParse` for unreadable TOML syntax, and `AccessPolicyError` for invalid or unreadable access settings |
 | 503 | Registry lock timeout, with `Retry-After: 1` |
 
 An automatic sweep first runs after one `sweep_interval`, which defaults to one
@@ -944,7 +1053,10 @@ exits 0 and makes a best-effort attempt to log the drain timeout.
 ## MCP
 
 `troll mcp` uses Model Context Protocol (MCP) JSON-RPC over standard input and
-output. Standard output carries one protocol message per line. The protocol
+output. The [independent access setting](#independent-api-and-mcp-access)
+is enforced on each tool call; lifecycle negotiation and tool discovery
+remain available even when tool access is off. Clients manage their own MCP
+process lifetime. Standard output carries one protocol message per line. The protocol
 always uses JSON and accepts `--json` with no change in behavior.
 
 The primary version is `2026-07-28`. Send `server/discover` to read the

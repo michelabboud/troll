@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.2 — 2026-12-20
+
+- Group claims and leases by application with cards, filters, bulk actions,
+  local listener refresh and an explicit web check for owned HTTP services.
+- Save parked components with registry schema 4 and review replacement
+  allocations before reactivation from the dashboard, CLI or HTTP API.
+- Set independent HTTP and MCP permissions, browse embedded Swagger UI at
+  `/docs` and inspect the running binary's command reference.
+- Review user-service setup and lifecycle commands for Linux, macOS and
+  Windows, including an optional Windows service wrapper.
+
 ## 0.4.1 — 2026-12-11
 
 ### Security

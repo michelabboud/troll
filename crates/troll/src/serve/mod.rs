@@ -25,9 +25,13 @@ use crate::{
 
 mod api;
 mod log;
+mod parking;
+pub(crate) mod policy;
+mod service;
 pub(crate) mod status;
 mod token;
 mod web;
+mod web_check;
 
 use log::{LogDrain, Logger};
 use status::PublishedStatus;
@@ -117,7 +121,14 @@ async fn listen(
     let _status = PublishedStatus::write(state_dir, addr.port(), &context.config.registry_home)
         .map_err(|error| CliError::Serve("store the service status", error))?;
 
-    let app = api::router(context.clone(), addr.port(), token, log.clone());
+    let app = api::router_with_policy(
+        context.clone(),
+        addr.port(),
+        token,
+        SessionToken::generate()?,
+        log.clone(),
+        policy::PolicyStore::new(state_dir),
+    );
     let (stop_sweeping, sweep_shutdown) = oneshot::channel();
     let sweep_task = tokio::spawn(periodic_sweep(context, sweep_shutdown, log.clone()));
     if json {

@@ -36,6 +36,7 @@ use crate::{
     },
     error::{CliError, ErrorOutput},
     json_object::JsonObject,
+    serve::policy::PolicyStore,
 };
 
 const PRIMARY_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;
@@ -915,6 +916,42 @@ impl ServerHandler for TrollServer {
             .map
             .get(request.name.as_ref())
             .ok_or_else(|| ErrorData::invalid_params("tool not found", None))?;
+        // Policies are read per call, rather than when the client launches this
+        // process, so dashboard changes reach an existing MCP connection.
+        let mutation = tool_is_mutation(request.name.as_ref(), request.arguments.as_ref());
+        let policy = spawn_blocking(|| {
+            let dir = crate::platform::state_home()
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            PolicyStore::new(&dir).read()
+        })
+        .await;
+        match policy {
+            Ok(Ok(policy)) if policy.mcp.allows(mutation) => {}
+            Ok(Ok(_)) => {
+                return tool_error(
+                    "AccessDenied",
+                    "MCP access policy refuses this tool call",
+                    3,
+                )
+                .map(Into::into);
+            }
+            Ok(Err(error)) => {
+                return tool_error(
+                    "AccessPolicyError",
+                    &format!("could not load access policy: {error}"),
+                    1,
+                )
+                .map(Into::into);
+            }
+            Err(error) => {
+                return tool_error(
+                    "AccessPolicyError",
+                    &format!("could not load access policy: {error}"),
+                    1,
+                )
+                .map(Into::into);
+            }
+        }
         // Keep unknown tools as protocol errors. Convert only rmcp's typed
         // argument extraction errors into troll's structured tool error envelope.
         match (route.call)(ToolCallContext::new(self, request, context)).await {
@@ -963,6 +1000,22 @@ impl ServerHandler for TrollServer {
                  Tests bind port 0 and let the operating system choose.",
             )
     }
+}
+
+fn tool_is_mutation(
+    name: &str,
+    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> bool {
+    let action = arguments
+        .and_then(|arguments| arguments.get("action"))
+        .and_then(serde_json::Value::as_str);
+    !matches!(
+        (name, action),
+        ("troll_check" | "troll_list", _)
+            | ("troll_zone", Some("list"))
+            | ("troll_app", Some("show"))
+            | ("troll_history", Some("list" | "show"))
+    )
 }
 
 async fn run_tool<T: Serialize>(
@@ -1031,6 +1084,45 @@ fn service_error(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn read_only_policy_classifies_each_action_and_denies_unknown_actions() {
+        for (name, action, mutation) in [
+            ("troll_check", None, false),
+            ("troll_list", None, false),
+            ("troll_zone", Some("list"), false),
+            ("troll_app", Some("show"), false),
+            ("troll_history", Some("list"), false),
+            ("troll_history", Some("show"), false),
+            ("troll_history", Some("restore"), true),
+            ("troll_claim", None, true),
+            ("troll_lease", None, true),
+            ("troll_renew", None, true),
+            ("troll_release", None, true),
+            ("troll_edit", None, true),
+            ("troll_lease_edit", None, true),
+            ("troll_zone", Some("enable"), true),
+            ("troll_zone", Some("disable"), true),
+            ("troll_zone", Some("edit"), true),
+            ("troll_zone", Some("add"), true),
+            ("troll_zone", Some("remove"), true),
+            ("troll_zone", None, true),
+            ("troll_app", Some("reserve"), true),
+            ("troll_app", Some("add"), true),
+            ("troll_app", Some("remove"), true),
+            ("troll_app", Some("edit"), true),
+            ("troll_app", Some("release"), true),
+            ("future_tool", Some("show"), true),
+        ] {
+            let args = action
+                .map(|action| serde_json::Map::from_iter([("action".to_owned(), json!(action))]));
+            assert_eq!(
+                tool_is_mutation(name, args.as_ref()),
+                mutation,
+                "{name} {action:?}"
+            );
+        }
+    }
 
     #[test]
     fn action_tools_publish_object_schemas_and_require_action_specific_fields() {

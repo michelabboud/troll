@@ -48,9 +48,9 @@ pub use unsupported::{
 use unsupported::{create_private_file, set_private_file_permissions};
 #[cfg(target_os = "windows")]
 pub use windows::{
-    config_home, data_home, lock_setup_dir, open_store, private_state_dir, proc_probe,
-    require_listener_probe, service_log_writer, service_shutdown, setup_ephemeral_range,
-    state_home,
+    config_home, data_home, lock_setup_dir, open_store, owns_process, private_state_dir,
+    proc_probe, require_listener_probe, service_log_writer, service_shutdown,
+    setup_ephemeral_range, state_home,
 };
 #[cfg(target_os = "windows")]
 use windows::{create_private_file, set_private_file_permissions};

@@ -168,6 +168,7 @@ mod tests {
                 lease(8006, now, 0),
             ],
             zone: Vec::new(),
+            saved: Vec::new(),
         };
         let listeners = [
             (8000, "::".parse().unwrap()),

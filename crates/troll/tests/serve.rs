@@ -373,10 +373,17 @@ fn live_serve_delivers_the_host_guarded_page_and_assets() {
             "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         )),
     );
-    assert!(page.body.contains(&format!(
-        r#"<meta name="troll-token" content="{}">"#,
-        server.token
-    )));
+    let dashboard_token = page
+        .body
+        .split(r#"<meta name="troll-token" content=""#)
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(dashboard_token.len(), 64);
+    assert_ne!(dashboard_token, server.token);
+    assert!(!page.body.contains(&server.token));
     assert!(page.body.contains(&server.address.to_string()));
     server
         .request("GET", "/", Some("unlisted.invalid"), &[], "")

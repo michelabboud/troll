@@ -1,5 +1,21 @@
 # Console browser tests
 
+## Application dashboard
+
+With Node.js, Playwright and Chromium available, run
+`TROLL_BIN=target/release/troll node tests/browser/workspace.cjs` on Linux.
+Use a fresh build. The test uses its own registry, ephemeral HTTP listener
+and server. It changes no real startup settings. It checks app and lease
+actions, parking and release scopes, access separation, opt-in HTTP checks,
+display preferences, mobile navigation, command help, a service installation
+plan, the detailed registry and Swagger UI.
+
+## Earlier detailed console tests
+
+These Python tests predate the application landing page and dashboard API
+namespace. Tests that intercept old routes or expect the detailed console at
+the root require migration before they can assess this version.
+
 Run these contributor tests on a Linux host with Python 3.10 or later,
 Chromium's system libraries, and permission to bind loopback sockets. The
 suite runs separately from `just ci`.

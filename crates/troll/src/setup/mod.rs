@@ -9,6 +9,7 @@ use std::{
 use serde::Serialize;
 
 mod launchd;
+pub(crate) mod management;
 pub(crate) mod plugins;
 mod scheduled_task;
 #[cfg(target_os = "linux")]

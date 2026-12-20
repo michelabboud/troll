@@ -36,11 +36,22 @@ pub(crate) struct ScheduledTask {
 
 #[cfg(target_os = "windows")]
 impl ScheduledTask {
-    pub(crate) fn for_homes(config_home: &Path, _state_home: &Path) -> Result<Self, CliError> {
+    pub(crate) fn for_homes(config_home: &Path, state_home: &Path) -> Result<Self, CliError> {
         let path = config_home.join(TASK_XML_FILE);
         let executable = env::current_exe()
             .map_err(|error| CliError::SetupIo("locate the executable for", path.clone(), error))?;
-        let contents = task_xml_contents(&executable)?;
+        let powershell = env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| {
+                CliError::SetupIo(
+                    "locate PowerShell for",
+                    path.clone(),
+                    io::Error::other("SystemRoot must be an absolute path"),
+                )
+            })?
+            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let contents = task_xml_with_homes(&executable, &powershell, config_home, state_home)?;
         Ok(Self { path, contents })
     }
 
@@ -77,11 +88,16 @@ impl ScheduledTask {
             path: path_str.clone(),
             status,
             next_commands: vec![
-                format!("schtasks /Create /TN \"{TASK_NAME}\" /XML \"{path_str}\" /F"),
+                format!(
+                    "schtasks /Create /TN \"{TASK_NAME}\" /XML {}",
+                    super::management::ps_quote(&path_str)
+                ),
                 format!("schtasks /Run /TN \"{TASK_NAME}\""),
             ],
             activation: Vec::new(),
-            note: None,
+            note: Some(
+                "Run the displayed commands in PowerShell as the registry-owning user. Existing task registrations are not overwritten.",
+            ),
         })
     }
 
@@ -121,14 +137,7 @@ pub(super) fn run_schtasks(args: &[&str]) -> io::Result<ExitStatus> {
 
 #[cfg(target_os = "windows")]
 pub(super) fn activate(result: &mut ServiceResult, runner: &mut dyn Systemctl) {
-    let create_args = [
-        "/Create",
-        "/TN",
-        TASK_NAME,
-        "/XML",
-        result.path.as_str(),
-        "/F",
-    ];
+    let create_args = ["/Create", "/TN", TASK_NAME, "/XML", result.path.as_str()];
     let run_args = ["/Run", "/TN", TASK_NAME];
     for args in [&create_args[..], &run_args[..]] {
         let (success, exit_code, status) = match runner.run(args) {
@@ -219,6 +228,67 @@ fn xml_escape(value: &str) -> String {
     out
 }
 
+/// Task Scheduler has no per-action environment block. An encoded, fixed
+/// PowerShell invocation preserves the same resolved registry configuration and
+/// state homes instead of inheriting the task engine's unrelated environment.
+#[allow(dead_code)]
+fn task_xml_with_homes(
+    executable: &Path,
+    powershell: &Path,
+    config: &Path,
+    state: &Path,
+) -> Result<String, CliError> {
+    task_xml_contents(executable)?;
+    let config = config.parent().ok_or(CliError::MissingConfigHome)?;
+    let state = state.parent().ok_or(CliError::MissingStateHome)?;
+    let words = [executable, config, state].map(|path| {
+        path.to_str()
+            .filter(|value| !value.chars().any(char::is_control))
+    });
+    let [Some(executable), Some(config), Some(state)] = words else {
+        return Err(CliError::invalid_request(
+            "task paths must be UTF-8 without control characters",
+        ));
+    };
+    let script = format!(
+        "$env:XDG_CONFIG_HOME={}; $env:XDG_STATE_HOME={}; & {} serve; exit $LASTEXITCODE",
+        super::management::ps_quote(config),
+        super::management::ps_quote(state),
+        super::management::ps_quote(executable)
+    );
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64(&bytes);
+    Ok(task_xml_contents(powershell)?.replace(
+        "<Arguments>serve</Arguments>",
+        &format!(
+            "<Arguments>-NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}</Arguments>"
+        ),
+    ))
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::new();
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0];
+        let b = chunk.get(1).copied().unwrap_or(0);
+        let c = chunk.get(2).copied().unwrap_or(0);
+        output.push(char::from(ALPHABET[usize::from(a >> 2)]));
+        output.push(char::from(ALPHABET[usize::from(((a & 3) << 4) | (b >> 4))]));
+        output.push(if chunk.len() > 1 {
+            char::from(ALPHABET[usize::from(((b & 15) << 2) | (c >> 6))])
+        } else {
+            '='
+        });
+        output.push(if chunk.len() > 2 {
+            char::from(ALPHABET[usize::from(c & 63)])
+        } else {
+            '='
+        });
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +312,31 @@ mod tests {
                 Err(CliError::InvalidExecutablePath(_))
             ));
         }
+    }
+
+    #[test]
+    fn task_environment_and_quoted_paths_survive_encoded_command() {
+        let exe = Path::new("C:/Users/O'Neil & Co/troll.exe");
+        let xml = task_xml_with_homes(
+            exe,
+            Path::new("C:/Windows/powershell.exe"),
+            Path::new("C:/config/troll"),
+            Path::new("C:/state/troll"),
+        )
+        .unwrap();
+        assert!(xml.contains("<Command>C:/Windows/powershell.exe</Command>"));
+        let script = "$env:XDG_CONFIG_HOME='C:/config'; $env:XDG_STATE_HOME='C:/state'; & 'C:/Users/O''Neil & Co/troll.exe' serve; exit $LASTEXITCODE";
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(xml.contains(&format!("-EncodedCommand {}", base64(&bytes))));
+        assert!(!xml.contains("O'Neil"));
+    }
+
+    #[test]
+    fn powershell_encoding_uses_standard_base64_padding() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(&[b'A', 0]), "QQA=");
     }
 }

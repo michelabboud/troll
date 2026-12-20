@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    Registry, SCHEMA_VERSION, StoreError, UpdateError, ValidationError,
+    Registry, SAVED_SCHEMA_VERSION, SCHEMA_VERSION, StoreError, UpdateError, ValidationError,
     history::{HISTORY_SCHEMA_VERSION, HistoryFile, PendingHistory, prune_expired},
     validate,
     validate::{validate_toml_integers, validate_toml_legacy_schema},
@@ -152,6 +152,9 @@ impl Store {
         if registry.schema < SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
         }
+        if !registry.saved.is_empty() {
+            registry.schema = registry.schema.max(SAVED_SCHEMA_VERSION);
+        }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
         self.write(&home, &path, &backup, &registry, previous.as_ref())?;
         Ok(result)
@@ -192,6 +195,9 @@ impl Store {
         if registry.schema < SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
         }
+        if !registry.saved.is_empty() {
+            registry.schema = registry.schema.max(SAVED_SCHEMA_VERSION);
+        }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
         self.write(&home, &path, &backup, &registry, previous.as_ref())?;
         if !pending.is_empty() {
@@ -224,6 +230,9 @@ impl Store {
         let result = change(&mut registry, &mut history).map_err(UpdateError::Operation)?;
         if registry.schema < SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
+        }
+        if !registry.saved.is_empty() {
+            registry.schema = registry.schema.max(SAVED_SCHEMA_VERSION);
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
         self.write(&home, &path, &backup, &registry, previous.as_ref())?;

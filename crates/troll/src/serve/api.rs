@@ -33,7 +33,12 @@ use crate::{
     output::SCHEMA,
 };
 
-use super::{SessionToken, log::Logger, web};
+use super::{
+    SessionToken,
+    log::Logger,
+    policy::{AccessPolicy, PolicyStore},
+    web,
+};
 
 const TOKEN_HEADER: &str = "x-troll-token";
 const JSON_TYPE: &str = "application/json";
@@ -41,10 +46,17 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 const DEFAULT_HTTP_PORT: u16 = 80;
 const LOOPBACK_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 
-pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log: Logger) -> Router {
-    Router::new()
-        .merge(web::routes(port, &token))
-        .route("/healthz", get(health))
+const DASHBOARD_PREFIX: &str = "/dashboard/api/v1/";
+
+pub(super) fn router_with_policy(
+    context: Arc<Context>,
+    port: u16,
+    token: SessionToken,
+    dashboard_token: SessionToken,
+    log: Logger,
+    policy: PolicyStore,
+) -> Router {
+    let routes = Router::new()
         .route("/api/v1/ports", get(ports))
         .route("/api/v1/ports/{port}", get(check))
         .route("/api/v1/drift", get(drift))
@@ -106,18 +118,42 @@ pub(super) fn router(context: Arc<Context>, port: u16, token: SessionToken, log:
             "/api/v1/history/{id}/restore",
             post(history_restore).route_layer(middleware::from_fn(require_json)),
         )
+        .merge(super::parking::routes());
+    let controls = Router::new()
+        .route(
+            "/dashboard/api/v1/access",
+            get(access_policy)
+                .merge(patch(set_access_policy).route_layer(middleware::from_fn(require_json))),
+        )
+        .with_state(policy.clone());
+    Router::new()
+        .merge(web::routes(port, &dashboard_token))
+        .route("/healthz", get(health))
+        .merge(routes.clone())
+        .nest(
+            "/dashboard",
+            routes
+                .merge(super::service::routes())
+                .merge(super::web_check::routes()),
+        )
+        .with_state(context)
+        .merge(controls)
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
         .layer(middleware::from_fn_with_state(
-            Arc::new((Access::new(port, token), log)),
+            Arc::new((
+                Access::with_dashboard(port, token, dashboard_token, policy),
+                log,
+            )),
             guard_request,
         ))
-        .with_state(context)
 }
 
 struct Access {
     hosts: Vec<String>,
     token: SessionToken,
+    dashboard_token: Option<SessionToken>,
+    policy: Option<PolicyStore>,
 }
 
 impl Access {
@@ -126,7 +162,24 @@ impl Access {
         if port == DEFAULT_HTTP_PORT {
             hosts.extend(LOOPBACK_HOSTS.map(str::to_owned));
         }
-        Self { hosts, token }
+        Self {
+            hosts,
+            token,
+            dashboard_token: None,
+            policy: None,
+        }
+    }
+
+    fn with_dashboard(
+        port: u16,
+        token: SessionToken,
+        dashboard_token: SessionToken,
+        policy: PolicyStore,
+    ) -> Self {
+        let mut access = Self::new(port, token);
+        access.dashboard_token = Some(dashboard_token);
+        access.policy = Some(policy);
+        access
     }
 
     fn allows_host(&self, host: &[u8]) -> bool {
@@ -158,11 +211,15 @@ impl Access {
                 3,
             ));
         }
-        if matches!(
+        let dashboard = request.uri().path().starts_with(DASHBOARD_PREFIX);
+        let mutation = matches!(
             *request.method(),
             Method::POST | Method::PATCH | Method::DELETE
-        ) {
-            if !self.is_same_origin(headers, host) {
+        );
+        if mutation || dashboard {
+            if (mutation || headers.contains_key(header::ORIGIN))
+                && !self.is_same_origin(headers, host)
+            {
                 return Err(ApiError::new(
                     StatusCode::FORBIDDEN,
                     "Forbidden",
@@ -170,9 +227,14 @@ impl Access {
                     3,
                 ));
             }
-            if !single_header(headers, TOKEN_HEADER)
-                .is_some_and(|token| self.token.matches(token.as_bytes()))
-            {
+            let token = if dashboard {
+                self.dashboard_token.as_ref()
+            } else {
+                Some(&self.token)
+            };
+            if !single_header(headers, TOKEN_HEADER).is_some_and(|candidate| {
+                token.is_some_and(|token| token.matches(candidate.as_bytes()))
+            }) {
                 return Err(ApiError::new(
                     StatusCode::UNAUTHORIZED,
                     "Unauthorized",
@@ -226,20 +288,102 @@ async fn guard_request(
         .into_response(),
         // Axum otherwise maps HEAD to GET automatically.
         Ok(()) if method == Method::HEAD => not_found().await.into_response(),
-        Ok(()) => match buffer_request(request).await {
-            Ok(request) => next.run(request).await,
+        Ok(()) => match enforce_http_policy(access, &path, &method).await {
             Err(error) => error.into_response(),
+            Ok(()) => match buffer_request(request).await {
+                Ok(request) => next.run(request).await,
+                Err(error) => error.into_response(),
+            },
         },
     };
     web::apply_browser_headers(response.headers_mut());
     log.line(format_args!(
         "troll serve {} {} {} {}ms",
-        access.token.redact(method.as_str()),
-        access.token.redact(&path),
+        redact(access, method.as_str()),
+        redact(access, &path),
         response.status().as_u16(),
         started.elapsed().as_millis(),
     ));
     response
+}
+
+fn redact(access: &Access, text: &str) -> String {
+    let text = access.token.redact(text);
+    access.dashboard_token.as_ref().map_or_else(
+        || text.to_string(),
+        |token| token.redact(&text).into_owned(),
+    )
+}
+
+async fn enforce_http_policy(access: &Access, path: &str, method: &Method) -> Result<(), ApiError> {
+    if !(path == "/api/v1" || path.starts_with("/api/v1/")) {
+        return Ok(());
+    }
+    let Some(store) = access.policy.clone() else {
+        return Ok(());
+    };
+    let policy = spawn_blocking(move || store.read())
+        .await
+        .map_err(|error| policy_error(io_error(error)))?
+        .map_err(policy_error)?;
+    let mutation = !matches!(*method, Method::GET | Method::HEAD);
+    if !policy.http_api.allows(mutation) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "AccessDenied",
+            "external HTTP API access policy refuses this request",
+            3,
+        ));
+    }
+    Ok(())
+}
+
+fn io_error(error: impl std::error::Error + Send + Sync + 'static) -> std::io::Error {
+    std::io::Error::other(error)
+}
+
+fn policy_error(error: std::io::Error) -> ApiError {
+    ApiError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "AccessPolicyError",
+        format!("could not load or store access policy: {error}"),
+        1,
+    )
+}
+
+#[derive(Serialize)]
+struct AccessOutput {
+    schema: u32,
+    http_api: super::policy::AccessMode,
+    mcp: super::policy::AccessMode,
+}
+
+fn policy_output(policy: AccessPolicy) -> AccessOutput {
+    AccessOutput {
+        schema: SCHEMA,
+        http_api: policy.http_api,
+        mcp: policy.mcp,
+    }
+}
+
+async fn access_policy(State(store): State<PolicyStore>) -> Result<Response, ApiError> {
+    let policy = spawn_blocking(move || store.read())
+        .await
+        .map_err(|error| policy_error(io_error(error)))?
+        .map_err(policy_error)?;
+    reply(StatusCode::OK, policy_output(policy))
+}
+
+async fn set_access_policy(
+    State(store): State<PolicyStore>,
+    body: Result<Json<JsonObject<AccessPolicy>>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let policy = json_body(body)?;
+    spawn_blocking(move || store.write(policy))
+        .await
+        .map_err(|error| policy_error(io_error(error)))?
+        .map_err(policy_error)?;
+    reply(StatusCode::OK, policy_output(policy))
 }
 
 async fn buffer_request(request: Request) -> Result<Request, ApiError> {
@@ -267,7 +411,7 @@ async fn buffer_request(request: Request) -> Result<Request, ApiError> {
     Ok(Request::from_parts(parts, Body::from(bytes)))
 }
 
-async fn require_json(request: Request, next: Next) -> Response {
+pub(super) async fn require_json(request: Request, next: Next) -> Response {
     let valid_type = single_header(request.headers(), header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| {
@@ -980,7 +1124,7 @@ async fn sweep(
     reply(StatusCode::OK, result)
 }
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     context: Arc<Context>,
     build: impl FnOnce(&Context) -> Result<T, CliError> + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -995,7 +1139,7 @@ async fn blocking<T: Send + 'static>(
     Ok(result?)
 }
 
-fn reply(status: StatusCode, value: impl Serialize) -> Result<Response, ApiError> {
+pub(super) fn reply(status: StatusCode, value: impl Serialize) -> Result<Response, ApiError> {
     // Axum's Json response uses plain text on a serialization error.
     let body = serde_json::to_vec(&value).map_err(CliError::Json)?;
     Ok((status, [(header::CONTENT_TYPE, JSON_TYPE)], body).into_response())
@@ -1051,7 +1195,9 @@ fn optional_if_match(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     Ok(Some(tag.to_owned()))
 }
 
-fn json_body<T>(body: Result<Json<JsonObject<T>>, JsonRejection>) -> Result<T, ApiError> {
+pub(super) fn json_body<T>(
+    body: Result<Json<JsonObject<T>>, JsonRejection>,
+) -> Result<T, ApiError> {
     match body {
         Ok(Json(JsonObject(body))) => Ok(body),
         Err(JsonRejection::MissingJsonContentType(_)) => Err(ApiError::unsupported_media_type()),
@@ -1144,7 +1290,7 @@ fn decode_query(input: &str) -> Result<String, ApiError> {
 }
 
 #[derive(Debug)]
-struct ApiError {
+pub(super) struct ApiError {
     status: StatusCode,
     kind: &'static str,
     message: String,
@@ -1152,7 +1298,7 @@ struct ApiError {
 }
 
 impl ApiError {
-    fn new(
+    pub(super) fn new(
         status: StatusCode,
         kind: &'static str,
         message: impl Into<String>,
@@ -1166,7 +1312,7 @@ impl ApiError {
         }
     }
 
-    fn bad_request(message: impl Into<String>) -> Self {
+    pub(super) fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "InvalidRequest", message, 2)
     }
 
@@ -1530,6 +1676,15 @@ mod tests {
         fixture: &crate::test_support::TempDir,
         log: Logger,
     ) -> (Router, String) {
+        let (router, token, _, _) = fixture_policy_router(fixture, log);
+        (router, token)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn fixture_policy_router(
+        fixture: &crate::test_support::TempDir,
+        log: Logger,
+    ) -> (Router, String, String, PolicyStore) {
         use std::fs;
         use troll_probe::LinuxProbe;
 
@@ -1549,7 +1704,226 @@ mod tests {
             Context::load_from(fixture.path(), LinuxProbe::with_proc_root(proc_root)).unwrap();
         let token = SessionToken::generate().unwrap();
         let credential = token.as_str().to_owned();
-        (router(Arc::new(context), 8123, token, log), credential)
+        let dashboard_token = SessionToken::generate().unwrap();
+        let dashboard_credential = dashboard_token.as_str().to_owned();
+        let policy = PolicyStore::new(&fixture.path().join("state"));
+        (
+            router_with_policy(
+                Arc::new(context),
+                8123,
+                token,
+                dashboard_token,
+                log,
+                policy.clone(),
+            ),
+            credential,
+            dashboard_credential,
+            policy,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn dashboard_policy_controls_require_separate_credentials_and_survive_disabled_api() {
+        let fixture = crate::test_support::TempDir::new();
+        let (log, _logs) = Logger::start(io::sink()).unwrap();
+        let (app, api_token, dashboard_token, store) = fixture_policy_router(&fixture, log);
+        let request = |method: Method,
+                       path: &str,
+                       token: Option<&str>,
+                       origin: Option<&str>,
+                       body: Option<Value>| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, "localhost:8123");
+            if let Some(token) = token {
+                request = request.header(TOKEN_HEADER, token);
+            }
+            if let Some(origin) = origin {
+                request = request.header(header::ORIGIN, origin);
+            }
+            let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+            request
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(body)
+                .unwrap()
+        };
+        for token in [None, Some(api_token.as_str())] {
+            let (status, _) = dispatch(
+                app.clone(),
+                request(Method::GET, "/dashboard/api/v1/access", token, None, None),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        let (status, current) = dispatch(
+            app.clone(),
+            request(
+                Method::GET,
+                "/dashboard/api/v1/access",
+                Some(&dashboard_token),
+                None,
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            current,
+            json!({"schema": 1, "http_api": "read-write", "mcp": "read-write"})
+        );
+        for origin in [None, Some("http://foreign.invalid"), Some("null")] {
+            let (status, _) = dispatch(
+                app.clone(),
+                request(
+                    Method::PATCH,
+                    "/dashboard/api/v1/access",
+                    Some(&dashboard_token),
+                    origin,
+                    Some(json!({"http_api":"off","mcp":"read-only"})),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+        let origin = Some("http://localhost:8123");
+        for invalid in [
+            json!({"http_api":"off"}),
+            json!({"http_api":"off","mcp":"off","extra":true}),
+            json!({"http_api":"enabled","mcp":"off"}),
+        ] {
+            let (status, _) = dispatch(
+                app.clone(),
+                request(
+                    Method::PATCH,
+                    "/dashboard/api/v1/access",
+                    Some(&dashboard_token),
+                    origin,
+                    Some(invalid),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        let (status, _) = dispatch(
+            app.clone(),
+            request(
+                Method::PATCH,
+                "/dashboard/api/v1/access",
+                Some(&dashboard_token),
+                origin,
+                Some(json!({"http_api":"off","mcp":"read-only"})),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            store.read().unwrap().http_api,
+            super::super::policy::AccessMode::Off
+        );
+        assert_eq!(
+            store.read().unwrap().mcp,
+            super::super::policy::AccessMode::ReadOnly
+        );
+        let (status, _) = dispatch(
+            app.clone(),
+            request(Method::GET, "/api/v1/ports", None, None, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        for path in ["/dashboard/api/v1/ports", "/dashboard/api/v1/access"] {
+            let (status, _) = dispatch(
+                app.clone(),
+                request(Method::GET, path, Some(&dashboard_token), None, None),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            let (status, _) = dispatch(
+                app.clone(),
+                request(
+                    Method::GET,
+                    path,
+                    Some(&dashboard_token),
+                    Some("http://foreign.invalid"),
+                    None,
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+        // Dashboard handlers remain usable when the external API is disabled.
+        let claim = json!({"port":8123,"project":"console","service":"web"});
+        let (status, _) = dispatch(
+            app.clone(),
+            request(
+                Method::POST,
+                "/dashboard/api/v1/claims",
+                Some(&dashboard_token),
+                origin,
+                Some(claim.clone()),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, _) = dispatch(
+            app.clone(),
+            request(
+                Method::POST,
+                "/api/v1/claims",
+                Some(&dashboard_token),
+                origin,
+                Some(claim),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let (status, _) = dispatch(app, request(Method::GET, "/healthz", None, None, None)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn api_read_only_refuses_mutations_and_invalid_policy_fails_closed() {
+        use super::super::policy::AccessMode;
+        let fixture = crate::test_support::TempDir::new();
+        let (log, _logs) = Logger::start(io::sink()).unwrap();
+        let (app, api_token, _, store) = fixture_policy_router(&fixture, log);
+        store
+            .write(AccessPolicy {
+                http_api: AccessMode::ReadOnly,
+                mcp: AccessMode::Off,
+            })
+            .unwrap();
+        let request = |method: Method, path: &str| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, "localhost:8123")
+                .header(header::ORIGIN, "http://localhost:8123")
+                .header(TOKEN_HEADER, &api_token)
+                .header(header::CONTENT_TYPE, JSON_TYPE)
+                .body(Body::from(
+                    r#"{"port":8123,"project":"blocked","service":"web"}"#,
+                ))
+                .unwrap()
+        };
+        let (status, _) = dispatch(app.clone(), request(Method::GET, "/api/v1/ports")).await;
+        assert_eq!(status, StatusCode::OK);
+        for (method, path) in [
+            (Method::POST, "/api/v1/claims"),
+            (Method::PATCH, "/api/v1/claims/8123"),
+            (Method::DELETE, "/api/v1/claims/8123"),
+        ] {
+            let (status, error) = dispatch(app.clone(), request(method, path)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(error["error"]["kind"], "AccessDenied");
+        }
+        assert!(!fixture.path().join("registry.toml").exists());
+        std::fs::write(fixture.path().join("state/access-policy.json"), b"{").unwrap();
+        let (status, error) = dispatch(app, request(Method::GET, "/api/v1/ports")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error["error"]["kind"], "AccessPolicyError");
     }
 
     #[cfg(target_os = "linux")]
@@ -2893,7 +3267,8 @@ mod tests {
         );
 
         let fixture = crate::test_support::TempDir::new();
-        let (app, credential) = fixture_router(&fixture);
+        let (log, _logs) = Logger::start(io::sink()).unwrap();
+        let (app, api_credential, credential, _) = fixture_policy_router(&fixture, log);
         for (path, content_type) in [
             ("/", "text/html; charset=utf-8"),
             ("/app.js", "text/javascript; charset=utf-8"),
@@ -2928,6 +3303,7 @@ mod tests {
                 assert!(body.contains(&format!(
                     r#"<meta name="troll-token" content="{credential}">"#
                 )));
+                assert!(!body.contains(&api_credential));
             } else {
                 assert!(!body.is_empty());
                 assert!(!body.contains(&credential));

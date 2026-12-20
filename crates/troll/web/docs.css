@@ -1,0 +1,24 @@
+body {
+  margin: 0;
+  background: #fafbfc;
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+header {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  background: #121719;
+  color: white;
+  padding: 18px 4%;
+}
+header a {
+  color: #71ecd2;
+}
+header strong {
+  flex: 1;
+}
+body > p {
+  margin: 24px 4%;
+}

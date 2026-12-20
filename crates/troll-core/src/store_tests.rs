@@ -249,8 +249,8 @@ expires_at = "2026-11-30T10:00:00Z"
 #[test]
 fn newer_schema_is_reported_even_with_unrecognized_fields() {
     for (contents, expected_version) in [
-        ("schema = 4\n", 4),
-        ("schema = 4\nfuture = true\n", 4),
+        ("schema = 5\n", 5),
+        ("schema = 5\nfuture = true\n", 5),
         ("schema = 4294967296\nfuture = true\n", 4294967296),
     ] {
         seed_and_assert_load_and_update_refuse(contents.as_bytes(), |error, expected_path| {

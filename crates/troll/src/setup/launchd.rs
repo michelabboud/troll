@@ -33,6 +33,7 @@ enum PlistChange {
 pub(crate) struct LaunchdAgent {
     pub(crate) path: PathBuf,
     contents: String,
+    state_home: PathBuf,
 }
 
 #[cfg(target_os = "macos")]
@@ -45,20 +46,21 @@ impl LaunchdAgent {
         let path = home.join("Library/LaunchAgents").join(PLIST_FILE);
         let executable = env::current_exe()
             .map_err(|error| CliError::SetupIo("locate the executable for", path.clone(), error))?;
-        let xdg_config = env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| Path::new(v).is_absolute())
-            .map(PathBuf::from);
-        let xdg_state = env::var_os("XDG_STATE_HOME")
-            .filter(|v| Path::new(v).is_absolute())
-            .map(PathBuf::from);
-        let _ = config_home;
+        // Preserve the resolved homes, even when the invoking shell has no
+        // XDG overrides. launchd may inherit a different manager environment.
+        let xdg_config = config_home.parent();
+        let xdg_state = state_home.parent();
         let contents = plist_contents(
             &executable,
-            xdg_config.as_deref(),
-            xdg_state.as_deref(),
+            xdg_config,
+            xdg_state,
             &state_home.join("serve.log"),
         )?;
-        Ok(Self { path, contents })
+        Ok(Self {
+            path,
+            contents,
+            state_home: state_home.to_owned(),
+        })
     }
 
     pub(crate) fn check(&self) -> Result<(), CliError> {
@@ -88,12 +90,24 @@ impl LaunchdAgent {
                 "written"
             }
         };
+        // launchd opens stdout/stderr before exec; the state directory must
+        // already exist, with the same private permissions as runtime state.
+        platform::private_state_dir(&self.state_home).map_err(|error| {
+            CliError::SetupIo(
+                "prepare the service log directory",
+                self.state_home.clone(),
+                error,
+            )
+        })?;
         let path_str = self.path.to_string_lossy().into_owned();
         Ok(ServiceResult {
             kind_label: "macOS launchd user agent",
             path: path_str.clone(),
             status,
-            next_commands: vec![format!("launchctl bootstrap gui/$(id -u) {path_str:?}")],
+            next_commands: vec![format!(
+                "launchctl bootstrap gui/$(id -u) {}",
+                super::management::sh_quote(&path_str)
+            )],
             activation: Vec::new(),
             note: None,
         })

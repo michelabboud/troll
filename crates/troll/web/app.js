@@ -156,7 +156,7 @@ async function requestJson(path, { method = "GET", tag, body, signal } = {}) {
     controller.abort(new DOMException("Request timed out.", "TimeoutError"));
   }, REQUEST_TIMEOUT_MS);
 
-  const headers = {};
+  const headers = { "X-Troll-Token": token };
   if (method !== "GET") {
     if (!canWrite()) {
       clearTimeout(timeout);
@@ -169,7 +169,7 @@ async function requestJson(path, { method = "GET", tag, body, signal } = {}) {
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
   try {
-    const response = await fetch(path, {
+    const response = await fetch("/dashboard" + path, {
       method, headers, signal: controller.signal,
       body: body === undefined ? undefined : JSON.stringify(body),
       mode: "same-origin", redirect: "error", cache: "no-store",
@@ -227,13 +227,14 @@ async function loadRegistry(request) {
   const options = { signal: controller.signal };
   byId("retry-refresh").disabled = true;
   try {
-    const [ports, drift, apps, zones] = await Promise.all([
-      requestJson(PORTS_URL, options), requestJson(DRIFT_URL, options),
-      requestJson(APPS_URL, options), requestJson(ZONES_URL, options),
+    const [{ports, drift, apps, zones}, parking] = await Promise.all([
+      requestJson("/api/v1/snapshot", options), requestJson("/api/v1/parking", options),
     ]);
+
     if (request !== refreshRequest) return null;
 
     snapshot = registrySnapshot(ports, drift, apps, zones);
+    snapshot.saved = parking.saved;
     stale = false;
     registryRows.classList.remove("stale");
     byId("fetch-error").hidden = true;
@@ -262,6 +263,7 @@ async function loadRegistry(request) {
     setText(byId("fetch-error-message"), message);
     return false;
   } finally {
+    window.TrollWorkspace?.refresh();
     controller.abort();
     if (request === refreshRequest) {
       refreshRequest = null;
@@ -536,7 +538,7 @@ function renderRegistry(now = Date.now()) {
     node.disabled = !snapshot;
   }
   renderSummary(now);
-  if (!snapshot) return;
+  if (!snapshot || window.TrollWorkspace) return;
 
   const focused = captureRowFocus(document.activeElement);
   const match = matchingRows(now);
@@ -1007,6 +1009,7 @@ function loopbackHost(bind) {
 }
 
 function detectedWebLink(tier, row) {
+  if (rowProtocol(row) !== "tcp") return null;
   if (tier === "permanent" && row.web) return null;
   if (!row.service_info?.is_web) return null;
   if (tier !== "unregistered" && row.status !== "listening") return null;
@@ -1287,6 +1290,7 @@ function jumpLink(label, id, originId, className, target = screen) {
   const link = element("a", label, className);
   link.href = screenHref(target, id);
   link.dataset.focusKey = JSON.stringify(["jump", originId, id]);
+  if (window.TrollWorkspace) return link;
   link.addEventListener("click", event => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -1297,7 +1301,7 @@ function jumpLink(label, id, originId, className, target = screen) {
 }
 
 const SCREENS = new Map([
-  ["console", { href: "/", heading: "Port registry", title: "Troll console" }],
+  ["console", { href: "/?screen=console", heading: "Port registry", title: "Troll console" }],
   ["apps", { href: "/?screen=apps", heading: "Apps and local ports", title: "Apps and local ports · Troll console" }],
   ["history", { href: "/?screen=history", heading: "Removal history", title: "History · Troll console" }],
 ]);

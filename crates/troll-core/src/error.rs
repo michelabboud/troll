@@ -2,7 +2,7 @@ use std::{error::Error, fmt, io, ops::RangeInclusive, path::PathBuf, time::Durat
 
 use time::SignedDuration;
 
-use crate::{PolicyError, SCHEMA_VERSION, ValidationError};
+use crate::{MAX_SCHEMA_VERSION, PolicyError, ValidationError};
 
 /// An allocation or mutation the caller may report as a refusal (exit 3).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -273,7 +273,7 @@ impl fmt::Display for StoreError {
             }
             Self::NewerSchema { path, found } => write!(
                 f,
-                "registry '{}' has schema {found}, written by a newer troll (this troll supports {SCHEMA_VERSION})",
+                "registry '{}' has schema {found}, written by a newer troll (this troll supports {MAX_SCHEMA_VERSION})",
                 path.display()
             ),
             Self::Serialize { path, .. } => {

@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 
 pub const SCHEMA_VERSION: u32 = 3;
+/// Parking is opt-in: ordinary registry writes retain schema 3.
+pub const SAVED_SCHEMA_VERSION: u32 = 4;
+pub const MAX_SCHEMA_VERSION: u32 = SAVED_SCHEMA_VERSION;
 pub(crate) const SCHEMA_VERSION_2: u32 = 2;
 pub(crate) const LEGACY_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_BIND: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -73,6 +76,8 @@ pub struct Registry {
     pub lease: Vec<Lease>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zone: Vec<Zone>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<crate::parking::SavedComponent>,
 }
 
 impl Default for Registry {
@@ -82,6 +87,7 @@ impl Default for Registry {
             permanent: Vec::new(),
             lease: Vec::new(),
             zone: Vec::new(),
+            saved: Vec::new(),
         }
     }
 }

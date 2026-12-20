@@ -124,6 +124,22 @@ For a new project needing several permanent ports, use `troll app reserve demo -
 - `troll app remove APP COMPONENT [--force-shared] [--if-tag TAG]` releases one component and leaves any process on its port running. Use `troll app show` to confirm the component you manage, review any dependents before forcing, and always send its tag.
 - `troll app release APP --confirm APP [--if-tag TAG]` releases the entire app when the names match and there are no external dependents. Confirm you manage every member shown by `troll app show`, including unlabeled members, and always send the app tag. All processes keep running.
 
+## parking
+
+Use `troll parking list` to see saved components. Parking frees reservations
+and retains component definitions without touching listeners. The first save
+requires registry schema 4. Upgrade all registry writers first.
+
+Run `troll parking preview APP --action park --json` and review every entry.
+Use `troll parking park APP --expected-tag TAG` with that receipt. To restore,
+save the JSON output of `troll parking preview APP --action reactivate --json`
+to a new private file and review it before `troll parking reactivate APP
+--preview FILE`. Only add `--confirm-replacements` after reviewing changed
+ports. Release removes active and saved components. Preview with
+`--action release`, then pass `--expected-tag TAG --confirm APP` to
+`troll parking release APP`. Repeat the same selection flags at both steps.
+Use `--scope claims` to exclude leases, or `--id ID` for a saved component.
+
 ## env
 
 `troll env APP [--write PATH]` prints `PORT_<COMPONENT>=N` assignments for a shell or `.env` file. Component names become uppercase and hyphens become underscores. With `--write PATH`, Troll atomically updates matching `PORT_<COMPONENT>=...` lines in place (preserving comments, blank lines, `export ` prefixes, CRLF endings, and unrelated variables), appends any missing entries, and refuses symlinks or directories. With `--json`, `variables` contains the name and port pairs (plus `written` when `--write` is used). Entries without a component are reported on standard error.
@@ -225,6 +241,11 @@ With `--json`, the report goes to stdout and the apply result goes to stderr.
 [Report fields and examples](guides/json-output.md#import-legacy)
 
 ## serve
+
+Open the local root for Applications or `/docs` for Swagger UI. External HTTP
+and MCP access each have an independent off, read-only or read-write policy.
+The dashboard uses its own token. Use the external token for API clients.
+
 
 Before launching `troll serve`, complete the [startup preflight](../RUNBOOK.md#startup-preflight) for the intended launch environment. The automatic sweep evaluates the whole registry the process actually opens every `sweep_interval` (default one hour, maximum seven days). It preserves permanent claims, active, overdue and unknown leases, and all processes.
 

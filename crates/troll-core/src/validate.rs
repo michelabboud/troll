@@ -5,7 +5,7 @@ use std::{
 };
 
 use crate::{
-    Protocol, Registry, Role, SCHEMA_VERSION, Zone,
+    MAX_SCHEMA_VERSION, Protocol, Registry, Role, SAVED_SCHEMA_VERSION, SCHEMA_VERSION, Zone,
     model::{LEGACY_SCHEMA_VERSION, SCHEMA_VERSION_2},
 };
 
@@ -80,6 +80,10 @@ impl fmt::Display for TextField {
 /// A registry rule violation with the location and field of the offending entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ValidationError {
+    Saved {
+        index: usize,
+        reason: String,
+    },
     Schema {
         found: i64,
     },
@@ -191,13 +195,14 @@ impl fmt::Display for ValidationError {
             }
         };
         match self {
+            Self::Saved { index, reason } => write!(f, "saved[{index}]: {reason}"),
             Self::Schema { found } => write!(
                 f,
                 "schema must be {LEGACY_SCHEMA_VERSION}, {SCHEMA_VERSION_2}, or {SCHEMA_VERSION}, found {found}"
             ),
             Self::NewerSchema { found } => write!(
                 f,
-                "schema {found} was written by a newer troll (this troll supports {SCHEMA_VERSION})"
+                "schema {found} was written by a newer troll (this troll supports {MAX_SCHEMA_VERSION})"
             ),
             Self::SchemaOneField { field } => {
                 write!(f, "schema {LEGACY_SCHEMA_VERSION} cannot contain '{field}'")
@@ -481,6 +486,7 @@ pub fn validate(registry: &Registry) -> Result<(), ValidationError> {
         bindings.insert(entry, value.protocol, value.bind)?;
     }
 
+    crate::parking::validate_saved(registry)?;
     validate_zones(&registry.zone)
 }
 
@@ -582,7 +588,7 @@ fn validate_schema(found: i64) -> Result<(), ValidationError> {
     if found < i64::from(LEGACY_SCHEMA_VERSION) {
         return Err(ValidationError::Schema { found });
     }
-    if found > i64::from(SCHEMA_VERSION) {
+    if found > i64::from(MAX_SCHEMA_VERSION) {
         return Err(ValidationError::NewerSchema { found });
     }
     Ok(())
@@ -607,6 +613,12 @@ pub(crate) fn validate_toml_legacy_schema(document: &toml::Table) -> Result<(), 
     let Some(schema) = document.get("schema").and_then(toml::Value::as_integer) else {
         return Ok(());
     };
+    if schema < i64::from(SAVED_SCHEMA_VERSION) && document.contains_key("saved") {
+        return Err(ValidationError::Saved {
+            index: 0,
+            reason: "saved components require schema 4".into(),
+        });
+    }
     if schema == i64::from(LEGACY_SCHEMA_VERSION) {
         if document.contains_key("zone") {
             return Err(ValidationError::SchemaOneField { field: "zone" });

@@ -57,6 +57,10 @@ const BUILT: &[(&str, &str)] = &[
     ("zone", "Manage red zones and inspect allocation conflicts."),
     ("app", "Reserve and manage an app's ports."),
     (
+        "parking",
+        "Save components, review allocations, reactivate or release them.",
+    ),
+    (
         "env",
         "Print an app's component ports as environment assignments, or update a .env file.",
     ),

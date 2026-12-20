@@ -1,5 +1,44 @@
 # Work with ports in the Troll console
 
+## Applications dashboard
+
+Open the printed local address. The dashboard groups permanent claims and
+temporary leases by project. **Cards** shows one card per application.
+Choose **Manage** or switch to **List** for component actions. Use **Add app**
+to allocate a set of ports together, **Claim port** for a specific permanent
+reservation, or **Lease port** for a temporary allocation. The layout and
+theme are local display preferences. Auto follows the operating system.
+
+**Park all** frees the reservations but keeps the component settings.
+**Reactivate** proposes original ports first. Review replacements and update
+affected application configuration yourself. **Release all** removes both
+active and parked entries after you type the project name. **Claims & services**
+limits these actions to permanent claims. None stops a running process.
+The first park upgrades the registry to schema 4. Upgrade all clients that
+share the registry first. See [parking and compatibility](parking.md).
+
+**Scan local ports** refreshes the operating system listener snapshot. Select
+a port for process and ownership details. **Web interfaces** distinguishes
+saved links from likely web apps. For a registered TCP listener you own,
+**Check UI** offers a single HTTP HEAD request to its loopback address at
+the configured path or root. No redirects, authentication or automatic
+requests to other ports. A successful HTML response is marked for one minute.
+A server can reject HEAD or require HTTPS or login. Use **Edit** to set the
+scheme and path when needed. Only check trusted apps. A listener can change
+between ownership verification and the request.
+
+The top bar shows independent HTTP and MCP permissions. Changing either
+applies to new requests. The dashboard remains available. MCP runs over
+standard I/O under its client. Its permission is independent of whether
+a client is connected. See [API access](json-output.md) and open
+`/docs` for Swagger UI. **Tools & setup** includes the complete CLI help
+from this binary and terminal examples for shell and file operations.
+[Service manager](service-management.md) displays registration and startup
+information and prepares commands for review in a terminal.
+
+The detailed registry remains available under **Tools & setup** or
+`/?screen=console`. The walkthrough and screenshots below cover this view.
+
 ## Open the console
 
 Use a dedicated terminal and a private registry for the walkthrough. Create
@@ -23,7 +62,7 @@ troll serve --port 0
 ```
 
 Leave it running and open the printed loopback address with `http://` in
-front. To use the terminal examples, export the same two absolute directory
+front. Append `/?screen=console` for the detailed registry. To use the terminal examples, export the same two absolute directory
 paths in a second terminal before running them.
 
 For a regular installation, use the [runbook](../../RUNBOOK.md#start-and-stop)

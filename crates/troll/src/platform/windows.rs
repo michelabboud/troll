@@ -116,3 +116,29 @@ pub fn setup_ephemeral_range() -> Result<Option<RangeInclusive<u16>>, ProbeError
 pub fn proc_probe() -> SystemProbe {
     SystemProbe::new()
 }
+
+/// Confirm ownership before a manually requested HTTP probe. Windows' numeric
+/// UID compatibility value is not an authorization identity; compare actual
+/// security identifiers, and refuse when either process or owner is unreadable.
+pub fn owns_process(pid: u32) -> bool {
+    use std::process::{Command, Stdio};
+    if pid == 0 {
+        return false;
+    }
+    let script = format!(
+        "$ErrorActionPreference='Stop'; try {{ $p=Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; if($null -eq $p){{exit 1}}; $owner=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid; if($owner.ReturnValue -ne 0){{exit 1}}; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; if($owner.Sid -eq $sid){{exit 0}}; exit 1 }} catch {{ exit 1 }}"
+    );
+    Command::new("powershell.exe")
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}

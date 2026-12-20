@@ -11,6 +11,7 @@ mod lease;
 pub mod legacy;
 mod model;
 mod ops;
+mod parking;
 mod probe;
 mod store;
 mod sweep;
@@ -41,7 +42,8 @@ pub use lease::{
     lease_state, release_group, release_group_with_tag, renew, renew_group, renew_proto,
 };
 pub use model::{
-    DEFAULT_BIND, Lease, Permanent, Protocol, Registry, Role, SCHEMA_VERSION, Web, Zone,
+    DEFAULT_BIND, Lease, MAX_SCHEMA_VERSION, Permanent, Protocol, Registry, Role,
+    SAVED_SCHEMA_VERSION, SCHEMA_VERSION, Web, Zone,
 };
 pub use ops::{
     ClaimRequest, Released, claim, claim_batch, duplicate_ports, release, release_claim,
@@ -61,3 +63,8 @@ pub use zone::{
 pub fn parse_toml<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, String> {
     toml::from_str(input).map_err(|error| error.to_string())
 }
+
+pub use parking::{
+    ParkingAction, ParkingEntry, ParkingPreview, ParkingScope, ParkingTarget, SavedComponent,
+    SavedReservation, park_components, parking_preview, reactivate_components, release_components,
+};

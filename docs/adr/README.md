@@ -21,3 +21,5 @@
 | [0017](0017-console-redesign-release-order.md) | Choose the first release with the redesigned console | accepted 2026-12-05 (v0.1.0 ships the current console first); partly superseded by 0018 |
 | [0018](0018-land-the-first-redesign-tasks-before-the-release.md) | Land the first two redesign tasks before the v0.1.0 release | accepted 2026-12-05 |
 | [0019](0019-resolve-the-registry-home-once-per-transaction.md) | Resolve the registry home once per store transaction | accepted 2026-12-05; supersedes one sentence of 0001 |
+| [0020](0020-udp-protocol-support.md) | UDP protocol support | accepted 2026-12-06 |
+| [0021](0021-application-console.md) | Application console and integration boundaries | accepted 2026-12-20 |

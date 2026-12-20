@@ -147,6 +147,11 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<HistoryCommand>,
     },
+    /// Save components without reservations, then review and reclaim their ports
+    Parking {
+        #[command(subcommand)]
+        action: ParkingCommand,
+    },
     /// Manage red zones that exclude ports from new allocations
     Zone {
         #[command(subcommand)]
@@ -401,6 +406,98 @@ pub enum HistoryCommand {
     Show { id: String },
     /// Restore a removed app, claim, or lease back into the registry
     Restore { id: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ParkingScopeArg {
+    Claims,
+    All,
+}
+
+impl From<ParkingScopeArg> for troll_core::ParkingScope {
+    fn from(value: ParkingScopeArg) -> Self {
+        match value {
+            ParkingScopeArg::Claims => Self::Claims,
+            ParkingScopeArg::All => Self::All,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ParkingActionArg {
+    Park,
+    Reactivate,
+    Release,
+}
+
+impl From<ParkingActionArg> for troll_core::ParkingAction {
+    fn from(value: ParkingActionArg) -> Self {
+        match value {
+            ParkingActionArg::Park => Self::Park,
+            ParkingActionArg::Reactivate => Self::Reactivate,
+            ParkingActionArg::Release => Self::Release,
+        }
+    }
+}
+
+#[derive(Args)]
+pub struct ParkingTargetArgs {
+    pub app: String,
+    /// Permanent claims only, or claims and leases together
+    #[arg(long, value_enum, default_value = "all")]
+    pub scope: ParkingScopeArg,
+    /// Select an individual preferred port
+    #[arg(long, value_parser = value_parser!(u16).range(1..))]
+    pub port: Option<u16>,
+    /// Protocol for an individual port; application scopes include both protocols
+    #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
+    pub proto: ProtocolArg,
+    /// Select one saved component by its stable ID
+    #[arg(long)]
+    pub id: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum ParkingCommand {
+    /// List saved components; optionally restrict to one application
+    List { app: Option<String> },
+    /// Review a park, reactivation, or release without changing reservations
+    Preview {
+        #[command(flatten)]
+        target: ParkingTargetArgs,
+        #[arg(long, value_enum, default_value = "reactivate")]
+        action: ParkingActionArg,
+    },
+    /// Save components and release the exact reservations reviewed by a preview
+    Park {
+        #[command(flatten)]
+        target: ParkingTargetArgs,
+        /// Require the selection tag returned by a park preview
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        expected_tag: String,
+    },
+    /// Reclaim exactly the numbers in a saved JSON reactivation preview
+    Reactivate {
+        #[command(flatten)]
+        target: ParkingTargetArgs,
+        /// JSON receipt from `parking preview --json` or the HTTP preview
+        #[arg(long, value_name = "PATH")]
+        preview: PathBuf,
+        /// Explicitly accept changed port numbers in that preview
+        #[arg(long)]
+        confirm_replacements: bool,
+    },
+    /// Release the reviewed active reservations and saved metadata
+    Release {
+        #[command(flatten)]
+        target: ParkingTargetArgs,
+        /// Require the selection tag returned by a release preview
+        #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        expected_tag: String,
+        /// Type the exact application name
+        #[arg(long)]
+        confirm: String,
+    },
 }
 
 #[derive(Subcommand)]

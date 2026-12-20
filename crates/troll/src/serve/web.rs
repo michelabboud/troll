@@ -22,10 +22,142 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(
 ) -> Router<S> {
     Router::new()
         .route("/", get(index))
+        .route("/cli.json", get(command_reference))
         .route("/app.js", get(script))
         .route("/actions.js", get(actions))
         .route("/style.css", get(style))
+        .route(
+            "/workspace.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_bytes!("../../web/workspace.js").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/service.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_bytes!("../../web/service.js").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/docs.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_bytes!("../../web/docs.js").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/service.css",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_bytes!("../../web/service.css").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/workspace.css",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_bytes!("../../web/workspace.css").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/docs.css",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_bytes!("../../web/docs.css").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/openapi.json",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "application/json")],
+                    include_bytes!("../../web/openapi.json").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/docs",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/html")],
+                    include_bytes!("../../web/docs.html").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/hero.webp",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "image/webp")],
+                    include_bytes!("../../web/hero.webp").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/swagger-ui.css",
+            get(async || {
+                (
+                    [
+                        (header::CONTENT_TYPE, "text/css"),
+                        (header::CONTENT_ENCODING, "gzip"),
+                    ],
+                    include_bytes!("../../web/swagger/swagger-ui.css.gz").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/swagger-ui-bundle.js",
+            get(async || {
+                (
+                    [
+                        (header::CONTENT_TYPE, "text/javascript"),
+                        (header::CONTENT_ENCODING, "gzip"),
+                    ],
+                    include_bytes!("../../web/swagger/swagger-ui-bundle.js.gz").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/swagger",
+            get(async || axum::response::Redirect::temporary("/docs")),
+        )
         .with_state(Bytes::from(render_index(token.as_str(), port)))
+}
+
+// Render from the same parser as the binary so new options cannot silently
+// disappear from the terminal reference. No user input is executed.
+async fn command_reference() -> axum::Json<std::collections::BTreeMap<String, String>> {
+    use clap::CommandFactory;
+    fn collect(
+        cmd: &mut clap::Command,
+        prefix: &str,
+        output: &mut std::collections::BTreeMap<String, String>,
+    ) {
+        output.insert(prefix.to_owned(), cmd.render_long_help().to_string());
+        for sub in cmd.get_subcommands_mut().filter(|s| !s.is_hide_set()) {
+            let name = format!("{prefix} {}", sub.get_name());
+            collect(sub, &name, output);
+        }
+    }
+    let mut cli = crate::cli::Cli::command();
+    cli.build();
+    let mut help = std::collections::BTreeMap::new();
+    collect(&mut cli, "troll", &mut help);
+    axum::Json(help)
 }
 
 fn render_index(token: &str, port: u16) -> String {
@@ -158,7 +290,13 @@ mod tests {
     #[test]
     fn browser_storage_holds_only_display_preferences() {
         let mut calls = 0;
-        for (asset, source) in [("app.js", SCRIPT), ("actions.js", ACTIONS)] {
+        for (asset, source) in [
+            ("app.js", SCRIPT),
+            ("actions.js", ACTIONS),
+            ("workspace.js", include_str!("../../web/workspace.js")),
+            ("service.js", include_str!("../../web/service.js")),
+            ("docs.js", include_str!("../../web/docs.js")),
+        ] {
             let script: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
             assert!(
                 !script.contains("sessionStorage"),
@@ -201,7 +339,13 @@ mod tests {
 
     #[test]
     fn embedded_page_uses_only_local_assets_and_safe_dom_apis() {
-        for (asset, source) in [("app.js", SCRIPT), ("actions.js", ACTIONS)] {
+        for (asset, source) in [
+            ("app.js", SCRIPT),
+            ("actions.js", ACTIONS),
+            ("workspace.js", include_str!("../../web/workspace.js")),
+            ("service.js", include_str!("../../web/service.js")),
+            ("docs.js", include_str!("../../web/docs.js")),
+        ] {
             let script: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
             for forbidden in [
                 "innerHTML",
@@ -283,7 +427,7 @@ mod tests {
             );
         }
         let mut scripts = html.split("<script").skip(1);
-        for expected in ["/app.js", "/actions.js"] {
+        for expected in ["/app.js", "/actions.js", "/service.js", "/workspace.js"] {
             let script = scripts.next().expect("missing external script");
             let (attributes, rest) = script.split_once('>').unwrap();
             let (body, _) = rest.split_once("</script>").unwrap();
