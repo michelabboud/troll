@@ -1,10 +1,15 @@
 # HANDOFF.md
 
-Current console handoff: [0.4.2](docs/handoffs/2026-12-20-application-console.md).
+Current handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
-Earlier tape: `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
+Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
+`docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Release line.** `v0.4.0` released 2026-12-06 on GitHub Releases
+- **Where we are.** `v0.5.0` is released on GitHub Releases and crates.io;
+  `main` is at the 0.5.0 installer-pin commit with nothing in progress. Next is a
+  read-only check of the console milestone blockers against 0.5.0.
+
+- **Earlier release (`v0.4.0`):** released 2026-12-06 on GitHub Releases
   (5-target prebuilt binaries: Linux `x86_64`/`arm64`, macOS `arm64`/`x86_64`,
   Windows `x86_64`) and crates.io (`troll`, `troll-core`, `troll-probe`),
   shipping Schema 3 TCP + UDP port management across all three OSes and all four
