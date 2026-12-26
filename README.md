@@ -253,7 +253,7 @@ These are troll's promises:
 | 0.3.x | Cross-platform release supporting Linux, macOS (arm64 + x86_64), and Windows (x86_64) with zero-`unsafe` OS probes, `launchd` and Task Scheduler service installers, Windows `netsh` excluded port range enforcement, live 3-OS CI QA, crates.io publication (`troll`, `troll-core`, `troll-probe`), and 4-target prebuilt GitHub Release binaries. |
 | 0.4.0 | Full **TCP + UDP** port management (Schema 3) across Linux, macOS, and Windows and all four surfaces (CLI, HTTP API, MCP, Web Console), passive read-only Docker/Podman container attribution, declarative `troll.toml` (`troll sync`) & atomic `troll env --write`, Linux ARM64 (`aarch64-linux`) release builds, automated release package manifests & crates.io publishing, and local Markdown link/anchor verification. |
 | 0.5.0 | Application dashboard, background service setup, upgrades and recovery history. |
-| 0.5.2 | Source checkpoint for platform scans, safer restoration, console actions and installer checks. |
+| 0.6.0 | More reliable platform scans, lease restoration, manifest sync and installer checks. Narrow layouts, labelled likely links and retryable History reads. |
 
 ## Upgrade Troll
 

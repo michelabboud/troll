@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Troll HTTP API",
-    "version": "0.5.3",
+    "version": "0.6.0",
     "description": "External loopback HTTP API for port reservations, leases, zones and saved components. All requests require Host 127.0.0.1:<bound-port> or localhost:<bound-port> (port may be omitted at 80). Mutations additionally require exact same Origin and X-Troll-Token from private serve.token. No CORS is enabled. Bodies are JSON objects, maximum 65536 bytes; unknown and repeated fields are rejected. HTTP API Off denies all /api/v1 requests; Read-only allows GET only; Read-write permits mutations. Dashboard controls, private service observations and commands use a separate token and namespace and are excluded from this external contract. Settings are same-user controls, not an operating-system isolation boundary. HEAD and OPTIONS are unsupported. See the bundled JSON output guide for complete field semantics."
   },
   "servers": [

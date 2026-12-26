@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 — 2026-12-26
+
+This release combines the 0.5.1–0.5.3 checkpoints below. Check and
+Restore now account for operating system exclusions. Sync rejects
+conflicting declarations and protects multiline environment values.
+The console distinguishes likely links, wraps narrow views and shows
+failed History reads. No registry schema migration is required.
+
 ## 0.5.3 — 2026-12-26
 
 - Refuse new pinned sync components when the protocol’s OS exclusions
