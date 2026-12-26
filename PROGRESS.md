@@ -2,7 +2,8 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
-| Platform and console | [Reliability and browser migration](docs/plans/2026-12-26-platform-and-console.md) | Local gate passed, release qualification in progress | `checkpoint/0.5.3` |
+| Distribution | [Troll 0.6.0](https://github.com/michelabboud/troll/releases/tag/v0.6.0) at `54ba415` | [Native CI](https://github.com/michelabboud/troll/actions/runs/51961300875), [console acceptance](docs/reviews/2026-12-26-console-acceptance.md), [release workflow](https://github.com/michelabboud/troll/actions/runs/51961680832), five verified archives and three published crates | `v0.6.0` |
+| Platform and console | [Reliability and browser migration](docs/plans/2026-12-26-platform-and-console.md) | Console accepted, Windows, macOS and Linux CI passed | `checkpoint/0.5.3` |
 | Console | [Likely links](docs/adr/0023-likely-web-links.md) and narrow-screen reflow | Chromium regression coverage | `checkpoint/0.5.1` |
 | Distribution | Application console, service setup and upgrades | Published on GitHub and crates.io | `v0.5.0` |
 | Release preparation | macOS service validation and Serde patch | 0.5.0 preparation | `checkpoint/0.4.6` |

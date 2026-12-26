@@ -1,16 +1,19 @@
 # HANDOFF.md
 
-Current work resumed on 2026-12-26 under the [platform and console plan](docs/plans/2026-12-26-platform-and-console.md).
+Completed on 2026-12-26 under the [platform and console plan](docs/plans/2026-12-26-platform-and-console.md).
 
 Previous handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
 Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Where we are.** `v0.5.0` is released on GitHub Releases and crates.io;
+- **Where we are.** [v0.6.0](https://github.com/michelabboud/troll/releases/tag/v0.6.0)
+  shipped from `54ba415`. Five GitHub archives match the release checksums.
+  All three crates are published. See [qualification](PROGRESS.md).
+  Running installations were left unchanged.
   `checkpoint/0.5.1` retains detected links with a Likely label and fixes
   narrow-screen overflow. See [the decision](docs/adr/0023-likely-web-links.md).
-  The December 24 pause ended on December 26. The paperclip report remains separate.
+  The December 24 pause ended on December 26. The [scenario summary](docs/reports/2026-12-26-scenario-feedback.md) uses synthetic identifiers.
 
 - **Earlier release (`v0.4.0`):** released 2026-12-06 on GitHub Releases
   (5-target prebuilt binaries: Linux `x86_64`/`arm64`, macOS `arm64`/`x86_64`,

@@ -1,12 +1,11 @@
-# PLAN.md — the plan that is running
+# Troll plans
 
 ## [Platform reliability and console qualification](docs/plans/2026-12-26-platform-and-console.md)
 
-Running · written and authorized 2026-12-26 · updated 2026-12-26 · target 0.6.0.
+Completed 2026-12-26 · [release 0.6.0](https://github.com/michelabboud/troll/releases/tag/v0.6.0).
 The 0.5.2 reliability checkpoint reconciles historical status and records
 [post-0.1.1 console coverage](docs/plans/2026-12-26-platform-and-console.md#post-011-console-feature-coverage).
-Platform qualification, the fresh console milestone review and release reviews
-remain work in this running plan.
+The [console milestone](docs/reviews/2026-12-26-console-acceptance.md) and [native CI](https://github.com/michelabboud/troll/actions/runs/51961300875) passed.
 
 ## Console follow-up · 2026-12-26
 
@@ -25,9 +24,8 @@ The [0.5.0 release record](CHANGELOG.md#050--2026-12-20) combines checkpoints
 [PROGRESS.md](PROGRESS.md) records publication separately from native service
 and upgrade qualification. Recovery history is saved before removals, lease
 restore checks a protocol-specific listener snapshot, and sweep approval
-includes the protocol. Partial Windows listener reports and excluded-range
-restore checks remain qualification work in the running 0.6.0 plan. Publication
-does not settle the failed 2026-12-11 console milestone review.
+includes the protocol. The 0.6.0 release rejects incomplete Windows listener scans and
+protocol-specific exclusion checks during lease recovery.
 
 ## Console parity · implemented 2026-12-20
 
@@ -68,5 +66,5 @@ control. Keep dashboard actions independent of integration policy.
 |---|---|---|---|---|
 | UDP support & v0.4.0 enhancements | `docs/plans/2026-12-06-udp-and-v04-plan.md` | Schema 3 UDP protocol support across core/probe/CLI/HTTP/MCP/web, read-only container attribution, `troll.toml` sync & `env --write`, Linux ARM64, automated release pipeline, link checker, and 3-OS UDP QA | **released 2026-12-06 (`v0.4.0`)** | written 2026-12-06 · approved 2026-12-06 · released 2026-12-06 |
 | Cross-platform port (macOS & Windows) | `docs/plans/2026-12-06-cross-platform-plan.md` | Separate platform modules, make store/setup portable, add macOS & Windows probes/installers, and add 3-OS CI/release workflows | **released 2026-12-06 (`v0.3.0` / `v0.3.2` on GitHub Releases & crates.io, verified across Linux, macOS, and Windows CI + live QA)** | written 2026-12-06 · approved 2026-12-06 · released 2026-12-06 |
-| Console redesign | `docs/plans/2026-12-04-console-redesign-plan.md` | Six themes, Cards/List, Console and Apps, guarded registry actions and browser acceptance | **implemented; milestone qualification pending**. Phases 8–10 merged into `main` at 0.1.1 on 2026-12-06 after `v0.1.0` (early partial merges: ADR 0018). The [2026-12-11 milestone review](docs/reviews/2026-12-11-console-redesign-milestone.md) failed at `048373c` (`gate/0.4.0`). B3–B5 were fixed in 0.5.0; B1–B2 were addressed at `checkpoint/0.5.1` with ADR 0023 and Chromium coverage. The running 0.6.0 plan owns remaining findings and a fresh milestone review; these fixes are not a passing milestone verdict. | written 2026-12-04 · authorized 2026-12-05 · updated 2026-12-26 |
+| Console redesign | `docs/plans/2026-12-04-console-redesign-plan.md` | Six themes, Cards/List, Console and Apps, guarded registry actions and browser acceptance | **accepted 2026-12-26**. Phases 8–10 merged into `main` at 0.1.1 on 2026-12-06 after `v0.1.0` (early partial merges: ADR 0018). The [2026-12-11 milestone review](docs/reviews/2026-12-11-console-redesign-milestone.md) failed at `048373c` (`gate/0.4.0`). B3–B5 were fixed in 0.5.0; B1–B2 were addressed at `checkpoint/0.5.1` with ADR 0023 and Chromium coverage. The [fresh review and rendered checks](docs/reviews/2026-12-26-console-acceptance.md) closed the milestone. | written 2026-12-04 · authorized 2026-12-05 · updated 2026-12-26 |
 | Troll, the port manager | `docs/plans/2026-11-29-troll-plan.md` | Founding design, Linux core/CLI/HTTP/MCP, agent integration and subsequent platform phases | **Linux release done 2026-12-06 (`v0.1.0`)**. The early phase and release-gate chronology remains in [PROGRESS.md](PROGRESS.md) and the plan. macOS/Windows and UDP followed under the two plans above; the application console and managed upgrade shipped in `v0.5.0` on 2026-12-20. The original running-phase wording is historical, not the current execution state. Outstanding findings and qualification now belong to the running 0.6.0 plan; outreach tasks 4.4–4.5 retain their recorded recipient status. | written 2026-11-29 · authorized 2026-11-29 · updated 2026-12-26 |

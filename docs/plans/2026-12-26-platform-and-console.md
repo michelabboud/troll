@@ -1,9 +1,8 @@
 # Platform reliability and console qualification
 
-Dev mode: mvp. Written, authorized and updated 2026-12-26. Running; target
-0.6.0. Tasks run back to back. The 0.5.2 reliability checkpoint records
-existing behavior and outstanding qualification; it is not a release or a
-passing console milestone verdict.
+Dev mode: mvp. Written, authorized and updated 2026-12-26. Completed with v0.6.0.
+The [console review](../reviews/2026-12-26-console-acceptance.md) and
+[release checks](../../PROGRESS.md) record the evidence.
 The local operator owns reservations and history. A failed OS read must
 never turn an occupied or excluded port into an available one. CLI, MCP
 and HTTP share restore rules. Browser clients consume untrusted labels
@@ -59,9 +58,7 @@ Later application-console behavior follows
 The coordinator owns this documentation reconciliation in task 3, limited to
 `PLAN.md` and this plan. The platform and browser owners retain their task 2
 file boundaries and report through the coordinator. Task 3 integrates their
-evidence, then task 4 performs independent release qualification. The failed
-milestone remains the last recorded verdict until a fresh pinned review is
-validated and recorded; 0.5.0 publication and 0.5.1 focused checks do not replace it.
+evidence, then task 4 performs independent release qualification. The December 26 review supersedes the failed December 11 verdict.
 
 ## Platform review follow-up
 
