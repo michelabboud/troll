@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3 — 2026-12-26
+
+- Refuse new pinned sync components when the protocol’s OS exclusions
+  are unknown. Existing matching claims remain inspectable.
+- Keep Linux CLI inspection fixtures separate from host container runtimes.
+
 ## 0.5.2 — 2026-12-26
 
 - Reject incomplete socket reports during setup. Check operating system

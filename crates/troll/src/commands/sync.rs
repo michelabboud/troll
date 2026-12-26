@@ -179,14 +179,13 @@ pub(crate) fn build_sync(
         None
     };
     let claimed_by = holder();
-    let policy = &context.config.policy;
 
     let plan_result = if dry_run {
         let mut preview = context.store.load()?;
         let planned = apply_manifest(
             &mut preview,
             &manifest,
-            policy,
+            context,
             &claimed_by,
             &|proto| match probe {
                 Some(probe) => allocation_snapshot_proto(probe, proto),
@@ -203,7 +202,7 @@ pub(crate) fn build_sync(
             apply_manifest(
                 registry,
                 &manifest,
-                policy,
+                context,
                 &claimed_by,
                 &|proto| match probe {
                     Some(probe) => allocation_snapshot_proto(probe, proto),
@@ -272,11 +271,12 @@ fn validate_manifest(manifest: &Manifest) -> Result<(), CliError> {
 fn apply_manifest(
     registry: &mut Registry,
     manifest: &Manifest,
-    policy: &Policy,
+    context: &Context,
     claimed_by: &str,
     scan_listeners: &dyn Fn(Protocol) -> Result<HashSet<u16>, ProbeError>,
     dry_run: bool,
 ) -> Result<Vec<(String, SyncAction, Permanent)>, OperationError> {
+    let policy = &context.config.policy;
     let mut existing_by_component: BTreeMap<String, Permanent> = BTreeMap::new();
     for entry in &registry.permanent {
         if entry.project == manifest.app
@@ -328,6 +328,9 @@ fn apply_manifest(
             }
             continue;
         };
+        context
+            .require_exclusions(spec.proto)
+            .map_err(|error| OperationError::Probe(error.to_string()))?;
         if let Some(label) = registry.zone_for_proto(port, spec.proto) {
             return Err(Refused::InZone {
                 port,
@@ -479,6 +482,37 @@ mod tests {
     use super::*;
     use crate::{platform, test_support::TempDir};
     use troll_core::Config;
+
+    #[test]
+    fn pinned_sync_requires_only_the_new_components_protocol_exclusions() {
+        for (protocol, other) in [
+            (Protocol::Tcp, Protocol::Udp),
+            (Protocol::Udp, Protocol::Tcp),
+        ] {
+            let home = TempDir::new();
+            let config = Config::parse(home.path(), "", Some(32768..=60999)).unwrap();
+            let mut context = Context::from_config(config, platform::proc_probe(), None);
+            let file = home.path().join("troll.toml");
+            fs::write(
+                &file,
+                format!("app = 'example'\n[ports.api]\nport = 11200\nproto = '{protocol}'"),
+            )
+            .unwrap();
+            let error = ProbeError::new("fixture exclusion read failed");
+            context.exclusion_errors.push((other, error.clone()));
+            context.exclusion_errors.push((protocol, error));
+            for dry in [true, false] {
+                let failure = build_sync(&context, &file, dry, None).err().unwrap();
+                assert_eq!(failure.kind_and_code(), ("Probe", 1));
+                assert!(context.store.load().unwrap().permanent.is_empty());
+            }
+            let failed = context.exclusion_errors.pop().unwrap();
+            build_sync(&context, &file, false, None).unwrap();
+            context.exclusion_errors.push(failed);
+            let existing = build_sync(&context, &file, true, None).unwrap();
+            assert_eq!(existing.entries[0].action, SyncAction::Unchanged);
+        }
+    }
 
     #[test]
     fn preview_rejects_invalid_claims_and_explicit_drift_like_apply() {

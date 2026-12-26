@@ -111,7 +111,17 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.command().args(args).output().expect("run troll")
+        let mut command = self.command();
+        // Linux uses procfs directly. Do not let optional runtime CLIs
+        // initialize real container storage under the disposable HOME.
+        #[cfg(target_os = "linux")]
+        if args
+            .iter()
+            .any(|arg| matches!(*arg, "list" | "check" | "explain"))
+        {
+            command.env("PATH", self.dir.path().join("no-runtimes"));
+        }
+        command.args(args).output().expect("run troll")
     }
 
     fn claim(&self, port: u16) -> Output {

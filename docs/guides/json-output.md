@@ -1348,6 +1348,9 @@ to apply. Success after replacement reports `upgraded` and a `backup` path.
 components must agree with the declared protocol, pinned port and any
 specified metadata, including an inherited manifest bind. A conflict
 requires review and an explicit edit. A dry run reserves nothing.
+For a new pinned component, a failed OS exclusion lookup for its protocol
+returns `Probe` in both preview and apply. An already matching pinned
+component requires no new reservation.
 
 `troll env APP --write FILE` and `troll sync --write-env FILE` update
 component port variables in a dotenv file. Use plain assignments, optional
