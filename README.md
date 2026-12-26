@@ -12,7 +12,7 @@ The port manager that guards the bridge: nothing crosses without paying the toll
 > `troll init` configures the registry and `troll setup service` writes a user service definition
 > (systemd user unit on Linux, `launchd` LaunchAgent on macOS, Task Scheduler XML on Windows).
 > `troll import-legacy <dir>` previews legacy claims and `--apply` imports the permanent candidates in one update.
-> What comes next is in the [plan](docs/plans/2026-11-29-troll-plan.md), [cross-platform plan](docs/plans/2026-12-06-cross-platform-plan.md), and [v0.4.0 UDP plan](docs/plans/2026-12-06-udp-and-v04-plan.md).
+> See the [current work](PLAN.md) and the original [plan](docs/plans/2026-11-29-troll-plan.md), [cross-platform plan](docs/plans/2026-12-06-cross-platform-plan.md), and [v0.4.0 UDP plan](docs/plans/2026-12-06-udp-and-v04-plan.md).
 >
 > Prefer pictures? Take the [illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y) of the troll's bridge.
 
@@ -251,7 +251,9 @@ These are troll's promises:
 | 0.1.0 | Initial Linux release (`v0.1.0`). |
 | 0.2.x | Console redesign, styled human/plain CLI, 30-day history & restore, passive service/file inspection, named pools, `troll explain`, `/api/v1/snapshot`, console version badge, case-preserving red zone labels, and cross-platform refactor & QA. |
 | 0.3.x | Cross-platform release supporting Linux, macOS (arm64 + x86_64), and Windows (x86_64) with zero-`unsafe` OS probes, `launchd` and Task Scheduler service installers, Windows `netsh` excluded port range enforcement, live 3-OS CI QA, crates.io publication (`troll`, `troll-core`, `troll-probe`), and 4-target prebuilt GitHub Release binaries. |
-| 0.4.0 | Full **TCP + UDP** port management (Schema 3) across Linux, macOS, and Windows and all four surfaces (CLI, HTTP API, MCP, Web Console), passive read-only Docker/Podman container attribution, declarative `troll.toml` (`troll sync`) & atomic `troll env --write`, Linux ARM64 (`aarch64-linux`) release builds, automated release package manifests & crates.io publishing, and local Markdown link/anchor verification (current). |
+| 0.4.0 | Full **TCP + UDP** port management (Schema 3) across Linux, macOS, and Windows and all four surfaces (CLI, HTTP API, MCP, Web Console), passive read-only Docker/Podman container attribution, declarative `troll.toml` (`troll sync`) & atomic `troll env --write`, Linux ARM64 (`aarch64-linux`) release builds, automated release package manifests & crates.io publishing, and local Markdown link/anchor verification. |
+| 0.5.0 | Application dashboard, background service setup, upgrades and recovery history. |
+| 0.5.2 | Source checkpoint for platform scans, safer restoration, console actions and installer checks. |
 
 ## Upgrade Troll
 

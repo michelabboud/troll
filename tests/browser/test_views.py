@@ -25,6 +25,8 @@ from test_console import (
     CLAIM_PATH,
     LISTED_PORTS_EFFECT,
     PORTS,
+    SNAPSHOT,
+    fulfill_snapshot,
     RECORD_LISTENERS,
     UNNAMED_STATIC_CONTROLS,
     ConsoleTestCase,
@@ -33,9 +35,9 @@ from test_console import (
 )
 
 
-DRIFT = "/api/v1/drift"
-APPS = "/api/v1/apps"
-ZONES = "/api/v1/zones"
+DRIFT = "/dashboard/api/v1/drift"
+APPS = "/dashboard/api/v1/apps"
+ZONES = "/dashboard/api/v1/zones"
 DENSITY_KEY = "troll.console.density"
 POLL_INTERVAL_MS = 5_000
 START = datetime(2026, 1, 1, 11, 59, tzinfo=timezone.utc)
@@ -255,9 +257,14 @@ class SyntheticPage(ConsoleTestCase):
                 await route.abort()
                 return
             path = route.request.url.removeprefix(self.troll.origin)
-            await route.fulfill(json=self.responses[path])
+            if path == SNAPSHOT:
+                await fulfill_snapshot(route, self.responses)
+            elif path in self.responses:
+                await route.fulfill(json=self.responses[path])
+            else:
+                await route.continue_()
 
-        await page.route(f"{self.troll.origin}/api/v1/**", respond)
+        await page.route(f"{self.troll.origin}/dashboard/api/v1/**", respond)
         if density:
             await page.add_init_script(f'localStorage.setItem("{DENSITY_KEY}", "{density}")')
         if paused_clock:
@@ -479,9 +486,9 @@ class SyntheticViewTests(SyntheticPage):
             await expect(listener.locator(".entry-name")).to_have_text("node")
             await expect(listener.locator(".entry-notes")).to_have_text("Process kind · Third-party")
             await expect(listener.locator(".state")).to_have_text("Listening")
-            await expect(listener.get_by_role("button")).to_have_count(1)
-            await expect(listener.get_by_role("button")).to_have_accessible_name(
-                f"Claim unregistered port 43010 on {LOOPBACK}")
+            await expect(listener.get_by_role("button")).to_have_count(2)
+            await expect(listener.get_by_role("button", name="Inspect details for unregistered listener on port 43010", exact=True)).to_be_visible()
+            await expect(listener.get_by_role("button", name=f"Claim unregistered port 43010 on {LOOPBACK}", exact=True)).to_be_visible()
             await expect(entry(page, "unregistered-socket-502").locator(".entry-name")).to_have_text("Unknown process")
 
             zone = entry(page, "zone-row-legacy-range")
@@ -547,7 +554,7 @@ class SyntheticViewTests(SyntheticPage):
             ):
                 with self.subTest(value=await owner.get_attribute("id")):
                     await page.mouse.move(0, 0)
-                    await page.locator("main > h1").click()
+                    await page.locator("#screen-title").click()
                     await expect(node).to_have_css("text-overflow", "ellipsis")
                     self.assertTrue(await node.evaluate(clipped))
                     await owner.get_by_role("button", name=opener, exact=True).focus()
@@ -595,7 +602,7 @@ class SyntheticViewTests(SyntheticPage):
             async def unavailable(route):
                 await route.fulfill(status=503, json={"error": {"message": "Service unavailable"}})
 
-            await page.route(f"{self.troll.origin}{PORTS}", unavailable)
+            await page.route(f"{self.troll.origin}{SNAPSHOT}", unavailable)
             await page.get_by_role("button", name="Refresh now").click()
             await expect(page.locator("#registry-rows")).to_have_class(re.compile(r"\bstale\b"))
             borders = """selector => [...document.querySelectorAll(selector)].filter(node => node.offsetParent)
@@ -734,7 +741,7 @@ class SyntheticViewTests(SyntheticPage):
             await page.get_by_label("Listener", exact=True).select_option("listening")
             await page.get_by_role("button", name="List", exact=True).click()
             component = entry(page, "permanent-port-41010-127-0-0-1")
-            await expect(component).to_have_class("entry match")
+            await expect(component).to_have_class(re.compile(r"^entry(?: entry-[a-z-]+)? match$"))
             marker = component.locator(".entry-notes .match-note")
             await expect(marker).to_have_text("Matches filter")
             # The marker ends inside the notes box, before any ellipsis.
@@ -781,7 +788,7 @@ class SyntheticViewTests(SyntheticPage):
             await self.load(page, path=APPS_SCREEN)
             console_link = page.get_by_role("link", name="Console", exact=True)
             apps_link = page.get_by_role("link", name="Apps and local ports", exact=True)
-            heading = page.locator("main > h1")
+            heading = page.locator("#screen-title")
 
             async def expect_screen(name):
                 apps = name == "apps"
@@ -805,7 +812,7 @@ class SyntheticViewTests(SyntheticPage):
 
             await expect_screen("apps")
             self.assertEqual(await apps_link.get_attribute("href"), APPS_SCREEN)
-            self.assertEqual(await console_link.get_attribute("href"), "/")
+            self.assertEqual(await console_link.get_attribute("href"), "/?screen=console")
             await expect(project(page, "orchard")).to_be_visible()
             await expect(page.locator("#no-claim").get_by_role("heading", name="No claim")).to_be_visible()
 
@@ -816,7 +823,7 @@ class SyntheticViewTests(SyntheticPage):
             await console_link.focus()
             await page.keyboard.press("Enter")
             await expect_screen("console")
-            self.assertEqual(page.url, self.troll.origin + "/")
+            self.assertEqual(page.url, self.troll.origin + "/?screen=console")
             await expect(console_link).to_be_focused()
             await page.keyboard.press("Tab")
             await expect(apps_link).to_be_focused()
@@ -827,7 +834,7 @@ class SyntheticViewTests(SyntheticPage):
 
             await page.go_back()
             await expect_screen("console")
-            self.assertEqual(page.url, self.troll.origin + "/")
+            self.assertEqual(page.url, self.troll.origin + "/?screen=console")
             await page.go_back()
             await expect_screen("apps")
             self.assertEqual(page.url, self.troll.origin + APPS_SCREEN)
@@ -852,7 +859,7 @@ class SyntheticViewTests(SyntheticPage):
             await page.get_by_role("button", name="Release app beacon", exact=True).focus()
             await page.go_back()
             await expect_screen("console")
-            await expect(page.locator("main")).to_be_focused()
+            await expect(page.locator("#console")).to_be_focused()
 
         with self.subTest(deep_link="project fragment"):
             async with self.console_page() as page:
@@ -864,7 +871,7 @@ class SyntheticViewTests(SyntheticPage):
         with self.subTest(deep_link="unknown screen"):
             async with self.console_page() as page:
                 await self.load(page, path="/?screen=other#nothing-here")
-                await expect(page.locator("main > h1")).to_have_text("Port registry")
+                await expect(page.locator("#screen-title")).to_have_text("Port registry")
                 await expect(page.locator("#apps-screen")).to_be_hidden()
 
     async def test_apps_project_with_claims_and_leases_scopes_release_app(self):
@@ -918,8 +925,7 @@ class SyntheticViewTests(SyntheticPage):
 
             listener = entry(page, "unregistered-socket-501")
             await expect(page.locator("#no-claim-rows").locator('[id="unregistered-socket-501"]')).to_be_visible()
-            await expect(listener.get_by_role("button")).to_have_accessible_name(
-                f"Claim unregistered port 43010 on {LOOPBACK}")
+            await expect(listener.get_by_role("button", name=f"Claim unregistered port 43010 on {LOOPBACK}", exact=True)).to_be_visible()
             self.assertEqual(writes, [])
 
     async def test_apps_group_filter_keeps_context_and_marks_matches(self):
@@ -931,10 +937,10 @@ class SyntheticViewTests(SyntheticPage):
             orchard = project(page, "orchard")
             await expect(orchard.locator(".entry")).to_have_count(3)
             web = entry(page, "permanent-port-41010-127-0-0-1")
-            await expect(web).to_have_class("entry match")
+            await expect(web).to_have_class(re.compile(r"^entry(?: entry-[a-z-]+)? match$"))
             await expect(web.locator(".match-note")).to_have_text("Matches filter")
             for context in ("permanent-port-41011-127-0-0-1", "permanent-port-41012-__1"):
-                await expect(entry(page, context)).to_have_class("entry")
+                await expect(entry(page, context)).to_have_class(re.compile(r"^entry(?: entry-[a-z-]+)?$"))
                 await expect(entry(page, context).locator(".match-note")).to_have_count(0)
             beacon = project(page, "beacon")
             await expect(beacon.locator(".entry")).to_have_count(3)
@@ -948,7 +954,7 @@ class SyntheticViewTests(SyntheticPage):
             await expect(atlas.locator(".entry")).to_have_count(9)
             await expect(atlas.locator(".entry.match")).to_have_count(9)
             await expect(beacon.locator(".entry.match")).to_have_count(2)
-            await expect(entry(page, "permanent-port-41020-127-0-0-1")).to_have_class("entry")
+            await expect(entry(page, "permanent-port-41020-127-0-0-1")).to_have_class(re.compile(r"^entry(?: entry-[a-z-]+)?$"))
 
             await page.get_by_role("button", name="Zone conflicts").click()
             await expect(page.locator("#project-rows .panel.empty")).to_have_text("No matching entries.")
@@ -969,18 +975,18 @@ class SyntheticViewTests(SyntheticPage):
                 zone = entry(page, "zone-row-legacy-range")
                 await zone.get_by_role("link", name="Port 41011 · orchard claim").click()
                 await expect(entry(page, "permanent-port-41011-127-0-0-1")).to_be_focused()
-                self.assertEqual(page.url, self.troll.origin + "/")
+                self.assertEqual(page.url, self.troll.origin + "/?screen=console")
 
             with self.subTest(jump="stack, Console to Apps"):
                 link = page.get_by_role("link", name="Show in Apps: stack beacon-preview", exact=True)
                 self.assertEqual(await link.get_attribute("href"), APPS_SCREEN + "#stack-group-beacon-preview")
                 await link.click()
-                await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
+                await expect(page.locator("#screen-title")).to_have_text("Apps and local ports")
                 heading = project(page, "beacon").locator('[id="stack-group-beacon-preview"]')
                 await expect(heading).to_be_focused()
                 self.assertEqual(page.url, self.troll.origin + APPS_SCREEN + "#stack-group-beacon-preview")
                 await page.go_back()
-                await expect(page.locator("main > h1")).to_have_text("Port registry")
+                await expect(page.locator("#screen-title")).to_have_text("Port registry")
 
             with self.subTest(jump="project, Console to Apps"):
                 await page.get_by_role("link", name="Show in Apps: orchard", exact=True).click()
@@ -992,12 +998,12 @@ class SyntheticViewTests(SyntheticPage):
                 await page.get_by_label("Listener", exact=True).select_option("unknown")
                 await expect(project(page, "beacon")).to_have_count(0)
                 link = entry(page, "permanent-port-41011-127-0-0-1").get_by_role("link", name="legacy-range", exact=True)
-                self.assertEqual(await link.get_attribute("href"), "/#zone-row-legacy-range")
+                self.assertEqual(await link.get_attribute("href"), "/?screen=console#zone-row-legacy-range")
                 await link.click()
-                await expect(page.locator("main > h1")).to_have_text("Port registry")
+                await expect(page.locator("#screen-title")).to_have_text("Port registry")
                 await expect(entry(page, "zone-row-legacy-range")).to_be_focused()
                 await expect(page.get_by_label("Listener", exact=True)).to_have_value("all")
-                self.assertEqual(page.url, self.troll.origin + "/#zone-row-legacy-range")
+                self.assertEqual(page.url, self.troll.origin + "/?screen=console#zone-row-legacy-range")
             # Jumps navigate and focus only: no read and no write.
             self.assertEqual(requests, [])
             self.assertEqual(writes, [])
@@ -1049,7 +1055,7 @@ class SyntheticViewTests(SyntheticPage):
             await page.get_by_role("link", name="Show in Apps: stack beacon-preview", exact=True).click()
             await expect(project(page, "beacon").locator('[id="stack-group-beacon-preview"]')).to_be_focused()
             await page.get_by_role("link", name="Console", exact=True).click()
-            await expect(page.locator("main > h1")).to_have_text("Port registry")
+            await expect(page.locator("#screen-title")).to_have_text("Port registry")
             # The stack is released elsewhere; the history entry still names it.
             ports = self.responses[PORTS]
             ports["leases"] = [row for row in ports["leases"] if row.get("group") != "beacon-preview"]
@@ -1059,7 +1065,7 @@ class SyntheticViewTests(SyntheticPage):
             edit = page.get_by_role("button", name="Edit lease on port 42012", exact=True)
             await edit.focus()
             await page.go_back()
-            await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
+            await expect(page.locator("#screen-title")).to_have_text("Apps and local ports")
             self.assertTrue(page.url.endswith("#stack-group-beacon-preview"))
             await expect(page.locator('[id="stack-group-beacon-preview"]')).to_have_count(0)
             await expect(listener).to_have_value("silent")
@@ -1093,7 +1099,7 @@ class SyntheticViewTests(SyntheticPage):
             self.assertTrue(await page.evaluate(replaced))
 
         async with self.console_page() as page:
-            await self.load(page, path="/#app-group-orchard")
+            await self.load(page, path="/?screen=console#app-group-orchard")
             heading = page.locator("#app-groups").locator('[id="app-group-orchard"]')
             await expect(heading).to_be_focused()
             await page.evaluate(remember)
@@ -1105,7 +1111,7 @@ class SyntheticViewTests(SyntheticPage):
         server_members(self.responses)
         async with self.console_page() as page:
             await self.load(page)
-            heading = page.locator("main > h1")
+            heading = page.locator("#screen-title")
             apps_link = page.get_by_role("link", name="Apps and local ports", exact=True)
             await apps_link.click()
             await expect(heading).to_have_text("Apps and local ports")
@@ -1119,7 +1125,7 @@ class SyntheticViewTests(SyntheticPage):
                     await expect(control).to_be_focused()
                     await page.go_forward()
                     await expect(heading).to_have_text("Apps and local ports")
-                    await expect(page.locator("main")).to_be_focused()
+                    await expect(page.locator("#console")).to_be_focused()
 
     async def test_app_wide_actions_keep_focus_across_back_and_forward(self):
         server_members(self.responses)
@@ -1127,7 +1133,7 @@ class SyntheticViewTests(SyntheticPage):
             with self.subTest(action=name):
                 async with self.console_page() as page:
                     await self.load(page)
-                    heading = page.locator("main > h1")
+                    heading = page.locator("#screen-title")
                     await page.get_by_role("link", name="Apps and local ports", exact=True).click()
                     await expect(heading).to_have_text("Apps and local ports")
                     action = page.get_by_role("button", name=name, exact=True)
@@ -1143,11 +1149,11 @@ class SyntheticViewTests(SyntheticPage):
         server_members(self.responses)
         async with self.console_page() as page:
             writes = mutations_from(page)
-            await self.load(page, path="/#zone-row-legacy-range")
+            await self.load(page, path="/?screen=console#zone-row-legacy-range")
             zone = entry(page, "zone-row-legacy-range")
             await expect(zone).to_be_focused()
             await page.get_by_role("link", name="Apps and local ports", exact=True).click()
-            heading = page.locator("main > h1")
+            heading = page.locator("#screen-title")
             await expect(heading).to_have_text("Apps and local ports")
 
             # Back under an open draft keeps the screen and the draft until close.
@@ -1158,7 +1164,7 @@ class SyntheticViewTests(SyntheticPage):
             service = dialog.get_by_label("Service description", exact=True)
             await service.fill("Draft kept across Back")
             await page.go_back()
-            self.assertTrue(page.url.endswith("/#zone-row-legacy-range"))
+            self.assertTrue(page.url.endswith("/?screen=console#zone-row-legacy-range"))
             await expect(dialog).to_be_visible()
             await expect(heading).to_have_text("Apps and local ports")
             await expect(project(page, "beacon")).to_be_visible()
@@ -1184,7 +1190,7 @@ class SyntheticViewTests(SyntheticPage):
             await project(page, "beacon").get_by_role("button", name="Edit beacon on port 41020", exact=True).click()
             await expect(dialog).to_be_visible()
             await page.go_back()
-            self.assertEqual(page.url, self.troll.origin + "/")
+            self.assertEqual(page.url, self.troll.origin + "/?screen=console")
             await expect(heading).to_have_text("Apps and local ports")
             await dialog.get_by_role("button", name="Cancel").click()
             await expect(heading).to_have_text("Port registry")
@@ -1198,7 +1204,7 @@ class SyntheticViewTests(SyntheticPage):
             await expect(heading).to_have_text("Apps and local ports")
             await dialog.get_by_role("button", name="Cancel").click()
             await expect(heading).to_have_text("Port registry")
-            await expect(page.locator("main")).to_be_focused()
+            await expect(page.locator("#console")).to_be_focused()
             self.assertEqual(writes, [])
 
     async def test_apps_keeps_rows_that_arrive_between_reads(self):
@@ -1325,6 +1331,46 @@ class LiveViewTests(ConsoleTestCase):
                 "No single claims. Claim a port to register it.")
 
 
+    async def test_history_deep_link_restores_a_released_claim(self):
+        history_path = "/dashboard/api/v1/history"
+        async with self.console_page() as page:
+            writes = mutations_from(page)
+            await self.load_console(page)
+            dialog = await self.open_release(page)
+            await dialog.get_by_role("button", name="Confirm removal").click()
+            await expect(dialog).to_be_hidden()
+            self.assertEqual(self.registered_services(), [])
+
+            await page.get_by_role("link", name="History (30d)", exact=True).click()
+            await expect(page.locator("#screen-title")).to_have_text("Removal history")
+            await expect(page).to_have_title("History · Troll console")
+            await expect(page.locator("#history-screen")).to_be_visible()
+            await expect(page.locator("#console-screen")).to_be_hidden()
+            status, history = self.http(history_path)
+            self.assertEqual(status, 200)
+            removed, = (item for item in history["entries"] if item["project"] == CLAIM_PROJECT)
+            row = page.locator(f"#history-row-{removed['id']}")
+            await expect(row).to_contain_text(str(CLAIM_PORT))
+            await expect(row).to_contain_text("30d left to restore")
+
+            # A reload proves history works as a direct screen address.
+            await page.reload()
+            await expect(row).to_be_visible()
+            await row.get_by_role("button", name=f"Restore {CLAIM_PROJECT} ({removed['id']})", exact=True).click()
+            await expect(dialog).to_have_accessible_name(f"Restore {CLAIM_PROJECT}")
+            await expect(dialog.locator("#dialog-scope")).to_contain_text(str(CLAIM_PORT))
+            async with page.expect_response(lambda response:
+                    response.request.method == "POST" and response.url.endswith("/restore")) as sent:
+                await dialog.get_by_role("button", name="Restore", exact=True).click()
+            self.assertEqual((await sent.value).status, 200)
+            await expect(page.locator("#action-result")).to_contain_text(f"Restored {CLAIM_PROJECT} (1 port).")
+            await expect(row).to_have_count(0)
+            self.assertEqual(len(self.registered_services()), 1)
+            self.assertEqual(writes, [("DELETE", CLAIM_PATH), ("POST", f"{history_path}/{removed['id']}/restore")])
+            await page.get_by_role("link", name="Console", exact=True).click()
+            await expect(page.get_by_role("button", name=f"Release {CLAIM_PROJECT} on port {CLAIM_PORT}")).to_be_visible()
+
+
 
 class LiveAppsTests(ConsoleTestCase):
     def setUp(self):
@@ -1385,7 +1431,7 @@ class LiveAppsTests(ConsoleTestCase):
             await expect(group.locator(".entry")).to_have_count(1)
             await expect(group.get_by_role("group", name="Claims", exact=True)).to_have_count(0)
             await expect(group.get_by_role("button", name=re.compile(r"^(Release app|Add components)"))).to_have_count(0)
-            await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
+            await expect(page.locator("#screen-title")).to_have_text("Apps and local ports")
 
 
 # ---------------------------------------------------------------------------
@@ -1490,7 +1536,7 @@ class SearchTests(SyntheticPage):
             orchard = project(page, "orchard")
             await expect(orchard.locator(".entry")).to_have_count(3)
             await expect(orchard.locator(".entry.match")).to_have_count(1)
-            await expect(entry(page, "permanent-port-41010-127-0-0-1")).to_have_class("entry match")
+            await expect(entry(page, "permanent-port-41010-127-0-0-1")).to_have_class(re.compile(r"^entry(?: entry-[a-z-]+)? match$"))
             await expect(page.locator("#project-rows section.project")).to_have_count(1)
             await expect(search).to_have_value("orchard-web")
 
@@ -1652,18 +1698,22 @@ class SearchTests(SyntheticPage):
 
         async def respond(route):
             path = route.request.url.removeprefix(self.troll.origin)
-            if path == PORTS and not gate.is_set():
+            if path == SNAPSHOT and not gate.is_set():
                 await gate.wait()
-            if path == PORTS and failing:
+            if path == SNAPSHOT and failing:
                 await route.fulfill(status=503, json={"error": {"message": "Service unavailable"}})
-            else:
+            elif path == SNAPSHOT:
+                await fulfill_snapshot(route, self.responses)
+            elif path in self.responses:
                 await route.fulfill(json=self.responses[path])
+            else:
+                await route.continue_()
 
         async with self.console_page() as page:
-            await page.route(f"{self.troll.origin}/api/v1/**", respond)
+            await page.route(f"{self.troll.origin}/dashboard/api/v1/**", respond)
             await page.clock.install(time=START)
             await page.clock.pause_at(NOW)
-            await page.goto(self.troll.origin)
+            await page.goto(self.troll.origin + "/?screen=console")
             # Loading: the page says so, shows no count, and takes the search.
             await expect(page.locator("#loading-status")).to_be_visible()
             await expect(page.locator("#match-summary")).to_have_text("")
@@ -2096,7 +2146,7 @@ class PresentationTests(SyntheticPage):
                         await expect(page.locator("#project-rows")).to_be_visible()
                     await page.get_by_role("button", name=layout, exact=True).click()
                     # Start at the skip link, the first stop, and go round once.
-                    await page.evaluate("() => { window.visited = new WeakSet(); document.querySelector('.skip').focus(); }")
+                    await page.evaluate("() => { window.visited = new WeakSet(); document.querySelector('#advanced .skip').focus(); }")
                     # Keys, not the click that chose the layout, decide that focus shows.
                     await page.keyboard.press("Tab")
                     await page.keyboard.press("Shift+Tab")
@@ -2468,7 +2518,7 @@ class DenseTests(ConsoleTestCase):
     async def test_no_two_write_buttons_share_a_name_on_the_dense_registry(self):
         async with self.console_page() as page:
             await open_scale_console(page, self.troll, self.expected)
-            ports = (await page.evaluate("async () => (await fetch('/api/v1/ports')).json()"))
+            ports = (await page.evaluate("async () => (await fetch('/dashboard/api/v1/ports', {headers: {'X-Troll-Token': token}})).json()"))
             rows = ports["apps"] + ports["services"] + ports["leases"] + ports["unregistered"]
             ports_seen = [row["port"] for row in rows]
             # The dense registry shares ports only between unclaimed sockets, whose Claim names
@@ -2548,7 +2598,7 @@ class DenseTests(ConsoleTestCase):
 
     async def show_screen(self, page, screen):
         await page.get_by_role("link", name=screen, exact=True).click()
-        await expect(page.locator("main > h1")).to_have_text("Port registry" if screen == "Console" else screen)
+        await expect(page.locator("#screen-title")).to_have_text("Port registry" if screen == "Console" else screen)
 
     async def check_narrow_list_rows(self, page):
         """The narrow-screen List rule: rows grow to show whole values and do not overlap."""

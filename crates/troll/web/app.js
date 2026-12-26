@@ -88,6 +88,7 @@ const localTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 
 let snapshot = null;
 let historySnapshot = null;
+let historyError = "";
 let historyRequest = null;
 let refreshRequest = null;
 let stale = false;
@@ -219,7 +220,7 @@ function renderAccess() {
   setText(byId("rejected-token-message"), active ? "" : (tokenRejected ?? ""));
   byId("dialog-access").hidden = canWrite();
   for (const node of document.querySelectorAll("[data-write]")) {
-    node.disabled = !canWrite() || !snapshot;
+    node.disabled = !canWrite() || !snapshot || Boolean(node.dataset.historyRestore && historyError);
   }
   updateDialogControls();
 }
@@ -298,12 +299,18 @@ async function loadHistory() {
   historyRequest = requestJson(HISTORY_URL)
     .then(data => {
       historySnapshot = data;
-      if (screen === "history") renderRegistry();
+      historyError = "";
       return data;
     })
-    .catch(() => null)
+    .catch(error => {
+      historyError = `Could not load removal history. ${error.message}` +
+        (historySnapshot ? " Showing stale history from the last successful read. Restore is unavailable until history refreshes." : " Retry to load history.");
+      return null;
+    })
     .finally(() => {
       historyRequest = null;
+      if (screen === "history") renderRegistry();
+      updateOpenScope();
     });
   return historyRequest;
 }
@@ -313,7 +320,8 @@ function rowProtocol(row) {
 }
 
 function portDisplay(row) {
-  return rowProtocol(row) === "udp" ? `${row.port}/udp` : String(row.port);
+  const protocol = rowProtocol(row);
+  return protocol === "udp" || snapshot?.protocolPairs.has(row.port) ? `${row.port}/${protocol}` : String(row.port);
 }
 
 function rowKey(tier, row) {
@@ -424,8 +432,15 @@ function registrySnapshot(ports, drift, apps, zones) {
     portCounts.set(row.port, (portCounts.get(row.port) ?? 0) + 1);
   }
   const sharedPorts = new Set([...portCounts].filter(([, count]) => count > 1).map(([port]) => port));
+  const protocolPairs = new Set();
+  const protocolsByPort = new Map();
+  for (const row of [...permanent, ...ports.leases, ...ports.unregistered]) {
+    const protocol = rowProtocol(row);
+    if (protocolsByPort.has(row.port) && protocolsByPort.get(row.port) !== protocol) protocolPairs.add(row.port);
+    protocolsByPort.set(row.port, protocol);
+  }
   return {
-    ports, drift, zones: zones.zones, permanent, projects, appGroups, appDetails, singles, stacks, sharedPorts,
+    ports, drift, zones: zones.zones, permanent, projects, appGroups, appDetails, singles, stacks, sharedPorts, protocolPairs,
     ...conflicts,
   };
 }
@@ -551,17 +566,24 @@ function renderRegistry(now = Date.now()) {
     setText(count, snapshot ? String(snapshot.drift.counts[key]) : "—");
     const ink = DRIFT_INK[key];
     if (ink) count.classList.toggle(ink, Boolean(snapshot && snapshot.drift.counts[key] > 0));
-    node.disabled = !snapshot;
+    node.disabled = !snapshot || screen === "history";
   }
+  kindSelect.disabled = screen === "history";
+  listenerSelect.disabled = screen === "history";
   renderSummary(now);
-  if (!snapshot || window.TrollWorkspace) return;
+  if (window.TrollWorkspace) return;
+  if (!snapshot) {
+    if (screen === "history") renderHistory({ now });
+    renderAccess();
+    return;
+  }
 
   const focused = captureRowFocus(document.activeElement);
   const match = matchingRows(now);
   if (screen === "apps") renderApps(match);
   else if (screen === "history") renderHistory(match);
   else renderConsole(match);
-  renderMatchSummary(match);
+  if (screen !== "history") renderMatchSummary(match);
 
   renderAccess();
   if (!active) restoreFocus(focused);
@@ -659,21 +681,29 @@ const HISTORY_REASONS = new Map([
 function renderHistory(match) {
   for (const id of [...CONSOLE_PANELS, ...APPS_PANELS]) byId(id).replaceChildren();
   const terms = searchTerms();
+  const protocol = protocolSelect.value;
+  const filtered = terms.length > 0 || protocol !== "all";
   const items = (historySnapshot?.entries ?? []).filter(item => {
-    if (!terms.length) return true;
-    const ports = [...(item.permanent ?? []), ...(item.lease ?? [])].map(r => String(r.port));
-    const fields = [item.id, item.project, item.kind, item.reason, ...ports].map(v => String(v).toLowerCase());
+    const allocations = [...(item.permanent ?? []), ...(item.lease ?? [])];
+    if (protocol !== "all" && !allocations.some(row => rowProtocol(row) === protocol)) return false;
+    const fields = [item.id, item.project, item.kind, item.reason,
+      ...allocations.flatMap(row => [row.port, rowProtocol(row), row.component, row.service, row.purpose])]
+      .filter(value => value !== undefined).map(value => String(value).toLowerCase());
     return terms.every(term => fields.some(field => field.includes(term)));
   }).map(item => historyEntry(item, match.now));
-  const empty = historySnapshot ? "No removed apps or ports in the last 30 days." : "Loading removal history…";
-  panels("history-rows", items.length ? [entryList(items)] : [], { filtered: terms.length > 0 }, empty);
+  byId("history-error").hidden = !historyError;
+  setText(byId("history-error-message"), historyError);
+  const empty = historySnapshot ? "No removed apps or ports in the last 30 days." :
+    historyError ? "Removal history unavailable." : "Loading removal history…";
+  panels("history-rows", items.length ? [entryList(items)] : [], { filtered }, empty);
+  setText(byId("match-summary"), filtered ? `${items.length} history ${items.length === 1 ? "entry" : "entries"} matched` : "");
 }
 
 function historyEntry(item, now) {
   const id = `history-row-${item.id}`;
   const allocations = [...(item.permanent ?? []), ...(item.lease ?? [])];
-  const portSummary = allocations.map(a => a.component ? `${a.port} (${a.component})` : String(a.port)).join(", ");
-  const firstPort = allocations[0]?.port ?? "—";
+  const portSummary = allocations.map(a => `${a.port}/${rowProtocol(a)}${a.component ? ` (${a.component})` : ""}`).join(", ");
+  const firstPort = allocations.length ? `${allocations[0].port}/${rowProtocol(allocations[0])}` : "—";
   const kindLabel = HISTORY_KINDS.get(item.kind) ?? item.kind;
   const reasonLabel = HISTORY_REASONS.get(item.reason) ?? item.reason;
   const daysLeft = Math.max(0, Math.ceil((instant(item.expires_at) - now) / (DURATION_UNITS.get("d") * 1_000)));
@@ -690,6 +720,7 @@ function historyEntry(item, now) {
     writeButton("Restore", `Restore ${item.project} (${item.id})`, `restore-${id}`, openHistoryRestore, item,
       { icon: "restore", primary: true }),
   ];
+  actions[0].dataset.historyRestore = "true";
   return entry(id, {
     label: `History ${item.project} ${item.id}`,
     port: [element("span", allocations.length > 1 ? `${allocations.length} ports` : String(firstPort), "chip port"),
@@ -956,7 +987,7 @@ function onPort(row) {
 function portBlock(row) {
   return [
     element("span", row.port, "chip port"),
-    ...(rowProtocol(row) === "udp" ? [pill("UDP", "quiet")] : []),
+    ...(rowProtocol(row) === "udp" || snapshot.protocolPairs.has(row.port) ? [pill(rowProtocol(row).toUpperCase(), "quiet")] : []),
     element("code", row.bind, "bind"),
   ];
 }
@@ -995,8 +1026,8 @@ function serviceBadge(row) {
   const glyph = SERVICE_ICONS.get(info.category);
   const categoryLabel = SERVICE_CATEGORY_LABELS.get(info.category);
   const text = info.name && categoryLabel && info.name.toLowerCase() !== categoryLabel.toLowerCase()
-    ? `${categoryLabel} · ${info.name}`
-    : (info.name || categoryLabel);
+    ? [categoryLabel, " · ", isolatedText(info.name)]
+    : (info.name ? [isolatedText(info.name)] : categoryLabel);
   if (!text) return null;
   const content = glyph ? [icon(glyph), element("span", text)] : [element("span", text)];
   const cls = info.is_web ? "service-badge service-web" : "service-badge";
@@ -1009,8 +1040,8 @@ function entryStateClass(tier, row, now) {
   if (zones.length) return "entry-danger";
   if (tier === "lease") {
     if (row.state === "reclaimable") return "entry-danger";
-    const { seconds, settled, warm } = leaseTiming(row, now);
-    if (row.state === "overdue" || warm || (!settled && seconds > 0 && seconds <= EXPIRING_WINDOW_SECONDS)) {
+    const { warm } = leaseTiming(row, now);
+    if (row.state === "overdue" || warm) {
       return "entry-warning";
     }
   }
@@ -1119,7 +1150,7 @@ function ownerNotes(listeners) {
     }
   }
   const nodes = [...containers.values()].map(c =>
-    note(["Container ", isolatedText(c.name), c.image ? ` · ${c.image}` : ""]));
+    note(["Container ", isolatedText(c.name), ...(c.image ? [" · ", isolatedText(c.image)] : [])]));
   nodes.push(...[...owners].map(([pid, name]) => note([isolatedText(name || "Unknown process"), ` · PID ${pid}`])));
   return nodes;
 }
@@ -1295,7 +1326,7 @@ function listenerEntry(row) {
     infoButton("unregistered", row, `unregistered listener ${onPort(row)}`, id),
   );
   if (row.kind !== "system") actions.push(
-    writeButton("Claim", `Claim unregistered port ${row.port} on ${row.bind}`,
+    writeButton("Claim", `Claim unregistered port ${portDisplay(row)} on ${row.bind}`,
       `claim-${id}`, openClaimCreate, row, { icon: "claim", primary: true }),
   );
   return entry(id, {
@@ -1415,7 +1446,7 @@ function zoneEntry(zone) {
     for (const { tier, row: allocation } of conflicts) {
       const type = tier === "permanent" ? "claim" : "lease";
       const item = element("li");
-      const label = [`Port ${allocation.port}${bindNote(allocation)} · `, isolatedText(allocation.project), ` ${type}`];
+      const label = [`Port ${portDisplay(allocation)}${bindNote(allocation)} · `, isolatedText(allocation.project), ` ${type}`];
       item.append(jumpLink(label, rowId(tier, allocation), id, undefined, "console"));
       list.append(item);
     }

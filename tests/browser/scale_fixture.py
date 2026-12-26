@@ -27,8 +27,8 @@ the same pass that runs the CLI, so it cannot drift from what was seeded:
 
 The CLI cannot create an unknown listener status, and the host's real sockets
 would make the unregistered section differ on every machine. So the listener
-half of `/api/v1/ports` and `/api/v1/drift` is a controlled overlay: Playwright
-routes fetch the real response and replace only the listener status, the
+half of the dashboard snapshot's ports and drift objects is a controlled
+overlay: Playwright routes fetch the real response and replace only the listener status, the
 listeners, the unregistered sockets and the two drift lists that depend on
 them. Registry rows, tags, zones, apps and lease timing stay as the service
 reports them. Lease ports are chosen by troll's allocator and are read back
@@ -48,13 +48,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from fixture import CLAIM_PORT, CLAIM_PROJECT, CLAIM_SERVICE, LOOPBACK, WAIT_SECONDS, running_troll
+from test_console import SNAPSHOT
 
 
 SMALL = "small"
 DENSE = "dense"
-PORTS = "/api/v1/ports"
-DRIFT = "/api/v1/drift"
-ZONES = "/api/v1/zones"
+PORTS = "/dashboard/api/v1/ports"
+DRIFT = "/dashboard/api/v1/drift"
+ZONES = "/dashboard/api/v1/zones"
 
 APP_PORT_BASE = 48100  # app i, component j: base + 10 * i + j
 LEGACY_PORT_BASE = 48300
@@ -378,7 +379,7 @@ def running_scale_troll(case: str):
 
 
 def overlay_ports(data: dict, view: dict) -> dict:
-    """Return a copy of a `/api/v1/ports` reply with the controlled listener view applied."""
+    """Return a copy of a `/dashboard/api/v1/ports` reply with the controlled listener view applied."""
     data = json.loads(json.dumps(data))
     for tier in ("apps", "services", "leases"):
         for row in data[tier]:
@@ -392,7 +393,7 @@ def overlay_ports(data: dict, view: dict) -> dict:
 
 
 def overlay_drift(data: dict, ports: dict, view: dict) -> dict:
-    """Return a copy of a `/api/v1/drift` reply consistent with the overlaid `ports` reply."""
+    """Return a copy of a `/dashboard/api/v1/drift` reply consistent with the overlaid `ports` reply."""
     data = json.loads(json.dumps(data))
     silent = []
     for tier, rows in (("permanent", ports["apps"] + ports["services"]), ("lease", ports["leases"])):
@@ -408,7 +409,7 @@ def overlay_drift(data: dict, ports: dict, view: dict) -> dict:
 
 
 async def apply_listener_view(page, troll, expected: dict) -> None:
-    """Route the page's ports and drift reads through the controlled listener view."""
+    """Apply the controlled listener view to the page's atomic registry snapshot."""
     view = expected["listener_view"]
 
     async def fail(route, message):
@@ -421,16 +422,17 @@ async def apply_listener_view(page, troll, expected: dict) -> None:
             return await fail(route, f"scale fixture does not know registry row {missing}")
         await route.fulfill(json=data)
 
-    async def drift(route):
+    async def snapshot(route):
         try:
-            real_ports = overlay_ports(await (await route.fetch(url=troll.origin + PORTS)).json(), view)
-            data = overlay_drift(await (await route.fetch()).json(), real_ports, view)
+            data = await (await route.fetch()).json()
+            data["ports"] = overlay_ports(data["ports"], view)
+            data["drift"] = overlay_drift(data["drift"], data["ports"], view)
         except KeyError as missing:
             return await fail(route, f"scale fixture does not know registry row {missing}")
         await route.fulfill(json=data)
 
     await page.route(troll.origin + PORTS, ports)
-    await page.route(troll.origin + DRIFT, drift)
+    await page.route(troll.origin + SNAPSHOT, snapshot)
 
 
 async def open_scale_console(page, troll, expected: dict, *, pause: bool = True) -> None:
@@ -440,7 +442,7 @@ async def open_scale_console(page, troll, expected: dict, *, pause: bool = True)
     races a re-render.
     """
     await apply_listener_view(page, troll, expected)
-    reply = await page.goto(troll.origin)
+    reply = await page.goto(troll.origin + "/?screen=console")
     if reply.status != 200:
         raise RuntimeError(f"console returned status {reply.status}")
     await page.locator("#loading-status").wait_for(state="hidden")

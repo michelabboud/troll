@@ -72,7 +72,12 @@ pub(crate) fn build_history_restore(
 ) -> Result<HistoryRestoreOutput, CliError> {
     context.ensure_registry_home()?;
     let (record, restored) = troll_core::restore_history(
-        &|protocol| context.probe()?.listening_ports_proto(protocol),
+        &|protocol| {
+            context
+                .require_ephemeral_range()
+                .map_err(|error| troll_core::ProbeError::new(error.to_string()))?;
+            context.probe()?.listening_ports_proto(protocol)
+        },
         &context.store,
         &context.config.policy,
         &SystemClock,
@@ -299,4 +304,112 @@ fn write_restore(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use troll_core::{
+        ClaimRequest, Config, LeaseRequest, ListenerCheck, ProbeError, Protocol, Role, claim,
+        lease, release_proto,
+    };
+
+    use crate::{platform, test_support::TempDir};
+
+    use super::*;
+
+    struct Quiet;
+    impl ListenerCheck for Quiet {
+        fn is_listening(&self, _port: u16) -> Result<bool, ProbeError> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn failed_os_range_read_blocks_lease_restore_and_preserves_recovery_bytes() {
+        for protocol in [Protocol::Tcp, Protocol::Udp] {
+            let home = TempDir::new();
+            let config = Config::parse(home.path(), "", None).unwrap();
+            let context = Context::from_config(
+                config,
+                platform::proc_probe(),
+                Some(ProbeError::new("fixture OS exclusions unavailable")),
+            );
+            let allocated = lease(
+                &context.store,
+                &context.config.policy,
+                &Quiet,
+                &SystemClock,
+                LeaseRequest {
+                    protocol,
+                    project: "restore-app".into(),
+                    purpose: "preview".into(),
+                    holder: "tester".into(),
+                    holder_pid: None,
+                    duration: None,
+                    bind: None,
+                },
+            )
+            .unwrap();
+            release_proto(
+                &context.store,
+                allocated.port,
+                protocol,
+                Some("tester"),
+                false,
+            )
+            .unwrap();
+            let history = build_history_list(&context).unwrap();
+            let registry_path = home.path().join("registry.toml");
+            let history_path = home.path().join("history.toml");
+            let registry_bytes = std::fs::read(&registry_path).unwrap();
+            let history_bytes = std::fs::read(&history_path).unwrap();
+            let error = build_history_restore(&context, &history.entries[0].id)
+                .err()
+                .unwrap();
+            assert_eq!(error.kind_and_code(), ("Probe", 1));
+            assert!(
+                error
+                    .to_string()
+                    .contains("fixture OS exclusions unavailable")
+            );
+            assert_eq!(std::fs::read(&registry_path).unwrap(), registry_bytes);
+            assert_eq!(std::fs::read(&history_path).unwrap(), history_bytes);
+        }
+    }
+
+    #[test]
+    fn permanent_restore_remains_available_when_os_ranges_are_unreadable() {
+        let home = TempDir::new();
+        let config = Config::parse(home.path(), "", None).unwrap();
+        let context = Context::from_config(
+            config,
+            platform::proc_probe(),
+            Some(ProbeError::new("fixture OS ranges unavailable")),
+        );
+        claim(
+            &context.store,
+            &SystemClock,
+            ClaimRequest {
+                port: 8123,
+                protocol: Protocol::Udp,
+                bind: None,
+                project: "restore-app".into(),
+                service: "preview".into(),
+                claimed_by: "tester".into(),
+                role: Role::App,
+                container: None,
+                used_by: None,
+                web: None,
+                component: None,
+            },
+        )
+        .unwrap();
+        release_proto(&context.store, 8123, Protocol::Udp, None, false).unwrap();
+        let history = build_history_list(&context).unwrap();
+        let restored = build_history_restore(&context, &history.entries[0].id).unwrap();
+        assert!(
+            matches!(restored.restored, RestoredEntries::Permanent { entries } if entries.len() == 1)
+        );
+        assert!(build_history_list(&context).unwrap().entries.is_empty());
+    }
 }

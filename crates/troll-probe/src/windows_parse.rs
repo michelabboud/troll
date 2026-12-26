@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
 };
 
-use troll_core::Protocol;
+use troll_core::{ProbeError, Protocol};
 
 use crate::{Listener, Owner, ProbeReport};
 
@@ -20,6 +20,34 @@ pub(crate) struct WindowsProcessInfo {
     pub name: Option<String>,
     pub exe: Option<PathBuf>,
     pub start_token: Option<u64>,
+}
+
+/// Read every address family needed for a listener snapshot. A failed family
+/// cannot be treated as an empty socket table.
+#[allow(dead_code)]
+pub(crate) fn scan_netstat_listeners(
+    mut read: impl FnMut(&str) -> Result<String, ProbeError>,
+    protocol: Option<Protocol>,
+) -> Result<ProbeReport, ProbeError> {
+    let protos: &[&str] = match protocol {
+        Some(Protocol::Tcp) => &["TCP", "TCPv6"],
+        Some(Protocol::Udp) => &["UDP", "UDPv6"],
+        None => &["TCP", "TCPv6", "UDP", "UDPv6"],
+    };
+    let mut combined = String::new();
+    for proto in protos {
+        let text = read(proto).map_err(|error| {
+            ProbeError::new(format!("netstat {proto} listener scan failed: {error}"))
+        })?;
+        if text.trim().is_empty() {
+            return Err(ProbeError::new(format!(
+                "netstat returned no output for {proto}"
+            )));
+        }
+        combined.push_str(&text);
+        combined.push('\n');
+    }
+    Ok(parse_netstat_listeners(&combined))
 }
 
 /// Parse `netstat -ano -p TCP`/`TCPv6`/`UDP`/`UDPv6` output into a [`ProbeReport`].
@@ -250,9 +278,55 @@ fn synthetic_socket_id(addr: IpAddr, port: u16, protocol: Protocol) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::net::Ipv4Addr;
 
+    use super::*;
+    #[test]
+    fn snapshot_refuses_each_failed_or_empty_address_family() {
+        for failed in ["TCP", "TCPv6", "UDP", "UDPv6"] {
+            for empty in [false, true] {
+                let error = scan_netstat_listeners(
+                    |proto| {
+                        if proto == failed {
+                            if empty {
+                                Ok(String::new())
+                            } else {
+                                Err(ProbeError::new("fixture command denied"))
+                            }
+                        } else {
+                            Ok("  Proto Local Address Foreign Address State PID\n\
+                                TCP 127.0.0.1:8123 0.0.0.0:0 LISTENING 42\n"
+                                .into())
+                        }
+                    },
+                    None,
+                )
+                .unwrap_err();
+                assert!(error.to_string().contains(failed), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn protocol_snapshot_requires_both_matching_families() {
+        for (protocol, expected) in [
+            (Protocol::Tcp, ["TCP", "TCPv6"]),
+            (Protocol::Udp, ["UDP", "UDPv6"]),
+        ] {
+            let mut read = Vec::new();
+            let report = scan_netstat_listeners(
+                |proto| {
+                    read.push(proto.to_owned());
+                    Ok("  Proto Local Address Foreign Address State PID\n".into())
+                },
+                Some(protocol),
+            )
+            .unwrap();
+            assert_eq!(read, expected);
+            assert!(report.listeners.is_empty());
+            assert_eq!(report.skipped_rows, 0);
+        }
+    }
     #[test]
     fn parses_netstat_ipv4_and_ipv6_listening_rows_only() {
         let sample = "\r\n\

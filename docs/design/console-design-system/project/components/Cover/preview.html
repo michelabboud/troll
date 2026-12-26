@@ -1,11 +1,12 @@
 <!-- @dsCard height=300 -->
+<meta charset="utf-8">
 <link rel="stylesheet" href="../bundle.css">
 <!--
 Derivation
 blocks:  accent 176x220 + accent 96x220 (bleeds right), quiet 180x136, live 104x72, danger 62x72 — brand hue largest, the resting state second, the alarm smallest.
 arrange: one tall slab with satellites, the right-hand accent band running off the edge, all right of x=480.
 pattern: tiles cut by the radius tokens — this is a registry of numbered slots, so the slab is drawn as the thing the product manages: a contiguous range claimed at the top, singles below, the rest free. Held slots are filled and free ones outlined, because fill-versus-outline survives both themes where two tints of one token do not.
-mark:    the cube wordmark of the masthead, drawn as three isometric faces in mark-top, mark-front and mark-side, left of the first line.
+mark:    the bridge from the detailed registry.
 styling: presentation attributes only (fill, stroke, font-*), so the file carries no style block and no style attribute.
 scales:  tile 22.4px = space-16, pitch 33.6px = space-16 x 1.5, tile radius 4.2px = radius-sm, block radius 7px = radius-panel.
 -->
@@ -48,11 +49,12 @@ scales:  tile 22.4px = space-16, pitch 33.6px = space-16 x 1.5, tile radius 4.2p
     <rect fill="none" stroke="var(--accent-soft)" stroke-width="2.4" x="607.2" y="222.8" width="22.4" height="22.4" rx="4.2"/>
   </g>
 
-  <g>
-    <polygon fill="var(--mark-top)" points="95,62 126.2,80.0 95,98 63.8,80.0"/>
-    <polygon fill="var(--mark-front)" points="63.8,80.0 95,98 95,134 63.8,116.0"/>
-    <polygon fill="var(--mark-side)" points="95,98 126.2,80.0 126.2,116.0 95,134"/>
-  </g>
+  <g class="brand-mark" transform="translate(63 66) scale(2)">
+          <rect class="mark-frame" width="32" height="32" rx="7"></rect>
+          <path class="mark-deck" d="M5 9.5h22v3.2H5z"></path>
+          <path class="mark-arch" d="M7 12.7h5v13.3H7zm13 0h5v13.3h-5zM12 19a4 4 0 0 1 8 0v-6.3h-8z"></path>
+          <circle class="mark-node" cx="16" cy="22.2" r="2.5"></circle>
+          </g>
 
   <text x="140" y="132" fill="var(--text)" font-family="var(--font-sans)" font-size="96" font-weight="700" letter-spacing="-4.3">Troll</text>
   <text x="64" y="220" fill="var(--text)" font-family="var(--font-sans)" font-size="96" font-weight="700" letter-spacing="-4.3">Console</text>

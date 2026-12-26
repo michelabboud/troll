@@ -35,7 +35,7 @@ marks, without a word of explanation, which text can be copied into a shell.
 **Nothing moves under the pointer.** The page refreshes on a five-second timer
 and can be paused. A card's hover changes its shadow; the card and the controls
 inside it keep their position. Under `prefers-reduced-motion: reduce` the
-cards, tiles, cube and rack have no transform and no transition.
+cards, tiles and rack have no transform and no transition.
 
 ## Voice
 
@@ -77,7 +77,7 @@ The tokens group by job:
 - **Destructive fill.** `dFill` and `dFillInk`, used only by the committing
   button of a destructive dialog.
 - **Decoration.** `chip-*` colour the port chips and project marks; `mark-top`,
-  `mark-front` and `mark-side` colour the cube wordmark and the claims rack.
+  `mark-front` and `mark-side` colour the bridge wordmark and the claims rack.
 
 Depth is a shadow and a tilt. Each card in Cards sits on a shared
 `perspective: 1600px`, is turned by `rotateX(2deg)`, and carries a `box-shadow`
@@ -97,7 +97,7 @@ No font files ship.
 
 The one thing to know: **the root font-size is 14px, not 16px**, set by
 `font: 14px/1.45` on `:root`. Every `rem` in this system is therefore 14px —
-`.85rem` of group-header padding is 11.9px, and the `1.4rem` cube is 19.6px.
+`.85rem` of group-header padding is 11.9px, and the `1.85rem` mark is 25.9px.
 Read every spacing and radius token with that in mind.
 
 Weights are variable-font values rather than the usual 400/700: 550 on a
@@ -115,7 +115,7 @@ block padding of a card.
 
 ### Shape
 
-Eleven radii, from the 2px face of the cube to the 999px lease meter, with the
+Eleven radii, from the 2px rack slab to the 999px lease meter, with the
 card at 10.5px and the dialog at 7.7px. Borders are 1px `rule` for structure
 and 1px `control` for anything you can operate. The heavy edges are the 3px
 `accent` line across the top of the masthead, and the `.23rem` leading rules on
@@ -127,12 +127,10 @@ a success banner and an error inset.
 plainly rather than leaving someone to search for an asset folder that does not
 exist.
 
-The mark is the **cube wordmark**: `.cube`, three `<i>` faces filled from
-`mark-top`, `mark-front` and `mark-side`, turned with `rotateX(-22deg)
-rotateY(-34deg)` and `aria-hidden`. The claims rack on the first summary tile
-is eight `<i>` slabs in the same way. Both are CSS and cost no request.
-Under `prefers-reduced-motion: reduce` the cube shows its front face only and
-the rack's slabs sit side by side.
+The detailed registry uses a decorative inline SVG bridge beside the
+wordmark. Its frame, deck, arch and node take the current palette. The
+dashboard has its own troll face. The claims rack uses eight CSS slabs,
+which sit side by side under reduced motion.
 
 The glyphs on buttons are fixed inline SVG paths in the `ICONS` map in
 `app.js`, 16 by 16, drawn with `stroke: currentColor` and built with

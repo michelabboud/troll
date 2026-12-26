@@ -139,6 +139,13 @@ impl<'a> Ports<'a> {
         probe: &SystemProbe,
     ) -> Result<Self, CliError> {
         let report = probe.report()?;
+        if report.skipped_rows != 0 {
+            return Err(ProbeError::new(format!(
+                "listener scan was incomplete ({} skipped rows)",
+                report.skipped_rows
+            ))
+            .into());
+        }
         let running_service = RunningService::read(state_home, &config.registry_home, probe)
             .filter(|service| service.owns_listeners(&report));
         let lease = &config.policy.lease_range;

@@ -335,46 +335,47 @@ pub(crate) fn write_env_file(
     let mut added = Vec::new();
 
     let mut newline = "\n";
-    let mut out_lines: Vec<String> = Vec::new();
+    let mut content = String::new();
 
     if let Some(text) = &existing_text {
-        if text.contains("\r\n") {
+        if text
+            .find('\n')
+            .is_some_and(|index| text[..index].ends_with('\r'))
+        {
             newline = "\r\n";
         }
-        for raw_line in text.split('\n') {
-            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-            if let Some((prefix, name, current_val)) = parse_env_assignment(line)
-                && let Some(&port) = desired.get(name)
-            {
+        let assignments = parse_env_assignments(text).map_err(|reason| {
+            CliError::invalid_request(format!(
+                "refusing to update env file '{}': {reason}",
+                path.display()
+            ))
+        })?;
+        let mut copied_until = 0;
+        for EnvAssignment { name, value } in assignments {
+            if let Some(&port) = desired.get(name) {
                 let port_str = port.to_string();
                 seen.insert(name, true);
-                if current_val.trim() == port_str {
+                if &text[value.clone()] == port_str.as_str() {
                     unchanged.push(name.to_owned());
-                    out_lines.push(line.to_owned());
                 } else {
                     updated.push(name.to_owned());
-                    out_lines.push(format!("{prefix}{name}={port_str}"));
+                    content.push_str(&text[copied_until..value.start]);
+                    content.push_str(&port_str);
+                    copied_until = value.end;
                 }
-                continue;
             }
-            out_lines.push(line.to_owned());
         }
-        // Drop the trailing empty segment caused by a final newline so we don't duplicate it.
-        if text.ends_with('\n') && out_lines.last().is_some_and(String::is_empty) {
-            out_lines.pop();
-        }
+        content.push_str(&text[copied_until..]);
     }
 
     for (name, port) in variables {
         if !seen.contains_key(name.as_str()) {
             added.push(name.clone());
-            out_lines.push(format!("{name}={port}"));
+            if !content.is_empty() && !content.ends_with('\n') {
+                content.push_str(newline);
+            }
+            content.push_str(&format!("{name}={port}{newline}"));
         }
-    }
-
-    let mut content = out_lines.join(newline);
-    if !content.is_empty() {
-        content.push_str(newline);
     }
 
     // Write atomically via a unique staging file in the same directory.
@@ -422,26 +423,110 @@ pub(crate) fn write_env_file(
     })
 }
 
-fn parse_env_assignment(line: &str) -> Option<(&str, &str, &str)> {
-    let trimmed_start_len = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let rest = &line[trimmed_start_len..];
-    if rest.is_empty() || rest.starts_with('#') {
-        return None;
-    }
-    let (prefix_end, after_export) = if let Some(after) = rest.strip_prefix("export")
-        && after.starts_with([' ', '\t'])
+struct EnvAssignment<'a> {
+    name: &'a str,
+    value: std::ops::Range<usize>,
+}
+
+/// Locate value spans without interpreting expansions or rebuilding the file.
+/// A quoted value is one logical assignment, even when it spans several lines.
+fn parse_env_assignments(text: &str) -> Result<Vec<EnvAssignment<'_>>, &'static str> {
+    let bytes = text.as_bytes();
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(index, &byte)| byte == 0 || (byte == b'\r' && bytes.get(index + 1) != Some(&b'\n')))
     {
-        let ws = after.len() - after.trim_start_matches([' ', '\t']).len();
-        (trimmed_start_len + "export".len() + ws, &after[ws..])
-    } else {
-        (trimmed_start_len, rest)
-    };
-    let (name, value) = after_export.split_once('=')?;
-    let name = name.trim_end_matches([' ', '\t']);
-    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return None;
+        return Err("unsupported NUL byte or bare carriage return");
     }
-    Some((&line[..prefix_end], name, value))
+    let mut assignments = Vec::new();
+    let mut offset = 0;
+    while offset < text.len() {
+        let (line_end, next_line) = env_line_bounds(text, offset);
+        let line = &text[offset..line_end];
+        let mut rest = line.trim_start_matches([' ', '\t']);
+        if rest.is_empty() || rest.starts_with('#') {
+            offset = next_line;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("export")
+            && after.starts_with([' ', '\t'])
+        {
+            rest = after.trim_start_matches([' ', '\t']);
+        }
+        let (name, value) = rest
+            .split_once('=')
+            .ok_or("unsupported syntax; expected a variable assignment or comment")?;
+        let name = name.trim_end_matches([' ', '\t']);
+        if !name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err("unsupported variable name");
+        }
+        let value = value.trim_start_matches([' ', '\t']);
+        let value_start = line_end - value.len();
+        if let Some(quote @ (b'\'' | b'"')) = bytes.get(value_start).copied() {
+            let body_start = value_start + 1;
+            let mut closing_quote = body_start;
+            loop {
+                let Some(&byte) = bytes.get(closing_quote) else {
+                    return Err("unterminated quoted value");
+                };
+                if byte == b'\\' {
+                    if quote == b'"' {
+                        closing_quote += 2;
+                        continue;
+                    }
+                    if bytes.get(closing_quote + 1) == Some(&b'\'') {
+                        return Err("ambiguous escaped single quote");
+                    }
+                }
+                if byte == quote {
+                    break;
+                }
+                closing_quote += 1;
+            }
+            let (tail_end, next_line) = env_line_bounds(text, closing_quote + 1);
+            let tail = text[closing_quote + 1..tail_end].trim_start_matches([' ', '\t']);
+            if !tail.is_empty() && !tail.starts_with('#') {
+                return Err("unsupported text after a quoted value");
+            }
+            assignments.push(EnvAssignment {
+                name,
+                value: body_start..closing_quote,
+            });
+            offset = next_line;
+        } else {
+            let value = value.split_once('#').map_or(value, |(value, _)| value);
+            let value = value.trim_end_matches([' ', '\t']);
+            // Concatenated quoting, shell substitutions, and line continuations
+            // can change which later lines are assignments. Refuse to guess.
+            if value.contains(['\'', '"', '`']) || value.contains("$(") || value.ends_with('\\') {
+                return Err("ambiguous unquoted value or line continuation");
+            }
+            assignments.push(EnvAssignment {
+                name,
+                value: value_start..value_start + value.len(),
+            });
+            offset = next_line;
+        }
+    }
+    Ok(assignments)
+}
+
+/// Return the content end and the next line start, keeping CRLF out of values.
+fn env_line_bounds(text: &str, start: usize) -> (usize, usize) {
+    if let Some(relative_end) = text[start..].find('\n') {
+        let end = start + relative_end;
+        (end - usize::from(text[..end].ends_with('\r')), end + 1)
+    } else {
+        (text.len(), text.len())
+    }
 }
 
 fn print_allocation(result: AppAllocationOutput, json: bool) -> Result<(), CliError> {
@@ -491,4 +576,144 @@ fn print_app(out: &mut dyn Write, app: &AppEntries) -> Result<(), CliError> {
         writeln!(out)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    fn api_port() -> Vec<(String, u16)> {
+        vec![("PORT_API".into(), 12001)]
+    }
+
+    #[test]
+    fn env_update_preserves_assignments_inside_unrelated_multiline_values() {
+        for quote in ['\'', '"'] {
+            let home = TempDir::new();
+            let path = home.path().join(".env");
+            let original = format!(
+                "# synthetic fixture\r\nMESSAGE={quote}first line\r\nPORT_API=9999\r\nlast line{quote} # keep\r\nPORT_API=8000 # api\r\nKEEP=unchanged\r\n"
+            );
+            fs::write(&path, &original).unwrap();
+
+            let report = write_env_file(&path, &api_port()).unwrap();
+
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                original.replace("PORT_API=8000", "PORT_API=12001")
+            );
+            assert_eq!(report.updated, ["PORT_API"]);
+            assert!(report.added.is_empty());
+            assert!(report.unchanged.is_empty());
+        }
+    }
+
+    #[test]
+    fn env_update_adds_a_real_assignment_when_only_quoted_text_matches() {
+        let home = TempDir::new();
+        let path = home.path().join(".env");
+        let original = "MESSAGE=\"first \\\"quoted\\\" line\r\nPORT_API=9999\r\nlast\"\r\n";
+        fs::write(&path, original).unwrap();
+
+        let report = write_env_file(&path, &api_port()).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{original}PORT_API=12001\r\n")
+        );
+        assert_eq!(report.added, ["PORT_API"]);
+        assert!(report.updated.is_empty());
+    }
+
+    #[test]
+    fn env_update_changes_only_value_bytes_and_retains_inline_comments() {
+        for value in ["8000", "'8000'", "\"8000\"", "\"old\r\nvalue\""] {
+            let home = TempDir::new();
+            let path = home.path().join(".env");
+            let original = format!(
+                "# header\r\n\texport\tPORT_API \t= \t{value}\t # keep \'and\' \"quotes\"\r\nKEEP=unchanged\n"
+            );
+            fs::write(&path, &original).unwrap();
+
+            let report = write_env_file(&path, &api_port()).unwrap();
+
+            let replacement = match value.as_bytes()[0] {
+                b'\'' => "'12001'",
+                b'"' => "\"12001\"",
+                _ => "12001",
+            };
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                original.replacen(value, replacement, 1)
+            );
+            assert_eq!(report.updated, ["PORT_API"]);
+        }
+    }
+
+    #[test]
+    fn env_update_preserves_missing_final_newline_and_unchanged_quoted_value() {
+        for (value, expected_updated) in [("8000", true), ("12001", false)] {
+            let home = TempDir::new();
+            let path = home.path().join(".env");
+            let original = format!("# header\r\nKEEP=unchanged\nPORT_API=\"{value}\" # keep");
+            fs::write(&path, &original).unwrap();
+
+            let report = write_env_file(&path, &api_port()).unwrap();
+
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                original.replace(value, "12001")
+            );
+            if expected_updated {
+                assert_eq!(report.updated, ["PORT_API"]);
+                assert!(report.unchanged.is_empty());
+            } else {
+                assert_eq!(report.unchanged, ["PORT_API"]);
+                assert!(report.updated.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn env_update_appends_with_existing_crlf_without_rebuilding_other_lines() {
+        let home = TempDir::new();
+        let path = home.path().join(".env");
+        let original = "# header\r\nKEEP=unchanged\nLAST=without-newline";
+        fs::write(&path, original).unwrap();
+
+        let report = write_env_file(&path, &api_port()).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{original}\r\nPORT_API=12001\r\n")
+        );
+        assert_eq!(report.added, ["PORT_API"]);
+    }
+
+    #[test]
+    fn env_update_refuses_ambiguous_input_without_writing_or_staging() {
+        for original in [
+            "PORT_API=8000\nMESSAGE=\"first\nPORT_API=9999\n",
+            "PORT_API=8000\nMESSAGE='first\nPORT_API=9999\n",
+            "PORT_API=8000\nMESSAGE=\"first\"suffix\n",
+            "PORT_API=8000\nMESSAGE=prefix\"first\nPORT_API=9999\n",
+            "PORT_API=8000\nMESSAGE=first\\\nPORT_API=9999\n",
+            "PORT_API=8000\nMESSAGE=$(first\nPORT_API=9999\n)\n",
+            "PORT_API=8000\nMESSAGE=`first\nPORT_API=9999\n`\n",
+            "PORT_API=8000\nMESSAGE='ambiguous\\'quote'\n",
+            "PORT_API=8000\rMESSAGE=unknown\n",
+            "PORT_API=8000\nMESSAGE=unknown\0\n",
+        ] {
+            let home = TempDir::new();
+            let path = home.path().join(".env");
+            fs::write(&path, original).unwrap();
+
+            let error = write_env_file(&path, &api_port()).unwrap_err();
+
+            assert_eq!(error.kind_and_code(), ("InvalidRequest", 2));
+            assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
+            assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1);
+        }
+    }
 }

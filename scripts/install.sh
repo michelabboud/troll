@@ -101,16 +101,22 @@ mkdir -p "${TMPDIR_WORK}/pkg" "$INSTALL_DIR"
 tar -xzf "${TMPDIR_WORK}/${ARCHIVE}" -C "${TMPDIR_WORK}/pkg"
 
 DEST="${INSTALL_DIR}/troll"
-STAGED="${INSTALL_DIR}/.troll.tmp.$$"
+STAGED="$(mktemp "${INSTALL_DIR}/.troll.tmp.XXXXXX")"
+trap 'rm -f "$STAGED"; rm -rf "$TMPDIR_WORK"' EXIT INT TERM
 cp "${TMPDIR_WORK}/pkg/troll" "$STAGED"
 chmod 755 "$STAGED"
-mv -f "$STAGED" "$DEST"
 
 if [ "$OS" = "Darwin" ] && command -v xattr >/dev/null 2>&1; then
-    xattr -d com.apple.quarantine "$DEST" 2>/dev/null || true
+    xattr -d com.apple.quarantine "$STAGED" 2>/dev/null || true
 fi
 
-printf 'Installed %s (%s)\n' "$DEST" "$("$DEST" --version)"
+VERSION="$("$STAGED" --version)"
+if [ "$VERSION" != "troll ${TAG#v}" ] || [ -d "$DEST" ]; then
+    printf 'error: cannot install %s at %s (expected troll %s)\n' "$VERSION" "$DEST" "${TAG#v}" >&2
+    exit 1
+fi
+mv -f "$STAGED" "$DEST"
+printf 'Installed %s (%s)\n' "$DEST" "$VERSION"
 
 case ":${PATH}:" in
     *":${INSTALL_DIR}:"*) ;;

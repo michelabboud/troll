@@ -99,4 +99,4 @@ side by side; in forced-colors mode each slab gets a 1px `CanvasText` border.
   tile would start a second row.
 - *Refresh now* in the masthead performs the read; the summary has no refresh
   control of its own.
-- The rack carries `aria-hidden="true"`, as the masthead's cube does.
+- The rack carries `aria-hidden="true"`, as the masthead's bridge does.

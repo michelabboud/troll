@@ -503,8 +503,7 @@ input[type="checkbox"] { inline-size: 1.12rem; block-size: 1.12rem; margin: 0; a
   .list-view .entry:focus-within::before { content: none; }
   .list-view .state-line { display: flex; margin-inline-end: 0; }
 }
-/* A flat, stationary layout: no transform, transition or animation. The cube
- * keeps its front face and the rack its slabs, side by side. */
+/* A flat, stationary layout: no transform, transition or animation. The rack shows its slabs side by side. */
 @media (prefers-reduced-motion: reduce) {
   .entries, .summary { perspective: none; }
   .entry, .stat, .stat-drift .metric, .rack { transform: none; transition: none; }

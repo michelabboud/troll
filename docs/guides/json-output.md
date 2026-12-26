@@ -5,7 +5,9 @@ newline on standard output for registry and inspection commands. Each JSON
 reply has `"schema": 1`, including errors. See [`with`](#with) for its
 standard-error stream.
 Ports and process IDs are integers. A `bind` is an IPv4 or IPv6 address as a
-string. Stored lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
+string. `protocol` is `udp` for UDP entries and sockets; TCP omits the field.
+TCP and UDP on the same numeric port are separate allocations.
+Stored lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
 set is an array with no elements. Help and version flags print plain text.
 
 ## First-run setup
@@ -377,7 +379,8 @@ With no marker, the default is the current folder.
 | Field | Meaning |
 |---|---|
 | `id` | Opaque string identifying the listening socket across observations. |
-| `port`, `bind` | The socket's TCP port and actual listening address. |
+| `port`, `bind` | The socket's port and actual listening or bound address. |
+| `protocol` | `udp` for a bound UDP socket; omitted for TCP. |
 | `project` | Project inferred from the owner's working directory or executable, or `null` when unclassified. |
 | `kind` | Classifier result, one of `ours`, `system`, `third-party` or `unknown`. |
 | `owners` | All visible owners, sorted by process ID. Each object has a numeric `pid` and a `name` string or `null` when unreadable. |
@@ -387,11 +390,17 @@ come from the probe and can differ across listeners attached to the same entry.
 
 ### `check`
 
-`port` is the queried port. `permanent` and `lease` are arrays of registry
-entries on that port, ordered by bind address within each tier. `listeners`
-contains every observed socket on the port. `verdict` is `in use` when at
-least one socket listens, `claimed` when only a registry entry exists, and
-`free` otherwise. All three verdicts exit 0. A partial row with a readable
+`port` is the queried port. `--proto tcp|udp` selects the protocol (default
+TCP). `permanent` and `lease` are arrays of registry entries on that port and
+protocol, ordered by bind address within each tier. `listeners`
+contains every observed socket on that port and protocol. `verdict` is `in use`
+when at least one socket listens, `claimed` when only a registry entry exists, and
+`free` when neither exists and the protocol exclusion checks succeed. All three verdicts
+exit 0. An otherwise unused port inside an OS exclusion for the selected
+protocol returns `OsExcluded` (exit 3), rather than a `free` reply. If that protocol’s OS
+exclusions could not be read, it returns `EphemeralRange` (exit 1) instead
+of `free`. Known listeners and registry entries still report `in use` or
+`claimed`. A partial row with a readable
 port and listening state can establish `in use` with an empty `listeners`
 array. If unreadable rows prevent a verdict for a port with no known
 listener, `check` reports `Probe` and exits 1.
@@ -402,6 +411,23 @@ include a `link`. See [Entry tags and web links](#entry-tags-and-web-links).
 ```json
 {"schema":1,"port":8123,"verdict":"in use","permanent":[],"lease":[],"listeners":[{"id":"123456","port":8123,"bind":"127.0.0.1","project":"notes-app","kind":"ours","owners":[{"pid":12345,"name":"notes"}]}]}
 ```
+
+### `explain`
+
+`troll explain PORT --json` returns `port`, `verdict`, tagged `permanent`
+entries, tagged `lease` entries with their `state`, `listeners`, and a
+human-readable `next_step`. Select UDP with `--proto udp`; the default is TCP.
+Optional fields are `zone`, `os_excluded_range` (an inclusive `"start-end"`
+string), `service_info`, and nonempty `recent_history`.
+
+The verdict is `in use` for a known listener, `claimed` for an existing registry
+entry, `excluded` for an otherwise unused port in an OS exclusion for that
+protocol, and `free` otherwise. An `excluded` explanation succeeds with exit 0
+and retains the range details; `check` instead refuses that port. Before
+reporting `free`, explain requires a successful exclusion read for that protocol and otherwise
+returns `EphemeralRange` (exit 1). A matching zone is reported separately and
+does not change the verdict; `next_step` names an enabled zone or OS exclusion
+before suggesting allocation.
 
 ### `list`
 
@@ -416,26 +442,31 @@ include a `link`. See [Entry tags and web links](#entry-tags-and-web-links).
 Registered rows include a `tag`. Permanent rows include `link` when a
 local link can be built.
 
-`skipped_rows` counts TCP table rows that could not be fully parsed, before
+`skipped_rows` counts TCP and UDP table rows that could not be fully parsed, before
 any filters are applied. `complete` is `true` when `skipped_rows` is zero.
 With `complete: false`, `unregistered` can omit listening sockets. Human
 output warns before printing the grouped sections.
 
 An entry has `status` set to `listening` when a parsed listener overlaps its
-bind on the same port. With no overlap, `status` is `unknown` if any skipped
-row has an unreadable port or TCP state, or if a skipped LISTEN row names the
-entry's port. Otherwise `status` is `silent`. `listeners` contains the matching
+bind on the same port and protocol. With no overlap, `status` is `unknown` if
+any row was unreadable or a partially parsed socket names the entry's port and
+protocol. Otherwise `status` is `silent`. `listeners` contains the matching
 socket objects. Bind overlap follows the registry's rules, including
 IPv4-mapped IPv6 addresses and wildcards. A socket on `::` can appear under
 a claim on `127.0.0.1`, with each address shown as observed or registered.
-Entries and listeners sort by numeric port and IP address, with IPv4 before
-IPv6. Sockets with the same port and address sort by inode.
+Entries and listeners sort by numeric port, protocol, and IP address, with IPv4
+before IPv6. Sockets with the same port, protocol and address sort by inode.
 
 Lease `state` comes from the core's port-wide and process-liveness checks. It
 can be `active`, `overdue` (expired with a listener), `reclaimable` (silent
 after expiry or holder process exit), or `unknown` (a relevant probe failed).
 The port-wide check can see a listener at another bind. For example, an
 expired lease can be `overdue` while its bind's status is `silent` or `unknown`.
+
+List includes both protocols by default; `--proto all|tcp|udp` selects them.
+Unregistered UDP sockets inside the known OS ephemeral range are hidden by
+default; `--include-ephemeral-udp` includes them. Registered allocations stay
+visible regardless of that display setting.
 
 `--kind ours|system|third-party` keeps sockets with that classifier result
 and the entries they overlap. `--role app|service` keeps only permanent entries
@@ -651,6 +682,31 @@ stderr carries the usual JSON error object, and stdout still carries the report.
 Errors before a report, including mutually exclusive flags, use the regular
 command error format.
 
+## Removal history
+
+`troll history --json` (or `history list`) returns `retention_days: 30` and
+`entries`. `history show ID --json` returns one `entry`. Each history entry
+identifies the removal with `id`, `kind`, `reason`, `project`, `removed_at`,
+`expires_at`, and the removed `permanent` and `lease` arrays when nonempty.
+
+`troll history restore ID --json` returns `history_id`, `kind`, `project`,
+`tier` (`permanent` or `lease`), and restored tagged `entries`, alongside
+`schema: 1`. The command line, HTTP API, dashboard and MCP history tool share
+this result and the same restore checks.
+
+Restore checks registry conflicts and enabled red zones for each entry's
+protocol under one registry lock. Permanent claims can be restored over live
+listeners. Lease restores additionally require a successful exclusion read for that protocol,
+a complete listener snapshot for every affected protocol, no listener on
+the restored port and protocol, and no matching OS exclusion. An exclusion
+returns `OsExcluded` (exit 3); failed OS range reads or listener scans return
+`Probe` (exit 1). A refusal preserves the history entry and restores none of
+the group. Successful restoration removes the history entry. Leases get a
+new `leased_at`, expiry based on the original duration capped by the current
+maximum (or the default duration when the original was not positive), and no
+`holder_pid`. An absent or expired history ID returns `HistoryNotFound`
+(exit 3).
+
 ## Service
 
 Before launching `troll serve`, complete the
@@ -822,8 +878,11 @@ still require the external token from `serve.token` and a matching `Origin`.
 Send a JSON object with `Content-Type: application/json` on every `POST`
 and `PATCH`. Parameters such as `charset=utf-8` are allowed. A missing
 or unsupported content type returns 415, including types ending in
-`+json`. Unknown and repeated body fields are rejected. The request body
-limit is 64 KiB (65,536 bytes), including routes that don't read a body.
+`+json`. Routes that deserialize JSON reject unknown and repeated body fields.
+The history restore route does not deserialize its body: it requires the JSON
+content type, but ignores the body bytes, including malformed JSON or extra
+fields. Send `{}` for compatibility; body fields cannot narrow a restore.
+The request body limit is 64 KiB (65,536 bytes), including routes that don't read a body.
 An oversized body returns 413. The `GET` and `DELETE` routes below take no
 body. Send `{}` for a default renewal. An empty sweep request uses the
 unscoped behavior below. Durations are strings
@@ -855,13 +914,21 @@ curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
 | Method and path | Request | Successful reply |
 |---|---|---|
 | `GET /healthz` | — | 200, `{"schema":1,"status":"ok"}` |
-| `GET /api/v1/snapshot` | — | 200, `ports`, `drift`, `apps`, and `zones` from one registry load and one listener scan |
-| `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party` and `role=app\|service` | 200, the [list](#list) object, including `complete`, `skipped_rows`, and passive `service_info` |
-| `GET /api/v1/ports/{port}` | Port number in the path | 200, the [check](#check) object with tagged entries, including for a free port |
-| `GET /api/v1/drift` | — | 200, the [drift](#list---drift) object |
+| `GET /api/v1/snapshot` | Optional `include_ephemeral_udp=true` | 200, `ports`, `drift`, `apps`, and `zones` from one registry load and one listener scan |
+| `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party`, `role=app\|service`, `proto=all\|tcp\|udp` and `include_ephemeral_udp=true` | 200, the [list](#list) object, including `complete`, `skipped_rows`, and passive `service_info` |
+| `GET /api/v1/ports/{port}` | Port number in the path; optional `proto=tcp\|udp` (default TCP) | 200, the [check](#check) object with tagged entries; 409 `OsExcluded` for an otherwise unused OS-excluded port, 500 `EphemeralRange` when exclusion reads prevent a free verdict |
+| `GET /api/v1/drift` | Same optional filters as `/api/v1/ports` | 200, the [drift](#list---drift) object |
 | `GET /api/v1/history` | — | 200, `retention_days` (30) and `entries` removed within the last 30 days |
-| `POST /api/v1/history/{id}/restore` | Empty JSON object `{}` | 200, restored `history_id`, `kind`, `project`, and `entries` (404 `HistoryNotFound` if absent, 409 on port/zone conflict) |
+| `POST /api/v1/history/{id}/restore` | Send `{}`; body is ignored | 200, restored `history_id`, `kind`, `project`, `tier`, and tagged `entries` (404 `HistoryNotFound` if absent or expired, 409 on registry/listener/zone conflict or OS-excluded lease, 500 `Probe` on failed lease restore observations) |
 | `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, protocol, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
+
+External `GET` requests require the allowed `Host` and an access policy that
+permits reads; they do not require a token or `Origin`. The corresponding
+`/dashboard/api/v1/...` reads use the same handlers and port-availability
+checks, require the dashboard token, and remain available when external API
+access is off. `protocol` is also accepted as an alias for the `proto` query.
+List and drift default to both protocols. Snapshot includes both protocols
+and does not apply the list's kind, role or protocol filters.
 
 Omitting protocol selects TCP. Send `"protocol":"udp"` for UDP leases.
 A scoped sweep removes leases whose port, protocol, bind and start time match the
@@ -1035,7 +1102,7 @@ codes as the CLI where applicable.
 | 403 | `Forbidden` for a missing, repeated or disallowed `Host`, a disallowed request target authority, or a missing, disallowed or repeated mutation `Origin`; `AccessDenied` when the external API policy refuses a request, with exit code 3 |
 | 404 | Missing claim, lease, stack, app, component or zone, or an unlisted route or method apart from `OPTIONS`. A valid port lookup still returns 200 when the port is free. |
 | 405 | `MethodNotAllowed` for `OPTIONS`, with exit code 2 |
-| 409 | Refused mutation, including `PortTaken`, `InZone`, `SharedService`, `AppHasDependents`, `ConfirmationMismatch`, `NotHolder` or `Changed` |
+| 409 | Refused operation, including `PortTaken`, `InZone`, `OsExcluded`, `SharedService`, `AppHasDependents`, `ConfirmationMismatch`, `NotHolder` or `Changed`; an OS-excluded port lookup can also return this status |
 | 412 | `Stale` because the supplied tag differs from the current tag, with exit code 3 |
 | 413 | `PayloadTooLarge` because the body exceeds 64 KiB, with exit code 2 |
 | 415 | `UnsupportedMediaType` for a missing or invalid JSON content type, with exit code 2 |
@@ -1215,7 +1282,13 @@ unknown lease expire and take a new one if needed. The visible result may
 not survive a crash or power loss.
 
 `claim`, `renew` and `release` can operate without a listener probe.
-`check`, `list`, `explain`, `lease`, `sweep`, `with`, `init`, `doctor` and `setup service` are supported on Linux, macOS, and Windows. On Windows, `netsh` excluded TCP port ranges (such as Hyper-V/WinNAT reservations) are skipped during lease and app allocation, refused with `OsExcluded` (exit 3) when explicitly requested, reported in `explain` (`os_excluded_range`), and checked by `doctor` (`os excluded ranges`).
+`check`, `list`, `explain`, `lease`, `sweep`, `with`, `init`, `doctor` and
+`setup service` are supported on Linux, macOS, and Windows. On Windows,
+`netsh` excluded TCP and UDP port ranges (such as Hyper-V/WinNAT reservations)
+are applied to the corresponding protocol during lease and app allocation
+and lease restoration. Otherwise unused excluded ports are refused by
+`check` with `OsExcluded` (exit 3) and reported by `explain` as `excluded`
+with `os_excluded_range`. Doctor's `os excluded ranges` check covers TCP.
 
 ## Optional configuration
 
@@ -1255,10 +1328,12 @@ Relative `registry_home` and `project_roots` paths are resolved against the
 config directory. Empty classifier arrays disable their respective rules.
 On Linux, macOS, and Windows, an unreadable or malformed ephemeral port range
 makes `lease` and `with` fail with `EphemeralRange` before accessing the
-registry.
-`doctor` reports a failed range check. Other commands can proceed without
-checking for overlap. The registry lock uses the store's 10-second default
-timeout.
+registry. An unavailable ephemeral range alone still permits fixed-port checks.
+Failed OS exclusion reads also block allocation. For the affected protocol, `check` and `explain`
+refuse a `free` verdict with `EphemeralRange`; lease restoration refuses
+with `Probe`, preserving its recovery entry. `doctor` reports a failed range
+check. Diagnostic commands can still report known listeners and registry
+entries. The registry lock uses the store's 10-second default timeout.
 
 ## Upgrade
 
@@ -1266,3 +1341,24 @@ timeout.
 `channel`, `executable`, `status` and `restarted`. Status is `current` for
 equal or newer builds and `available` for older builds. Use `--yes --json`
 to apply. Success after replacement reports `upgraded` and a `backup` path.
+
+## Manifest and environment updates
+
+`troll sync --dry-run --json` validates the proposed registry. Existing
+components must agree with the declared protocol, pinned port and any
+specified metadata, including an inherited manifest bind. A conflict
+requires review and an explicit edit. A dry run reserves nothing.
+
+`troll env APP --write FILE` and `troll sync --write-env FILE` update
+component port variables in a dotenv file. Use plain assignments, optional
+`export`, comments and single- or double-quoted values. Quoted values may
+span lines. Unsupported syntax such as shell substitutions in unquoted
+values can cause a refusal. The registry update in sync commits before
+the separate environment-file update. If that write fails, inspect the
+claims before retrying.
+
+Container metadata is optional. Each process permits one outstanding
+query per runtime and waits up to 750 ms for results across Docker and
+Podman. A slow query can finish after the request returns. Only a
+matching address, port and protocol with unambiguous observed metadata
+can prefill a listener's container name.

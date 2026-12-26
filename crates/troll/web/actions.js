@@ -799,7 +799,7 @@ function openClaimRelease(opener, entry) {
         [shared ? "shared service claim for " : "claim for ", isolatedText(row.service)];
       return {
         text: [
-          "Remove the ", ...target, " on port ", isolatedText(row.port), bindNote(row), " from the registry.",
+          "Remove the ", ...target, " on port ", isolatedText(portDisplay(row)), bindNote(row), " from the registry.",
           SINGLE_PORT_RELEASE_EFFECT, shared ? " Review its dependent projects below." : "",
         ],
         items: [claimSummary(row)],
@@ -895,7 +895,7 @@ function openAppAllocation(opener, name) {
       const pins = new Set(body.pins);
       const assignments = reply.entries.map(row => [
         isolatedText(row.component),
-        ` · Port ${row.port} (${row.bind})${pins.has(`${row.component}=${row.port}`) ? " · Pinned" : ""}`,
+        ` · Port ${portDisplay(row)} (${row.bind})${pins.has(`${row.component}=${row.port}`) ? " · Pinned" : ""}`,
       ]);
       const block = pins.size === reply.entries.length ? "All ports were pinned." :
         (reply.contiguous ? "Automatic ports form a contiguous block." : "Automatic ports do not form a contiguous block.");
@@ -1093,7 +1093,7 @@ function zoneResult(reply, verb) {
   const { zone, conflicts } = reply;
   const state = zone.enabled ? "Enabled" : "Disabled";
   const conflictLines = conflicts.map(row => [
-    `Port ${row.port} · `, isolatedText(row.project), row.tier === "lease" ? " lease" : " claim",
+    `Port ${portDisplay(row)} · `, isolatedText(row.project), row.tier === "lease" ? " lease" : " claim",
   ]);
   const count = `${conflicts.length} ${conflicts.length === 1 ? "conflict" : "conflicts"}`;
   return summaryLines([
@@ -1132,10 +1132,10 @@ function zoneScope(label) {
   const zone = selectedZone(label);
   if (!zone) return null;
   const affected = (snapshot.conflictsByZone.get(zoneKey(zone.label)) ?? []).map(({ tier, row }) => {
-    const { port, bind, project, component, purpose, service, used_by } = row;
+    const { port, protocol, bind, project, component, purpose, service, used_by } = row;
     // Keep only the facts the confirmation displays for each allocation.
     const details = tier === "lease" ? { purpose } : { service, used_by };
-    return { tier, row: { port, bind, project, component, ...details } };
+    return { tier, row: { port, protocol, bind, project, component, ...details } };
   });
   return { zone, affected };
 }
@@ -1261,18 +1261,21 @@ function openSweep(opener) {
 
 function openHistoryRestore(opener, item) {
   const allocations = [...(item.permanent ?? []), ...(item.lease ?? [])];
-  const summary = allocations.map(entry => [
-    `Port ${entry.port} on ${entry.bind} · `,
-    isolatedText(entry.component || entry.service || entry.purpose || item.project),
-  ]);
   openAction(opener, {
     title: ["Restore ", isolatedText(item.project)],
     submit: "Restore",
-    description: `Restore ${allocations.length === 1 ? "this port" : `these ${allocations.length} ports`} from removal history (${item.id}). Troll checks that every port is free and outside enabled red zones.`,
+    description: `Restore this removal history entry (${item.id}). Troll checks registry conflicts and enabled red zones for each protocol. Claims may restore over live listeners; leases also require a complete listener scan and no live listener on their protocol and port.`,
     scope: () => (historySnapshot?.entries ?? []).find(entry => entry.id === item.id) ?? null,
+    verify: async () => {
+      if (!await loadHistory()) throw new Error(historyError);
+      return true;
+    },
     describeScope: current => ({
       text: `Restoring ${current.id} (${HISTORY_KINDS.get(current.kind) ?? current.kind}) for ${current.project}.`,
-      items: summary,
+      items: [...(current.permanent ?? []), ...(current.lease ?? [])].map(entry => [
+        `Port ${entry.port}/${rowProtocol(entry)} on ${entry.bind} · `,
+        isolatedText(entry.component || entry.service || entry.purpose || current.project),
+      ]),
     }),
     request: () => ({
       path: `${endpoint("history", item.id)}/restore`,
@@ -1310,14 +1313,17 @@ async function copyText(text, trigger, label) {
 }
 
 function openAllLinks(links, project) {
-  let opened = 0;
-  for (const href of links) {
-    if (window.open(href, "_blank", "noopener,noreferrer")) opened += 1;
-  }
-  if (opened === links.length) {
-    showActionResult(`Opened ${opened} web interfaces for ${project}.`, "success");
-  } else {
-    showActionResult(`Opened ${opened} of ${links.length} web interfaces for ${project}. Allow pop-ups for localhost if the browser blocked additional tabs.`, "warning");
+  // noopener intentionally hides the window handle, including on success.
+  // Browsers therefore cannot reliably report how many tabs were opened.
+  let requested = 0;
+  try {
+    for (const href of links) {
+      window.open(href, "_blank", "noopener,noreferrer");
+      requested += 1;
+    }
+    showActionResult(`Requested opening ${requested} web interfaces for ${project}. If tabs are missing, allow pop-ups for this console.`, "warning");
+  } catch (error) {
+    showActionResult(`Requested opening ${requested} of ${links.length} web interfaces for ${project}. ${error.message}`, "error");
   }
 }
 
@@ -1330,7 +1336,7 @@ function copyInlineButton(text, label, caption = "Copy") {
 }
 
 function copyableCode(text, label) {
-  return element("span", [element("code", text), copyInlineButton(text, label)], "copy-row");
+  return element("span", [element("code", [isolatedText(text)]), copyInlineButton(text, label)], "copy-row");
 }
 
 const infoDialog = byId("info-dialog");
@@ -1357,9 +1363,10 @@ function infoDefinitionList(rows) {
 
 function openInfoDialog(tier, row, opener) {
   infoOpener = captureRowFocus(opener) ?? { node: opener, headings: sectionHeadings(opener) };
-  const label = tier === "unregistered" ? `Port ${portDisplay(row)} (unregistered)` :
-    `${row.component ? `${row.project} · ${row.component}` : row.project} — port ${portDisplay(row)}`;
-  setContent(byId("info-title"), [isolatedText(label)]);
+  const label = tier === "unregistered" ? [`Port ${portDisplay(row)} (unregistered)`] :
+    [isolatedText(row.project), ...(row.component ? [" · ", isolatedText(row.component)] : []),
+      ` — port ${portDisplay(row)}`];
+  setContent(byId("info-title"), label);
 
   const badges = byId("info-badges");
   badges.replaceChildren();
@@ -1402,7 +1409,7 @@ function openInfoDialog(tier, row, opener) {
   const serviceRows = [
     ["Port", copyableCode(portDisplay(row), `port ${portDisplay(row)}`)],
     ["Protocol", rowProtocol(row).toUpperCase()],
-    ["Bind", element("code", row.bind)],
+    ["Bind", element("code", [isolatedText(row.bind)])],
     ["Identified service", svc?.name ?? "Unidentified"],
     ["Category", svc ? (SERVICE_CATEGORY_LABELS.get(svc.category) ?? svc.category) : "Unknown"],
     ["Web interface", svc?.is_web ? "Yes (opens in new tab)" : "No"],
@@ -1416,7 +1423,7 @@ function openInfoDialog(tier, row, opener) {
     if (listener.container) {
       sections.push(infoSection("Detected container", infoDefinitionList([
         ["Name", copyableCode(listener.container.name, "container name")],
-        ["Image", listener.container.image ? element("code", listener.container.image) : null],
+        ["Image", listener.container.image ? element("code", [isolatedText(listener.container.image)]) : null],
         ["Runtime", listener.container.runtime],
       ])));
     }
@@ -1428,8 +1435,8 @@ function openInfoDialog(tier, row, opener) {
       const procRows = [
         ["Process", owner.name || "Unknown process"],
         ["PID", copyableCode(String(owner.pid), `PID ${owner.pid}`)],
-        ["UID", owner.uid !== undefined ? element("code", String(owner.uid)) : null],
-        ["Socket inode", element("code", String(listener.id))],
+        ["UID", owner.uid !== undefined ? element("code", [isolatedText(String(owner.uid))]) : null],
+        ["Socket inode", element("code", [isolatedText(String(listener.id))])],
         ["Executable", owner.exe ? copyableCode(owner.exe, "executable path") : null],
         ["Working dir", owner.cwd ? copyableCode(owner.cwd, "working directory") : null],
         ["Project root", owner.project_root ? copyableCode(owner.project_root, "project root") : null],
@@ -1443,8 +1450,8 @@ function openInfoDialog(tier, row, opener) {
           const item = element("li", undefined, "file-item");
           item.append(
             element("span", [isolatedText(file.name)], "file-name"),
-            element("span", [element("span", file.kind, "file-kind"), copyInlineButton(file.path, `path to ${file.name}`)], "file-meta"),
-            element("code", file.path, "file-path"),
+            element("span", [element("span", [isolatedText(file.kind)], "file-kind"), copyInlineButton(file.path, `path to ${file.name}`)], "file-meta"),
+            element("code", [isolatedText(file.path)], "file-path"),
           );
           list.append(item);
         }
@@ -1464,7 +1471,7 @@ function openInfoDialog(tier, row, opener) {
       ["Claimed", row.claimed],
       ["Claimed by", row.claimed_by],
       ["Container", row.container],
-      ["Used by", row.used_by?.length ? row.used_by.join(", ") : null],
+      ["Used by", row.used_by?.length ? isolatedNames(row.used_by) : null],
       ["Entry tag", copyableCode(row.tag, "entry tag")],
     ])));
   } else if (tier === "lease") {
@@ -1474,7 +1481,7 @@ function openInfoDialog(tier, row, opener) {
       ["Stack group", row.group],
       ["Purpose", row.purpose],
       ["Holder", row.holder],
-      ["Holder PID", row.holder_pid ? element("code", String(row.holder_pid)) : null],
+      ["Holder PID", row.holder_pid ? element("code", [isolatedText(String(row.holder_pid))]) : null],
       ["State", row.state],
       ["Leased at", copyableCode(row.leased_at, "leased_at timestamp")],
       ["Expires at", row.expires_at],
@@ -1570,6 +1577,7 @@ refreshToggle.addEventListener("click", () => {
   }
 });
 byId("retry-refresh").addEventListener("click", () => void refresh());
+byId("retry-history").addEventListener("click", () => void loadHistory());
 for (const id of ["reload-console", "dialog-reload"]) {
   byId(id).addEventListener("click", () => window.location.reload());
 }

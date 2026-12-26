@@ -14,13 +14,21 @@ A controlled snapshot supplies service detection data for the detailed
 registry, Info dialog and application chooser. The same test checks for
 horizontal overflow in Cards and List on both detailed screens and the
 application dashboard at 360 CSS pixels and at the equivalent of 200%
-desktop zoom (640 × 450 CSS pixels at device scale 2).
+desktop zoom (640 × 450 CSS pixels at device scale 2). It also covers same-port
+TCP/UDP identities, protocol filters and confirmation scopes, copied component
+assignments, requested group tab openings, and initial and stale history
+failures. Restore checks include a failed preflight with no write, changed
+membership requiring review, and a successful synthetic restoration. These
+controlled browser responses check presentation and request behaviour; the
+core and command tests establish listener and OS exclusion rules.
 
-## Earlier detailed console tests
+## Detailed console tests
 
-These Python tests predate the application landing page and dashboard API
-namespace. Tests that intercept old routes or expect the detailed console at
-the root require migration before they can assess this version.
+The Python tests open the detailed registry at `/?screen=console` and the
+project view at `/?screen=apps`. Their reads, intercepted snapshots and
+mutations use `/dashboard/api/v1/` with the fixture's dashboard token; the
+external API retains its separate access policy and credentials. The snapshot
+contains ports, drift, apps and zones, and parking is read separately.
 
 Run these contributor tests on a Linux host with Python 3.10 or later,
 Chromium's system libraries, and permission to bind loopback sockets. The
@@ -76,12 +84,13 @@ target. In List it checks that a focused row's disclosed values leave the
 rows below in place, so a click on a lower row's control opens that row's
 dialog on both screens, that a lease's urgency pill comes ahead of its owners
 and zone links, and that a stale page outlines no Cards grid. It also checks
-that a lease just over two hours out has no expiry pill. On the Apps screen it checks the `/?screen=apps` deep link, fragment
+that a lease just over two hours out has no expiry pill. It checks a live history deep link and released-claim restoration. On the Apps
+screen it checks the `/?screen=apps` deep link, fragment
 targets, Back and Forward, keyboard switching without requests, one routing
 call per traversal, project sections with claims and leases, the Release app
 scope and its absence on a lease-only project, the group filter's context and
 match marks, the stack, component, project and zone jumps between screens,
-rows present in only one of the `/ports` and `/apps` reads, density and
+rows present in only one of the snapshot's ports and apps portions, density and
 focus, project names such as `rows` against the page's static IDs, filters
 kept when a fragment names a removed entry, and Back under an open dialog. `SearchTests`, `SummaryTests` and `PresentationTests` in the same file cover
 the search box and the page's summary tiles. Search matches port, service or
@@ -131,7 +140,7 @@ and zone reason), with its own isolates and overrides, is in an isolated
 element on both screens. `LiveInstallationTests` in `test_console.py` loads both screens from the
 live service with the poll clock paused and checks the page and asset headers
 the browser receives, that every request stays on the service's origin and
-none is a font, that each of the four reads is made once with the clock run
+none is a font, that the snapshot and parking reads are each made once with the clock run
 to one millisecond before the first poll and once more at the poll, that no
 node has a listener for one event type registered twice, that no CSP violation, console error or browser
 dialog occurs, that no element anywhere in the document, the open dialog
@@ -176,8 +185,10 @@ request with one guard changed (no token, a wrong token, no Origin, a foreign
 Origin, no `If-Match` where the handler requires one, a stale `If-Match` where
 the request carries one), checks the status and that the registry file is
 byte-identical, then sends the valid request and checks it succeeds. It also
-serves the page with a wrong token and checks that the one release it sends is
-refused with `401` and changes nothing.
+serves the page with a wrong dashboard token and checks that its initial
+snapshot read gets `401`, the write controls stay disabled, and no write is
+sent. A separate test rejects a release after valid reads and checks that
+the `401` disables further writes and changes nothing.
 
 `LiveSummaryTests` compares the four
 drift counts on the page with `troll list --drift --json` on the same live
@@ -193,8 +204,7 @@ synthetic hostile, long and bidirectional text. `with running_scale_troll(DENSE)
 as (troll, expected)` yields the fixture and a plain dict of expected counts,
 entries and states. `open_scale_console(page, troll, expected)` serves the
 fixture's controlled listener view (including unknown status and the
-unregistered sockets) through route-controlled `/api/v1/ports` and
-`/api/v1/drift` reads; the registry rows themselves come from the service.
+unregistered sockets) through a route-controlled `/dashboard/api/v1/snapshot` response; the registry rows themselves come from the service.
 `test_scale_fixture.py` checks the expectations against the API and the served
 page: it counts the `article.entry` nodes in each section, reads each entry's
 port, bind and listener state, checks the zone entries and the app and stack

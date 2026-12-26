@@ -54,7 +54,24 @@ try {
 
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $Dest = Join-Path $InstallDir 'troll.exe'
-    Copy-Item -LiteralPath (Join-Path $ExtractDir 'troll.exe') -Destination $Dest -Force
+    $Candidate = Join-Path $ExtractDir 'troll.exe'
+    $Version = & $Candidate --version
+    if ($LASTEXITCODE -ne 0 -or "$Version".Trim() -cne "troll $($Tag.Substring(1))") {
+        throw "Downloaded troll.exe failed the version check for $Tag"
+    }
+    $Staged = Join-Path $InstallDir ('.troll-' + [System.Guid]::NewGuid().ToString('N') + '.exe')
+    Copy-Item -LiteralPath $Candidate -Destination $Staged
+    try {
+        if ([System.IO.File]::Exists($Dest)) {
+            [System.IO.File]::Replace($Staged, $Dest, [System.Management.Automation.Language.NullString]::Value)
+        } else {
+            [System.IO.File]::Move($Staged, $Dest)
+        }
+    } catch {
+        throw "Could not replace $Dest. If Troll is running, use troll upgrade. $($_.Exception.Message)"
+    } finally {
+        if (Test-Path -LiteralPath $Staged) { Remove-Item -LiteralPath $Staged -Force }
+    }
 
     if ($env:TROLL_NO_PATH_MODIFY -ne '1') {
         $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -67,7 +84,6 @@ try {
         }
     }
 
-    $Version = & $Dest --version
     Write-Host "Installed $Dest ($Version)"
 } finally {
     Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue

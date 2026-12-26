@@ -372,6 +372,26 @@ fn init_refuses_unreadable_ephemeral_range_as_lease_does() {
 }
 
 #[test]
+fn init_refuses_an_incomplete_listener_report_before_proposing_a_service_port() {
+    let f = Fixture::new();
+    fs::write(
+        f.dir.path().join("proc/net/tcp"),
+        format!("{TCP_HEADER} 0: unreadable 00000000:0000 0A\n"),
+    )
+    .unwrap();
+    let mut script = Script::new([("Registry home", Yes), ("Lease range", Default)]);
+    let error = f
+        .init()
+        .run(&mut script, &mut Runner::default())
+        .err()
+        .unwrap();
+    assert_eq!(error.kind_and_code(), ("Probe", 1));
+    assert!(error.to_string().contains("listener scan was incomplete"));
+    assert!(!f.config().exists());
+    assert!(!f.home().join("registry.toml").exists());
+}
+
+#[test]
 fn init_skips_a_claimed_default_service_port() {
     let f = Fixture::new();
     f.claim(7201, "other", "monitor", Role::App);

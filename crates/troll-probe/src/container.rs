@@ -1,14 +1,20 @@
 //! Read-only container port attribution for Docker and Podman.
 //!
-//! Passively queries `docker ps` (falling back to `podman ps`) to map host
-//! published `(port, protocol)` bindings onto listeners hosted by container
+//! Passively queries `docker ps` and `podman ps` to map host
+//! published `(address, port, protocol)` bindings onto listeners hosted by container
 //! proxies such as `docker-proxy`, `com.docker.*`, `wslrelay`, or `rootlessport`.
 //! Never mutates containers, never signals processes, and degrades silently to
 //! an empty attribution map when no runtime is installed or reachable.
 
 use std::{
     collections::HashMap,
+    net::IpAddr,
     process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
 };
 
 use troll_core::Protocol;
@@ -30,13 +36,13 @@ pub fn enrich_container_listeners(listeners: &mut [Listener]) {
     if !needs_lookup {
         return;
     }
-    let map = container_ports_map();
+    let map = published_bindings();
     if map.is_empty() {
         return;
     }
     for listener in listeners {
         if could_be_container_proxy(listener)
-            && let Some(info) = map.get(&(listener.port, listener.protocol))
+            && let Some(Some(info)) = map.get(&(listener.addr, listener.port, listener.protocol))
         {
             listener.container = Some(info.clone());
         }
@@ -71,18 +77,64 @@ pub fn is_container_proxy_name(name: &str) -> bool {
     ) || stem.starts_with("com.docker.")
 }
 
-/// Query running Docker (or Podman) containers in read-only mode.
-/// Returns an empty map if neither runtime is installed or running.
+type Bindings = HashMap<(IpAddr, u16, Protocol), Option<ContainerInfo>>;
+
+/// Preserve the public port-only view, omitting ambiguous mappings.
 pub fn container_ports_map() -> HashMap<(u16, Protocol), ContainerInfo> {
-    for runtime in ["docker", "podman"] {
-        if let Some(output) = run_ps(runtime) {
-            let parsed = parse_container_ps_output(&output, runtime);
-            if !parsed.is_empty() {
-                return parsed;
-            }
+    unambiguous_ports(published_bindings())
+}
+
+fn unambiguous_ports(bindings: Bindings) -> HashMap<(u16, Protocol), ContainerInfo> {
+    let mut ports = HashMap::new();
+    for ((_, port, protocol), info) in bindings {
+        ports
+            .entry((port, protocol))
+            .and_modify(|prior| {
+                if *prior != info {
+                    *prior = None;
+                }
+            })
+            .or_insert(info);
+    }
+    ports
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|info| (k, info)))
+        .collect()
+}
+
+// A stalled runtime may outlive the request. Never signal its process or
+// queue more work behind it. Each runtime has at most one outstanding read.
+fn published_bindings() -> Bindings {
+    static DOCKER: AtomicBool = AtomicBool::new(false);
+    static PODMAN: AtomicBool = AtomicBool::new(false);
+    let (send, recv) = mpsc::channel();
+    let deadline = std::time::Instant::now() + Duration::from_millis(750);
+    for (runtime, busy) in [("docker", &DOCKER), ("podman", &PODMAN)] {
+        if busy.swap(true, Ordering::AcqRel) {
+            continue;
+        }
+        let sender = send.clone();
+        if std::thread::Builder::new()
+            .spawn(move || {
+                let output = run_ps(runtime);
+                busy.store(false, Ordering::Release);
+                if let Some(text) = output {
+                    let _ = sender.send((runtime, text));
+                }
+            })
+            .is_err()
+        {
+            busy.store(false, Ordering::Release);
         }
     }
-    HashMap::new()
+    drop(send);
+    let mut map = Bindings::new();
+    while let Ok((runtime, text)) =
+        recv.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+    {
+        parse_bindings(&mut map, &text, runtime);
+    }
+    map
 }
 
 fn run_ps(runtime: &str) -> Option<String> {
@@ -108,7 +160,12 @@ pub fn parse_container_ps_output(
     text: &str,
     runtime: &str,
 ) -> HashMap<(u16, Protocol), ContainerInfo> {
-    let mut map = HashMap::new();
+    let mut map = Bindings::new();
+    parse_bindings(&mut map, text, runtime);
+    unambiguous_ports(map)
+}
+
+fn parse_bindings(map: &mut Bindings, text: &str, runtime: &str) {
     for raw_line in text.lines() {
         let line = raw_line.trim_end_matches('\r');
         if line.trim().is_empty() {
@@ -130,17 +187,22 @@ pub fn parse_container_ps_output(
         };
         for item in ports_col.split(',') {
             for binding in parse_port_binding(item.trim()) {
-                map.entry(binding).or_insert_with(|| info.clone());
+                map.entry(binding)
+                    .and_modify(|prior| {
+                        if prior.as_ref() != Some(&info) {
+                            *prior = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(info.clone()));
             }
         }
     }
-    map
 }
 
 /// Parse one Docker/Podman port mapping such as `0.0.0.0:5432->5432/tcp`,
 /// `[::]:53->53/udp`, or `127.0.0.1:8000-8002->8000-8002/tcp`.
 /// Unmapped exposed ports (e.g. `80/tcp`) return an empty vector.
-fn parse_port_binding(item: &str) -> Vec<(u16, Protocol)> {
+fn parse_port_binding(item: &str) -> Vec<(IpAddr, u16, Protocol)> {
     let Some((host_part, container_part)) = item.split_once("->") else {
         return Vec::new();
     };
@@ -152,7 +214,10 @@ fn parse_port_binding(item: &str) -> Vec<(u16, Protocol)> {
     };
 
     // Host side looks like `0.0.0.0:5432`, `[::]:5432`, `127.0.0.1:8000-8002`, or `:::5432`.
-    let Some((_, port_spec)) = host_part.rsplit_once(':') else {
+    let Some((address, port_spec)) = host_part.rsplit_once(':') else {
+        return Vec::new();
+    };
+    let Ok(address) = address.trim_matches(['[', ']']).parse::<IpAddr>() else {
         return Vec::new();
     };
     let port_spec = port_spec.trim();
@@ -163,7 +228,9 @@ fn parse_port_binding(item: &str) -> Vec<(u16, Protocol)> {
         if start == 0 || start > end || end - start > 1024 {
             return Vec::new();
         }
-        return (start..=end).map(|port| (port, protocol)).collect();
+        return (start..=end)
+            .map(|port| (address, port, protocol))
+            .collect();
     }
     let Ok(port) = port_spec.parse::<u16>() else {
         return Vec::new();
@@ -171,7 +238,7 @@ fn parse_port_binding(item: &str) -> Vec<(u16, Protocol)> {
     if port == 0 {
         return Vec::new();
     }
-    vec![(port, protocol)]
+    vec![(address, port, protocol)]
 }
 
 #[cfg(test)]
@@ -204,6 +271,21 @@ internal-only\tredis:7\t6379/tcp\r\n";
         // Unmapped exposed ports (9153/tcp, 6379/tcp) are ignored.
         assert!(!map.contains_key(&(9153, Protocol::Tcp)));
         assert!(!map.contains_key(&(6379, Protocol::Tcp)));
+    }
+
+    #[test]
+    fn attribution_requires_the_same_bind_and_an_unambiguous_owner() {
+        let mut map = Bindings::new();
+        let rows = "api\ta\t127.0.0.1:9900->80/tcp\nweb\tb\t127.0.0.2:9900->80/tcp";
+        parse_bindings(&mut map, rows, "docker");
+        let first = ("127.0.0.1".parse().unwrap(), 9900, Protocol::Tcp);
+        let second = ("127.0.0.2".parse().unwrap(), 9900, Protocol::Tcp);
+        assert_eq!(map[&first].as_ref().unwrap().name, "api");
+        assert_eq!(map[&second].as_ref().unwrap().name, "web");
+        assert!(parse_container_ps_output(rows, "docker").is_empty());
+        parse_bindings(&mut map, "other\tc\t127.0.0.1:9900->80/tcp", "podman");
+        assert!(map[&first].is_none());
+        assert!(unambiguous_ports(map).is_empty());
     }
 
     #[test]

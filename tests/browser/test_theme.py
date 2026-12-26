@@ -4,7 +4,7 @@ import re
 
 from playwright.async_api import expect
 
-from test_console import CLAIM_PATH, PORTS, ConsoleTestCase
+from test_console import CLAIM_PATH, SNAPSHOT, ConsoleTestCase
 
 
 KEY = "troll.console.theme"
@@ -114,7 +114,7 @@ class ThemeTests(ConsoleTestCase):
         # The displayed time has second precision. Move the clock past it deterministically.
         refresh_time = await timestamp.evaluate("node => new Date(Date.parse(node.dateTime) + 1000).toISOString()")
         await page.clock.set_fixed_time(refresh_time)
-        async with page.expect_request(self.troll.origin + PORTS) as read:
+        async with page.expect_request(self.troll.origin + SNAPSHOT) as read:
             await page.get_by_role("button", name="Refresh now").click()
         self.assertEqual((await read.value).method, "GET")
         await expect(timestamp).to_have_attribute("datetime", refresh_time)

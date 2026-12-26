@@ -42,7 +42,7 @@ Each card folder has a `preview.html`; every folder except `Cover` also has a
 
 | Card | Group | Shows |
 |---|---|---|
-| `Masthead` | Shell | Cube wordmark, address, theme, refresh and pause |
+| `Masthead` | Shell | Bridge wordmark, address, theme, refresh and pause |
 | `MetricTile` | Data | Real summary counts, drift filters, claims rack |
 | `RegistryPanel` | Data | Entries and groups, in Cards and in List, with the same content |
 | `StateBadge` | Data | State pills, lease urgency text and the lease meter |
@@ -52,7 +52,7 @@ Each card folder has a `preview.html`; every folder except `Cover` also has a
 | `Inset` | Feedback | Dialog notices: error, access, status, current values, changes |
 | `Field` | Forms | Label, control, hint; read-only, disabled, checkbox, repeating rows |
 | `ActionDialog` | Overlays | Release app: the effect, the targets, the typed confirmation |
-| `Cover` | none | The product cover: the cube wordmark and a slab of numbered slots, drawn as SVG. Preview only |
+| `Cover` | none | The product cover: the bridge wordmark and a slab of numbered slots, drawn as SVG. Preview only |
 
 `ActionsMenu` keeps its name from the first console. There is no menu in the
 shipped page; the card describes the named buttons that replaced it.

@@ -85,7 +85,7 @@ impl fmt::Display for CliError {
             Self::EphemeralRange(error) => {
                 write!(
                     f,
-                    "could not determine the Linux ephemeral port range: {error}"
+                    "could not determine the ephemeral port range or operating-system exclusions: {error}"
                 )
             }
             Self::WithSetup(operation, error) | Self::Serve(operation, error) => {

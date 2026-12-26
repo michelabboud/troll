@@ -144,6 +144,269 @@ async function detectedLinksAndReflow(browser, url) {
   }
 }
 
+// Console milestone regressions use synthetic API observations, keeping the
+// operator's real registry and listening services outside the test scope.
+async function consoleMilestone(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const errors = [], writes = [];
+  let historyFails = true;
+  let historyEntries;
+  let claims, leases;
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.consoleCopies = [];
+    window.consoleOpens = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true,
+      value: { writeText: async text => window.consoleCopies.push(text) } });
+    window.open = (...args) => { window.consoleOpens.push(args); return null; };
+  });
+  await page.route("**/api/v1/snapshot", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    if (!claims) {
+      const claim = [...json.ports.apps, ...json.ports.services][0];
+      const lease = json.ports.leases[0];
+      assert.ok(claim && lease, "Milestone fixtures need real allocation shapes");
+      claims = [
+        { ...claim, port: 32221, protocol: "tcp", component: "tcp-ui", web: { scheme: "http", path: "/" } },
+        { ...claim, port: 32221, protocol: "udp", component: "udp-api", web: null },
+        { ...claim, port: 32222, protocol: "tcp", component: "other-ui", web: { scheme: "https", path: "/admin" } },
+      ].map(row => ({ ...row, bind: "127.0.0.1", project: "console-fixture", service: row.component,
+        listeners: [], status: "silent", service_info: null, used_by: [] }));
+      leases = ["tcp", "udp"].map(protocol => ({ ...lease, port: 32223, protocol,
+        bind: "127.0.0.1", project: "console-lease", purpose: "temporary", group: null,
+        component: null, listeners: [], service_info: null, status: "silent" }));
+    }
+    json.ports.apps = claims;
+    json.ports.services = [];
+    json.ports.leases = leases;
+    json.ports.unregistered = ["tcp", "udp"].map(protocol => ({
+      port: 32224, protocol, bind: "127.0.0.1", id: "console-" + protocol,
+      kind: "ours", owners: [{ name: "fixture", pid: 95 }],
+    }));
+    json.apps.apps = [];
+    json.zones.zones = [];
+    json.zones.conflicts = [];
+    for (const key of ["claimed_silent", "leases_expiring", "listening_unclaimed", "zone_conflicts"]) {
+      json.drift[key] = [];
+      json.drift.counts[key] = 0;
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.route("**/api/v1/history", async route => {
+    if (historyFails) return route.fulfill({ status: 503,
+      json: { error: { message: "Synthetic history read failure" } } });
+    if (!historyEntries) {
+      const now = Date.now();
+      const common = { reason: "released", removed_at: new Date(now).toISOString(),
+        expires_at: new Date(now + 86400000).toISOString() };
+      historyEntries = [
+        { ...common, id: "console-claims", project: "removed-pair", kind: "app",
+          permanent: claims.slice(0, 2), lease: [] },
+        { ...common, id: "console-lease", project: "removed-lease", kind: "lease",
+          permanent: [], lease: [leases[1]] },
+        { ...common, id: "console-tcp", project: "removed-tcp", kind: "claim",
+          permanent: [claims[2]], lease: [] },
+      ];
+    }
+    return route.fulfill({ json: { entries: historyEntries } });
+  });
+  await page.route("**/api/v1/history/*/restore", async route => {
+    writes.push({ url: route.request().url(), method: route.request().method(),
+      body: route.request().postDataJSON() });
+    const id = new URL(route.request().url()).pathname.split("/").at(-2);
+    const restored = historyEntries.find(entry => entry.id === id);
+    historyEntries = historyEntries.filter(entry => entry.id !== id);
+    await route.fulfill({ json: { project: restored.project,
+      entries: [...restored.permanent, ...restored.lease] } });
+  });
+  try {
+    await page.goto(url + "/?screen=console");
+    await page.locator("#app-groups .entry").first().waitFor();
+    await page.locator("#refresh-toggle").click();
+    for (const protocol of ["tcp", "udp"]) {
+      await page.locator("#protocol-filter").selectOption("all");
+      const suffix = protocol === "udp" ? "-udp" : "";
+      const row = page.locator("#permanent-port-32221" + suffix + "-127-0-0-1");
+      assert.match(await row.getAttribute("aria-label"), new RegExp("32221/" + protocol));
+      await row.getByRole("button", { name: /^Remove component/ }).click();
+      assert.match(await page.locator("#dialog-scope").innerText(), new RegExp("32221/" + protocol));
+      await page.locator("#dialog-cancel").click();
+      const lease = page.locator('[id^="lease-port-32223' + suffix + '-127-0-0-1-"]');
+      await lease.getByRole("button", { name: /^Release lease/ }).click();
+      assert.match(await page.locator("#dialog-scope").innerText(), new RegExp("32223/" + protocol));
+      await page.locator("#dialog-cancel").click();
+      await page.getByRole("button", { name: "Claim unregistered port 32224/" + protocol + " on 127.0.0.1", exact: true }).click();
+      assert.equal(await page.locator("#field-protocol").inputValue(), protocol);
+      await page.locator("#dialog-cancel").click();
+      await page.locator("#protocol-filter").selectOption(protocol);
+      assert.equal(await page.locator("#app-groups .entry").count(), 3,
+        "App groups retain sibling context while protocol matches change");
+      assert.equal(await row.locator(".match-note").count(), 1);
+    }
+    await page.locator("#protocol-filter").selectOption("all");
+    await page.getByRole("button", { name: "Copy .env assignments for console-fixture", exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => window.consoleCopies), [
+      "PORT_OTHER_UI=32222\nPORT_TCP_UI=32221\nPORT_UDP_API=32221",
+    ]);
+    await page.getByRole("button", { name: /^Open 2 web interfaces for console-fixture/ }).click();
+    assert.deepEqual(await page.evaluate(() => window.consoleOpens), [
+      ["http://127.0.0.1:32221/", "_blank", "noopener,noreferrer"],
+      ["https://127.0.0.1:32222/admin", "_blank", "noopener,noreferrer"],
+    ]);
+    assert.match(await page.locator("#action-result").innerText(), /Requested opening 2 web interfaces/);
+    assert.doesNotMatch(await page.locator("#action-result").innerText(), /Opened 0/);
+    await page.getByRole("link", { name: "History (30d)", exact: true }).click();
+    await page.locator("#history-error").waitFor();
+    assert.match(await page.locator("#history-error-message").innerText(), /Synthetic history read failure/);
+    assert.equal(await page.locator("#history-rows").getByRole("button", { name: /^Restore/ }).count(), 0);
+    historyFails = false;
+    await page.locator("#retry-history").click();
+    await page.locator("#history-row-console-claims").waitFor();
+    assert.equal(await page.locator("#kind-filter").isDisabled(), true);
+    assert.equal(await page.locator("#listener-filter").isDisabled(), true);
+    await page.locator("#protocol-filter").selectOption("udp");
+    assert.equal(await page.locator("#history-rows .entry").count(), 2);
+    assert.equal(await page.locator("#match-summary").innerText(), "2 history entries matched");
+    await page.locator("#search-filter").fill("removed-pair");
+    assert.equal(await page.locator("#history-rows .entry").count(), 1);
+    assert.equal(await page.locator("#match-summary").innerText(), "1 history entry matched");
+    await page.locator("#search-filter").fill("");
+    await page.locator("#protocol-filter").selectOption("all");
+    historyFails = true;
+    await page.locator("#refresh-now").click();
+    await page.locator("#history-error").waitFor();
+    assert.match(await page.locator("#history-error-message").innerText(), /Showing stale history/);
+    assert.equal(await page.locator("#history-row-console-claims").getByRole("button", { name: /^Restore/ }).isDisabled(), true);
+    historyFails = false;
+    await page.locator("#retry-history").click();
+    await page.locator("#history-error").waitFor({ state: "hidden" });
+    await page.locator("#history-row-console-claims").getByRole("button", { name: /^Restore/ }).click();
+    assert.match(await page.locator("#dialog-scope").innerText(), /32221\/tcp/);
+    assert.match(await page.locator("#dialog-scope").innerText(), /32221\/udp/);
+    assert.match(await page.locator("#dialog-description").innerText(), /Claims may restore over live listeners/);
+    assert.match(await page.locator("#dialog-description").innerText(), /leases also require a complete listener scan/);
+    historyFails = true;
+    await page.locator("#dialog-submit").click();
+    await page.locator("#dialog-error").filter({ hasText: /Could not load removal history/ }).waitFor();
+    assert.equal(writes.length, 0, "A stale history read must prevent restore submission");
+    historyFails = false;
+    historyEntries.find(entry => entry.id === "console-claims").permanent.push({ ...claims[1], port: 32225 });
+    await page.locator("#dialog-submit").click();
+    await page.locator("#dialog-review").waitFor();
+    assert.equal(writes.length, 0, "Changed restore membership must require review");
+    assert.match(await page.locator("#dialog-scope").innerText(), /32225\/udp/);
+    assert.equal(await page.locator("#dialog-submit").isDisabled(), true);
+    await page.locator("#dialog-review").click();
+    await page.locator("#dialog-submit").click();
+    await page.locator("#action-dialog").waitFor({ state: "hidden" });
+    await page.locator("#history-row-console-claims").waitFor({ state: "detached" });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].method, "POST");
+    assert.deepEqual(writes[0].body, {});
+    assert.match(writes[0].url, /\/history\/console-claims\/restore$/);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
+async function consoleDirectionAndTiming(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const now = Date.UTC(2026, 0, 1);
+  const service = "\u05e9\u05e8\u05ea \u202e<service>";
+  const image = "registry/\u05ea\u05de\u05d5\u05e0\u05d4:latest";
+  const executable = "/srv/\u05e9\u05e8\u05ea/bin/start";
+  const path = "/srv/\u05e9\u05e8\u05ea/package.json";
+  const timings = [
+    [7201, "active", "entry-live", null],
+    [7200, "active", "entry-live", "Expiring soon"],
+    [301, "active", "entry-live", "Expiring soon"],
+    [300, "active", "entry-live", "Expiring soon"],
+    [299, "active", "entry-warning", "Expires within 5 minutes"],
+    [0, "active", "entry-live", null],
+    [-1, "active", "entry-live", null],
+    [-1, "overdue", "entry-warning", "Overdue"],
+    [-1, "reclaimable", "entry-danger", "Reclaimable"],
+  ];
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.directionCopies = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true,
+      value: { writeText: async text => window.directionCopies.push(text) } });
+  });
+  await page.route("**/api/v1/snapshot", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const claim = [...json.ports.apps, ...json.ports.services][0];
+    const lease = json.ports.leases[0];
+    assert.ok(claim && lease, "Direction and timing fixtures need real allocation shapes");
+    const listener = { port: 32300, protocol: "tcp", bind: "127.0.0.1", id: "direction-socket",
+      kind: "ours", container: { name: "direction-container", image, runtime: "docker" },
+      owners: [{ pid: 95, name: service, exe: executable, cwd: "/srv/service",
+        files: [{ name: "package.json", kind: "manifest", path }] }] };
+    json.ports.apps = [{ ...claim, port: 32300, protocol: "tcp", bind: "127.0.0.1",
+      project: "direction-fixture", component: "web", service, used_by: ["first-app", "second-app"],
+      status: "listening", listeners: [listener], web: null,
+      service_info: { name: service, category: "frontend", is_web: false } }];
+    json.ports.services = [];
+    json.ports.leases = timings.map(([seconds, state], index) => ({ ...lease,
+      port: 32301 + index, protocol: "tcp", bind: "127.0.0.1", project: "timing-" + index,
+      component: null, group: null, status: "listening", state, listeners: [], service_info: null,
+      leased_at: new Date(now - 86400000).toISOString(), expires_at: new Date(now + seconds * 1000).toISOString(),
+    }));
+    json.ports.unregistered = [];
+    json.apps.apps = [];
+    json.zones.zones = [];
+    json.zones.conflicts = [];
+    for (const key of ["claimed_silent", "leases_expiring", "listening_unclaimed", "zone_conflicts"]) {
+      json.drift[key] = [];
+      json.drift.counts[key] = 0;
+    }
+    await route.fulfill({ response, json });
+  });
+  try {
+    await page.goto(url + "/?screen=console");
+    const claim = page.locator("#permanent-port-32300-127-0-0-1");
+    await claim.waitFor();
+    await page.locator("#refresh-toggle").click();
+    await page.evaluate(now => renderRegistry(now), now);
+    assert.equal(await claim.locator(".service-badge bdi[dir=auto]").innerText(), service);
+    assert.equal(await claim.locator(".row-note bdi").filter({ hasText: image }).innerText(), image);
+    assert.equal(await claim.locator(".service-badge service").count(), 0, "Detected markup must remain literal text");
+    await claim.getByRole("button", { name: /^Inspect details/ }).click();
+    assert.deepEqual(await page.locator("#info-title bdi").allTextContents(), ["direction-fixture", "web"]);
+    assert.equal(await page.locator("#info-badges .service-badge bdi").innerText(), service);
+    const infoValue = label => page.locator("#info-body dt").filter({ hasText: new RegExp("^" + label + "$") })
+      .locator("xpath=following-sibling::dd[1]");
+    assert.equal(await infoValue("Image").locator("code bdi[dir=auto]").innerText(), image);
+    assert.equal(await infoValue("Executable").locator("code bdi[dir=auto]").innerText(), executable);
+    assert.deepEqual(await infoValue("Used by").locator("bdi").allTextContents(), ["first-app", "second-app"]);
+    assert.equal(await page.locator(".file-path bdi[dir=auto]").innerText(), path);
+    assert.equal(await infoValue("Executable").locator("bdi").evaluate(node => getComputedStyle(node).unicodeBidi), "isolate");
+    await page.getByRole("button", { name: "Copy executable path", exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => window.directionCopies), [executable]);
+    await page.locator("#info-close").click();
+    for (const density of ["cards", "list"]) {
+      await page.locator('#density [data-density="' + density + '"]').click();
+      for (const [index, [seconds, state, expectedClass, pill]] of timings.entries()) {
+        const row = page.locator('[id^="lease-port-' + (32301 + index) + '-127-0-0-1-"]');
+        const context = density + " " + state + " " + seconds + " seconds";
+        assert.ok((await row.getAttribute("class")).split(" ").includes(expectedClass), context);
+        assert.equal(await row.locator(".lease-meter.warm").count(), seconds > 0 && seconds < 300 ? 1 : 0, context);
+        if (pill) assert.ok((await row.innerText()).includes(pill), context + " textual state");
+        else assert.doesNotMatch(await row.innerText(), /Expiring soon|Expires within 5 minutes/, context);
+      }
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function test() {
   run("init", "--yes");
   run("app", "reserve", "atlas", "--components", "web,db:service");
@@ -185,6 +448,9 @@ async function test() {
     browser = await chromium.launch();
     await detectedLinksAndReflow(browser, url);
     console.log("Passed 12 layout cases and detected link checks");
+    await consoleMilestone(browser, url);
+    await consoleDirectionAndTiming(browser, url);
+    console.log("Passed console milestone controls, protocol pairs and history failure checks");
     const page = await browser.newPage({
       viewport: { width: 1440, height: 960 },
     });

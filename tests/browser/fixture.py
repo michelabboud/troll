@@ -5,6 +5,8 @@ import re
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
+from http.client import HTTPConnection
+from functools import cached_property
 from queue import Empty, Queue
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -118,6 +120,22 @@ class TrollFixture:
         )
         if result.returncode:
             raise RuntimeError(f"troll {subcommand} exited with status {result.returncode}")
+
+    @cached_property
+    def dashboard_token(self) -> str:
+        connection = HTTPConnection(LOOPBACK, self.port, timeout=WAIT_SECONDS)
+        try:
+            connection.request("GET", "/?screen=console")
+            response = connection.getresponse()
+            match = re.search(rb'<meta name="troll-token" content="([a-f0-9]{64})"', response.read())
+            if response.status != 200 or not match:
+                raise RuntimeError("missing fixture dashboard credential")
+            token = match[1].decode("ascii")
+            if token == self.session_token():
+                raise RuntimeError("dashboard and external credentials must differ")
+            return token
+        finally:
+            connection.close()
 
     def session_token(self) -> str:
         path = Path(self.env["XDG_STATE_HOME"]) / "troll" / "serve.token"

@@ -1,15 +1,17 @@
-# Field feedback from the paperclip-rs migration session
+# Field feedback from the example-api migration session
+
+Project names, commands and port numbers are illustrative.
 
 Date: 2026-12-09. Troll: 0.3.1 (`troll --version`).
-Consumer: an agent session migrating paperclip (TypeScript) to
-Rust in `~/projects/paperclip-rs`, running four migration
+Consumer: an agent session migrating a TypeScript application to
+Rust, running four migration
 phases plus live scenario suites against both implementations.
 
 ## What earned its place
 
-- **Permanent claims ended port guessing.** Ports 3100
-  (`server`) and 10000 (`ui`) are claimed for project
-  `paperclip-rs`. Before every live run the session could
+- **Permanent claims ended port guessing.** Ports 11340
+  (`server`) and 11341 (`ui`) are claimed for project
+  `example-api`. Before every live run the session could
   trust that anything else wanting those ports negotiates
   first, instead of probing for a lucky free port.
 - **`check --json` is a complete pre-flight in one call.**
@@ -19,8 +21,8 @@ phases plus live scenario suites against both implementations.
   shape an agent needs before binding: claim owner, lease
   holders, and live listeners, with a schema version field.
 - **One-line lease allocation.** For the TypeScript
-  comparison run: `troll lease --project paperclip-ts-scenarios
-  --purpose ts-server --json` returned port 20000 on
+  comparison run: `troll lease --project example-comparison
+  --purpose ts-server --json` returned port 21560 on
   127.0.0.1 with holder, timestamps, a 24-hour expiry, and a
   tag. No port picking, no config editing, nothing to
   hand-write in a registry file.

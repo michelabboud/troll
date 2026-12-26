@@ -89,7 +89,7 @@
         <p class="stat-value"><strong id="leases-held" class="count">—</strong></p>
         <p id="leases-urgent" class="stat-note"></p>
         <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
-          <span class="metric-label" id="expiring-label">Expiring within 2 h</span>
+          <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
           <strong class="count" data-count>—</strong>
         </button>
       </div>
@@ -230,7 +230,11 @@
           <header class="section-head">
             <h2 id="history-heading" tabindex="-1">Removal history (30 days)</h2>
           </header>
-          <p class="muted small history-note">Released or swept apps, claims, components, and leases stay restorable for 30 days. Restoring checks port availability and enabled red zones under the lock.</p>
+          <p class="muted small history-note">Released or swept apps, claims, components, and leases stay restorable for 30 days. Restoring checks registry conflicts and enabled red zones for each protocol under the lock. Claims may restore over live listeners; leases also require a complete listener scan and no live listener on their protocol and port.</p>
+          <div id="history-error" class="banner error" hidden>
+            <p id="history-error-message" role="alert"></p>
+            <button id="retry-history" class="button" type="button">Retry history</button>
+          </div>
           <div id="history-rows" class="panels"></div>
         </section>
       </div>

@@ -92,13 +92,15 @@ before using its console. Only one instance can run per state directory.
 
 *Slate theme, **Apps and local ports** screen at `/?screen=apps`, **List** layout, from the same synthetic data.*
 
-## Read the two screens
+## Read the detailed screens
 
-The page has three screens: **Console** (`/`), **Apps and local ports**
+The detailed console has three screens: **Console** (`/?screen=console`), **Apps and local ports**
 (`/?screen=apps`), and **History (30d)** (`/?screen=history`). **Console** and
 **Apps and local ports** share one live snapshot of the registry and switch
-without a new read; **History (30d)** loads `/api/v1/history` when selected so
-startup keeps its four-endpoint fetch set. Back and Forward move between
+without a new read. Each refresh reads `/dashboard/api/v1/snapshot` and
+`/dashboard/api/v1/parking`; the snapshot combines ports, drift, apps and zones
+from one registry load and one listener scan. **History (30d)** additionally
+loads `/dashboard/api/v1/history` when selected. Back and Forward move between
 screens. The masthead shows the running `troll` version badge (`v…`), the theme
 picker, and refresh controls; summary tiles, search, filters and the Cards /
 List switch sit above the screens.
@@ -140,7 +142,7 @@ you from a Console panel to the same project or stack on the other screen.
 Each filter button toggles: select it to filter, select it again to clear
 it, and only one of the four applies at a time. The four button counts come
 from the drift read (`troll list --drift` shows the same lists); the headline
-numbers come from the ports read, which scans separately. Above zero, the
+numbers come from the ports portion of the same snapshot and listener scan. Above zero, the
 **Leases expiring within 2 h** count takes the warning colour and the
 **Zone conflicts** count takes the danger colour.
 
@@ -149,7 +151,7 @@ The terminal views are `troll list`, `troll list --drift`, `troll app list`,
 
 ### Search and filter
 
-The toolbar has four controls that combine. A row is shown only if it passes
+The toolbar has five controls that combine. A row is shown only if it passes
 all of them, and applying them in any order gives the same rows.
 
 | Control | Choices and behaviour |
@@ -157,6 +159,7 @@ all of them, and applying them in any order gives the same rows.
 | **Search** | Up to 120 characters, split on whitespace. Every term must appear, case-insensitively, within one field of the row: its port number, its service (claims) or purpose (leases), its project, component, stack ID, its owner (claims) or holder (leases), or the name of a process listening on it. A term never matches across two fields. |
 | **Process kind** | **All kinds**, **Ours**, **System**, **Third-party** or **Unknown**. A row with no listener has kind Unknown. |
 | **Listener** | **Any listener state**, **Listening**, **Silent** or **Listener unknown**. **Any listener state** clears only this choice. A listening socket with no claim counts as Listening; a registered row whose status is neither listening nor silent counts as unknown. |
+| **Protocol** | **All protocols**, **TCP** or **UDP**. Matching members keep their group's other members visible as context. |
 | Summary tile | One of the four filter buttons above. |
 
 When a filter is active, a line under the toolbar reads, for example,
@@ -228,7 +231,9 @@ name that includes its target, for example `Edit storefront component web on
 port 13000`, `Release metrics on port 47100`, `Renew lease on port 20017`,
 `Release stack review-7`, `Open web on port 13000 (opens in a new tab)` and
 `Claim unregistered port 5173 on 127.0.0.1`. When two entries share a port
-number, the name adds the bind address, as in `on port 8123 on ::1`.
+number, the name distinguishes the protocol and bind, for example
+`on port 8123/udp on ::1`. TCP and UDP reservations on the same number are
+separate entries; review both the protocol and bind in the confirmation.
 
 - **Open** is a link styled as a button, on a permanent claim with valid web
   fields. It opens `http` or `https` at the claim's port and path in a new
@@ -239,6 +244,10 @@ number, the name adds the bind address, as in `on port 8123 on ::1`.
   service. The service may need HTTPS or a different path. A group marked
   **includes Likely** includes at least one such guess. Displaying the
   shortcut sends no request. See [the link decision](../adr/0023-likely-web-links.md).
+- A group **Open web UIs** action deduplicates its TCP links and reports
+  `Requested opening … web interfaces`. The browser may block popups, so this
+  message does not prove that tabs opened. Allow popups for this console if
+  expected tabs are missing. UDP entries have no web shortcut.
 - **Edit**, **Renew** and **Add components** are neutral buttons. **Claim**
   on a listening socket with no claim has the primary style.
 - **Release**, **Remove** (a component), **Release app**, **Release stack**,
@@ -492,10 +501,32 @@ the current data to review before you try again. If the service reports that a
 change was saved but may not be durable yet, the banner says so and the
 registry is read again.
 
+## Restore a removed allocation
+
+Open **History (30d)** to find a released or swept claim, component, app,
+lease or stack. Search and Protocol filter the history; Process kind and
+Listener are disabled there. Choose **Restore**, review every protocol, port
+and bind, and confirm. Restoration uses the saved allocations, not a new
+port selection. Registry conflicts and enabled zones are checked by protocol
+under the lock. A permanent claim may restore over a live listener.
+
+Leases also need readable operating-system allocation ranges and a complete
+listener scan, no listener on the restored protocol and port, and no
+protocol-specific OS exclusion. Restored leases start now with their original
+duration capped at the current maximum; the old holder PID is cleared. A
+refused restore keeps its history entry. Entries expire after 30 days.
+
+If history cannot load, its banner explains the failure and offers **Retry**.
+After a later failure, the last successful history stays visible, marked
+stale, with Restore disabled. A restore dialog rereads history before sending
+its request. A failed read prevents submission; changed membership requires
+**Review updated details** before confirmation.
+
 ## Safety
 
-The console itself listens only on `127.0.0.1`. The server embeds a session
-token in the page for changes. Keep it private, including when sharing page
+The console itself listens only on `127.0.0.1`. The server embeds a separate dashboard session
+token in the page for every dashboard read and change. External HTTP access
+and MCP permissions do not disable the dashboard. Keep it private, including when sharing page
 source or request headers. If the console asks for a reload after rejecting
 the token, confirm you are on the intended console and copy any draft you
 need before reloading that tab. The reload fetches the current token and

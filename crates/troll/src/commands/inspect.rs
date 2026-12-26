@@ -123,6 +123,7 @@ fn build_check(context: &Context, port: u16, protocol: Protocol) -> Result<Check
     } else if !registry.permanent.is_empty() || !registry.lease.is_empty() {
         "claimed"
     } else {
+        require_available_port(context, port, protocol)?;
         "free"
     };
     Ok(CheckOutput {
@@ -134,6 +135,26 @@ fn build_check(context: &Context, port: u16, protocol: Protocol) -> Result<Check
         lease: registry.lease,
         listeners,
     })
+}
+
+fn require_available_port(
+    context: &Context,
+    port: u16,
+    protocol: Protocol,
+) -> Result<(), CliError> {
+    context.require_exclusions(protocol)?;
+    if let Some(range) = context
+        .config
+        .policy
+        .excluded_range_for_proto(port, protocol)
+    {
+        return Err(troll_core::Refused::OsExcluded {
+            port,
+            range: range.clone(),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 pub(super) fn check(
@@ -437,7 +458,15 @@ pub(crate) fn build_explain(
         "in use"
     } else if !permanent.is_empty() || !leases.is_empty() {
         "claimed"
+    } else if context
+        .config
+        .policy
+        .excluded_range_for_proto(port, protocol)
+        .is_some()
+    {
+        "excluded"
     } else {
+        context.require_exclusions(protocol)?;
         "free"
     };
 
@@ -1282,6 +1311,87 @@ fn visible_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    fn quiet_context(fixture: &crate::test_support::TempDir, error: Option<ProbeError>) -> Context {
+        let proc_root = fixture.path().join("proc");
+        std::fs::create_dir_all(proc_root.join("net")).unwrap();
+        std::fs::write(
+            proc_root.join("net/tcp"),
+            "  sl  local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n",
+        )
+        .unwrap();
+        let config = troll_core::Config::parse(fixture.path(), "", None).unwrap();
+        Context::from_config(config, SystemProbe::with_proc_root(proc_root), error)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn check_refuses_protocol_exclusions_and_explain_retains_range_details() {
+        for protocol in [Protocol::Tcp, Protocol::Udp] {
+            let fixture = crate::test_support::TempDir::new();
+            let mut context = quiet_context(&fixture, None);
+            let excluded = std::iter::once(8123..=8125).collect();
+            match protocol {
+                Protocol::Tcp => context.config.policy.excluded_ranges = excluded,
+                Protocol::Udp => context.config.policy.excluded_udp_ranges = excluded,
+            }
+            let error = build_tagged_check(&context, 8123, protocol).err().unwrap();
+            assert_eq!(error.kind_and_code(), ("OsExcluded", 3));
+            assert!(error.to_string().contains("8123–8125"));
+            let explanation = build_explain(&context, 8123, protocol).unwrap();
+            assert_eq!(explanation.verdict, "excluded");
+            assert_eq!(explanation.os_excluded_range.as_deref(), Some("8123-8125"));
+            assert!(
+                explanation
+                    .next_step
+                    .contains("reserved by the operating system")
+            );
+
+            let other = match protocol {
+                Protocol::Tcp => Protocol::Udp,
+                Protocol::Udp => Protocol::Tcp,
+            };
+            assert_eq!(
+                build_tagged_check(&context, 8123, other).unwrap().verdict,
+                "free"
+            );
+            assert_eq!(
+                build_explain(&context, 8123, other).unwrap().verdict,
+                "free"
+            );
+            assert!(!fixture.path().join("registry.toml").exists());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn check_and_explain_refuse_free_verdicts_when_protocol_exclusions_are_unknown() {
+        let fixture = crate::test_support::TempDir::new();
+        for protocol in [Protocol::Tcp, Protocol::Udp] {
+            let error = ProbeError::new("fixture range read failed");
+            let mut context = quiet_context(&fixture, Some(error.clone()));
+            context.exclusion_errors.push((protocol, error));
+            let other = if protocol == Protocol::Tcp {
+                Protocol::Udp
+            } else {
+                Protocol::Tcp
+            };
+            assert!(context.require_exclusions(other).is_ok());
+            let check_error = build_tagged_check(&context, 8123, protocol).err().unwrap();
+            let explain_error = build_explain(&context, 8123, protocol).err().unwrap();
+            for error in [check_error, explain_error] {
+                assert_eq!(error.kind_and_code(), ("EphemeralRange", 1));
+                assert!(
+                    error
+                        .to_string()
+                        .contains("ephemeral port range or operating-system exclusions")
+                );
+                assert!(error.to_string().contains("fixture range read failed"));
+            }
+        }
+        assert!(!fixture.path().join("registry.toml").exists());
+    }
 
     #[test]
     fn listener_json_uses_the_socket_inode_as_its_id() {

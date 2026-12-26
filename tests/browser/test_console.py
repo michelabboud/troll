@@ -28,10 +28,10 @@ from fixture import (
 )
 
 
-PORTS = "/api/v1/ports"
-CLAIMS = "/api/v1/claims"
+PORTS = "/dashboard/api/v1/ports"
+CLAIMS = "/dashboard/api/v1/claims"
 CLAIM_PATH = f"{CLAIMS}/{CLAIM_PORT}"
-APPS = "/api/v1/apps"
+APPS = "/dashboard/api/v1/apps"
 SINGLE_PORT_EFFECT = "Anything listening on this port keeps running. Troll never stops or signals it."
 LISTED_PORTS_EFFECT = "Anything listening on any of the listed ports keeps running. Troll never stops or signals it."
 POLL_INTERVAL_MS = 5_000
@@ -42,6 +42,18 @@ EXPECTED_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
     "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
+
+
+SNAPSHOT = "/dashboard/api/v1/snapshot"
+DRIFT = "/dashboard/api/v1/drift"
+ZONES = "/dashboard/api/v1/zones"
+
+
+async def fulfill_snapshot(route, responses):
+    await route.fulfill(json={
+        "ports": responses[PORTS], "drift": responses[DRIFT],
+        "apps": responses[APPS], "zones": responses[ZONES],
+    })
 
 
 class PortReads:
@@ -111,7 +123,7 @@ class ConsoleTestCase(unittest.IsolatedAsyncioTestCase):
             await context.close()
 
     async def load_console(self, page):
-        reply = await page.goto(self.troll.origin)
+        reply = await page.goto(self.troll.origin + "/?screen=console")
         self.assertEqual(reply.status, 200)
         await expect(page.locator("#claim-port")).to_be_enabled(timeout=WAIT_SECONDS * 1_000)
         return reply
@@ -124,6 +136,8 @@ class ConsoleTestCase(unittest.IsolatedAsyncioTestCase):
 
     def http(self, path, *, method="GET", headers=None, body=None):
         headers = dict(headers or {})
+        if method == "GET" and path.startswith("/dashboard/"):
+            headers.setdefault("X-Troll-Token", self.troll.dashboard_token)
         if body is not None:
             headers["Content-Type"] = "application/json"
             body = json.dumps(body)
@@ -144,7 +158,7 @@ class LiveConsoleTests(ConsoleTestCase):
         self.assertEqual(status, 403)
         self.assertEqual(problem["error"]["message"], "Host is not allowed")
 
-        token = self.troll.session_token()
+        token = self.troll.dashboard_token
         guard_port = CLAIM_PORT + 1
         claim = {"port": guard_port, "project": "guard-sample", "service": "Guard sample"}
         for label, headers, expected_status, message in (
@@ -279,7 +293,7 @@ class LiveReleaseTests(ConsoleTestCase):
         async with self.console_page() as page:
             await self.load_paused_console(page)
             dialog = await self.open_target_release(page, f"Release {target}")
-            request = await self.confirm_release(page, dialog, "Release lease", f"/api/v1/leases/{port}")
+            request = await self.confirm_release(page, dialog, "Release lease", f"/dashboard/api/v1/leases/{port}")
             self.assertEqual(await request.header_value("if-match"), solo["tag"])
             self.assertEqual(parse_qs(urlsplit(request.url).query), {"leased_at": [solo["leased_at"]]})
             await expect(page.locator("#action-result")).to_contain_text("Lease released.")
@@ -301,7 +315,7 @@ class LiveReleaseTests(ConsoleTestCase):
             await expect(scope).to_have_count(len(stack))
             for row in stack:
                 await expect(scope.filter(has_text=f"Port {row['port']} (")).to_be_visible()
-            request = await self.confirm_release(page, dialog, "Release stack", f"/api/v1/lease-groups/{group}")
+            request = await self.confirm_release(page, dialog, "Release stack", f"/dashboard/api/v1/lease-groups/{group}")
             self.assertEqual(await request.header_value("if-match"), tag)
             await expect(page.locator("#action-result")).to_contain_text(f"Stack {group} released.")
             self.assertCountEqual(
@@ -369,7 +383,7 @@ class LiveReleaseTests(ConsoleTestCase):
 class RouteControlledConsoleTests(ConsoleTestCase):
     async def start_timed_console(self, page):
         reads = PortReads()
-        await page.route(self.troll.origin + PORTS, reads.intercept)
+        await page.route(self.troll.origin + SNAPSHOT, reads.intercept)
         await page.clock.install(time="2026-01-01T00:00:00Z")
         await page.clock.pause_at("2026-01-01T01:00:00Z")
         await self.load_console(page)
@@ -561,8 +575,9 @@ class RouteControlledConsoleTests(ConsoleTestCase):
 
     async def test_listener_states_and_unregistered_drift_join(self):
         async with self.console_page() as page:
-            for path, payload in listener_responses().items():
-                await page.route(self.troll.origin + path, fulfill_json(payload))
+            async def respond(route):
+                await fulfill_snapshot(route, listener_responses())
+            await page.route(self.troll.origin + SNAPSHOT, respond)
             await self.load_console(page)
             await page.get_by_role("button", name="Pause refresh").click()
 
@@ -640,7 +655,7 @@ def listener_responses():
     lists = {"schema": 1, "complete": True, "skipped_rows": 0}
     return {
         PORTS: {**lists, "apps": permanent, "leases": leases, "services": [], "unregistered": observed},
-        "/api/v1/drift": {
+        "/dashboard/api/v1/drift": {
             **lists, "listening_unclaimed": [socket(47210, "200")],
             "claimed_silent": [], "leases_expiring": [], "zone_conflicts": [],
             "counts": {
@@ -649,7 +664,7 @@ def listener_responses():
             },
         },
         APPS: {"schema": 1, "apps": []},
-        "/api/v1/zones": {"schema": 1, "zones": [], "conflicts": []},
+        "/dashboard/api/v1/zones": {"schema": 1, "zones": [], "conflicts": []},
     }
 
 
@@ -718,7 +733,7 @@ RECORD_LISTENERS = """() => {
 
 # The static controls without an id: a registration on each must be recorded.
 UNNAMED_STATIC_CONTROLS = (
-    'a[href="/"][data-screen="console"]:click', 'a[href="/?screen=apps"][data-screen="apps"]:click',
+    'a[href="/?screen=console"][data-screen="console"]:click', 'a[href="/?screen=apps"][data-screen="apps"]:click',
     'button[data-drift="claimed_silent"]:click', 'button[data-drift="leases_expiring"]:click',
     'button[data-drift="listening_unclaimed"]:click', 'button[data-drift="zone_conflicts"]:click',
     'button[data-density="cards"]:click', 'button[data-density="list"]:click',
@@ -753,7 +768,7 @@ class LiveInstallationTests(ConsoleTestCase):
                        "--bind", LOOPBACK)
 
     async def test_both_screens_load_once_with_production_headers_and_no_violations(self):
-        for path, title in (("/", "Port registry"), (APPS_SCREEN, "Apps and local ports")):
+        for path, title in (("/?screen=console", "Port registry"), (APPS_SCREEN, "Apps and local ports")):
             with self.subTest(screen=path):
                 async with self.console_page() as page:
                     requests, responses, dialogs, errors = [], {}, [], []
@@ -776,7 +791,7 @@ class LiveInstallationTests(ConsoleTestCase):
                     for name, value in BROWSER_HEADERS.items():
                         self.assertEqual(headers.get(name), value, name)
                     token = await page.locator('meta[name="troll-token"]').get_attribute("content")
-                    self.assertTrue(token == self.troll.session_token(), "the page token is not the service token")
+                    self.assertTrue(token == self.troll.dashboard_token, "the page token is not the service token")
                     for asset, content_type in ASSET_TYPES.items():
                         self.assertIn(asset, responses)
                         asset_headers = await responses[asset].all_headers()
@@ -785,20 +800,20 @@ class LiveInstallationTests(ConsoleTestCase):
                         for name, value in BROWSER_HEADERS.items():
                             self.assertEqual(asset_headers.get(name), value, f"{asset} {name}")
                         body = await responses[asset].text()
-                        self.assertFalse(self.troll.session_token() in body, f"{asset} holds the session token")
+                        self.assertFalse(self.troll.dashboard_token in body, f"{asset} holds the session token")
 
                     # Every request stays on the service's origin, and none fetches a font.
                     self.assertEqual([request.url for request in requests
                                       if not request.url.startswith(self.troll.origin + "/")], [])
                     self.assertEqual([request.url for request in requests if request.resource_type == "font"], [])
-                    # One startup refresh: each of the four reads once, with the poll clock paused.
-                    startup = sorted([PORTS, "/api/v1/drift", APPS, "/api/v1/zones"])
+                    # One startup refresh: each dashboard read once, with the poll clock paused.
+                    startup = sorted([SNAPSHOT, "/dashboard/api/v1/parking"])
                     self.assertEqual(self.reads(requests), startup)
                     # A read scheduled by a timer would run before the first poll is due.
                     await page.clock.run_for(POLL_INTERVAL_MS - 1)
                     await asyncio.sleep(0.5)
                     self.assertEqual(self.reads(requests), startup)
-                    # The poll itself reads all four once more.
+                    # The poll itself reads both once more.
                     stamp = await page.locator("#last-refresh").get_attribute("datetime")
                     await page.clock.run_for(1)
                     await expect(page.locator("#last-refresh")).not_to_have_attribute("datetime", stamp)
@@ -824,7 +839,7 @@ class LiveInstallationTests(ConsoleTestCase):
     @staticmethod
     def reads(requests):
         paths = (urlsplit(request.url).path for request in requests)
-        return sorted(path for path in paths if path.startswith("/api/"))
+        return sorted(path for path in paths if path.startswith("/dashboard/api/"))
 
     async def check_registry_text(self, page, path):
         # The Console names a single claim by its project and shows the service as a
@@ -945,7 +960,7 @@ class LivePollingTests(ConsoleTestCase):
             async def drop(route):
                 await route.abort("connectionrefused")
 
-            await page.route(self.troll.origin + PORTS, drop)
+            await page.route(self.troll.origin + SNAPSHOT, drop)
             await self.poll_failure(page)
             banner = page.locator("#fetch-error")
             await expect(banner.get_by_role("alert")).to_contain_text("Could not refresh the registry.")
@@ -953,7 +968,7 @@ class LivePollingTests(ConsoleTestCase):
                 "Showing stale data from the last successful refresh.")
             await expect(page.locator("#registry-rows")).to_have_class(re.compile(r"\bstale\b"))
             await expect(entry).to_be_visible()
-            await page.unroute(self.troll.origin + PORTS, drop)
+            await page.unroute(self.troll.origin + SNAPSHOT, drop)
             await banner.get_by_role("button", name="Retry", exact=True).click()
             await expect(banner).to_be_hidden()
             await expect(page.locator("#registry-rows")).not_to_have_class(re.compile(r"\bstale\b"))

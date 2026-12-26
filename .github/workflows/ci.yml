@@ -70,6 +70,8 @@ jobs:
             $env:TROLL_VERSION = 'v0.5.0'
             $env:TROLL_NO_PATH_MODIFY = '1'
             & ./scripts/install.ps1
+            # Exercise replacement as well as first installation.
+            & ./scripts/install.ps1
             $ver = & (Join-Path $tmp 'troll.exe') --version
             if ($ver.Trim() -ne 'troll 0.5.0') { throw "Unexpected version: $ver" }
           } finally {

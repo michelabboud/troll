@@ -1,4 +1,4 @@
-The one piece of persistent chrome: the cube wordmark, the address the page was
+The one piece of persistent chrome: the bridge wordmark, the address the page was
 served from, the theme picker, and the refresh controls.
 
 It is a `<header class="masthead">` wrapping a `.wrap.masthead-inner` flex row
@@ -8,14 +8,11 @@ running, paused with a named palette, and before the first successful read.
 
 ## The parts
 
-**The cube wordmark** is CSS, not a file. `.cube` is a 1.4rem (19.6px) square
-holding three `<i>` faces, `.top`, `.front` and `.side`, each placed with
-`translateZ(.7rem)` and filled from `mark-top`, `mark-front` and `mark-side`.
-`.cube` itself is turned with `rotateX(-22deg) rotateY(-34deg)`. It carries
-`aria-hidden="true"` because the `<strong>troll</strong>` beside it already
-says the name. Under `prefers-reduced-motion: reduce` the transform is removed
-and `.top` and `.side` are hidden, leaving the front face flat. In
-forced-colors mode each face gets a 1px `CanvasText` border.
+**The bridge wordmark** uses an inline, decorative SVG beside the product
+name, tagline and version. Its frame, deck, arch and node use `mark-side`,
+`mark-top`, `mark-front` and `live` respectively. The mark is stationary
+and has a CanvasText border in forced colors. The dashboard uses a separate
+troll face beside its name. See [the decision](../../../../../adr/0024-console-marks.md).
 
 **The address** is `127.0.0.1:` followed by the port the service was started
 on. `index.html` holds a `{{TROLL_PORT}}` placeholder and the service replaces

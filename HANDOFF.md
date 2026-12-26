@@ -1,6 +1,8 @@
 # HANDOFF.md
 
-Current handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
+Current work resumed on 2026-12-26 under the [platform and console plan](docs/plans/2026-12-26-platform-and-console.md).
+
+Previous handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
 Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).

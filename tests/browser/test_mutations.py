@@ -36,7 +36,7 @@ from test_console import CLAIMS, ConsoleTestCase
 
 
 WRITE_METHODS = {"POST", "PATCH", "DELETE", "PUT"}
-SWEEP = "/api/v1/sweep"
+SWEEP = "/dashboard/api/v1/sweep"
 FOREIGN_ORIGIN = "https://fixture.invalid"
 # Well formed, and not the token the fixture service published.
 WRONG_TOKEN = "0" * 64
@@ -138,7 +138,7 @@ class LiveMutationCase(ConsoleTestCase):
         page.on("request", lambda request: request.method in WRITE_METHODS and writes.append(request))
         return writes
 
-    async def open_paused(self, page, path=""):
+    async def open_paused(self, page, path="/?screen=console"):
         reply = await page.goto(self.troll.origin + path)
         self.assertEqual(reply.status, 200)
         await expect(page.locator("#claim-port")).to_be_enabled(timeout=WAIT_SECONDS * 1_000)
@@ -160,7 +160,7 @@ class LiveMutationCase(ConsoleTestCase):
             "method": request.method, "path": parts.path, "query": parse_qs(parts.query),
             "if_match": headers.get("if-match"), "origin": headers.get("origin"),
             # Compared here and kept out of every assertion message.
-            "token": headers.get("x-troll-token") == self.troll.session_token(),
+            "token": headers.get("x-troll-token") == self.troll.dashboard_token,
             "json": headers.get("content-type") == "application/json",
             "body": request.post_data_json,
         }
@@ -239,7 +239,7 @@ class LiveWriteTests(LiveMutationCase):
 
     async def test_app_reserve_add_remove_and_release(self):
         name = "mutation-app"
-        path = f"/api/v1/apps/{name}"
+        path = f"/dashboard/api/v1/apps/{name}"
         async with self.console_page() as page:
             writes = self.record_writes(page)
             await self.open_paused(page)
@@ -250,7 +250,7 @@ class LiveWriteTests(LiveMutationCase):
             await field(dialog, "component_2").fill("db:service")
             sent, status, reply = await self.submit(page, dialog, "Reserve app", "POST")
             self.assertEqual(status, 201)
-            self.assert_write(sent, "POST", "/api/v1/apps",
+            self.assert_write(sent, "POST", "/dashboard/api/v1/apps",
                               body={"app": name, "components": ["web", "db:service"], "pins": []})
             await self.expect_success(page, dialog, f"App reserved for {name}.")
             reserved = self.app(name)
@@ -298,7 +298,7 @@ class LiveWriteTests(LiveMutationCase):
             await field(dialog, "pid").fill(str(holder_pid))
             sent, status, created = await self.submit(page, dialog, "Take lease", "POST")
             self.assertEqual(status, 201)
-            self.assert_write(sent, "POST", "/api/v1/leases", body={
+            self.assert_write(sent, "POST", "/dashboard/api/v1/leases", body={
                 "project": project, "purpose": "Mutation lease", "duration": "2h", "pid": holder_pid,
             })
             await self.expect_success(page, dialog, "Lease taken.")
@@ -312,7 +312,7 @@ class LiveWriteTests(LiveMutationCase):
             await field(dialog, "purpose").fill("Mutation lease, edited")
             sent, status, _ = await self.submit(page, dialog, "Save lease", "PATCH")
             self.assertEqual(status, 200)
-            self.assert_write(sent, "PATCH", f"/api/v1/leases/{port}", if_match=row["tag"],
+            self.assert_write(sent, "PATCH", f"/dashboard/api/v1/leases/{port}", if_match=row["tag"],
                               body={"purpose": "Mutation lease, edited"})
             await self.expect_success(page, dialog, "Lease updated.")
             edited = self.lease(port)
@@ -323,7 +323,7 @@ class LiveWriteTests(LiveMutationCase):
             await field(dialog, "duration").fill("3h")
             sent, status, _ = await self.submit(page, dialog, "Renew lease", "POST")
             self.assertEqual(status, 200)
-            self.assert_write(sent, "POST", f"/api/v1/leases/{port}/renew",
+            self.assert_write(sent, "POST", f"/dashboard/api/v1/leases/{port}/renew",
                               body={"leased_at": leased_at, "duration": "3h"})
             await self.expect_success(page, dialog, "Lease renewed.")
             renewed = self.lease(port)
@@ -344,7 +344,7 @@ class LiveWriteTests(LiveMutationCase):
             dialog = await self.open_dialog(page, f"Release lease on port {port}")
             sent, status, _ = await self.submit(page, dialog, "Release lease", "DELETE")
             self.assertEqual(status, 200)
-            self.assert_write(sent, "DELETE", f"/api/v1/leases/{port}", if_match=renewed["tag"],
+            self.assert_write(sent, "DELETE", f"/dashboard/api/v1/leases/{port}", if_match=renewed["tag"],
                               query={"leased_at": [leased_at]})
             await self.expect_success(page, dialog, "Lease released.")
             self.assertIsNone(self.lease(port))
@@ -361,7 +361,7 @@ class LiveWriteTests(LiveMutationCase):
             await field(dialog, "group").fill("web, api")
             sent, status, created = await self.submit(page, dialog, "Take stack", "POST")
             self.assertEqual(status, 201)
-            self.assert_write(sent, "POST", "/api/v1/leases", body={
+            self.assert_write(sent, "POST", "/dashboard/api/v1/leases", body={
                 "project": project, "purpose": "Mutation stack", "group": ["web", "api"],
             })
             group = created["group"]
@@ -373,7 +373,7 @@ class LiveWriteTests(LiveMutationCase):
             dialog = await self.open_dialog(page, f"Renew stack {group}")
             sent, status, _ = await self.submit(page, dialog, "Renew stack", "POST")
             self.assertEqual(status, 200)
-            self.assert_write(sent, "POST", f"/api/v1/lease-groups/{group}/renew", body={})
+            self.assert_write(sent, "POST", f"/dashboard/api/v1/lease-groups/{group}/renew", body={})
             await self.expect_success(page, dialog, f"Stack {group} renewed.")
             renewed = {row["port"]: row for row in self.leases() if row.get("group") == group}
             for row in members:
@@ -383,14 +383,14 @@ class LiveWriteTests(LiveMutationCase):
             dialog = await self.open_dialog(page, f"Release stack {group}")
             sent, status, _ = await self.submit(page, dialog, "Release stack", "DELETE")
             self.assertEqual(status, 200)
-            self.assert_write(sent, "DELETE", f"/api/v1/lease-groups/{group}", if_match=tag)
+            self.assert_write(sent, "DELETE", f"/dashboard/api/v1/lease-groups/{group}", if_match=tag)
             await self.expect_success(page, dialog, f"Stack {group} released.")
             self.assertEqual([row for row in self.leases() if row.get("group") == group], [])
             self.assertEqual(len(writes), 3)
 
     async def test_zone_add_edit_disable_enable_and_remove(self):
         label = "mutation-zone"
-        path = f"/api/v1/zones/{label}"
+        path = f"/dashboard/api/v1/zones/{label}"
         async with self.console_page() as page:
             writes = self.record_writes(page)
             await self.open_paused(page)
@@ -401,7 +401,7 @@ class LiveWriteTests(LiveMutationCase):
             await field(dialog, "reason").fill("Mutation zone")
             sent, status, _ = await self.submit(page, dialog, "Add zone", "POST")
             self.assertEqual(status, 201)
-            self.assert_write(sent, "POST", "/api/v1/zones", body={
+            self.assert_write(sent, "POST", "/dashboard/api/v1/zones", body={
                 "label": label, "reason": "Mutation zone", "ports": [str(CLAIM_PORT), "47950-47952"],
                 "enabled": True,
             })
@@ -520,7 +520,7 @@ class LiveConcurrencyTests(LiveMutationCase):
 
     async def test_app_release_refuses_a_changed_member_set(self):
         app = self.app(RELEASE_APP)
-        path = f"/api/v1/apps/{RELEASE_APP}"
+        path = f"/dashboard/api/v1/apps/{RELEASE_APP}"
         async with self.console_page() as page:
             await self.open_paused(page)
             dialog = await self.open_dialog(page, f"Release app {RELEASE_APP}")
@@ -561,7 +561,7 @@ class LiveConcurrencyTests(LiveMutationCase):
         web, = (row for row in created["leases"] if row["component"] == "web")
         api, = (row for row in created["leases"] if row["component"] == "api")
         reviewed_tag, = {row["group_tag"] for row in self.leases() if row.get("group") == group}
-        path = f"/api/v1/lease-groups/{group}"
+        path = f"/dashboard/api/v1/lease-groups/{group}"
         async with self.console_page() as page:
             await self.open_paused(page)
             dialog = await self.open_dialog(page, f"Release stack {group}")
@@ -601,7 +601,7 @@ class LiveConcurrencyTests(LiveMutationCase):
                               "--for", "1h", "--bind", LOOPBACK)
         port, leased_at = reply["port"], reply["leased_at"]
         reviewed_tag = self.lease(port)["tag"]
-        path = f"/api/v1/leases/{port}"
+        path = f"/dashboard/api/v1/leases/{port}"
         async with self.console_page() as page:
             await self.open_paused(page)
             dialog = await self.open_dialog(page, f"Release lease on port {port}")
@@ -650,7 +650,7 @@ class LiveConcurrencyTests(LiveMutationCase):
                               "--for", "1h", "--bind", LOOPBACK)
         port, first_start = reply["port"], reply["leased_at"]
         reviewed_tag = self.lease(port)["tag"]
-        path = f"/api/v1/leases/{port}"
+        path = f"/dashboard/api/v1/leases/{port}"
         async with self.console_page() as page:
             await self.open_paused(page)
             dialog = await self.open_dialog(page, f"Release lease on port {port}")
@@ -679,7 +679,7 @@ class LiveConcurrencyTests(LiveMutationCase):
         reply = self.cli_json("lease", "--project", "mutation-replaced", "--purpose", "First lease",
                               "--for", "1h", "--bind", LOOPBACK)
         port, first_start = reply["port"], reply["leased_at"]
-        path = f"/api/v1/leases/{port}/renew"
+        path = f"/dashboard/api/v1/leases/{port}/renew"
         async with self.console_page() as page:
             writes = self.record_writes(page)
             await self.open_paused(page)
@@ -854,7 +854,7 @@ class LiveGuardTests(LiveMutationCase):
         Each entry: label, method, path, body, the tag to send (or None),
         whether the handler requires `If-Match`, and the valid request's status.
         """
-        app = f"/api/v1/apps/{RELEASE_APP}"
+        app = f"/dashboard/api/v1/apps/{RELEASE_APP}"
         return [
             ("claim create", lambda: ("POST", CLAIMS, {
                 "port": CLAIM_PORT + 40, "project": "guard-claim", "service": "Guard claim"}, None, False, CREATED)),
@@ -862,7 +862,7 @@ class LiveGuardTests(LiveMutationCase):
                                     self.claim(CLAIM_PORT)["tag"], True, OK)),
             ("claim release", lambda: ("DELETE", f"{CLAIMS}/{CLAIM_PORT}", None,
                                        self.claim(CLAIM_PORT)["tag"], False, OK)),
-            ("app reserve", lambda: ("POST", "/api/v1/apps", {"app": "guard-app", "components": ["web"],
+            ("app reserve", lambda: ("POST", "/dashboard/api/v1/apps", {"app": "guard-app", "components": ["web"],
                                                               "pins": []}, None, False, CREATED)),
             ("app add", lambda: ("POST", f"{app}/components", {"components": ["extra"], "pins": []},
                                  None, False, CREATED)),
@@ -870,28 +870,28 @@ class LiveGuardTests(LiveMutationCase):
                                     self.component()["tag"], False, OK)),
             ("app release", lambda: ("DELETE", f"{app}?confirm={RELEASE_APP}", None,
                                      self.app(RELEASE_APP)["tag"], False, OK)),
-            ("lease take", lambda: ("POST", "/api/v1/leases", {"project": "guard-lease",
+            ("lease take", lambda: ("POST", "/dashboard/api/v1/leases", {"project": "guard-lease",
                                                                "purpose": "Guard lease"}, None, False, CREATED)),
-            ("lease edit", lambda: ("PATCH", f"/api/v1/leases/{self.solo()['port']}",
+            ("lease edit", lambda: ("PATCH", f"/dashboard/api/v1/leases/{self.solo()['port']}",
                                     {"purpose": "Guard edit"}, self.solo()["tag"], True, OK)),
-            ("lease renew", lambda: ("POST", f"/api/v1/leases/{self.solo()['port']}/renew",
+            ("lease renew", lambda: ("POST", f"/dashboard/api/v1/leases/{self.solo()['port']}/renew",
                                      {"leased_at": self.solo()["leased_at"]}, None, False, OK)),
             ("lease release", lambda: (
-                "DELETE", f"/api/v1/leases/{self.solo()['port']}?leased_at={quote(self.solo()['leased_at'])}",
+                "DELETE", f"/dashboard/api/v1/leases/{self.solo()['port']}?leased_at={quote(self.solo()['leased_at'])}",
                 None, self.solo()["tag"], False, OK)),
-            ("stack take", lambda: ("POST", "/api/v1/leases", {"project": "guard-stack", "purpose": "Guard stack",
+            ("stack take", lambda: ("POST", "/dashboard/api/v1/leases", {"project": "guard-stack", "purpose": "Guard stack",
                                                                "group": ["web", "api"]}, None, False, CREATED)),
-            ("stack renew", lambda: ("POST", f"/api/v1/lease-groups/{self.stack()[0]}/renew", {}, None,
+            ("stack renew", lambda: ("POST", f"/dashboard/api/v1/lease-groups/{self.stack()[0]}/renew", {}, None,
                                      False, OK)),
-            ("stack release", lambda: ("DELETE", f"/api/v1/lease-groups/{self.stack()[0]}", None,
+            ("stack release", lambda: ("DELETE", f"/dashboard/api/v1/lease-groups/{self.stack()[0]}", None,
                                        self.stack()[1], False, OK)),
-            ("zone add", lambda: ("POST", "/api/v1/zones", {"label": "guard-new", "ports": ["47980"],
+            ("zone add", lambda: ("POST", "/dashboard/api/v1/zones", {"label": "guard-new", "ports": ["47980"],
                                                             "enabled": True}, None, False, CREATED)),
-            ("zone edit", lambda: ("PATCH", "/api/v1/zones/guard-zone", {"ports": ["47970"]},
+            ("zone edit", lambda: ("PATCH", "/dashboard/api/v1/zones/guard-zone", {"ports": ["47970"]},
                                    self.zone("guard-zone")["tag"], True, OK)),
-            ("zone disable", lambda: ("PATCH", "/api/v1/zones/guard-zone", {"enabled": False},
+            ("zone disable", lambda: ("PATCH", "/dashboard/api/v1/zones/guard-zone", {"enabled": False},
                                       self.zone("guard-zone")["tag"], True, OK)),
-            ("zone remove", lambda: ("DELETE", "/api/v1/zones/guard-zone", None,
+            ("zone remove", lambda: ("DELETE", "/dashboard/api/v1/zones/guard-zone", None,
                                      self.zone("guard-zone")["tag"], False, OK)),
             ("sweep", lambda: ("POST", SWEEP, {"dry_run": False, "leases": []}, None, False, OK)),
         ]
@@ -899,7 +899,7 @@ class LiveGuardTests(LiveMutationCase):
     def send(self, method, path, body, *, token=True, origin=True, tag=None):
         headers = {}
         if token:
-            headers["X-Troll-Token"] = self.troll.session_token() if token is True else token
+            headers["X-Troll-Token"] = self.troll.dashboard_token if token is True else token
         if origin:
             headers["Origin"] = self.troll.origin if origin is True else origin
         if tag is not None:
@@ -932,7 +932,7 @@ class LiveGuardTests(LiveMutationCase):
                 status, _ = self.send(method, path, body, tag=tag)
                 self.assertEqual(status, ok)
 
-    async def test_a_rejected_page_token_sends_one_refused_write(self):
+    async def test_invalid_dashboard_token_prevents_initial_read(self):
         async def wrong_token(route):
             response = await route.fetch()
             html, count = re.subn(r'(<meta name="troll-token" content=")[0-9a-f]{64}', rf"\g<1>{WRONG_TOKEN}",
@@ -942,18 +942,36 @@ class LiveGuardTests(LiveMutationCase):
 
         before = self.troll.registry_bytes()
         async with self.console_page() as page:
-            await page.route(f"{self.troll.origin}/", wrong_token)
+            await page.route(f"{self.troll.origin}/?screen=console", wrong_token)
             writes = []
             page.on("request", lambda request: request.method in WRITE_METHODS and writes.append(request))
+            async with page.expect_response(lambda r: r.url.endswith("/api/v1/snapshot")) as answer:
+                await page.goto(self.troll.origin + "/?screen=console")
+            self.assertEqual((await answer.value).status, 401)
+            await expect(page.locator("#fetch-error-message")).to_contain_text(TOKEN_REQUIRED)
+            await expect(page.locator("#claim-port")).to_be_disabled()
+            self.assertEqual(writes, [])
+            self.assertEqual(self.troll.registry_bytes(), before)
+
+    async def test_a_rejected_write_disables_further_writes(self):
+        # Reads now require the dashboard token too. Reject just the write
+        # after the real initial read and the confirmation preflight succeed.
+        async def reject_write(route):
+            headers = await route.request.all_headers()
+            self.assertTrue(headers.get("x-troll-token") == self.troll.dashboard_token)
+            headers["x-troll-token"] = WRONG_TOKEN
+            await route.continue_(headers=headers)
+
+        before = self.troll.registry_bytes()
+        async with self.console_page() as page:
             await self.open_paused(page)
+            await page.route(f"{self.troll.origin}{CLAIMS}/{CLAIM_PORT}", reject_write)
+            writes = self.record_writes(page)
             dialog = await self.open_dialog(page, f"Release {CLAIM_PROJECT} on port {CLAIM_PORT}")
             async with page.expect_response(lambda reply: reply.request.method == "DELETE") as answer:
                 await dialog.get_by_role("button", name="Confirm removal", exact=True).click()
             refused = await answer.value
             self.assertEqual(refused.status, 401)
-            headers = await refused.request.all_headers()
-            # Compared as a boolean: a failure message must not print the header's value.
-            self.assertTrue(headers.get("x-troll-token") == WRONG_TOKEN, "the page did not send its own token")
             await expect(dialog.locator("#dialog-error")).to_have_text(TOKEN_REQUIRED)
             await expect(dialog.locator("#dialog-access")).to_be_visible()
             await expect(dialog.get_by_role("button", name="Confirm removal", exact=True)).to_be_disabled()

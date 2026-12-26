@@ -12,8 +12,8 @@ use troll_core::{ListenerCheck, ProbeError, ProcessCheck, Protocol};
 use crate::{
     ListenerProbe, ProbeReport,
     macos_parse::{
-        parse_boot_session_uuid, parse_lsof_listeners_with_proto, parse_lsof_paths,
-        parse_ps_start_time_token, parse_sysctl_ephemeral_range,
+        parse_boot_session_uuid, parse_lsof_output, parse_lsof_paths, parse_ps_start_time_token,
+        parse_sysctl_ephemeral_range, scan_lsof_listeners,
     },
 };
 
@@ -93,26 +93,12 @@ impl MacosProbe {
             .output()
             .map_err(|err| ProbeError::new(format!("could not run lsof: {err}")))?;
 
-        // `lsof` exits 1 with empty output when no sockets match the filter.
-        if !output.status.success() && output.stdout.is_empty() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if stderr.trim().is_empty() {
-                return Ok(ProbeReport {
-                    listeners: Vec::new(),
-                    skipped_rows: 0,
-                    unreadable_rows: 0,
-                    unparsed_listening_ports: Vec::new(),
-                    unparsed_udp_listening_ports: Vec::new(),
-                });
-            }
-            return Err(ProbeError::new(format!(
-                "lsof listener scan failed: {}",
-                stderr.trim()
-            )));
-        }
-
-        let text = String::from_utf8_lossy(&output.stdout);
-        Ok(parse_lsof_listeners_with_proto(&text, protocol))
+        parse_lsof_output(
+            output.status.code(),
+            &output.stdout,
+            &output.stderr,
+            protocol,
+        )
     }
 
     /// Current effective user ID via `id -u`.
@@ -161,18 +147,7 @@ impl MacosProbe {
 
 impl ListenerProbe for MacosProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError> {
-        let mut report = self.scan_lsof(Protocol::Tcp)?;
-        if let Ok(udp) = self.scan_lsof(Protocol::Udp) {
-            report.listeners.extend(udp.listeners);
-            report.skipped_rows += udp.skipped_rows;
-            report.unreadable_rows += udp.unreadable_rows;
-            report
-                .unparsed_udp_listening_ports
-                .extend(udp.unparsed_udp_listening_ports);
-        }
-        report
-            .listeners
-            .sort_by_key(|l| (l.port, l.protocol, l.addr, l.inode));
+        let mut report = scan_lsof_listeners(|protocol| self.scan_lsof(protocol))?;
 
         // Enrich owners with cwd and exe paths in one batched `lsof` call.
         let pids: Vec<String> = report

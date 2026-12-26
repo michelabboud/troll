@@ -8,11 +8,11 @@ from dataclasses import dataclass
 from playwright.async_api import expect
 
 from fixture import CLAIM_PORT, CLAIM_PROJECT, CLAIM_SERVICE
-from test_console import CLAIM_PATH, ConsoleTestCase, PORTS, fail_read, listener_responses, mutations_from
+from test_console import CLAIM_PATH, ConsoleTestCase, PORTS, SNAPSHOT, fulfill_snapshot, fail_read, listener_responses, mutations_from
 
 
-DRIFT = "/api/v1/drift"
-ZONES = "/api/v1/zones"
+DRIFT = "/dashboard/api/v1/drift"
+ZONES = "/dashboard/api/v1/zones"
 TEXT_MINIMUM = 4.5
 NON_TEXT_MINIMUM = 3.0
 THEMES = (
@@ -272,14 +272,19 @@ class PaletteTests(ConsoleTestCase):
                 await route.abort()
                 return
             path = route.request.url.removeprefix(self.troll.origin)
-            if path not in responses:
+            if path == SNAPSHOT:
+                if any(value is None for value in responses.values()):
+                    await fail_read(route)
+                else:
+                    await fulfill_snapshot(route, responses)
+            elif path not in responses:
                 await route.continue_()
             elif responses[path] is None:
                 await fail_read(route)
             else:
                 await route.fulfill(json=responses[path])
 
-        await page.route(f"{self.troll.origin}/api/v1/**", respond)
+        await page.route(f"{self.troll.origin}/dashboard/api/v1/**", respond)
 
     async def test_shipped_palettes(self):
         claim = self.seeded_claim()
@@ -330,7 +335,7 @@ class PaletteTests(ConsoleTestCase):
             await self.check_calm_lease_note(page, claim, responses, checks)
             responses.update(palette_responses(claim, positive=True))
             await page.clock.set_fixed_time(REFRESH_TIME)
-            async with page.expect_request(f"{self.troll.origin}{DRIFT}") as read:
+            async with page.expect_request(f"{self.troll.origin}{SNAPSHOT}") as read:
                 await page.get_by_role("button", name="Refresh now").click()
             self.assertEqual((await read.value).method, "GET")
             await expect(page.locator("#last-refresh")).to_have_attribute("datetime", "2026-01-01T00:02:00.000Z")
@@ -364,7 +369,7 @@ class PaletteTests(ConsoleTestCase):
         primary = page.get_by_role("button", name="Reserve app")
         listener = page.get_by_label("Listener", exact=True)
         await page.mouse.move(0, 0)
-        await take("Page heading on canvas", page.locator("main > h1"), ink="text", ground="canvas")
+        await take("Page heading on canvas", page.locator("#screen-title"), ink="text", ground="canvas")
         await take("Listener label on canvas", page.locator('label[for="listener-filter"]'), ink="muted")
         search = page.get_by_label("Search", exact=True)
         await expect(search).to_have_value("")
@@ -422,7 +427,7 @@ class PaletteTests(ConsoleTestCase):
         calm = palette_responses(claim)
         calm[PORTS]["leases"] = calm[PORTS]["leases"][:1]
         responses.update(calm)
-        async with page.expect_request(f"{self.troll.origin}{DRIFT}"):
+        async with page.expect_request(f"{self.troll.origin}{SNAPSHOT}"):
             await page.get_by_role("button", name="Refresh now").click()
         note = page.locator("#leases-urgent")
         await expect(note).to_have_text("No lease expires within five minutes")
@@ -512,7 +517,7 @@ class PaletteTests(ConsoleTestCase):
         await page.get_by_role("button", name="List", exact=True).click()
         label = edit.locator(".action-label")
         await page.mouse.move(0, 0)
-        await page.locator("main > h1").click()
+        await page.locator("#screen-title").click()
         await expect(label).to_be_hidden()
         await keyboard_focus(page, edit)
         await expect(label).to_have_text("Edit")
@@ -535,7 +540,7 @@ class PaletteTests(ConsoleTestCase):
         await keyboard_focus(page, show)
         await take("Show in Apps focus / band", show, "focus")
         await show.click()
-        await expect(page.locator("main > h1")).to_have_text("Apps and local ports")
+        await expect(page.locator("#screen-title")).to_have_text("Apps and local ports")
         group = page.locator("#project-rows section.project").filter(has=page.locator(".entry")).first
         head = group.locator(":scope > .group-head")
         await page.mouse.move(0, 0)
@@ -546,13 +551,13 @@ class PaletteTests(ConsoleTestCase):
         current = page.get_by_role("link", name="Apps and local ports", exact=True)
         await take("Current Apps screen text / fill", current, ink="accent-text", ground="accent-fill")
         await page.get_by_role("link", name="Console", exact=True).click()
-        await expect(page.locator("main > h1")).to_have_text("Port registry")
+        await expect(page.locator("#screen-title")).to_have_text("Port registry")
 
     async def check_dialogs(self, page, checks):
         take = checks.take
         await page.get_by_role("button", name="Reserve app").click()
         dialog = page.get_by_role("dialog", name="Reserve app")
-        hint = dialog.get_by_text(re.compile(r"^Use a name or add :service"))
+        hint = dialog.get_by_text(re.compile(r"^Use a name, optional :service role"))
         await expect(hint).to_have_css("font-weight", "400")
         await take("Component-list hint on dialog surface", hint, ink="muted", ground="surface")
         await dialog.get_by_role("button", name="Cancel").click()
@@ -655,9 +660,12 @@ class PaletteTests(ConsoleTestCase):
             self.assertEqual(count, 1, "expected one console token meta element")
             await route.fulfill(response=response, body=html)
 
-        await page.route(f"{self.troll.origin}/", remove_token)
+        await page.route(f"{self.troll.origin}/?screen=console", remove_token)
         await page.reload()
-        await expect(page.locator("#last-refresh")).to_have_attribute("datetime", re.compile(r"\S+"))
+        # Dashboard reads require the page token too; losing it cannot report
+        # a successful refresh. The access warning remains keyboard operable.
+        await expect(page.locator("#last-refresh")).to_have_text("Never")
+        self.assertIsNone(await page.locator("#last-refresh").get_attribute("datetime"))
         banner = page.locator("#access-warning")
         reload_button = banner.get_by_role("button", name="Reload", exact=True)
         await expect(reload_button).to_be_enabled()
@@ -687,7 +695,7 @@ class PaletteTests(ConsoleTestCase):
             await self.route_reads(page, palette_responses(self.seeded_claim()))
             await self.load_console(page)
             await page.get_by_label("Theme", exact=True).select_option("daylight")
-            heading = page.locator("main > h1")
+            heading = page.locator("#screen-title")
             checks = Measurements("Daylight")
             before = await checks.take("Page heading on canvas", heading, ink="text", ground="canvas")
             self.assertEqual(checks.failures, [])
@@ -695,7 +703,7 @@ class PaletteTests(ConsoleTestCase):
             # this component consumes the wrong token, through a translucent mix.
             await page.evaluate("""() => {
                 const override = new CSSStyleSheet();
-                override.replaceSync('main > h1 { color: color-mix(in srgb, var(--canvas) 80%, transparent); }');
+                override.replaceSync('#screen-title { color: color-mix(in srgb, var(--canvas) 80%, transparent); }');
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, override];
             }""")
             after = await checks.take("Page heading with wrong canvas ink", heading, ground="canvas")

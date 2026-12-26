@@ -33,7 +33,7 @@ struct Manifest {
 #[serde(deny_unknown_fields)]
 struct PortSpec {
     #[serde(default)]
-    role: Role,
+    role: Option<Role>,
     #[serde(default, alias = "protocol")]
     proto: Protocol,
     port: Option<u16>,
@@ -43,6 +43,44 @@ struct PortSpec {
     used_by: Option<Vec<String>>,
     web: Option<String>,
     web_scheme: Option<WebScheme>,
+}
+
+impl PortSpec {
+    fn link(&self) -> Option<Web> {
+        if self.web.is_some() || self.web_scheme.is_some() {
+            Some(Web {
+                scheme: match self.web_scheme {
+                    Some(WebScheme::Https) => "https".into(),
+                    _ => "http".into(),
+                },
+                path: self.web.clone().unwrap_or_else(|| "/".into()),
+            })
+        } else {
+            None
+        }
+    }
+
+    fn disagrees_with(&self, claim: &Permanent, default_bind: Option<IpAddr>) -> bool {
+        self.bind
+            .or(default_bind)
+            .is_some_and(|bind| bind != claim.bind)
+            || self.role.is_some_and(|role| role != claim.role)
+            || self
+                .service
+                .as_ref()
+                .is_some_and(|service| service != &claim.service)
+            || self
+                .container
+                .as_ref()
+                .is_some_and(|name| Some(name) != claim.container.as_ref())
+            || self
+                .used_by
+                .as_ref()
+                .is_some_and(|names| names != claim.used_by.as_deref().unwrap_or_default())
+            || self
+                .link()
+                .is_some_and(|web| Some(&web) != claim.web.as_ref())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -145,7 +183,7 @@ pub(crate) fn build_sync(
 
     let plan_result = if dry_run {
         let mut preview = context.store.load()?;
-        apply_manifest(
+        let planned = apply_manifest(
             &mut preview,
             &manifest,
             policy,
@@ -155,7 +193,10 @@ pub(crate) fn build_sync(
                 None => Ok(HashSet::new()),
             },
             true,
-        )?
+        )?;
+        troll_core::validate(&preview)
+            .map_err(|source| troll_core::StoreError::InvalidChange { source })?;
+        planned
     } else {
         context.ensure_registry_home()?;
         context.store.update(|registry| {
@@ -262,6 +303,12 @@ fn apply_manifest(
                     manifest.app, component, existing.port
                 )));
             }
+            if spec.disagrees_with(existing, manifest.bind) {
+                return Err(OperationError::InvalidRequest(format!(
+                    "app {:?} component {:?} conflicts with the registered claim. Review the claim before editing it",
+                    manifest.app, component
+                )));
+            }
         } else {
             missing.push((component.as_str(), spec));
         }
@@ -336,17 +383,6 @@ fn apply_manifest(
                 Protocol::Udp => auto_udp.next().expect("allocated UDP port"),
             },
         };
-        let web = if spec.web.is_some() || spec.web_scheme.is_some() {
-            Some(Web {
-                scheme: match spec.web_scheme {
-                    Some(WebScheme::Https) => "https".into(),
-                    _ => "http".into(),
-                },
-                path: spec.web.clone().unwrap_or_else(|| "/".into()),
-            })
-        } else {
-            None
-        };
         let request = ClaimRequest {
             port,
             protocol: spec.proto,
@@ -354,10 +390,10 @@ fn apply_manifest(
             project: manifest.app.clone(),
             service: spec.service.clone().unwrap_or_else(|| component.to_owned()),
             claimed_by: claimed_by.to_owned(),
-            role: spec.role,
+            role: spec.role.unwrap_or_default(),
             container: spec.container.clone(),
             used_by: spec.used_by.clone(),
-            web,
+            web: spec.link(),
             component: Some(component.to_owned()),
         };
         let entry = registry.insert_claim(&SystemClock, request)?;
@@ -443,6 +479,36 @@ mod tests {
     use super::*;
     use crate::{platform, test_support::TempDir};
     use troll_core::Config;
+
+    #[test]
+    fn preview_rejects_invalid_claims_and_explicit_drift_like_apply() {
+        let home = TempDir::new();
+        let config = Config::parse(home.path(), "", Some(32768..=60999)).unwrap();
+        let context = Context::from_config(config, platform::proc_probe(), None);
+        let file = home.path().join("troll.toml");
+        let base = "app = 'example'\n[ports.api]\nport = 11200\n";
+        fs::write(&file, format!("{base}web = 'health'")).unwrap();
+        for dry in [true, false] {
+            assert!(build_sync(&context, &file, dry, None).is_err());
+        }
+        fs::write(&file, base).unwrap();
+        build_sync(&context, &file, false, None).unwrap();
+        let before = context.store.load().unwrap();
+        for extra in [
+            "service = 'other'",
+            "role = 'service'",
+            "bind = '127.0.0.2'",
+            "web = '/health'",
+            "container = 'api'",
+            "used_by = ['app']",
+        ] {
+            fs::write(&file, format!("{base}{extra}")).unwrap();
+            for dry in [true, false] {
+                assert!(build_sync(&context, &file, dry, None).is_err(), "{extra}");
+            }
+        }
+        assert_eq!(before.permanent, context.store.load().unwrap().permanent);
+    }
 
     #[test]
     fn sync_creates_is_idempotent_supports_udp_and_updates_env_atomically() {

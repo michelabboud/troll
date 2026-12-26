@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
 };
 
-use troll_core::Protocol;
+use troll_core::{ProbeError, Protocol};
 
 use crate::{Listener, Owner, ProbeReport};
 
@@ -19,6 +19,47 @@ enum AddrFamily {
     Ipv4,
     Ipv6,
     Unknown,
+}
+
+/// `lsof` exits 1 without output when no sockets match. Other failed exits,
+/// including failures that produced partial output, cannot prove silence.
+#[allow(dead_code)]
+pub(crate) fn parse_lsof_output(
+    code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+    protocol: Protocol,
+) -> Result<ProbeReport, ProbeError> {
+    let diagnostic = String::from_utf8_lossy(stderr);
+    let no_matches = code == Some(1) && stdout.is_empty() && diagnostic.trim().is_empty();
+    if !no_matches && (code != Some(0) || !diagnostic.trim().is_empty()) {
+        let status = code.map_or_else(|| "terminated".to_owned(), |code| format!("exit {code}"));
+        return Err(ProbeError::new(format!(
+            "lsof {protocol} listener scan failed ({status}): {}",
+            diagnostic.trim()
+        )));
+    }
+    let text = String::from_utf8_lossy(stdout);
+    Ok(parse_lsof_listeners_with_proto(&text, protocol))
+}
+
+/// An aggregate report is complete only when both protocol scans succeed.
+#[allow(dead_code)]
+pub(crate) fn scan_lsof_listeners(
+    mut read: impl FnMut(Protocol) -> Result<ProbeReport, ProbeError>,
+) -> Result<ProbeReport, ProbeError> {
+    let mut report = read(Protocol::Tcp)?;
+    let udp = read(Protocol::Udp)?;
+    report.listeners.extend(udp.listeners);
+    report.skipped_rows += udp.skipped_rows;
+    report.unreadable_rows += udp.unreadable_rows;
+    report
+        .unparsed_udp_listening_ports
+        .extend(udp.unparsed_udp_listening_ports);
+    report
+        .listeners
+        .sort_by_key(|l| (l.port, l.protocol, l.addr, l.inode));
+    Ok(report)
 }
 
 /// Parse `lsof -nP -iTCP -sTCP:LISTEN -F pcuftn` output into a [`ProbeReport`].
@@ -265,6 +306,54 @@ fn synthetic_socket_id(addr: IpAddr, port: u16, protocol: Protocol) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lsof_accepts_only_the_documented_empty_failure() {
+        for protocol in [Protocol::Tcp, Protocol::Udp] {
+            let empty = parse_lsof_output(Some(1), b"", b"", protocol).unwrap();
+            assert!(empty.listeners.is_empty());
+            assert_eq!(empty.unreadable_rows, 0);
+            for (code, stdout, stderr) in [
+                (Some(2), b"".as_slice(), b"".as_slice()),
+                (None, b"".as_slice(), b"".as_slice()),
+                (Some(1), b"", b"permission denied"),
+                (Some(1), b"p42\ncnode\nf3\ntIPv4\nn127.0.0.1:8123\n", b""),
+                (
+                    Some(0),
+                    b"p42\ncnode\nf3\ntIPv4\nn127.0.0.1:8123\n",
+                    b"partial table",
+                ),
+            ] {
+                let error = parse_lsof_output(code, stdout, stderr, protocol).unwrap_err();
+                assert!(error.to_string().contains(&protocol.to_string()), "{error}");
+            }
+            let report = parse_lsof_output(
+                Some(0),
+                b"p42\ncnode\nf3\ntIPv4\nn127.0.0.1:8123\n",
+                b"",
+                protocol,
+            )
+            .unwrap();
+            assert_eq!(report.listeners.len(), 1);
+            assert_eq!(report.listeners[0].port, 8123);
+            assert_eq!(report.listeners[0].protocol, protocol);
+        }
+    }
+
+    #[test]
+    fn aggregate_lsof_report_requires_both_protocols() {
+        for failed in [Protocol::Tcp, Protocol::Udp] {
+            let error = scan_lsof_listeners(|protocol| {
+                if protocol == failed {
+                    Err(ProbeError::new(format!("fixture {protocol} scan failed")))
+                } else {
+                    parse_lsof_output(Some(0), b"", b"", protocol)
+                }
+            })
+            .unwrap_err();
+            assert!(error.to_string().contains(&failed.to_string()));
+        }
+    }
 
     #[test]
     fn parses_lsof_ipv4_ipv6_wildcards_shared_owners_and_malformed_rows() {

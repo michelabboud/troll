@@ -13,7 +13,8 @@
                          registry.toml (locked)      the OS's listening sockets
 ```
 
-- **`crates/troll-core`** implements the Schema 3 TCP and UDP registry model,
+- **`crates/troll-core`** implements the TCP and UDP registry model (schema 3, or schema 4
+  after the first park),
   validation, claims, leases, named `[pools]`, red zones (protocol-agnostic or
   TCP/UDP-scoped, with case-preserving labels and lowercase canonical keys),
   30-day removal history (`history.toml`), the sweep, and platform-free drift
@@ -97,10 +98,14 @@ publish atomically, and activation runners are injected in tests.
 
 `crates/troll/src/serve` runs the Axum HTTP/1.1 API on IPv4 loopback. Its
 middleware checks the exact `Host` on every request, requires a matching
-HTTP `Origin` and startup token for mutations, checks the media type for routes with
-bodies, and logs the method, path, status and duration. The token lives in a
-private state directory, where startup publishes it using an atomic
-replacement. The service emits no cross-origin resource sharing headers.
+HTTP `Origin` and token for mutations, checks the media type for routes with
+bodies, and logs the method, path, status and duration. External HTTP access
+under `/api/v1/` has an independent disabled/read-only/read-write policy.
+The console uses `/dashboard/api/v1/` with a separate dashboard token on
+every request, including reads; a supplied Origin must match on reads too.
+Disabling external HTTP or MCP access leaves the dashboard available. Tokens
+are published atomically in the private state directory. The service emits
+no cross-origin resource sharing headers.
 
 Handlers use the CLI's result builders and JSON types. They share one
 configuration, store and probe, and dispatch registry and probe work to
@@ -115,8 +120,9 @@ ten seconds for active requests and any sweep in progress to finish.
 
 ## Web page
 
-`troll serve` embeds the page's four files from `crates/troll/web` at compile
-time: `index.html`, `style.css`, `app.js` and `actions.js`
+`troll serve` embeds the page and assets from `crates/troll/web` at compile
+time, including the detailed console (`index.html`, `style.css`, `app.js`,
+`actions.js`), workspace, service manager, API documentation and bundled schema
 (`crates/troll/src/serve/web.rs`). The page and assets pass through the same
 `Host` check as the API. The HTML response carries the current session token
 in a meta tag, injects the bound port and `CARGO_PKG_VERSION`, and uses
@@ -126,29 +132,33 @@ disallows framing, form submission and a base URL. The page has no inline
 script, style attribute or event attribute, and builds its icons as SVG
 elements from fixed geometry.
 
-One route, `/`, serves the page. The query `?screen=apps` selects **Apps and
-local ports**, `?screen=history` selects **History (30d)** (fetched lazily from
-`/api/v1/history`), and a fragment names an entry or group to focus. The two
-classic scripts share one top-level scope. `app.js` holds the reads, the
-snapshot and the rendering; `actions.js` holds the dialogs (including the Extra
-Info inspection dialog), the writes and startup. The API also exposes
-`GET /api/v1/snapshot` to read ports, drift, apps and zones in one registry load
-and one listener scan.
+One route, `/`, serves the application dashboard. The query `?screen=console`
+selects the detailed registry, `?screen=apps` selects **Apps and local ports**,
+and `?screen=history` selects **History (30d)**. A fragment names an entry or
+group to focus. The detailed console's classic scripts share one top-level
+scope: `app.js` holds reads and rendering; `actions.js` holds dialogs and
+writes. Workspace scripts provide the application landing page and its
+navigation, access settings, service manager and API documentation.
 
-Every five seconds the browser requests an automatic refresh when refresh is
-not paused and the page is visible. It also checks those conditions when
-visibility changes and when refresh resumes. A refresh reads the ports, drift,
-apps and zones endpoints together into one snapshot and retains the last
-successful snapshot on a fetch error, marked stale. Both screens render from
-that snapshot, and switching screens makes no request. Process names and all
-other registry text are set as text or as attribute values, never parsed as HTML.
+The detailed console refreshes every five seconds while visible and unpaused.
+Each refresh requests `/dashboard/api/v1/snapshot` and
+`/dashboard/api/v1/parking`. The snapshot supplies ports, drift, apps and zones
+from one registry load and one listener scan. A failed refresh retains the
+last successful snapshot, marked stale. The two detailed registry screens
+share that snapshot and switch without a request. History is fetched lazily
+from `/dashboard/api/v1/history` and refreshed while its screen is active.
+Its independent failure banner distinguishes unavailable history from stale
+history and disables Restore until a successful read. Restore rereads history
+before submission and requires review if the saved membership changed.
+All registry and process text is rendered as text or attribute values.
 
 An entry is one node whatever the layout: **Cards** and **List** differ by a
-class on the container. The theme and layout choices are the only browser
-storage the page uses: two `localStorage` keys that hold an allowlisted name
-and nothing from the registry. [ADR 0015](docs/adr/0015-console-display-preferences.md)
+class on the container. The detailed console stores allowlisted theme and layout names in two
+`localStorage` keys. The application dashboard has its own display and
+refresh preferences; these preferences contain no registry entries. [ADR 0015](docs/adr/0015-console-display-preferences.md)
 
-The page makes every registry write the HTTP API offers. It claims ports and
+The console calls the dashboard namespace for registry writes; the paths
+below describe the equivalent external API. It claims ports and
 edits claims (`POST /api/v1/claims` and `PATCH /api/v1/claims/{port}`), reserves apps and adds
 components (`POST /api/v1/apps` and `/api/v1/apps/{app}/components`), takes
 leases and stacks, edits one lease, renews a lease or a stack
@@ -169,6 +179,21 @@ remain reclaimable. Before a confirmation is sent, the page reads the registry
 again and, if the reviewed details changed, asks for a new review. Releasing
 or sweeping entries leaves processes running. Mutations use the session token
 header and a matching origin. [Service reference](docs/guides/json-output.md#service)
+
+Removal history retains released or swept allocations for 30 days. Restore
+checks registry conflicts and enabled zones by protocol under the lock.
+Permanent claims may restore over live listeners. Lease restore additionally
+requires readable OS allocation ranges, a complete listener scan and no live
+listener on each restored protocol and port, and respects protocol-specific
+OS exclusions. A lease gets a new start time, its original duration capped
+at the current maximum (or the default for an invalid original duration),
+and no old holder PID. A refusal preserves the recovery entry.
+
+TCP and UDP entries can share a port number. Console identities, action
+labels and confirmation scopes distinguish them by protocol and bind.
+Only TCP entries can offer web links. Group Open actions deduplicate links
+and report how many tab openings were requested; popup blocking prevents
+them from proving which tabs opened.
 
 ## Invariants
 

@@ -1,6 +1,6 @@
 use std::{fs, io, ops::RangeInclusive, path::Path};
 
-use troll_core::{Config, ProbeError, Store};
+use troll_core::{Config, ProbeError, Protocol, Store};
 use troll_probe::{ClassifierConfig, SystemProbe};
 
 use crate::{
@@ -29,6 +29,7 @@ pub(crate) struct Context {
     probe: SystemProbe,
     ephemeral_range: Option<RangeInclusive<u16>>,
     range_error: Option<ProbeError>,
+    exclusion_errors: Vec<(Protocol, ProbeError)>,
 }
 
 impl Context {
@@ -47,9 +48,15 @@ impl Context {
             .map_err(|error| CliError::Config(path, error))?;
         // Exclusion failures must block allocation just like a missing dynamic
         // range. Keep read-only commands available for diagnostics.
-        for (result, ranges) in [
-            (probe.excluded_ranges(), &mut config.policy.excluded_ranges),
+        let mut exclusion_errors = Vec::new();
+        for (protocol, result, ranges) in [
             (
+                Protocol::Tcp,
+                probe.excluded_ranges(),
+                &mut config.policy.excluded_ranges,
+            ),
+            (
+                Protocol::Udp,
                 probe.excluded_udp_ranges(),
                 &mut config.policy.excluded_udp_ranges,
             ),
@@ -57,6 +64,7 @@ impl Context {
             match result {
                 Ok(excluded) => *ranges = excluded,
                 Err(error) => {
+                    exclusion_errors.push((protocol, error.clone()));
                     range_error.get_or_insert(error);
                 }
             }
@@ -68,6 +76,7 @@ impl Context {
         }
         let mut ctx = Self::from_config(config, probe, range_error);
         ctx.ephemeral_range = range;
+        ctx.exclusion_errors = exclusion_errors;
         Ok(ctx)
     }
 
@@ -83,7 +92,16 @@ impl Context {
             probe,
             ephemeral_range: None,
             range_error,
+            exclusion_errors: Vec::new(),
         }
+    }
+
+    // Fixed-port inspection does not allocate from the dynamic range.
+    fn require_exclusions(&self, protocol: Protocol) -> Result<(), CliError> {
+        if let Some((_, error)) = self.exclusion_errors.iter().find(|(p, _)| *p == protocol) {
+            return Err(CliError::EphemeralRange(error.clone()));
+        }
+        Ok(())
     }
 
     fn load_for_allocation() -> Result<Self, CliError> {

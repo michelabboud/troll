@@ -14,7 +14,7 @@ use crate::{
     ListenerProbe, ProbeReport,
     windows_parse::{
         WindowsProcessInfo, parse_boot_id, parse_netsh_dynamic_port_range,
-        parse_netsh_excluded_ranges, parse_netstat_listeners, parse_windows_process_lines,
+        parse_netsh_excluded_ranges, parse_windows_process_lines, scan_netstat_listeners,
     },
 };
 
@@ -89,22 +89,10 @@ impl WindowsProbe {
 
     /// Snapshot currently listening TCP or bound unconnected UDP ports for `protocol`.
     pub fn listening_ports_proto(&self, protocol: Protocol) -> Result<HashSet<u16>, ProbeError> {
-        let protos: &[&str] = match protocol {
-            Protocol::Tcp => &["TCP", "TCPv6"],
-            Protocol::Udp => &["UDP", "UDPv6"],
-        };
-        let mut combined = String::new();
-        for proto in protos {
-            let text = run_hidden("netstat", &["-ano", "-p", proto])?;
-            if text.trim().is_empty() {
-                return Err(ProbeError::new(format!(
-                    "netstat returned no output for {proto}"
-                )));
-            }
-            combined.push_str(&text);
-            combined.push('\n');
-        }
-        let report = parse_netstat_listeners(&combined);
+        let report = scan_netstat_listeners(
+            |proto| run_hidden("netstat", &["-ano", "-p", proto]),
+            Some(protocol),
+        )?;
         if report.unreadable_rows != 0 {
             return Err(ProbeError::new(format!(
                 "listener scan was incomplete ({} unreadable rows)",
@@ -156,20 +144,8 @@ impl WindowsProbe {
 
 impl ListenerProbe for WindowsProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError> {
-        let mut combined = String::new();
-        for proto in ["TCP", "TCPv6", "UDP", "UDPv6"] {
-            if let Ok(text) = run_hidden("netstat", &["-ano", "-p", proto]) {
-                combined.push_str(&text);
-                combined.push('\n');
-            }
-        }
-        if combined.is_empty() {
-            return Err(ProbeError::new(
-                "netstat returned no output for TCP, TCPv6, UDP, or UDPv6",
-            ));
-        }
-
-        let mut report = parse_netstat_listeners(&combined);
+        let mut report =
+            scan_netstat_listeners(|proto| run_hidden("netstat", &["-ano", "-p", proto]), None)?;
         let pids: Vec<u32> = report
             .listeners
             .iter()

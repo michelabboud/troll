@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.2 — 2026-12-26
+
+- Reject incomplete socket reports during setup. Check operating system
+  exclusions before reporting a free port or restoring a lease.
+- Show History read failures, retry safely and review changed recovery
+  entries again. Distinguish TCP and UDP actions on the same port.
+  Report requested tabs because the browser may block them.
+- Match container metadata by host address, protocol and port. Limit
+  waiting for optional Docker and Podman metadata to 750 ms.
+- Validate sync previews and reject explicit conflicts with existing
+  claims. Preserve multiline values, line endings and inline comments
+  when updating environment files.
+- Verify downloaded binaries before replacing a working installation.
+
 ## 0.5.1 — 2026-12-26
 
 - The console labels inferred web links **Likely**, including in Info

@@ -216,7 +216,8 @@ pub fn show_history(
 
 /// Restore a removed claim, component, app, lease, or lease group back into the registry
 /// under one lock. Refuses conflicts and enabled red zones. For leases, also
-/// require a complete listener snapshot for each affected protocol.
+/// require a complete listener snapshot and respect operating-system exclusions
+/// for each affected protocol.
 pub fn restore_history(
     scan: &dyn Fn(crate::Protocol) -> Result<HashSet<u16>, crate::ProbeError>,
     store: &Store,
@@ -305,6 +306,13 @@ fn apply_restore(
         let mut restored = Vec::with_capacity(record.lease.len());
         let mut seen_ports = HashSet::new();
         for entry in &record.lease {
+            if let Some(range) = policy.excluded_range_for_proto(entry.port, entry.protocol) {
+                return Err(Refused::OsExcluded {
+                    port: entry.port,
+                    range: range.clone(),
+                }
+                .into());
+            }
             if let Some(label) = registry.zone_for_proto(entry.port, entry.protocol) {
                 return Err(Refused::InZone {
                     port: entry.port,
@@ -648,5 +656,85 @@ mod tests {
         assert_eq!(reg.lease.len(), 2);
         // Ensure a calendar date is preserved for claims too.
         let _ = Date::from_calendar_date(2026, Month::December, 6).unwrap();
+    }
+
+    #[test]
+    fn lease_restore_respects_protocol_exclusions_and_preserves_group_history() {
+        for protocol in [Protocol::Tcp, Protocol::Udp] {
+            let dir = TestDir::new();
+            let store = test_store(&dir.0);
+            let mut policy = Policy::default();
+            let group = lease_group(
+                &store,
+                &policy,
+                &|| Ok(HashSet::new()),
+                &crate::SystemClock,
+                LeaseGroupRequest {
+                    lease: LeaseRequest {
+                        protocol,
+                        project: "restore-app".into(),
+                        purpose: "preview".into(),
+                        holder: "tester".into(),
+                        holder_pid: None,
+                        duration: None,
+                        bind: None,
+                    },
+                    components: vec!["web".into(), "api".into()],
+                },
+            )
+            .unwrap();
+            release_group(&store, &group.group, "tester", None).unwrap();
+            let history = list_history(&store, &crate::SystemClock).unwrap();
+            let blocked = history[0].lease[1].port;
+            let excluded = blocked..=blocked;
+            match protocol {
+                Protocol::Tcp => policy.excluded_ranges = vec![excluded.clone()],
+                Protocol::Udp => policy.excluded_udp_ranges = vec![excluded.clone()],
+            }
+            let registry_bytes = std::fs::read(dir.0.join("registry.toml")).unwrap();
+            let history_bytes = std::fs::read(dir.0.join("history.toml")).unwrap();
+            let error = restore_history(
+                &|_| Ok(HashSet::new()),
+                &store,
+                &policy,
+                &crate::SystemClock,
+                &history[0].id,
+            )
+            .unwrap_err();
+            assert!(matches!(
+                error,
+                UpdateError::Operation(OperationError::Refused(Refused::OsExcluded { port, range }))
+                    if port == blocked && range == excluded
+            ));
+            assert_eq!(
+                std::fs::read(dir.0.join("registry.toml")).unwrap(),
+                registry_bytes
+            );
+            assert_eq!(
+                std::fs::read(dir.0.join("history.toml")).unwrap(),
+                history_bytes
+            );
+            assert_eq!(list_history(&store, &crate::SystemClock).unwrap(), history);
+
+            // An exclusion for the other protocol does not block this restore.
+            std::mem::swap(&mut policy.excluded_ranges, &mut policy.excluded_udp_ranges);
+            let (_, restored) = restore_history(
+                &|scanned| {
+                    assert_eq!(scanned, protocol);
+                    Ok(HashSet::new())
+                },
+                &store,
+                &policy,
+                &crate::SystemClock,
+                &history[0].id,
+            )
+            .unwrap();
+            assert!(matches!(restored, Restored::Lease(ref rows) if rows.len() == 2));
+            assert!(
+                list_history(&store, &crate::SystemClock)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
 }
