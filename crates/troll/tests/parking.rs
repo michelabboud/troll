@@ -47,6 +47,8 @@ impl Fixture {
     fn start(&mut self) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_troll"))
             .args(["serve", "--port", "0", "--json"])
+            // Host runtime CLIs can initialize container storage under the fixture HOME.
+            .env("PATH", self.dir.path().join("no-runtimes"))
             .env("HOME", self.dir.path().join("home"))
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
             .env("XDG_STATE_HOME", self.dir.path().join("state"))

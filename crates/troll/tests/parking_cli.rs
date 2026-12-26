@@ -68,6 +68,8 @@ impl Fixture {
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_troll"))
             .args(args)
+            // Host runtime CLIs can initialize container storage under the fixture HOME.
+            .env("PATH", self.0.path().join("no-runtimes"))
             .env("HOME", self.0.path().join("home"))
             .env("XDG_CONFIG_HOME", self.0.path().join("config"))
             .env("XDG_STATE_HOME", self.0.path().join("state"))

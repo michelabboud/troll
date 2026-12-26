@@ -36,6 +36,9 @@ impl QaFixture {
 
     fn command(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_troll"));
+        // Keep real procfs and socket checks independent of host container storage.
+        #[cfg(target_os = "linux")]
+        cmd.env("PATH", self.root().join("no-runtimes"));
         cmd.env("HOME", self.root().join("home"))
             .env("XDG_CONFIG_HOME", self.root().join("config"))
             .env("XDG_STATE_HOME", self.root().join("state"))
