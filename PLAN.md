@@ -1,5 +1,14 @@
 # PLAN.md — the plan that is running
 
+## Console follow-up · 2026-12-26
+
+Dev mode: mvp. Authorized and completed 2026-12-26 (`checkpoint/0.5.1`). One checkpoint on main.
+The local console consumes agent-written claims and passive listener data.
+Keep links on loopback, preserve explicit fields and make no automatic requests.
+The web and browser test owners work in parallel. The coordinator integrates
+the [link decision](docs/adr/0023-likely-web-links.md), checks the narrow
+layouts in Chromium and runs `just ci` before checkpoint review.
+
 ## Public distribution · 2026-12-20
 
 Repair macOS validation and the yanked Serde pins in checkpoint 0.4.6.

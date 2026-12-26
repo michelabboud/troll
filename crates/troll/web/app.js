@@ -739,7 +739,7 @@ function projectSection(project, permanent, leases, match) {
     const envText = envTextForRows(permanent);
     if (envText) controls.append(copyEnvButton(project, envText, appActionKey("copy-env", project)));
     const webLinks = webLinksForRows(permanent);
-    if (webLinks.length >= 2) controls.append(openAllWebButton(project, webLinks, appActionKey("open-all", project)));
+    if (webLinks.length >= 2) controls.append(openAllWebButton(project, webLinks, appActionKey("open-all", project), permanent));
     controls.append(writeButton("Add components", `Add components to ${project}`, appActionKey("add", project),
       openAppAllocation, project, { icon: "add" }));
     // Release app removes the server's member set. A project with only leases
@@ -845,7 +845,7 @@ function appPanel(rows, match) {
   const envText = envTextForRows(rows);
   if (envText) actions.push(copyEnvButton(project, envText, appActionKey("copy-env", project)));
   const webLinks = webLinksForRows(rows);
-  if (webLinks.length >= 2) actions.push(openAllWebButton(project, webLinks, appActionKey("open-all", project)));
+  if (webLinks.length >= 2) actions.push(openAllWebButton(project, webLinks, appActionKey("open-all", project), rows));
   actions.push(
     writeButton("Add components", `Add components to ${project}`, appActionKey("add", project), openAppAllocation,
       project, { icon: "add" }),
@@ -1068,9 +1068,11 @@ function copyEnvButton(project, envText, key) {
   return node;
 }
 
-function openAllWebButton(project, links, key) {
-  return button(iconLabel("open", `Open ${links.length} web UIs`), () => openAllLinks(links, project), {
-    name: `Open ${links.length} web interfaces for ${project} (opens in new tabs)`,
+function openAllWebButton(project, links, key, rows) {
+  const likely = rows.some(row => detectedWebLink("permanent", row));
+  const qualifier = likely ? " (includes Likely)" : "";
+  return button(iconLabel("open", `Open ${links.length} web UIs${qualifier}`), () => openAllLinks(links, project), {
+    name: `Open ${links.length} web interfaces for ${project}${qualifier} (opens in new tabs)`,
     key,
     className: "button icon-action",
   });
@@ -1136,12 +1138,14 @@ function claimLink(entry) {
 
 function openLink(row, href, tier = "permanent") {
   const name = row.component || row.project || `port ${row.port}`;
-  const link = element("a", iconLabel("open", "Open"), "button icon-action open-link");
+  const likely = href === detectedWebLink(tier, row);
+  const label = likely ? "Open Likely UI" : "Open";
+  const link = element("a", iconLabel("open", label), "button icon-action open-link");
   link.href = href;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.dataset.focusKey = `web-${rowId(tier, row)}`;
-  link.ariaLabel = `Open ${name} ${onPort(row)} (opens in a new tab)`;
+  link.ariaLabel = `${likely ? "Open Likely UI for" : "Open"} ${name} ${onPort(row)} (opens in a new tab)`;
   return link;
 }
 

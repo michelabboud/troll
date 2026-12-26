@@ -10,6 +10,12 @@ actions, parking and release scopes, access separation, opt-in HTTP checks,
 display preferences, mobile navigation, command help, a service installation
 plan, the detailed registry and Swagger UI.
 
+A controlled snapshot supplies service detection data for the detailed
+registry, Info dialog and application chooser. The same test checks for
+horizontal overflow in Cards and List on both detailed screens and the
+application dashboard at 360 CSS pixels and at the equivalent of 200%
+desktop zoom (640 × 450 CSS pixels at device scale 2).
+
 ## Earlier detailed console tests
 
 These Python tests predate the application landing page and dashboard API

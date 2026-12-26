@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Console | [Likely links](docs/adr/0023-likely-web-links.md) and narrow-screen reflow | Chromium regression coverage | `checkpoint/0.5.1` |
 | Distribution | Application console, service setup and upgrades | Published on GitHub and crates.io | `v0.5.0` |
 | Release preparation | macOS service validation and Serde patch | 0.5.0 preparation | `checkpoint/0.4.6` |
 | Console | [v10 comparison follow-up](docs/reports/2026-12-20-console-parity.md) | Linux and Chromium verification | `checkpoint/0.4.5` |

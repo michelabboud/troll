@@ -869,7 +869,7 @@
     if (url)
       rowBox.append(
         link(
-          (item.verifiedLink ? "Verified" : row.web ? "Configured" : "Likely") +
+          interfaceEvidence(item) +
             (live ? " UI ↗" : " link ↗"),
           url,
         ),
@@ -906,17 +906,29 @@
   function zoneConflict({ tier, row, saved }) {
     return !saved && snapshot.zonesByRow.has(rowKey(tier, row));
   }
+  function interfaceEvidence(item) {
+    return item.verifiedLink ? "Verified" : item.row.web ? "Configured" : "Likely";
+  }
+  function interfaceAction(item) {
+    return interfaceEvidence(item) === "Likely"
+      ? "Open Likely UI"
+      : item.live ? "Open UI" : "Configured link";
+  }
+  function interfaceGroupLabel(label, items) {
+    return label + (items.some((item) => interfaceEvidence(item) === "Likely")
+      ? " (includes Likely)" : "");
+  }
   function chooseInterfaces(app, items) {
     const urls = [...new Set(items.map((i) => i.url))];
     show(
       "Web interfaces · " + app,
       ...items.map((i) =>
         box(
-          [element("strong", i.name || app), link([i.url, ico(8)], i.url)],
+          [element("strong", i.name || app), link([interfaceEvidence(i) + " · " + i.url, ico(8)], i.url)],
           "stacked",
         ),
       ),
-      btn("Open all UIs", () => openAllLinks(urls, app)),
+      btn(interfaceGroupLabel("Open all UIs", items), () => openAllLinks(urls, app)),
     );
   }
   function manageApplication(app, items, counts, card = false) {
@@ -933,7 +945,7 @@
       );
     const links = items.filter((i) => i.url);
     if (links.length > 1)
-      controls.append(btn("Open UIs", () => chooseInterfaces(app, links)));
+      controls.append(btn(interfaceGroupLabel("Open UIs", links), () => chooseInterfaces(app, links)));
     if (card) {
       if (items.some((i) => !i.saved))
         controls.append(btn("Park app", () => parking(app, "park")));
@@ -1010,10 +1022,10 @@
     const first = links[0];
     const left =
       links.length > 1
-        ? btn(["Open UIs", ico(8)], () => chooseInterfaces(app, links), "plain")
+        ? btn([interfaceGroupLabel("Open UIs", links), ico(8)], () => chooseInterfaces(app, links), "plain")
         : first
           ? link(
-              [first.live ? "Open UI" : "Configured link", ico(8)],
+              [interfaceAction(first), ico(8)],
               first.url,
             )
           : saved
@@ -1368,7 +1380,7 @@
     if (zoneConflict(item))
       target.append(element("small", "Zone conflict", "warm"));
     if (url) {
-      const open = link([live ? "Open UI" : "Configured link", ico(8)], url);
+      const open = link([interfaceAction(item), ico(8)], url);
       open.title = url;
       open.ariaLabel =
         open.textContent + " for " + row.project + " " + name + " at " + url;
@@ -1376,7 +1388,7 @@
         open,
         element(
           "small",
-          (verifiedLink ? "Verified" : row.web ? "Configured" : "Likely") +
+          interfaceEvidence(item) +
             " · " +
             new URL(url).pathname,
         ),
@@ -1589,7 +1601,7 @@
         ),
       );
       const href = detectedWebLink("lease", row);
-      if (href) entry.append(link(["Open UI", ico(8)], href));
+      if (href) entry.append(link(["Open Likely UI", ico(8)], href));
       entry.append(
         action("Renew", openLeaseRenew, row),
         action("Edit", openLeaseEdit, row),
@@ -1712,7 +1724,7 @@
     );
     if (row.kind !== "system") {
       const url = detectedWebLink("unregistered", row);
-      if (url) panel.append(link(["Open UI", ico(8)], url));
+      if (url) panel.append(link(["Open Likely UI", ico(8)], url));
       panel.append(action("Claim", openClaimCreate, row, "primary"));
     }
     return panel;

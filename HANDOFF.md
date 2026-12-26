@@ -6,8 +6,9 @@ Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
 - **Where we are.** `v0.5.0` is released on GitHub Releases and crates.io;
-  `main` is at the 0.5.0 installer-pin commit with nothing in progress. Next is a
-  read-only check of the console milestone blockers against 0.5.0.
+  `checkpoint/0.5.1` retains detected links with a Likely label and fixes
+  narrow-screen overflow. See [the decision](docs/adr/0023-likely-web-links.md).
+  The December 24 pause ended on December 26. The paperclip report remains separate.
 
 - **Earlier release (`v0.4.0`):** released 2026-12-06 on GitHub Releases
   (5-target prebuilt binaries: Linux `x86_64`/`arm64`, macOS `arm64`/`x86_64`,

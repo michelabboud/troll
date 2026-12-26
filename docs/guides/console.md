@@ -232,9 +232,13 @@ number, the name adds the bind address, as in `on port 8123 on ::1`.
 
 - **Open** is a link styled as a button, on a permanent claim with valid web
   fields. It opens `http` or `https` at the claim's port and path in a new
-  tab, and appears only for binds `127.0.0.1`, `0.0.0.0`, `::1` and `::`. A
-  lease, a listening socket with no claim and a claim without web fields have
-  none.
+  tab, and appears only for binds `127.0.0.1`, `0.0.0.0`, `::1` and `::`.
+- **Open Likely UI** tries HTTP at `/` on the corresponding loopback address.
+  Troll offers this shortcut for a listening TCP claim without web fields,
+  a lease or an unregistered listener when passive detection suggests a web
+  service. The service may need HTTPS or a different path. A group marked
+  **includes Likely** includes at least one such guess. Displaying the
+  shortcut sends no request. See [the link decision](../adr/0023-likely-web-links.md).
 - **Edit**, **Renew** and **Add components** are neutral buttons. **Claim**
   on a listening socket with no claim has the primary style.
 - **Release**, **Remove** (a component), **Release app**, **Release stack**,
@@ -309,7 +313,8 @@ built from those fields, the port and the bind address. To clear the link,
 first confirm you are editing your demo claim and its current web fields.
 Use **Clear web link** or pass `--no-web --tag "$TAG"` to `troll edit 8123`
 after reading the current tag. The claim stays allocated and the demo server
-keeps running. Keep the demo claim for the red zone exercise below.
+keeps running. A **Likely** shortcut may still appear after you clear the
+configured link. Keep the demo claim for the red zone exercise below.
 
 ## Reserve a project's ports together
 

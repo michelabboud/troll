@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 — 2026-12-26
+
+- The console labels inferred web links **Likely**, including in Info
+  and grouped actions. Configured links keep their scheme and path.
+- Long service badges and screen navigation wrap on narrow screens.
+
 ## 0.5.0 — 2026-12-20
 
 This release combines the 0.4.2–0.4.6 checkpoints below. It adds the

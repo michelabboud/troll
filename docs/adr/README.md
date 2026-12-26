@@ -13,7 +13,7 @@
 | [0009](0009-default-service-port-7201.md) | Suggest 7201 for the local service port | accepted 2026-11-30 |
 | [0010](0010-in-place-edits-use-entry-tags.md) | Edit registry entries in place with an entry tag | accepted 2026-12-01 |
 | [0011](0011-red-zones-and-registry-schema-two.md) | Store red zones in registry schema 2 | accepted 2026-12-01 |
-| [0012](0012-build-web-links-from-claim-fields.md) | Build web links from permanent claim fields | accepted 2026-12-01 |
+| [0012](0012-build-web-links-from-claim-fields.md) | Build web links from permanent claim fields | accepted 2026-12-01; partially superseded by 0023 |
 | [0013](0013-apps-are-project-groups.md) | Apps are project groups | accepted 2026-12-01 |
 | [0014](0014-init-offers-the-well-known-zone.md) | Init offers the well-known zone with a default based on existing allocations | accepted 2026-12-04 |
 | [0015](0015-console-display-preferences.md) | Keep theme and Cards / List preferences in the browser | accepted 2026-12-05 |
@@ -24,3 +24,4 @@
 | [0020](0020-udp-protocol-support.md) | UDP protocol support | accepted 2026-12-06 |
 | [0021](0021-application-console.md) | Application console and integration boundaries | accepted 2026-12-20 |
 | [0022](0022-managed-upgrade.md) | Managed upgrade and service identity | accepted 2026-12-20 |
+| [0023](0023-likely-web-links.md) | Label inferred local web links as Likely | accepted 2026-12-26; partially supersedes 0012 |

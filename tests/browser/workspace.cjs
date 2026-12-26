@@ -15,6 +15,135 @@ const env = {
   XDG_DATA_HOME: base + "/data",
 };
 const run = (...args) => execFileSync(bin, args, { env, encoding: "utf8" });
+
+// Inject detection observations at the API boundary: no host service or port
+// catalogue entry is needed to reproduce these link and badge regressions.
+async function detectedLinksAndReflow(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+  page.setDefaultTimeout(10000);
+  const longName = "frontend".repeat(15);
+  const fixtures = [];
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/v1/snapshot", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const claim = [...json.ports.apps, ...json.ports.services][0];
+    const lease = json.ports.leases[0];
+    assert.ok(claim && lease, "Detection fixture needs real claim and lease shapes");
+    const info = { name: longName, category: "frontend", is_web: true };
+    const make = (port, changes = {}) => ({
+      ...claim, port, protocol: "tcp", bind: "127.0.0.1",
+      project: "detection-fixture", component: "frontend-component-" + port,
+      service: longName, status: "listening", listeners: [],
+      web: null, service_info: info, ...changes,
+    });
+    const claims = [
+      make(32101),
+      make(32102, { web: { scheme: "https", path: "/configured" } }),
+      make(32103, { protocol: "udp" }),
+      make(32104, { status: "silent" }),
+      make(32105, { service_info: { ...info, is_web: false } }),
+      make(32106, { bind: "192.0.2.1" }),
+      make(32107, { bind: "::" }),
+    ];
+    const detectedLease = { ...lease, port: 32108, protocol: "tcp",
+      bind: "127.0.0.1", project: "detection-lease", status: "listening",
+      listeners: [], service_info: info };
+    const listener = { port: 32109, protocol: "tcp", bind: "0.0.0.0",
+      id: "detected-browser", kind: "ours", owners: [{ name: "fixture", pid: 95 }],
+      service_info: info };
+    json.ports.apps = claims;
+    json.ports.services = [];
+    json.ports.leases = [detectedLease];
+    json.ports.unregistered = [listener];
+    // Keep the expected observations stable across automatic refreshes.
+    fixtures.splice(0, fixtures.length,
+      ...claims.map((row) => ({ row, tier: "permanent" })),
+      { row: detectedLease, tier: "lease" }, { row: listener, tier: "unregistered" });
+    await route.fulfill({ response, json });
+  });
+  try {
+    const entry = ({ row, tier }) => {
+      if (tier === "unregistered") return page.locator("#unregistered-socket-" + row.id);
+      const bind = row.bind.replaceAll(":", "_").replaceAll(".", "-");
+      return page.locator("[id=" + JSON.stringify(tier + "-port-" + row.port +
+        (row.protocol === "udp" ? "-udp" : "") + "-" + bind +
+        (tier === "lease" ? "-" + row.leased_at : "")) + "]");
+    };
+    // Browser zoom halves the CSS viewport. Device scale factor only changes
+    // raster density, so use 1280 / 2 CSS pixels for the 200% desktop case.
+    for (const [label, width] of [["360px", 360], ["200% desktop reflow", 640]]) {
+      await page.setViewportSize({ width, height: width === 640 ? 450 : 900 });
+      for (const screen of ["console", "apps", "workspace"]) {
+        await page.goto(url + (screen === "workspace" ? "/#/apps" : "/?screen=" + screen));
+        await page.locator(screen === "workspace" ? ".app" : ".service-badge").first().waitFor();
+        for (const density of ["Cards", "List"]) {
+          await page.locator(screen === "workspace" ? "#workspace" : "#density")
+            .getByRole("button", { name: density, exact: true }).first().click();
+          const overflow = await page.evaluate(() => ({
+            viewport: document.documentElement.clientWidth,
+            document: document.documentElement.scrollWidth,
+            body: document.body.scrollWidth,
+            badges: [...document.querySelectorAll(".service-badge")]
+              .filter((badge) => badge.getClientRects().length)
+              .map((badge) => ({ width: badge.getBoundingClientRect().width,
+                scroll: badge.scrollWidth, client: badge.clientWidth })),
+          }));
+          const context = screen + " " + density + " " + label;
+          assert.ok(overflow.document <= overflow.viewport + 1, context + " document overflow: " + JSON.stringify(overflow));
+          assert.ok(overflow.body <= overflow.viewport + 1, context + " body overflow: " + JSON.stringify(overflow));
+          for (const badge of overflow.badges) {
+            assert.ok(badge.width <= width, context + " badge exceeds viewport");
+            assert.ok(badge.scroll <= badge.client + 1, context + " badge text overflows");
+          }
+        }
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(url + "/?screen=console");
+    await page.locator(".service-badge").first().waitFor();
+    await page.locator('#density [data-density="cards"]').click();
+    assert.equal(fixtures.length, 9);
+    await page.getByRole("button", { name: /web interfaces for detection-fixture.*Likely/ }).waitFor();
+    for (const fixture of fixtures) {
+      const row = entry(fixture);
+      await row.waitFor();
+      const port = fixture.row.port;
+      const href = port === 32102 ? "https://127.0.0.1:32102/configured" :
+        port === 32107 ? "http://[::1]:32107/" :
+        [32101, 32108, 32109].includes(port) ? "http://127.0.0.1:" + port + "/" : null;
+      const open = row.locator("a.open-link");
+      assert.equal(await open.count(), href ? 1 : 0, "Classic link eligibility " + port);
+      if (href) {
+        assert.equal(await open.getAttribute("href"), href);
+        assert.equal(/Likely/.test(await open.innerText()), port !== 32102);
+        assert.equal(/Likely/.test(await open.getAttribute("aria-label")), port !== 32102);
+        assert.equal(await open.getAttribute("target"), "_blank");
+        assert.equal(await open.getAttribute("rel"), "noopener noreferrer");
+      }
+      await row.getByRole("button", { name: /^Inspect details/ }).click();
+      const infoOpen = page.locator("#info-header-actions a.open-link");
+      assert.equal(await infoOpen.count(), href ? 1 : 0, "Info link eligibility " + port);
+      if (href) {
+        assert.equal(await infoOpen.getAttribute("href"), href);
+        assert.equal(/Likely/.test(await infoOpen.innerText()), port !== 32102);
+      }
+      await page.locator("#info-close").click();
+    }
+    await page.goto(url + "/#/apps");
+    await page.locator("#workspace").getByRole("button", { name: "Cards", exact: true }).first().click();
+    await page.locator(".app").getByRole("button", { name: /Open UIs.*Likely/ }).click();
+    const chooser = page.locator("#sheet");
+    await chooser.getByRole("link", { name: /Likely.*32101/ }).waitFor();
+    await chooser.getByRole("link", { name: /Configured.*32102/ }).waitFor();
+    await chooser.getByRole("button", { name: /Open all UIs.*Likely/ }).waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function test() {
   run("init", "--yes");
   run("app", "reserve", "atlas", "--components", "web,db:service");
@@ -54,6 +183,8 @@ async function test() {
     const url = "http://" + JSON.parse(line.toString().split("\n")[0]).addr;
     server.stderr.resume();
     browser = await chromium.launch();
+    await detectedLinksAndReflow(browser, url);
+    console.log("Passed 12 layout cases and detected link checks");
     const page = await browser.newPage({
       viewport: { width: 1440, height: 960 },
     });

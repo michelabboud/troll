@@ -92,7 +92,7 @@ section[id], article[id] { scroll-margin-block-start: 1rem; }
 
 main { padding-block: 1.6rem 3rem; }
 main > h1 { margin-block-end: 1rem; }
-.screens { margin-block-end: .9rem; }
+.screens { margin-block-end: .9rem; flex-wrap: wrap; }
 .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; perspective: 1600px; }
 .stat {
   display: grid;
@@ -294,7 +294,9 @@ button, select, summary { cursor: pointer; }
   font-weight: 650;
   border-radius: .3rem;
   padding: .15rem .45rem;
-  white-space: nowrap;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   background: var(--band);
   color: var(--text);
   border: 1px solid var(--rule);
@@ -499,6 +501,7 @@ input[type="checkbox"] { inline-size: 1.12rem; block-size: 1.12rem; margin: 0; a
   /* Narrow List rows show their whole values, so focus has nothing to disclose. */
   .list-view :is(.entry-name, .entry-notes, .entry-facts, .bind, .zone-ranges) { white-space: normal; overflow: visible; }
   .list-view .entry:focus-within::before { content: none; }
+  .list-view .state-line { display: flex; margin-inline-end: 0; }
 }
 /* A flat, stationary layout: no transform, transition or animation. The cube
  * keeps its front face and the rack its slabs, side by side. */
