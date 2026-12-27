@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+Renew the stack you reviewed, even when another client can change it
+between review and submission. The console checks every stack renewal.
+Command-line, MCP and HTTP clients can opt in with the group tag.
+Refresh and review again on a stale response.
+
+This release includes the 0.6.1 changes below. Clients restoring from
+History must send an empty JSON object. The registry stays on schema 3.
+
 ## 0.6.1 — 2026-12-27
 
 - Renew a reviewed stack with `--if-tag` on the command line, `if_tag`
