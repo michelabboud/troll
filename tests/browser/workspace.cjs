@@ -8,7 +8,7 @@ const { once } = require("node:events");
 const base = fs.mkdtempSync(require("node:os").tmpdir() + "/troll-workspace-");
 const bin = process.env.TROLL_BIN || "target/debug/troll";
 const env = {
-  PATH: process.env.PATH,
+  PATH: base + "/no-runtimes",
   HOME: base,
   XDG_CONFIG_HOME: base + "/config",
   XDG_STATE_HOME: base + "/state",

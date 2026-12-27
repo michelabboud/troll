@@ -451,15 +451,11 @@ function registrySnapshot(ports, drift, apps, zones) {
 // a term never matches across the end of one field and the start of the next.
 function searchFields(tier, row) {
   const listeners = tier === "unregistered" ? [row] : row.listeners;
-  const processes = listeners.flatMap(listener => [
-    listener.container?.name, listener.container?.image,
-    ...listener.owners.flatMap(owner => [owner.name, owner.exe, owner.cwd, owner.unit, owner.package_name]),
-  ]);
+  const processes = listeners.flatMap(listener => listener.owners.map(owner => owner.name));
   const own = tier === "unregistered" ? [] : tier === "permanent" ?
-    [row.project, row.component, row.service, row.claimed_by, row.container] :
+    [row.project, row.component, row.service, row.claimed_by] :
     [row.project, row.component, row.purpose, row.group, row.holder];
-  const detected = row.service_info ? [row.service_info.name, row.service_info.category] : [];
-  return [String(row.port), rowProtocol(row), ...own, ...detected, ...processes]
+  return [String(row.port), ...own, ...processes]
     .filter(field => typeof field === "string" && field)
     .map(field => field.toLowerCase());
 }

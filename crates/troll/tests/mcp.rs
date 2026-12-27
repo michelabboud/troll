@@ -632,6 +632,20 @@ fn lists_console_tools_with_strict_input_schemas() {
                 schema["properties"]["leased_at"]["type"], "string",
                 "{tool}"
             );
+            if name == "troll_renew" {
+                assert_eq!(schema["properties"]["if_tag"]["type"], "string");
+                let port_target = targets
+                    .iter()
+                    .find(|target| target["required"] == json!(["port", "leased_at"]))
+                    .unwrap();
+                assert!(
+                    port_target["not"]["anyOf"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|target| target["required"] == json!(["if_tag"]))
+                );
+            }
         }
     }
     names.sort_unstable();
@@ -1585,6 +1599,76 @@ fn lease_tools_allocate_renew_and_release_a_temporary_group() {
     let released = client.call("troll_release", json!({"group": group["group"]}), false);
     assert_eq!(released["leases"], expected);
     assert_eq!(fixture.cli(&["list"], 0)["leases"], json!([]));
+    client.finish();
+}
+
+#[test]
+fn group_renew_if_tag_checks_membership_and_rejects_invalid_targets_without_writing() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let group = client.call(
+        "troll_lease",
+        json!({"project": "demo", "purpose": "preview", "group": ["web", "db"]}),
+        false,
+    );
+    let first = &group["leases"][0];
+    client.call(
+        "troll_release",
+        json!({"port": first["port"], "leased_at": first["leased_at"]}),
+        false,
+    );
+    let before = (fixture.registry(), fixture.registry_backup());
+    assert_error(
+        &client.call(
+            "troll_renew",
+            json!({"group": group["group"], "if_tag": group["group_tag"], "duration": "30m"}),
+            true,
+        ),
+        "Stale",
+        3,
+    );
+    assert_eq!((fixture.registry(), fixture.registry_backup()), before);
+    for arguments in [
+        json!({"port": first["port"], "leased_at": first["leased_at"], "if_tag": group["group_tag"]}),
+        json!({"if_tag": group["group_tag"]}),
+        json!({"group": group["group"], "if_tag": null}),
+        json!({"group": group["group"], "if_tag": 7}),
+        json!({"group": group["group"], "if_tag": {"tag": group["group_tag"]}}),
+    ] {
+        assert_error(
+            &client.call("troll_renew", arguments, true),
+            "InvalidRequest",
+            2,
+        );
+        assert_eq!((fixture.registry(), fixture.registry_backup()), before);
+    }
+
+    let current = client.call(
+        "troll_renew",
+        json!({"group": group["group"], "duration": "1h"}),
+        false,
+    );
+    assert_eq!(current["leases"].as_array().unwrap().len(), 1);
+    let renewed = client.call(
+        "troll_renew",
+        json!({"group": group["group"], "if_tag": current["group_tag"], "duration": "30m"}),
+        false,
+    );
+    assert_eq!(renewed["group"], group["group"]);
+    assert_eq!(renewed["leases"].as_array().unwrap().len(), 1);
+    assert_ne!(renewed["group_tag"], current["group_tag"]);
+    client.call("troll_release", json!({"group": group["group"]}), false);
+    let before = (fixture.registry(), fixture.registry_backup());
+    assert_error(
+        &client.call(
+            "troll_renew",
+            json!({"group": group["group"], "if_tag": renewed["group_tag"]}),
+            true,
+        ),
+        "Stale",
+        3,
+    );
+    assert_eq!((fixture.registry(), fixture.registry_backup()), before);
     client.finish();
 }
 

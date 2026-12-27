@@ -274,6 +274,12 @@ creation time. `expires_at` is reset from the current time, with the requested
 duration capped at `lease_max`. A group renewal returns `group`,
 `group_tag` and `leases` with the updated member tags.
 
+Use `troll renew --group "$GROUP" --if-tag "$GROUP_TAG"` to renew only
+the reviewed stack. Copy the full `group_tag` from a current reply. The
+store compares the tag under lock. Adding, removing, editing or renewing
+a member makes the earlier tag stale. Re-read the stack before retrying.
+Without the tag, renewal applies to the current members.
+
 Pass `--leased-at <RFC 3339>` with the timestamp from your own lease reply
 to renew only that lease. The timestamp uses the same [format](#json-endpoints)
 as the HTTP and MCP APIs. A different start time returns `Changed` (exit 3).
@@ -879,9 +885,9 @@ Send a JSON object with `Content-Type: application/json` on every `POST`
 and `PATCH`. Parameters such as `charset=utf-8` are allowed. A missing
 or unsupported content type returns 415, including types ending in
 `+json`. Routes that deserialize JSON reject unknown and repeated body fields.
-The history restore route does not deserialize its body: it requires the JSON
-content type, but ignores the body bytes, including malformed JSON or extra
-fields. Send `{}` for compatibility; body fields cannot narrow a restore.
+History Restore requires an empty object (`{}`). Malformed JSON, unknown
+fields, arrays, null and a missing body with JSON content type return 400
+before recovery begins.
 The request body limit is 64 KiB (65,536 bytes), including routes that don't read a body.
 An oversized body returns 413. The `GET` and `DELETE` routes below take no
 body. Send `{}` for a default renewal. An empty sweep request uses the
@@ -914,12 +920,12 @@ curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
 | Method and path | Request | Successful reply |
 |---|---|---|
 | `GET /healthz` | — | 200, `{"schema":1,"status":"ok"}` |
-| `GET /api/v1/snapshot` | Optional `include_ephemeral_udp=true` | 200, `ports`, `drift`, `apps`, and `zones` from one registry load and one listener scan |
+| `GET /api/v1/snapshot` | Optional `kind`, `role`, `proto` and `include_ephemeral_udp=true` filter ports and drift as on their respective endpoints. Apps and zones remain complete. | 200, `ports`, `drift`, `apps`, and `zones` from one registry load and one listener scan |
 | `GET /api/v1/ports` | Optional query filters `kind=ours\|system\|third-party`, `role=app\|service`, `proto=all\|tcp\|udp` and `include_ephemeral_udp=true` | 200, the [list](#list) object, including `complete`, `skipped_rows`, and passive `service_info` |
 | `GET /api/v1/ports/{port}` | Port number in the path; optional `proto=tcp\|udp` (default TCP) | 200, the [check](#check) object with tagged entries; 409 `OsExcluded` for an otherwise unused OS-excluded port, 500 `EphemeralRange` when exclusion reads prevent a free verdict |
 | `GET /api/v1/drift` | Same optional filters as `/api/v1/ports` | 200, the [drift](#list---drift) object |
 | `GET /api/v1/history` | — | 200, `retention_days` (30) and `entries` removed within the last 30 days |
-| `POST /api/v1/history/{id}/restore` | Send `{}`; body is ignored | 200, restored `history_id`, `kind`, `project`, `tier`, and tagged `entries` (404 `HistoryNotFound` if absent or expired, 409 on registry/listener/zone conflict or OS-excluded lease, 500 `Probe` on failed lease restore observations) |
+| `POST /api/v1/history/{id}/restore` | Empty JSON object `{}` only | 200, restored `history_id`, `kind`, `project`, `tier`, and tagged `entries` (404 `HistoryNotFound` if absent or expired, 409 on registry/listener/zone conflict or OS-excluded lease, 500 `Probe` on failed lease restore observations) |
 | `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, protocol, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
 
 External `GET` requests require the allowed `Host` and an access policy that
@@ -971,7 +977,7 @@ the same `PATCH` route to edit a component.
 | `PATCH /api/v1/leases/{port}` | Optional strings `purpose` and `duration`. A supplied duration resets expiry from now and is capped at `lease_max`. Omit it to retain the expiry. | 200, the updated lease with `tag`. |
 | `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at`. | 200, the [renew](#renew) object. |
 | `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter and optional `If-Match` with the lease's `tag`. | 200, the [release](#release) object with `tier: "lease"`. |
-| `POST /api/v1/lease-groups/{group}/renew` | Optional string `duration`. Omit for the configured default. Renew caps durations at `lease_max`. | 200, `group`, `group_tag` and the renewed, tagged `leases`. |
+| `POST /api/v1/lease-groups/{group}/renew` | Optional string `duration` and optional `If-Match` with the reviewed `group_tag`. A stale tag returns 412. | 200, `group`, `group_tag` and the renewed, tagged `leases`. |
 | `DELETE /api/v1/lease-groups/{group}` | Group ID in the path and optional `If-Match` with the stack's `group_tag`. | 200, `group` and the removed `leases`. |
 
 Lease creation uses the service process's nonempty `TROLL_HOLDER`, then
@@ -1148,7 +1154,7 @@ version. Clients using the handshake revision `2025-11-25` can still start with
 | `troll_check` | `port` | | [Check](#check) |
 | `troll_list` | | `kind`, `role`, `drift` | [List](#list) or [drift](#list---drift) |
 | `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind`, `pool`, `group` | [Lease or stack](#lease) |
-| `troll_renew` | `port` and `leased_at`, or `group` | `duration` | Renewed lease or stack |
+| `troll_renew` | `port` and `leased_at`, or `group` | `duration`, `if_tag` (group only) | Renewed lease or stack |
 | `troll_release` | `port` and `leased_at`, `group`, or `claim` | | Removed lease, stack or permanent claim |
 | `troll_claim` | `port`, `project`, `service` | `role`, `bind`, `container`, `used_by`, `web`, `web_scheme`, `component` | [Claim](#claim) |
 | `troll_edit` | `port`, `tag`, `changes` | | Updated claim with `tag` and any eligible `link` |
@@ -1168,7 +1174,8 @@ you no longer have it, let the lease expire. A stale timestamp returns
 Set `group` to an array of component names on `troll_lease` to lease a
 temporary stack. Pass the returned group ID as `group` to `troll_renew`
 or `troll_release` after confirming the current members of your stack with
-`troll_list`. Both use the server's holder and act on the entire stack. Group
+`troll_list`. For renewal, pass the reviewed `group_tag` as `if_tag`. If
+it changed, refresh and review the members again. Both operations use the server's holder and act on the entire stack. Group
 release preserves other allocations and all processes.
 To release a permanent claim you manage, confirm it with `troll_check` and pass
 `claim: {port, tag}` to `troll_release`. A release leaves all processes running.

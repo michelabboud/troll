@@ -9,7 +9,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use troll_core::{
     Clock, HistoryEntry, ListenerCheck, ProbeError, Protocol, Registry, Role, SystemClock, Zone,
-    binds_overlap, drift_with_protocols, lease_state, list_history,
+    binds_overlap, lease_state, list_history,
 };
 use troll_probe::{
     Kind, Listener, ListenerProbe, Owner, OwnerDetails, SystemProbe, enrich_container_listeners,
@@ -283,54 +283,28 @@ pub(crate) struct SnapshotOutput {
 /// Capture ports, drift, apps, and zones from one registry load and one listener scan.
 pub(crate) fn build_snapshot(
     context: &Context,
+    kind: Option<Kind>,
+    role: Option<Role>,
+    protocol: Option<Protocol>,
     include_ephemeral_udp: bool,
 ) -> Result<SnapshotOutput, CliError> {
     let probe = context.probe()?;
     let registry = context.store.load()?;
     let scan = probe.report()?;
-    let observed_listeners = observe(context, probe, scan.listeners, None, None)?;
+    let observed_listeners = observe(context, probe, scan.listeners, None, protocol)?;
     let now = SystemClock.now();
 
-    let sockets: Vec<_> = observed_listeners
-        .iter()
-        .map(|s| (s.port, s.protocol, s.bind))
-        .collect();
-    let drift_report = drift_with_protocols(&registry, &sockets, now);
-    let unclaimed: Vec<_> = observed_listeners
-        .iter()
-        .filter(|s| {
-            drift_report
-                .listening_unclaimed_sockets
-                .contains(&(s.port, s.protocol, s.bind))
-                && !hide_ephemeral_udp(
-                    s.port,
-                    s.protocol,
-                    context.ephemeral_range.as_ref(),
-                    include_ephemeral_udp,
-                )
-        })
-        .cloned()
-        .collect();
-    let mut drift_counts = drift_report.counts();
-    drift_counts.listening_unclaimed = unclaimed.len();
-    let drift_out = DriftOutput {
-        schema: SCHEMA,
-        complete: scan.skipped_rows == 0,
-        skipped_rows: scan.skipped_rows,
-        listening_unclaimed: unclaimed,
-        claimed_silent: drift_report
-            .claimed_silent
-            .into_iter()
-            .map(Into::into)
-            .collect(),
-        leases_expiring: drift_report
-            .leases_expiring
-            .into_iter()
-            .map(Into::into)
-            .collect(),
-        zone_conflicts: drift_report.zone_conflicts,
-        counts: drift_counts,
-    };
+    let drift_out = super::list::assemble_drift(
+        context,
+        &registry,
+        &observed_listeners,
+        scan.skipped_rows,
+        now,
+        kind,
+        role,
+        protocol,
+        include_ephemeral_udp,
+    );
 
     let apps_out = AppListOutput {
         schema: SCHEMA,
@@ -371,9 +345,9 @@ pub(crate) fn build_snapshot(
         scan.skipped_rows,
         probe,
         now,
-        None,
-        None,
-        None,
+        kind,
+        role,
+        protocol,
         context.ephemeral_range.as_ref(),
         include_ephemeral_udp,
     );

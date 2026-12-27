@@ -14,7 +14,7 @@ use crate::{
     ListenerProbe, ProbeReport,
     windows_parse::{
         WindowsProcessInfo, parse_boot_id, parse_netsh_dynamic_port_range,
-        parse_netsh_excluded_ranges, parse_windows_process_lines, scan_netstat_listeners,
+        parse_windows_process_lines, scan_netsh_excluded_ranges, scan_netstat_listeners,
     },
 };
 
@@ -69,17 +69,13 @@ impl WindowsProbe {
         &self,
         proto_arg: &str,
     ) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
-        let mut ranges = Vec::new();
-        for family in ["ipv4", "ipv6"] {
-            let text = run_hidden(
+        scan_netsh_excluded_ranges(|family| {
+            run_hidden(
                 "netsh",
                 &["int", family, "show", "excludedportrange", proto_arg],
-            )?;
-            ranges.extend(parse_netsh_excluded_ranges(&text));
-        }
-        ranges.sort_by_key(|r| (*r.start(), *r.end()));
-        ranges.dedup();
-        Ok(ranges)
+            )
+        })
+        .map_err(|error| ProbeError::new(format!("{proto_arg}: {error}")))
     }
 
     /// Snapshot currently listening TCP ports.

@@ -386,6 +386,10 @@ own lease reply. Both single and group releases leave processes running.
 
 Each lease entry shows its expiry as described under [Lease timing](#lease-timing).
 Lease and stack releases leave any processes on their ports running.
+Both stack actions send the reviewed group tag. If the group changes
+after review, the server refuses the stale request. Review the updated
+members and expiry times before resubmitting.
+
 Browser stack renew and release use the running service's holder. If you
 took a stack with a different `TROLL_HOLDER`, the browser shows a `NotHolder`
 refusal for the service. Use the original holder to manage that stack.

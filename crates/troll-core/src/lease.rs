@@ -410,7 +410,55 @@ pub fn renew_group(
     holder: &str,
     duration: Option<SignedDuration>,
 ) -> Result<Vec<Lease>, UpdateError<OperationError>> {
+    renew_group_matching(store, policy, clock, group, holder, duration, None)
+}
+
+/// Renew the whole group only if its complete current member tags match.
+pub fn renew_group_with_tag(
+    store: &Store,
+    policy: &Policy,
+    clock: &dyn Clock,
+    group: &str,
+    holder: &str,
+    duration: Option<SignedDuration>,
+    expected_tag: &str,
+) -> Result<Vec<Lease>, UpdateError<OperationError>> {
+    renew_group_matching(
+        store,
+        policy,
+        clock,
+        group,
+        holder,
+        duration,
+        Some(expected_tag),
+    )
+}
+
+fn renew_group_matching(
+    store: &Store,
+    policy: &Policy,
+    clock: &dyn Clock,
+    group: &str,
+    holder: &str,
+    duration: Option<SignedDuration>,
+    expected_tag: Option<&str>,
+) -> Result<Vec<Lease>, UpdateError<OperationError>> {
     store.update(|registry| {
+        if let Some(expected_tag) = expected_tag {
+            let mut members = registry
+                .lease
+                .iter()
+                .filter(|lease| lease.group.as_deref() == Some(group))
+                .peekable();
+            if members.peek().is_none()
+                || expected_tag != Registry::group_tag(members.map(Lease::entry_tag))
+            {
+                return Err(Refused::StaleGroup {
+                    group: group.into(),
+                }
+                .into());
+            }
+        }
         check_group(registry, group, holder)?;
         let expiry = capped_expiry(policy, clock, duration)?;
         let leases = registry

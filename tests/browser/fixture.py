@@ -43,6 +43,7 @@ class TrollFixture:
         self.env = {
             "HOME": str(self.directory / "home"),
             "USER": "fixture-user",
+            "PATH": str(self.directory / "no-runtimes"),
             "TROLL_HOLDER": "browser-test",
             **{key: str(self.directory / name) for key, name in XDG_DIRS.items()},
         }

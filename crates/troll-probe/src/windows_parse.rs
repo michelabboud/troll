@@ -123,58 +123,161 @@ pub(crate) fn parse_netstat_listeners(text: &str) -> ProbeReport {
     }
 }
 
-/// Parse `netsh int ipv4/ipv6 show excludedportrange protocol=tcp` output.
+/// A failed or malformed address family cannot be treated as an empty table.
 #[allow(dead_code)]
-pub(crate) fn parse_netsh_excluded_ranges(text: &str) -> Vec<RangeInclusive<u16>> {
-    let mut ranges: Vec<RangeInclusive<u16>> = Vec::new();
-    for raw_line in text.lines() {
-        let cols: Vec<&str> = raw_line.split_whitespace().collect();
-        if cols.len() < 2 {
-            continue;
-        }
-        // Match `<start> <end>` optionally followed by `*` (administered exclusion).
-        let (Ok(start), Ok(end)) = (cols[0].parse::<u16>(), cols[1].parse::<u16>()) else {
-            continue;
-        };
-        if start == 0 || start > end {
-            continue;
-        }
-        if cols.len() == 2 || (cols.len() == 3 && cols[2] == "*") {
-            ranges.push(start..=end);
-        }
+pub(crate) fn scan_netsh_excluded_ranges(
+    mut read: impl FnMut(&str) -> Result<String, ProbeError>,
+) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+    let mut ranges = Vec::new();
+    for family in ["ipv4", "ipv6"] {
+        let family_ranges = read(family)
+            .and_then(|text| parse_netsh_excluded_ranges(&text))
+            .map_err(|error| ProbeError::new(format!("netsh {family}: {error}")))?;
+        ranges.extend(family_ranges);
     }
     ranges.sort_by_key(|r| (*r.start(), *r.end()));
     ranges.dedup();
-    ranges
+    Ok(ranges)
+}
+
+/// Parse `netsh int ipv4/ipv6 show excludedportrange protocol=tcp` output.
+///
+/// Labels are localized and may have passed through an OEM code-page decode.
+/// Recognize the native table layout instead. A complete header with no rows
+/// is an empty table; arbitrary text or malformed rows must never become one.
+#[allow(dead_code)]
+pub(crate) fn parse_netsh_excluded_ranges(
+    text: &str,
+) -> Result<Vec<RangeInclusive<u16>>, ProbeError> {
+    let invalid =
+        || ProbeError::new("could not parse complete Windows excluded port ranges from netsh");
+    let mut lines = netsh_lines(text);
+    let title = lines.next().ok_or_else(invalid)?;
+    let columns = lines.next().ok_or_else(invalid)?;
+    let divider = lines.next().ok_or_else(invalid)?;
+    if !netsh_protocol_title(title)
+        || !netsh_label(columns)
+        || columns.split_whitespace().count() < 2
+        || columns.contains([':', '：', '*'])
+        || !netsh_divider(divider, 2)
+    {
+        return Err(invalid());
+    }
+
+    let mut ranges: Vec<RangeInclusive<u16>> = Vec::new();
+    let mut footer = false;
+    for line in lines {
+        if footer {
+            return Err(invalid());
+        }
+        if let Some(explanation) = line.strip_prefix('*') {
+            let explanation = explanation.trim_start();
+            if !explanation
+                .strip_prefix('-')
+                .is_some_and(|label| netsh_label(label.trim()))
+            {
+                return Err(invalid());
+            }
+            footer = true;
+            continue;
+        }
+
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        // Match `<start> <end>` optionally followed by `*` (administered exclusion).
+        if cols.len() != 2 && !(cols.len() == 3 && cols[2] == "*") {
+            return Err(invalid());
+        }
+        let start = netsh_number(cols[0]).ok_or_else(invalid)?;
+        let end = netsh_number(cols[1]).ok_or_else(invalid)?;
+        let (Ok(start), Ok(end)) = (u16::try_from(start), u16::try_from(end)) else {
+            return Err(invalid());
+        };
+        if start == 0 || start > end {
+            return Err(invalid());
+        }
+        ranges.push(start..=end);
+    }
+    ranges.sort_by_key(|r| (*r.start(), *r.end()));
+    ranges.dedup();
+    Ok(ranges)
 }
 
 /// Parse `netsh int ipv4 show dynamicport tcp` output into an inclusive range.
+/// The native layout always emits start, then count; localized labels are not
+/// identifiers. Reject extra/missing fields and overflow rather than clamping.
 #[allow(dead_code)]
 pub(crate) fn parse_netsh_dynamic_port_range(text: &str) -> Option<RangeInclusive<u16>> {
-    let mut start: Option<u32> = None;
-    let mut count: Option<u32> = None;
-    for raw_line in text.lines() {
-        let Some((key, value)) = raw_line.split_once(':') else {
-            continue;
-        };
-        let key_lower = key.trim().to_ascii_lowercase();
-        let val = value.trim().parse::<u32>().ok();
-        if key_lower.contains("start port") {
-            start = val;
-        } else if key_lower.contains("number of ports") {
-            count = val;
-        }
-    }
-    let (Some(start), Some(count)) = (start, count) else {
+    let mut lines = netsh_lines(text);
+    if !netsh_protocol_title(lines.next()?) || !netsh_divider(lines.next()?, 1) {
         return None;
-    };
+    }
+    let (start_label, start) = netsh_dynamic_field(lines.next()?)?;
+    let (count_label, count) = netsh_dynamic_field(lines.next()?)?;
+    // Lossy decoding can turn distinct OEM labels into identical replacements.
+    if lines.next().is_some()
+        || (start_label.to_lowercase() == count_label.to_lowercase()
+            && !start_label.contains(char::REPLACEMENT_CHARACTER))
+    {
+        return None;
+    }
     if start == 0 || count == 0 || start > u32::from(u16::MAX) {
         return None;
     }
-    let end = start.saturating_add(count - 1).min(u32::from(u16::MAX));
+    let end = start.checked_add(count - 1)?;
     let start = u16::try_from(start).ok()?;
     let end = u16::try_from(end).ok()?;
-    (start <= end).then_some(start..=end)
+    Some(start..=end)
+}
+
+fn netsh_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+}
+
+fn netsh_protocol_title(line: &str) -> bool {
+    netsh_label(line)
+        && line
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word.eq_ignore_ascii_case("tcp") || word.eq_ignore_ascii_case("udp"))
+}
+
+fn netsh_label(label: &str) -> bool {
+    !label.chars().any(char::is_control)
+        && !label.chars().any(|c| c.is_ascii_digit())
+        && label
+            .chars()
+            .any(|c| c.is_alphabetic() || c == char::REPLACEMENT_CHARACTER)
+}
+
+fn netsh_divider(line: &str, columns: usize) -> bool {
+    let mut groups = line.split_whitespace();
+    for _ in 0..columns {
+        let Some(group) = groups.next() else {
+            return false;
+        };
+        if group.len() < 2 || !group.bytes().all(|byte| byte == b'-') {
+            return false;
+        }
+    }
+    groups.next().is_none()
+}
+
+fn netsh_number(value: &str) -> Option<u32> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn netsh_dynamic_field(line: &str) -> Option<(&str, u32)> {
+    let (label, value) = line.split_once([':', '：'])?;
+    let label = label.trim();
+    if !netsh_label(label) {
+        return None;
+    }
+    Some((label, netsh_number(value.trim())?))
 }
 
 /// Parse tab-separated `ProcessId\tName\tExecutablePath\tCreationTicks` rows.
@@ -376,7 +479,7 @@ Start Port    End Port\r\n\
 \r\n\
 * - Administered port exclusions.\r\n";
         assert_eq!(
-            parse_netsh_excluded_ranges(excluded),
+            parse_netsh_excluded_ranges(excluded).unwrap(),
             vec![5357..=5357, 5432..=5531, 50000..=50059]
         );
 
@@ -386,6 +489,199 @@ Protocol tcp Dynamic Port Range\r\n\
 Start Port      : 49152\r\n\
 Number of Ports : 16384\r\n";
         assert_eq!(parse_netsh_dynamic_port_range(dynamic), Some(49152..=65535));
+    }
+
+    #[test]
+    fn localized_dynamic_ranges_use_native_field_order_and_colon_variants() {
+        for sample in [
+            "Protokoll tcp Dynamischer Portbereich\n---------------------------------\n\
+             Startport : 49152\nAnzahl der Ports : 16384\n",
+            "协议 tcp 动态端口范围\n---------------------------------\n\
+             起始端口 ： 49152\n端口数 ： 16384\n",
+            "Протокол udp Диапазон динамических портов\n---------------------------------\n\
+             Начальный порт : 49152\nЧисло портов : 16384\n",
+        ] {
+            assert_eq!(
+                parse_netsh_dynamic_port_range(sample),
+                Some(49152..=65535),
+                "{sample:?}"
+            );
+        }
+        assert_eq!(
+            parse_netsh_dynamic_port_range(
+                "Protocol tcp Dynamic Port Range\n---\nStart Port: 65535\nNumber of Ports: 1"
+            ),
+            Some(65535..=65535)
+        );
+    }
+
+    #[test]
+    fn lossy_oem_labels_do_not_hide_dynamic_or_excluded_ranges() {
+        let dynamic =
+            String::from_utf8_lossy(b"\xff tcp \xfe\n---\n\xff\xfe: 49152\n\xfe\xff: 16384\n");
+        assert_eq!(
+            parse_netsh_dynamic_port_range(&dynamic),
+            Some(49152..=65535)
+        );
+        let excluded = String::from_utf8_lossy(
+            b"\xff udp \xfe\n\xff \xfe\n---------- --------\n50000 50059 *\n* - \xff\xfe\n",
+        );
+        assert_eq!(
+            parse_netsh_excluded_ranges(&excluded).unwrap(),
+            vec![50000..=50059]
+        );
+    }
+
+    #[test]
+    fn dynamic_ranges_reject_partial_malformed_and_overflowing_reports() {
+        for sample in [
+            "",
+            "The command failed.",
+            "Start Port: 49152\nNumber of Ports: 16384",
+            "Protocol tcp Dynamic Port Range\nStart Port: 49152\nNumber of Ports: 16384",
+            "Protocol tcp Dynamic Port Range\n--- ---\nStart Port: 49152\nNumber of Ports: 16384",
+            "Protocol tcp Dynamic Port Range\n---\nStart Port: 49152",
+            "Protocol tcp Dynamic Port Range\n---\nStart Port: 49152\nStart Port: 16384",
+            "Protocol tcp Dynamic Port Range\n---\nStart Port: 49152\nNumber of Ports: 16384\nExtra: 1",
+        ] {
+            assert_eq!(parse_netsh_dynamic_port_range(sample), None, "{sample:?}");
+        }
+        for (start, count) in [
+            ("0", "1"),
+            ("49152", "0"),
+            ("65536", "1"),
+            ("49152", "16385"),
+            ("65535", "2"),
+            ("49152", "4294967295"),
+            ("4294967296", "1"),
+            ("49152", "4294967296"),
+            ("-1", "1"),
+            ("+1", "1"),
+            ("49152", "16384 trailing"),
+            ("not-a-port", "16384"),
+        ] {
+            let sample = format!(
+                "Protocol tcp Dynamic Port Range\n---\nStart Port: {start}\nNumber of Ports: {count}\n"
+            );
+            assert_eq!(parse_netsh_dynamic_port_range(&sample), None, "{sample:?}");
+        }
+    }
+
+    #[test]
+    fn localized_excluded_ranges_include_administered_rows_and_empty_tables() {
+        for protocol in ["tcp", "udp"] {
+            for (title, columns, explanation) in [
+                (
+                    "Port Exclusion Ranges",
+                    "Start Port    End Port",
+                    "Administered port exclusions.",
+                ),
+                (
+                    "Portausschlussbereiche",
+                    "Startport    Endport",
+                    "Verwaltete Portausschlüsse.",
+                ),
+                ("端口排除范围", "开始端口    结束端口", "管理的端口排除。"),
+            ] {
+                let header = format!("{protocol} {title}\n{columns}\n---------- --------\n");
+                let footer = format!("* - {explanation}\n");
+                for ending in ["", footer.as_str()] {
+                    let empty = format!("{header}{ending}");
+                    assert!(parse_netsh_excluded_ranges(&empty).unwrap().is_empty());
+                    let sample = format!(
+                        "{header}50000 50059 *\n5357 5357\n50000 50059\n65535 65535 *\n{ending}"
+                    );
+                    assert_eq!(
+                        parse_netsh_excluded_ranges(&sample).unwrap(),
+                        vec![5357..=5357, 50000..=50059, 65535..=65535],
+                        "{sample:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn excluded_ranges_reject_unrecognized_and_partial_tables() {
+        for sample in [
+            "",
+            "Access is denied.",
+            "50000 50059",
+            "Protocol tcp Port Exclusion Ranges",
+            "Protocol tcp Port Exclusion Ranges\nStart Port End Port",
+            "Protocol tcp Port Exclusion Ranges\nStart Port End Port\n----------",
+            "Protocol tcp Port Exclusion Ranges\nStart Port End Port\n---------- -------- extra",
+            "Start Port End Port\n---------- --------\n50000 50059",
+        ] {
+            assert!(parse_netsh_excluded_ranges(sample).is_err(), "{sample:?}");
+        }
+        for row in [
+            "50000",
+            "50000 broken",
+            "broken 50059",
+            "50000 65536",
+            "65536 65536",
+            "0 1",
+            "50059 50000",
+            "+1 2",
+            "1 4294967296",
+            "50000 50059 extra",
+            "50000 50059 * extra",
+            "50000 50059*",
+            "unexpected output",
+            "* -",
+            "* invalid footer",
+            "* - Administered port exclusions.\n50000 50059",
+        ] {
+            let sample = format!(
+                "Protocol tcp Port Exclusion Ranges\nStart Port End Port\n---------- --------\n\
+                 5357 5357\n{row}\n"
+            );
+            assert!(parse_netsh_excluded_ranges(&sample).is_err(), "{sample:?}");
+        }
+    }
+
+    #[test]
+    fn excluded_scan_combines_both_families_and_refuses_either_failed_family() {
+        let header = "协议 tcp 端口排除范围\n开始端口 结束端口\n---------- --------\n";
+        let mut families = Vec::new();
+        let ranges = scan_netsh_excluded_ranges(|family| {
+            families.push(family.to_owned());
+            Ok(format!(
+                "{header}{}",
+                if family == "ipv4" {
+                    "50000 50059 *\n5357 5357\n"
+                } else {
+                    "50000 50059\n60000 60059\n"
+                }
+            ))
+        })
+        .unwrap();
+        assert_eq!(families, ["ipv4", "ipv6"]);
+        assert_eq!(ranges, vec![5357..=5357, 50000..=50059, 60000..=60059]);
+        assert!(
+            scan_netsh_excluded_ranges(|_| Ok(header.to_owned()))
+                .unwrap()
+                .is_empty()
+        );
+
+        for failed_family in ["ipv4", "ipv6"] {
+            for failure in ["command", "empty", "malformed"] {
+                let error = scan_netsh_excluded_ranges(|family| {
+                    if family == failed_family {
+                        match failure {
+                            "command" => Err(ProbeError::new("fixture command denied")),
+                            "empty" => Ok(String::new()),
+                            _ => Ok(format!("{header}50000 broken\n")),
+                        }
+                    } else {
+                        Ok(format!("{header}50000 50059\n"))
+                    }
+                })
+                .unwrap_err();
+                assert!(error.to_string().contains(failed_family), "{error}");
+            }
+        }
     }
 
     #[test]

@@ -87,3 +87,30 @@ jobs:
       - name: Markdown link and anchor check
         if: matrix.fmt
         run: python3 scripts/check_links.py
+
+  browser:
+    name: Console browser tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      TROLL_BIN: ${{ github.workspace }}/target/debug/troll
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the application under test
+        run: cargo build --locked -p troll
+      - name: Install browser test tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/troll-browser"
+          source "$RUNNER_TEMP/troll-browser/bin/activate"
+          python -m pip install -r tests/browser/requirements.txt
+          python -m playwright install --with-deps --only-shell chromium
+          npm install --prefix "$RUNNER_TEMP/troll-node" --ignore-scripts --no-audit --no-fund playwright@1.65.2
+          "$RUNNER_TEMP/troll-node/node_modules/.bin/playwright" install --only-shell chromium
+      - name: Check dashboard and console actions
+        run: NODE_PATH="$RUNNER_TEMP/troll-node/node_modules" node tests/browser/workspace.cjs
+      - name: Check detailed views, contrast and real mutations
+        run: |
+          "$RUNNER_TEMP/troll-browser/bin/python" -m unittest discover -s tests/browser -p 'test_*.py' -v

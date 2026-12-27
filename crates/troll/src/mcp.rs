@@ -135,7 +135,7 @@ struct LeaseInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("oneOf" = serde_json::json!([
-    {"required": ["port", "leased_at"], "not": {"required": ["group"]}},
+    {"required": ["port", "leased_at"], "not": {"anyOf": [{"required": ["group"]}, {"required": ["if_tag"]}]}},
     {"required": ["group"], "not": {"anyOf": [{"required": ["port"]}, {"required": ["leased_at"]}]}},
 ])))]
 struct RenewInput {
@@ -149,6 +149,10 @@ struct RenewInput {
     #[serde(default, deserialize_with = "deserialize_present")]
     #[schemars(with = "String")]
     group: Option<String>,
+    /// Complete group tag from the reviewed stack. Valid only with group.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schemars(with = "String")]
+    if_tag: Option<String>,
     /// Positive integer followed by s, m, h or d, such as 2h. Defaults to the configured lease duration.
     #[serde(default, deserialize_with = "deserialize_duration")]
     #[schemars(with = "Option<String>", regex(pattern = "^[0-9]*[1-9][0-9]*[smhd]$"))]
@@ -585,7 +589,8 @@ impl TrollServer {
     #[tool(
         description = "Set expiry to now plus the duration (configured default if omitted, capped \
                        at the configured maximum). A shorter duration can shorten the lease. \
-                       Use group to renew an entire stack under the server's holder. For a single port, \
+                       Use group to renew an entire stack under the server's holder. Include if_tag \
+                       from the reviewed stack to refuse changed membership or edits. For a single port, \
                        pass the leased_at from your own lease reply. If you no longer have it, \
                        let the lease expire. Tests bind port 0 and never lease. After cancellation, timeout \
                        or failure, wait for the lock timeout (10 seconds by default), then use \
@@ -599,8 +604,8 @@ impl TrollServer {
         &self,
         Parameters(input): Parameters<RenewInput>,
     ) -> Result<CallToolResult, ErrorData> {
-        match (input.port, input.leased_at, input.group) {
-            (Some(port), Some(leased_at), None) => {
+        match (input.port, input.leased_at, input.group, input.if_tag) {
+            (Some(port), Some(leased_at), None, None) => {
                 let protocol: Protocol = input.protocol.unwrap_or_default().into();
                 run_tool(move |context| {
                     registry::build_renew(
@@ -613,13 +618,15 @@ impl TrollServer {
                 })
                 .await
             }
-            (None, None, Some(group)) => {
-                run_tool(move |context| registry::build_renew_group(context, group, input.duration))
-                    .await
+            (None, None, Some(group), tag) => {
+                run_tool(move |context| {
+                    registry::build_renew_group(context, group, input.duration, tag.as_deref())
+                })
+                .await
             }
             _ => tool_error(
                 "InvalidRequest",
-                "supply either port and leased_at, or group",
+                "supply either port and leased_at, or group with optional if_tag",
                 2,
             ),
         }

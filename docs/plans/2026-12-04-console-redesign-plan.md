@@ -40,7 +40,7 @@ The authority is §3 of the approved troll plan, including D7, D9, D12 and D14�
 | **Include redesign in v0.1.0** | Record approval and scope in the plan index and ADR 0017. After E is ruled, run R1–R3 and the redesign milestone. Rollout follow-up 4.4–4.5 can proceed on its own line. Let 5.1 consume the final console guide and captures. Finish all original Linux acceptance work, then freeze the integrated candidate for 5.2/G2, its high deep review, release, install/init and doctor check. A redesign blocker holds this release. |
 | **Release v0.1.0 first** | Rule E, reconcile 4.4–4.5, complete 5.1 for the current UI and run 5.2/G2 on that candidate. Start R1 from the released code and any G2 fixes. Run R1–R3, the redesign milestone and a high deep release review on the subsequent candidate. Keep the original release's docs and receipts at its tag. Allocate the later version through the normal workflow, respecting D13's reserved platform milestones. |
 
-`PROGRESS.md` is the live record for the letters: it has them sent 2026-12-04, with 4.4 under consideration and follow-up owed on 4.5. The rollout owner verifies what remains against the private record. Neither route sends letters again or assumes their follow-up is complete. In the first order, the redesign docs owner and 5.1 must serialize edits to the README, architecture page and console guide. In the second order the two revisions describe their respective releases.
+`PROGRESS.md` is the live record for the letters: it has them sent 2026-12-04, with 4.4 awaiting a response and 4.5 acknowledged pending verification. The rollout owner verifies what remains against the private record. Neither route sends letters again or assumes their follow-up is complete. In the first order, the redesign docs owner and 5.1 must serialize edits to the README, architecture page and console guide. In the second order the two revisions describe their respective releases.
 
 ## What the operator gets
 
@@ -73,7 +73,11 @@ In the task tables, **W** means `crates/troll/web/`, **Web tests** means `crates
 
 **Batch R1 = 8.1–8.5** (five tasks). Start 8.1 and 8.2 independently. 8.3 is a third disjoint line when capacity permits. The coordinator integrates and tests the combined result before 8.4.
 
-**Status, 2026-12-05 (0.0.79).** Batch R1 is **open and unruled on `main`**. Tasks **8.2** and **8.3** are merged into the v0.1.0 candidate at the maintainer's instruction, against the coordinator's recommendation to hold them until after the release; ADR 0018 records that decision and supersedes only ADR 0017's sentence excluding an early partial merge. Tasks **8.1**, **8.4** and **8.5** have not started, and 8.1 is where this batch's browser tooling lives.
+**R1 is ruled.** See the [R1 review](../reviews/2026-12-05-console-redesign-R1.md)
+and the [0.0.93 correction](../../CHANGELOG.md). The following paragraph
+and four bullets preserve the obligations at the earlier partial merge.
+
+**Historical status, 2026-12-05 (0.0.79).** Batch R1 is **open and unruled on `main`**. Tasks **8.2** and **8.3** are merged into the v0.1.0 candidate at the maintainer's instruction, against the coordinator's recommendation to hold them until after the release; ADR 0018 records that decision and supersedes only ADR 0017's sentence excluding an early partial merge. Tasks **8.1**, **8.4** and **8.5** have not started, and 8.1 is where this batch's browser tooling lives.
 
 What that leaves owed, stated rather than assumed:
 

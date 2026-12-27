@@ -487,9 +487,15 @@ async fn drift(State(context): State<Arc<Context>>, uri: Uri) -> Result<Response
 }
 
 async fn snapshot(State(context): State<Arc<Context>>, uri: Uri) -> Result<Response, ApiError> {
-    let (_, _, _, include_ephemeral_udp) = list_filters(uri.query())?;
+    let (kind, role, proto, include_ephemeral_udp) = list_filters(uri.query())?;
     let result = blocking(context, move |context| {
-        inspect::build_snapshot(context, include_ephemeral_udp)
+        inspect::build_snapshot(
+            context,
+            kind.map(Into::into),
+            role.map(Into::into),
+            proto.and_then(ProtoFilterArg::into_option),
+            include_ephemeral_udp,
+        )
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -500,10 +506,16 @@ async fn history_list(State(context): State<Arc<Context>>) -> Result<Response, A
     reply(StatusCode::OK, result)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreBody {}
+
 async fn history_restore(
     State(context): State<Arc<Context>>,
     id: Result<Path<String>, PathRejection>,
+    body: Result<Json<JsonObject<RestoreBody>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    json_body(body)?;
     let id = path_value(id)?;
     let result = blocking(context, move |context| {
         history::build_history_restore(context, &id)
@@ -750,12 +762,14 @@ struct GroupRenewBody {
 async fn renew_group(
     State(context): State<Arc<Context>>,
     group: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
     body: Result<Json<JsonObject<GroupRenewBody>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let tag = optional_if_match(&headers)?;
     let group = path_value(group)?;
     let duration = duration(json_body(body)?.duration.as_deref())?;
     let result = blocking(context, move |context| {
-        registry::build_renew_group(context, group, duration)
+        registry::build_renew_group(context, group, duration, tag.as_deref())
     })
     .await?;
     reply(StatusCode::OK, result)
@@ -3147,6 +3161,17 @@ mod tests {
             )
             .await;
         console.stale_delete(&fixture, &group_path, group_tag).await;
+        let before = registry_files(&fixture);
+        console
+            .call(
+                Method::POST,
+                &renew_path,
+                Some(json!({})),
+                Some(group_tag),
+                StatusCode::PRECONDITION_FAILED,
+            )
+            .await;
+        assert_eq!(registry_files(&fixture), before);
         console
             .call(
                 Method::PATCH,
@@ -3166,13 +3191,17 @@ mod tests {
                 StatusCode::OK,
             )
             .await;
+        let current = console
+            .call(Method::GET, "/ports", None, None, StatusCode::OK)
+            .await;
+        let current_tag = current["leases"][0]["group_tag"].as_str().unwrap();
         let lower_bound = OffsetDateTime::now_utc() + troll_core::DEFAULT_LEASE_MAX;
         let mut renewed = console
             .call(
                 Method::POST,
                 &renew_path,
                 Some(json!({"duration": "999d"})),
-                None,
+                Some(current_tag),
                 StatusCode::OK,
             )
             .await;
@@ -3631,6 +3660,82 @@ mod tests {
         assert_eq!(snap["apps"]["apps"][0]["app"], "snap-app");
         assert_eq!(snap["zones"]["zones"][0]["label"], "snap-zone");
         assert_eq!(snap["drift"]["counts"]["zone_conflicts"], 1);
+        for query in [
+            "proto=udp",
+            "role=service",
+            "kind=system",
+            "proto=tcp&role=app",
+        ] {
+            let filtered = console
+                .call(
+                    Method::GET,
+                    &format!("/snapshot?{query}"),
+                    None,
+                    None,
+                    StatusCode::OK,
+                )
+                .await;
+            for section in ["ports", "drift"] {
+                let separate = console
+                    .call(
+                        Method::GET,
+                        &format!("/{section}?{query}"),
+                        None,
+                        None,
+                        StatusCode::OK,
+                    )
+                    .await;
+                assert_eq!(filtered[section], separate, "{section} {query}");
+            }
+            assert_eq!(filtered["apps"], snap["apps"]);
+            assert_eq!(filtered["zones"], snap["zones"]);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn restore_requires_an_empty_object_before_mutation() {
+        let fixture = crate::test_support::TempDir::new();
+        let console = Console::new(&fixture);
+        console
+            .call(
+                Method::POST,
+                "/claims",
+                Some(json!({"port": 8221, "project": "demo", "service": "web"})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
+        console
+            .call(Method::DELETE, "/claims/8221", None, None, StatusCode::OK)
+            .await;
+        let history = console
+            .call(Method::GET, "/history", None, None, StatusCode::OK)
+            .await;
+        let path = format!(
+            "/history/{}/restore",
+            history["entries"][0]["id"].as_str().unwrap()
+        );
+        let before = registry_files(&fixture);
+        for value in [json!(null), json!([]), json!(true), json!({"force": true})] {
+            console
+                .call(
+                    Method::POST,
+                    &path,
+                    Some(value),
+                    None,
+                    StatusCode::BAD_REQUEST,
+                )
+                .await;
+            assert_eq!(registry_files(&fixture), before);
+        }
+        let after = console
+            .call(Method::GET, "/history", None, None, StatusCode::OK)
+            .await;
+        assert_eq!(history["entries"], after["entries"]);
+        console
+            .call(Method::POST, &path, Some(json!({})), None, StatusCode::OK)
+            .await;
     }
 
     #[cfg(target_os = "linux")]

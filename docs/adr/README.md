@@ -26,3 +26,4 @@
 | [0022](0022-managed-upgrade.md) | Managed upgrade and service identity | accepted 2026-12-20 |
 | [0023](0023-likely-web-links.md) | Label inferred local web links as Likely | accepted 2026-12-26; partially supersedes 0012 |
 | [0024](0024-console-marks.md) | Keep the shipped console marks | accepted 2026-12-26 |
+| [0025](0025-reviewed-renewal-and-snapshot.md) | Reviewed renewals, Restore input and snapshot filters | accepted 2026-12-27 |

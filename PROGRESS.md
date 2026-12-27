@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Reliability | [Reviewed renewal, Windows ranges and browser automation](docs/plans/2026-12-27-troll-0.7.md) | Qualification in progress | `checkpoint/0.6.1` |
 | Distribution | [Troll 0.6.0](https://github.com/michelabboud/troll/releases/tag/v0.6.0) at `54ba415` | [Native CI](https://github.com/michelabboud/troll/actions/runs/51961300875), [console acceptance](docs/reviews/2026-12-26-console-acceptance.md), [release workflow](https://github.com/michelabboud/troll/actions/runs/51961680832), five verified archives and three published crates | `v0.6.0` |
 | Platform and console | [Reliability and browser migration](docs/plans/2026-12-26-platform-and-console.md) | Console accepted, Windows, macOS and Linux CI passed | `checkpoint/0.5.3` |
 | Console | [Likely links](docs/adr/0023-likely-web-links.md) and narrow-screen reflow | Chromium regression coverage | `checkpoint/0.5.1` |

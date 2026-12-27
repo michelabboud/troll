@@ -145,6 +145,9 @@ pub enum Command {
         target: LeaseTargetArgs,
         #[arg(long = "for", value_parser = parse_duration, value_name = "DURATION")]
         duration: Option<SignedDuration>,
+        /// Renew a group only if its complete reviewed member tag still matches
+        #[arg(long, requires = "group", conflicts_with_all = ["port", "proto", "leased_at"])]
+        if_tag: Option<String>,
     },
     /// Remove a permanent claim or a lease
     Release {
@@ -798,6 +801,8 @@ mod tests {
             &["app", "release", "demo"],
             &["release"],
             &["renew", "8100", "--group", "g-123"],
+            &["renew", "8100", "--if-tag", "reviewed"],
+            &["renew", "--if-tag", "reviewed"],
             &[
                 "renew",
                 "--group",
@@ -811,7 +816,10 @@ mod tests {
         ] {
             let result = Cli::try_parse_from(std::iter::once("troll").chain(args.iter().copied()));
             assert_eq!(
-                result.err().expect("usage error").exit_code(),
+                result
+                    .err()
+                    .unwrap_or_else(|| panic!("accepted invalid arguments {args:?}"))
+                    .exit_code(),
                 2,
                 "{args:?}"
             );
@@ -842,12 +850,26 @@ mod tests {
 
         let cli =
             Cli::try_parse_from(["troll", "renew", "--group", "g-123", "--for", "2h"]).unwrap();
-        let Some(Command::Renew { target, duration }) = cli.command else {
+        let Some(Command::Renew {
+            target,
+            duration,
+            if_tag,
+        }) = cli.command
+        else {
             panic!("expected renew")
         };
         assert_eq!(target.group.as_deref(), Some("g-123"));
         assert!(target.port.is_none());
         assert_eq!(duration, Some(SignedDuration::hours(2)));
+        assert!(if_tag.is_none());
+
+        let cli =
+            Cli::try_parse_from(["troll", "renew", "--group", "g-123", "--if-tag", "reviewed"])
+                .unwrap();
+        let Some(Command::Renew { if_tag, .. }) = cli.command else {
+            panic!("expected tagged group renew")
+        };
+        assert_eq!(if_tag.as_deref(), Some("reviewed"));
 
         let cli = Cli::try_parse_from(["troll", "release", "--group", "g-123"]).unwrap();
         let Some(Command::Release { target, .. }) = cli.command else {

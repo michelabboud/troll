@@ -2554,6 +2554,75 @@ fn lease_groups_print_shell_assignments_and_renew_and_release_under_the_original
     assert_eq!(still_leased["leases"][0]["group"], other["group"]);
 }
 
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn group_renew_if_tag_checks_reviewed_membership_and_rejects_port_targets_without_writing() {
+    let fixture = Fixture::with_tcp_rows("");
+    let group = success(fixture.lease(&["--group", "web,db", "--json"]));
+    let id = group["group"].as_str().unwrap();
+    let reviewed_tag = group["group_tag"].as_str().unwrap();
+    let first_port = group["leases"][0]["port"].to_string();
+    success(fixture.run(&["release", &first_port, "--json"]));
+    let files = || {
+        ["registry.toml", "registry.toml.bak"]
+            .map(|name| fs::read(fixture.registry_home().join(name)).unwrap())
+    };
+    let before = files();
+    failure(
+        fixture.run(&[
+            "renew",
+            "--group",
+            id,
+            "--if-tag",
+            reviewed_tag,
+            "--for",
+            "30m",
+            "--json",
+        ]),
+        3,
+        "Stale",
+    );
+    assert_eq!(files(), before);
+    for args in [
+        vec!["renew", &first_port, "--if-tag", reviewed_tag, "--json"],
+        vec!["renew", "--if-tag", reviewed_tag, "--json"],
+    ] {
+        assert_status(&fixture.run(&args), 2);
+        assert_eq!(files(), before);
+    }
+
+    let current = success(fixture.run(&["renew", "--group", id, "--for", "1h", "--json"]));
+    assert_eq!(array(&current["leases"]).len(), 1);
+    let renewed = success(fixture.run(&[
+        "renew",
+        "--group",
+        id,
+        "--if-tag",
+        current["group_tag"].as_str().unwrap(),
+        "--for",
+        "30m",
+        "--json",
+    ]));
+    assert_eq!(renewed["group"], group["group"]);
+    assert_eq!(array(&renewed["leases"]).len(), 1);
+    assert_ne!(renewed["group_tag"], current["group_tag"]);
+    success(fixture.run(&["release", "--group", id, "--json"]));
+    let before = files();
+    failure(
+        fixture.run(&[
+            "renew",
+            "--group",
+            id,
+            "--if-tag",
+            renewed["group_tag"].as_str().unwrap(),
+            "--json",
+        ]),
+        3,
+        "Stale",
+    );
+    assert_eq!(files(), before);
+}
+
 #[test]
 fn edit_clear_container_removes_the_saved_name() {
     let fixture = Fixture::new();

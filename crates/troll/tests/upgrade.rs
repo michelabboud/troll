@@ -10,7 +10,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Child, Command, Output, Stdio},
 };
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -28,6 +28,64 @@ fn newer() -> String {
 fn executable(path: &Path, contents: &str) {
     fs::write(path, contents).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+// A writer on a freshly copied Linux executable prevents execve. Limit
+// retries to failed spawns so an upgrade can never run twice.
+fn spawn_copy(mut spawn: impl FnMut() -> std::io::Result<Child>) -> std::io::Result<Child> {
+    for delay in [5, 10, 20, 40, 80] {
+        match spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                eprintln!("upgrade fixture spawn: {e}, retry in {delay} ms");
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    spawn()
+}
+
+#[test]
+fn only_a_busy_copy_is_retried_before_launch() {
+    let fixture = Fixture::new(CURRENT);
+    let mut writer = Some(
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&fixture.exe)
+            .unwrap(),
+    );
+    let mut attempts = 0;
+    let mut child = spawn_copy(|| {
+        attempts += 1;
+        let result = Command::new(&fixture.exe)
+            .arg("--version")
+            .stdout(Stdio::null())
+            .spawn();
+        if let Some(handle) = writer.take() {
+            assert_eq!(
+                result.as_ref().unwrap_err().kind(),
+                std::io::ErrorKind::ExecutableFileBusy
+            );
+            drop(handle);
+        }
+        result
+    })
+    .unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!((2..=6).contains(&attempts));
+
+    for (kind, expected) in [
+        (std::io::ErrorKind::PermissionDenied, 1),
+        (std::io::ErrorKind::ExecutableFileBusy, 6),
+    ] {
+        let mut calls = 0;
+        let result = spawn_copy(|| {
+            calls += 1;
+            Err(kind.into())
+        });
+        assert_eq!(result.unwrap_err().kind(), kind);
+        assert_eq!(calls, expected);
+    }
 }
 
 struct Fixture {
@@ -127,7 +185,8 @@ echo "troll {version}"
     }
     fn run(&self, args: &[&str]) -> Output {
         let root = self.home.path();
-        let out = Command::new(&self.exe)
+        let mut command = Command::new(&self.exe);
+        command
             .env_clear()
             .current_dir(root)
             .env("HOME", root)
@@ -145,8 +204,34 @@ echo "troll {version}"
             )
             .args(["upgrade", "--json"])
             .args(args)
-            .output()
-            .unwrap();
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let out = spawn_copy(|| {
+            command.spawn().inspect_err(|error| {
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy {
+                    // Inspect only this process and only handles to this fixture.
+                    let handles: std::io::Result<Vec<_>> =
+                        fs::read_dir("/proc/self/fd").map(|fds| {
+                            fds.flatten()
+                                .filter(|fd| {
+                                    fs::read_link(fd.path()).is_ok_and(|path| path == self.exe)
+                                })
+                                .map(|fd| fd.file_name())
+                                .collect()
+                        });
+                    eprintln!(
+                        "busy fixture {:?}, local descriptors {handles:?}",
+                        self.exe.metadata()
+                    );
+                }
+            })
+        })
+        .unwrap_or_else(|error| {
+            panic!("launch {:?} ({:?}): {error}", self.exe, self.exe.metadata())
+        })
+        .wait_with_output()
+        .unwrap();
         assert_eq!(
             fs::read_to_string(root.join("registry/registry.toml")).unwrap(),
             "schema = 3\n"

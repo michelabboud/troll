@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Troll HTTP API",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "description": "External loopback HTTP API for port reservations, leases, zones and saved components. All requests require Host 127.0.0.1:<bound-port> or localhost:<bound-port> (port may be omitted at 80). Mutations additionally require exact same Origin and X-Troll-Token from private serve.token. No CORS is enabled. Bodies are JSON objects, maximum 65536 bytes; unknown and repeated fields are rejected. HTTP API Off denies all /api/v1 requests; Read-only allows GET only; Read-write permits mutations. Dashboard controls, private service observations and commands use a separate token and namespace and are excluded from this external contract. Settings are same-user controls, not an operating-system isolation boundary. HEAD and OPTIONS are unsupported. See the bundled JSON output guide for complete field semantics."
   },
   "servers": [
@@ -108,7 +108,7 @@
         "tags": [
           "Inspection"
         ],
-        "description": "Read one registry and listener snapshot.",
+        "description": "Filters apply to ports and drift as on their individual endpoints. Apps and zones remain complete.",
         "parameters": [
           {
             "name": "kind",
@@ -608,7 +608,7 @@
         "tags": [
           "History"
         ],
-        "description": "Restore a removed allocation.",
+        "description": "Send exactly an empty JSON object. Invalid bodies return 400 without consuming the recovery entry.",
         "parameters": [
           {
             "name": "id",
@@ -1564,7 +1564,7 @@
         "tags": [
           "Leases"
         ],
-        "description": "Renew a temporary stack.",
+        "description": "Renew the current stack. Send the reviewed group_tag in If-Match to refuse a changed stack with 412.",
         "parameters": [
           {
             "name": "group",
@@ -1574,6 +1574,15 @@
             },
             "required": true,
             "description": ""
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "description": "Current target tag, bare or double-quoted. No weak tags, wildcard, lists or repeated headers."
           },
           {
             "name": "Origin",

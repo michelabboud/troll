@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.1 — 2026-12-27
+
+- Renew a reviewed stack with `--if-tag` on the command line, `if_tag`
+  over MCP or `If-Match` over HTTP. The console always checks the tag.
+  Review the current members again when a concurrent change invalidates it.
+- Send `{}` as JSON to Restore. Other shapes and extra fields now fail
+  before recovery. Snapshot applies list and drift filters to those
+  sections while retaining the full app and zone inventories.
+- Search the detailed views by the documented fields. Hidden paths and
+  implicit protocol names no longer produce unexplained matches.
+- Read Windows port ranges by table structure across translated labels.
+  An incomplete address-family query still blocks allocation.
+- Run both Chromium suites in CI and limit retries for busy Linux test
+  executables to failed fixture launches.
+
 ## 0.6.0 — 2026-12-26
 
 This release combines the 0.5.1–0.5.3 checkpoints below. Check and

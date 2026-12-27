@@ -184,16 +184,29 @@ pub(crate) fn build_renew_group(
     context: &Context,
     group: String,
     duration: Option<SignedDuration>,
+    expected_tag: Option<&str>,
 ) -> Result<LeaseGroupChangeOutput<TaggedLease>, CliError> {
     context.ensure_registry_home()?;
-    let leases = troll_core::renew_group(
-        &context.store,
-        &context.config.policy,
-        &SystemClock,
-        &group,
-        &holder(),
-        duration,
-    )?;
+    let leases = if let Some(expected_tag) = expected_tag {
+        troll_core::renew_group_with_tag(
+            &context.store,
+            &context.config.policy,
+            &SystemClock,
+            &group,
+            &holder(),
+            duration,
+            expected_tag,
+        )
+    } else {
+        troll_core::renew_group(
+            &context.store,
+            &context.config.policy,
+            &SystemClock,
+            &group,
+            &holder(),
+            duration,
+        )
+    }?;
     let leases: Vec<TaggedLease> = leases.into_iter().map(Into::into).collect();
     Ok(LeaseGroupChangeOutput {
         schema: SCHEMA,
@@ -209,10 +222,11 @@ pub(super) fn renew(
     context: &Context,
     target: LeaseTargetArgs,
     duration: Option<SignedDuration>,
+    expected_tag: Option<&str>,
     json: bool,
 ) -> Result<(), CliError> {
     if let Some(group) = target.group {
-        let result = build_renew_group(context, group, duration)?;
+        let result = build_renew_group(context, group, duration, expected_tag)?;
         let expiry = output::timestamp(result.leases[0].entry.expires_at)?;
         return output::write(json, &result, |out| {
             writeln!(

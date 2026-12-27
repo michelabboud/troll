@@ -218,9 +218,11 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             duration,
             json,
         ),
-        Command::Renew { target, duration } => {
-            registry::renew(&Context::load()?, target, duration, json)
-        }
+        Command::Renew {
+            target,
+            duration,
+            if_tag,
+        } => registry::renew(&Context::load()?, target, duration, if_tag.as_deref(), json),
         Command::Release {
             target,
             force_shared,

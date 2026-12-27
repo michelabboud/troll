@@ -1,11 +1,11 @@
 use time::OffsetDateTime;
-use troll_core::{Protocol, Role, SilentEntry, drift_with_protocols};
+use troll_core::{Protocol, Registry, Role, SilentEntry, drift_with_protocols};
 use troll_probe::{Kind, ListenerProbe};
 
 use super::{Context, inspect};
 use crate::{
     error::CliError,
-    output::{self, DriftOutput, SCHEMA, TaggedSilentEntry, format_port},
+    output::{self, DriftOutput, ListenerOutput, SCHEMA, TaggedSilentEntry, format_port},
 };
 
 pub(crate) fn build_drift(
@@ -19,11 +19,36 @@ pub(crate) fn build_drift(
     let probe = context.probe()?;
     let scan = probe.report()?;
     let listeners = inspect::observe(context, probe, scan.listeners, None, protocol)?;
+    Ok(assemble_drift(
+        context,
+        &registry,
+        &listeners,
+        scan.skipped_rows,
+        OffsetDateTime::now_utc(),
+        kind,
+        role,
+        protocol,
+        include_ephemeral_udp,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn assemble_drift(
+    context: &Context,
+    registry: &Registry,
+    listeners: &[ListenerOutput],
+    skipped_rows: usize,
+    now: OffsetDateTime,
+    kind: Option<Kind>,
+    role: Option<Role>,
+    protocol: Option<Protocol>,
+    include_ephemeral_udp: bool,
+) -> DriftOutput {
     let sockets: Vec<_> = listeners
         .iter()
         .map(|s| (s.port, s.protocol, s.bind))
         .collect();
-    let mut report = drift_with_protocols(&registry, &sockets, OffsetDateTime::now_utc());
+    let mut report = drift_with_protocols(registry, &sockets, now);
     report.claimed_silent.retain(|entry| match entry {
         SilentEntry::Permanent(e) => {
             protocol.is_none_or(|p| p == e.protocol) && role.is_none_or(|r| r == e.role)
@@ -37,7 +62,7 @@ pub(crate) fn build_drift(
         .zone_conflicts
         .retain(|c| protocol.is_none_or(|p| p == c.protocol));
     let unclaimed = listeners
-        .into_iter()
+        .iter()
         .filter(|s| {
             report
                 .listening_unclaimed_sockets
@@ -50,19 +75,20 @@ pub(crate) fn build_drift(
                     include_ephemeral_udp,
                 )
         })
+        .cloned()
         .collect::<Vec<_>>();
     let mut counts = report.counts();
     counts.listening_unclaimed = unclaimed.len();
-    Ok(DriftOutput {
+    DriftOutput {
         schema: SCHEMA,
-        complete: scan.skipped_rows == 0,
-        skipped_rows: scan.skipped_rows,
+        complete: skipped_rows == 0,
+        skipped_rows,
         listening_unclaimed: unclaimed,
         claimed_silent: report.claimed_silent.into_iter().map(Into::into).collect(),
         leases_expiring: report.leases_expiring.into_iter().map(Into::into).collect(),
         zone_conflicts: report.zone_conflicts,
         counts,
-    })
+    }
 }
 
 pub(super) fn run(

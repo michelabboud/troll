@@ -1483,6 +1483,7 @@ async def read_rows(page):
 
 class SearchTests(SyntheticPage):
     async def test_search_matches_port_service_owner_project_component_and_process(self):
+        self.responses[PORTS]["unregistered"][0]["owners"][0]["cwd"] = "/hidden-search-path"
         # A component name that no other field of any row holds.
         self.responses[PORTS]["apps"].append(claim(41014, "kiln", "Kiln scheduler", component="cron"))
         server_members(self.responses)
@@ -1516,6 +1517,8 @@ class SearchTests(SyntheticPage):
                 ("terms across fields", "orchard missing", []),
                 ("a term cannot span two fields", "orchardweb", []),
                 ("the bind is not searched", "::1", []),
+                ("protocol has a dedicated filter", "tcp", []),
+                ("Info-only path is not searched", "hidden-search-path", []),
             ):
                 with self.subTest(search=label):
                     await search.fill(query)

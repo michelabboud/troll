@@ -1029,15 +1029,23 @@ function openLeaseRelease(opener, entry) {
   });
 }
 
+function stackScope(group) {
+  const rows = snapshot.stacks.get(group);
+  return rows ? { tag: rows[0].group_tag, entries: rows.map(leaseScope) } : null;
+}
+
 function openStackRenew(opener, group) {
   openAction(opener, {
     title: ["Renew stack ", isolatedText(group)], submit: "Renew stack",
-    scope: () => snapshot.stacks.get(group)?.map(leaseScope) ?? null,
-    describeScope: rows => ({
+    tagRequired: true,
+    scope: () => stackScope(group),
+    describeScope: ({ entries: rows }) => ({
       text: ["Renew all leases in ", isolatedText(group), " using the configured default duration."],
       items: rows.map(leaseWithExpiry),
     }),
-    request: () => ({ path: endpoint("lease-groups", group, "renew"), method: "POST", body: {} }),
+    request: (_, session) => ({
+      path: endpoint("lease-groups", group, "renew"), method: "POST", body: {}, tag: session.reviewedScope.tag,
+    }),
     result: reply => summaryLines([
       ["Stack ", isolatedText(reply.group), " renewed."], ...reply.leases.map(leaseWithExpiry),
     ]),
@@ -1048,10 +1056,7 @@ function openStackRelease(opener, group) {
   openAction(opener, {
     title: ["Release stack ", isolatedText(group)], submit: "Release stack", danger: true,
     tagRequired: true,
-    scope: () => {
-      const rows = snapshot.stacks.get(group);
-      return rows ? { tag: rows[0].group_tag, entries: rows.map(leaseScope) } : null;
-    },
+    scope: () => stackScope(group),
     describeScope: ({ entries: rows }) => ({
       text: ["Remove all leases in stack ", isolatedText(group), " from the registry.", LISTED_PORTS_RELEASE_EFFECT],
       items: rows.map(leaseSummary),

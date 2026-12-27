@@ -6,7 +6,8 @@ use time::{OffsetDateTime, SignedDuration, format_description::well_known::Rfc33
 use troll_core::{
     Clock, Lease, LeaseGroup, LeaseGroupRequest, LeaseRequest, ListenerCheck, OperationError,
     Policy, ProbeError, Refused, Registry, Store, UpdateError, Zone, lease, lease_group,
-    release_group, release_group_with_tag, release_lease, renew, renew_group, validate,
+    release_group, release_group_with_tag, release_lease, renew, renew_group, renew_group_with_tag,
+    validate,
 };
 
 use common::TestHome;
@@ -313,6 +314,140 @@ fn renew_group_uses_an_explicit_duration_and_caps_it_at_the_policy_maximum() {
 }
 
 #[test]
+fn tagged_group_renew_accepts_the_complete_tag_and_preserves_other_groups() {
+    let home = TestHome::new();
+    let store = home.store();
+    let started = clock();
+    let group = allocate(&store, &started);
+    let other = allocate(&store, &started);
+    let tag = Registry::group_tag(group.leases.iter().rev().map(Lease::entry_tag));
+    let refreshed = FixedClock(started.now() + SignedDuration::minutes(5));
+    let policy = Policy {
+        lease_max: SignedDuration::hours(2),
+        lease_default: SignedDuration::hours(1),
+        ..Policy::default()
+    };
+
+    let renewed = renew_group_with_tag(
+        &store,
+        &policy,
+        &refreshed,
+        &group.group,
+        HOLDER,
+        Some(SignedDuration::hours(3)),
+        &tag,
+    )
+    .unwrap();
+    assert_eq!(renewed.len(), group.leases.len());
+    for (original, renewal) in group.leases.iter().zip(&renewed) {
+        assert_eq!(
+            renewal,
+            &Lease {
+                expires_at: refreshed.now() + policy.lease_max,
+                ..original.clone()
+            }
+        );
+    }
+    assert_ne!(
+        tag,
+        Registry::group_tag(renewed.iter().map(Lease::entry_tag))
+    );
+    assert_eq!(
+        store.load().unwrap().lease,
+        [renewed, other.leases].concat()
+    );
+}
+
+#[test]
+fn tagged_group_renew_refuses_changed_membership_edits_and_renewals_without_writing() {
+    for change in ["added", "removed", "edited", "renewed", "disappeared"] {
+        let home = TestHome::new();
+        let store = home.store();
+        let started = clock();
+        let group = allocate(&store, &started);
+        let other = allocate(&store, &started);
+        let tag = Registry::group_tag(group.leases.iter().map(Lease::entry_tag));
+        let refreshed = FixedClock(started.now() + SignedDuration::minutes(5));
+        if change == "renewed" {
+            renew_group(
+                &store,
+                &Policy::default(),
+                &refreshed,
+                &group.group,
+                HOLDER,
+                Some(SignedDuration::hours(1)),
+            )
+            .unwrap();
+        } else {
+            store
+                .update(|registry| {
+                    match change {
+                        "added" => {
+                            let added = registry
+                                .lease
+                                .iter_mut()
+                                .find(|lease| lease.port == other.leases[0].port)
+                                .unwrap();
+                            added.group = Some(group.group.clone());
+                            added.component = Some("cache".into());
+                        }
+                        "removed" => registry
+                            .lease
+                            .retain(|lease| lease.port != group.leases[0].port),
+                        "edited" => registry.lease[0].purpose = "changed after review".into(),
+                        "disappeared" => registry
+                            .lease
+                            .retain(|lease| lease.group.as_deref() != Some(&group.group)),
+                        _ => unreachable!(),
+                    }
+                    Ok::<_, Infallible>(())
+                })
+                .unwrap();
+        }
+
+        let files = || {
+            ["registry.toml", "registry.toml.bak"]
+                .map(|name| fs::read(home.path().join(name)).unwrap())
+        };
+        let before = files();
+        assert!(
+            matches!(
+                renew_group_with_tag(
+                    &store,
+                    &Policy::default(),
+                    &refreshed,
+                    &group.group,
+                    HOLDER,
+                    Some(SignedDuration::hours(2)),
+                    &tag,
+                ),
+                Err(UpdateError::Operation(OperationError::Refused(Refused::StaleGroup { group: id }))) if id == group.group
+            ),
+            "change: {change}"
+        );
+        assert_eq!(files(), before, "change: {change}");
+        if change == "disappeared" {
+            let empty_tag = Registry::group_tag(std::iter::empty::<String>());
+            assert!(matches!(
+                renew_group_with_tag(
+                    &store,
+                    &Policy::default(),
+                    &refreshed,
+                    &group.group,
+                    HOLDER,
+                    None,
+                    &empty_tag,
+                ),
+                Err(UpdateError::Operation(OperationError::Refused(
+                    Refused::StaleGroup { .. }
+                )))
+            ));
+            assert_eq!(files(), before);
+        }
+    }
+}
+
+#[test]
 fn a_different_holder_refuses_entire_group_renew_and_release_without_writing() {
     let home = TestHome::new();
     let store = home.store();
@@ -325,6 +460,7 @@ fn a_different_holder_refuses_entire_group_renew_and_release_without_writing() {
     let backup = home.path().join("registry.toml.bak");
     let before = (fs::read(&registry).unwrap(), fs::read(&backup).unwrap());
     let expected = [(group.leases[0].port, group.leases[0].leased_at)];
+    let tag = Registry::group_tag(group.leases.iter().map(Lease::entry_tag));
     for result in [
         renew_group(
             &store,
@@ -333,6 +469,15 @@ fn a_different_holder_refuses_entire_group_renew_and_release_without_writing() {
             &group.group,
             caller,
             None,
+        ),
+        renew_group_with_tag(
+            &store,
+            &Policy::default(),
+            &clock,
+            &group.group,
+            caller,
+            None,
+            &tag,
         ),
         release_group(&store, &group.group, caller, None),
         release_group(&store, &group.group, caller, Some(&expected)),

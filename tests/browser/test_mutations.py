@@ -373,7 +373,8 @@ class LiveWriteTests(LiveMutationCase):
             dialog = await self.open_dialog(page, f"Renew stack {group}")
             sent, status, _ = await self.submit(page, dialog, "Renew stack", "POST")
             self.assertEqual(status, 200)
-            self.assert_write(sent, "POST", f"/dashboard/api/v1/lease-groups/{group}/renew", body={})
+            self.assert_write(sent, "POST", f"/dashboard/api/v1/lease-groups/{group}/renew", body={},
+                              if_match=created["group_tag"])
             await self.expect_success(page, dialog, f"Stack {group} renewed.")
             renewed = {row["port"]: row for row in self.leases() if row.get("group") == group}
             for row in members:
@@ -555,46 +556,57 @@ class LiveConcurrencyTests(LiveMutationCase):
             self.assertIsNone(self.app(RELEASE_APP))
 
     async def test_stack_release_refuses_a_membership_changed_after_review(self):
+        await self.stack_membership_race(renew=False)
+
+    async def test_stack_renew_refuses_a_membership_changed_after_review(self):
+        await self.stack_membership_race(renew=True)
+
+    async def stack_membership_race(self, *, renew):
         created = self.cli_json("lease", "--project", "mutation-stack-race", "--purpose", "Race stack",
                                 "--group", "web,api", "--for", "1h", "--bind", LOOPBACK)
         group = created["group"]
         web, = (row for row in created["leases"] if row["component"] == "web")
         api, = (row for row in created["leases"] if row["component"] == "api")
         reviewed_tag, = {row["group_tag"] for row in self.leases() if row.get("group") == group}
-        path = f"/dashboard/api/v1/lease-groups/{group}"
+        action = "Renew stack" if renew else "Release stack"
+        method = "POST" if renew else "DELETE"
+        body = {} if renew else None
+        path = f"/dashboard/api/v1/lease-groups/{group}" + ("/renew" if renew else "")
         async with self.console_page() as page:
             await self.open_paused(page)
-            dialog = await self.open_dialog(page, f"Release stack {group}")
+            dialog = await self.open_dialog(page, f"{action} {group}")
             members = dialog.locator("#dialog-scope > ul > li")
             await expect(members).to_have_count(2)
-            async with HeldWrite(page, self.troll.origin, path, "DELETE") as held:
-                await dialog.get_by_role("button", name="Release stack", exact=True).click()
+            async with HeldWrite(page, self.troll.origin, path, method) as held:
+                await dialog.get_by_role("button", name=action, exact=True).click()
                 route = await held.route()
                 first = await self.describe(route.request)
                 # A member leaves the stack after the preflight read and before the write.
                 self.troll.cli("release", str(web["port"]), "--leased-at", web["leased_at"])
                 changed = self.troll.registry_bytes()
-                async with page.expect_response(lambda reply: reply.request.method == "DELETE") as answer:
+                async with page.expect_response(lambda reply: reply.request.method == method) as answer:
                     await route.continue_()
                 refused = await answer.value
-            self.assert_write(first, "DELETE", path, if_match=reviewed_tag)
+            self.assert_write(first, method, path, body=body, if_match=reviewed_tag)
             self.assertEqual(refused.status, 412)
             self.assertEqual(self.troll.registry_bytes(), changed)
             await expect(dialog.locator("#dialog-status")).to_have_text(REVIEW_AGAIN)
             await expect(members).to_have_count(1)
             await expect(members).to_contain_text(f"Port {api['port']} ")
-            confirm = dialog.get_by_role("button", name="Release stack", exact=True)
+            confirm = dialog.get_by_role("button", name=action, exact=True)
             await expect(confirm).to_be_disabled()
 
             await dialog.get_by_role("button", name="Review updated details", exact=True).click()
             remaining, = (row for row in self.leases() if row.get("group") == group)
             self.assertNotEqual(remaining["group_tag"], reviewed_tag)
-            sent, status, reply = await self.submit(page, dialog, "Release stack", "DELETE")
+            sent, status, reply = await self.submit(page, dialog, action, method)
             self.assertEqual(status, 200)
-            self.assert_write(sent, "DELETE", path, if_match=remaining["group_tag"])
+            self.assert_write(sent, method, path, body=body, if_match=remaining["group_tag"])
             self.assertEqual([row["port"] for row in reply["leases"]], [api["port"]])
-            await self.expect_success(page, dialog, f"Stack {group} released.")
-            self.assertEqual([row for row in self.leases() if row.get("group") == group], [])
+            verb = "renewed" if renew else "released"
+            await self.expect_success(page, dialog, f"Stack {group} {verb}.")
+            self.assertEqual([row["port"] for row in self.leases() if row.get("group") == group],
+                             [api["port"]] if renew else [])
 
     async def test_lease_release_refuses_a_purpose_edited_after_review(self):
         reply = self.cli_json("lease", "--project", "mutation-edited", "--purpose", "Reviewed purpose",

@@ -1,5 +1,12 @@
 # Console browser tests
 
+The Linux browser job runs both suites on main pushes and pull requests,
+separately from `just ci`. It builds the checkout with the locked dependencies
+and sets `TROLL_BIN` to the resulting executable. The fixture PATH excludes
+host container tools. The Node suite uses Playwright 1.65.2. The Python
+suite uses the versions in requirements.txt. Install each client’s own
+Chromium headless shell when the browser revisions differ.
+
 ## Application dashboard
 
 With Node.js, Playwright and Chromium available, run
