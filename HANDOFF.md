@@ -1,13 +1,21 @@
 # HANDOFF.md
 
-Completed on 2026-12-26 under the [platform and console plan](docs/plans/2026-12-26-platform-and-console.md).
+Completed on 2026-12-28 under the [reliability and automation plan](docs/plans/2026-12-27-troll-0.7.md).
 
 Previous handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
 Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Where we are.** [v0.6.0](https://github.com/michelabboud/troll/releases/tag/v0.6.0)
+- **Current release.** [v0.7.0](https://github.com/michelabboud/troll/releases/tag/v0.7.0) shipped from `aeaa4b7`.
+  [Native CI and both browser suites](https://github.com/michelabboud/troll/actions/runs/52177819467) passed. The coordinator verified
+  all five archive checksums, three crate downloads and the Homebrew and
+  WinGet manifests. The Linux installer ran twice in a disposable directory.
+  Existing installations are unchanged. [Review](docs/reviews/2026-12-28-release-0.7.md) covers the
+  remaining limits on localized Windows evidence. History Restore clients
+  must send an empty JSON object. The registry remains at schema 3.
+
+- **Previous release.** [v0.6.0](https://github.com/michelabboud/troll/releases/tag/v0.6.0)
   shipped from `54ba415`. Five GitHub archives match the release checksums.
   All three crates are published. See [qualification](PROGRESS.md).
   Running installations were left unchanged.
