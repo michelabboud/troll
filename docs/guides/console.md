@@ -435,7 +435,9 @@ remain in place.
 from the preview. Use it only where you manage the entire registry, such as
 the private registry in this guide. To apply a reviewed subset from a
 terminal, send those identities in the HTTP [sweep request](json-output.md#read-the-registry-and-preview-or-run-a-sweep).
-Both sweep forms leave permanent claims and processes alone.
+The reviewed list comes from the dry run. If the next read confirms that
+same list, no additional review is needed. A changed preview still requires
+review before removal. Both sweep forms leave permanent claims and processes alone.
 
 ## Finish the walkthrough
 
@@ -470,6 +472,12 @@ and a message starts `Could not refresh the registry.`, then gives the error,
 and ends `Showing stale data from the last successful refresh.` Use
 **Retry** to fetch them again. While the data is stale, opening an action
 first tries a fresh read and stops with a message if that read fails.
+
+When several addresses share a port and protocol, check the bind in the
+action name. The console uses the reviewed tag to edit, renew or release
+that allocation. If the bind disappears, reopen the intended entry.
+**Release app** stays disabled while a listed service has dependents in
+another project. The dialog lists those projects.
 
 An edit form sends the tag it read when it opened, and Troll compares it
 with the entry's current tag when you click **Save claim**, **Save lease** or

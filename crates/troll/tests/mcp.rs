@@ -1830,3 +1830,74 @@ fn edit_tool_can_clear_container_with_null() {
     );
     client.finish();
 }
+
+#[test]
+fn reviewed_release_refuses_stale_tags_and_malformed_guards() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    let group = client.call(
+        "troll_lease",
+        json!({"project":"demo","purpose":"preview","group":["web","db"]}),
+        false,
+    );
+    let first = &group["leases"][0];
+    let current = client.call(
+        "troll_renew",
+        json!({"group":group["group"],"duration":"30m"}),
+        false,
+    );
+    let before = (fixture.registry(), fixture.registry_backup());
+    for args in [
+        json!({"claim":{"port":8123},"if_tag":"misplaced"}),
+        json!({"group":group["group"],"if_tag":null}),
+        json!({"group":group["group"],"if_tag":42}),
+        json!({"port":first["port"],"if_tag":first["tag"]}),
+    ] {
+        assert_error(
+            &client.call("troll_release", args, true),
+            "InvalidRequest",
+            2,
+        );
+        assert_eq!((fixture.registry(), fixture.registry_backup()), before);
+    }
+    assert_error(
+        &client.call(
+            "troll_release",
+            json!({"port":first["port"],"leased_at":first["leased_at"],"if_tag":first["tag"]}),
+            true,
+        ),
+        "Stale",
+        3,
+    );
+    assert_eq!((fixture.registry(), fixture.registry_backup()), before);
+    let row = current["leases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["port"] == first["port"])
+        .unwrap();
+    client.call(
+        "troll_release",
+        json!({"port":first["port"],"leased_at":first["leased_at"],"if_tag":row["tag"]}),
+        false,
+    );
+    let before = (fixture.registry(), fixture.registry_backup());
+    assert_error(
+        &client.call(
+            "troll_release",
+            json!({"group":group["group"],"if_tag":current["group_tag"]}),
+            true,
+        ),
+        "Stale",
+        3,
+    );
+    assert_eq!((fixture.registry(), fixture.registry_backup()), before);
+    let remaining = client.call("troll_list", json!({}), false);
+    let removed = client.call(
+        "troll_release",
+        json!({"group":group["group"],"if_tag":remaining["leases"][0]["group_tag"]}),
+        false,
+    );
+    assert_eq!(removed["leases"].as_array().unwrap().len(), 1);
+    client.finish();
+}

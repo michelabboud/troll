@@ -408,8 +408,8 @@ pub struct LeaseTargetArgs {
 pub struct ReleaseTargetArgs {
     #[command(flatten)]
     pub lease: LeaseTargetArgs,
-    /// Release a permanent claim only if this entry tag still matches
-    #[arg(long, conflicts_with_all = ["group", "leased_at"])]
+    /// Check the reviewed claim tag, lease tag (with --leased-at) or stack tag (with --group)
+    #[arg(long)]
     pub if_tag: Option<String>,
 }
 

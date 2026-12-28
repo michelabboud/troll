@@ -168,7 +168,7 @@ struct RenewInput {
 #[schemars(extend("oneOf" = serde_json::json!([
     {"required": ["port", "leased_at"], "not": {"anyOf": [{"required": ["group"]}, {"required": ["claim"]}]}},
     {"required": ["group"], "not": {"anyOf": [{"required": ["port"]}, {"required": ["leased_at"]}, {"required": ["claim"]}]}},
-    {"required": ["claim"], "not": {"anyOf": [{"required": ["port"]}, {"required": ["leased_at"]}, {"required": ["group"]}]}},
+    {"required": ["claim"], "not": {"anyOf": [{"required": ["port"]}, {"required": ["leased_at"]}, {"required": ["group"]}, {"required": ["if_tag"]}]}},
 ])))]
 struct ReleaseInput {
     #[serde(default, deserialize_with = "deserialize_target_port")]
@@ -185,6 +185,10 @@ struct ReleaseInput {
     #[serde(default, deserialize_with = "deserialize_present")]
     #[schemars(with = "String")]
     group: Option<String>,
+    /// Reviewed lease tag (with port and leased_at) or stack group_tag (with group).
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schemars(with = "String")]
+    if_tag: Option<String>,
     /// Release a permanent claim.
     #[serde(default, deserialize_with = "deserialize_release_claim")]
     #[schemars(with = "ReleaseClaimInput")]
@@ -614,6 +618,7 @@ impl TrollServer {
                         protocol,
                         input.duration,
                         Some(leased_at),
+                        None,
                     )
                 })
                 .await
@@ -635,7 +640,7 @@ impl TrollServer {
     #[tool(
         description = "Release a single lease using the leased_at from your own lease reply. \
                        If you no longer have it, let the lease expire. Use group to release an entire \
-                       stack under the server's holder. Use claim to release a permanent port. \
+                       stack under the server's holder. Supply if_tag with the reviewed lease tag or stack group_tag to refuse changes. Use claim to release a permanent port. \
                        Include the claim's tag from troll_check to release the version you confirmed. \
                        After cancellation, timeout or failure, wait for the lock \
                        timeout (10 seconds by default), then use troll_check or troll_list. A negative \
@@ -658,15 +663,18 @@ impl TrollServer {
                         port.get(),
                         protocol,
                         Some(leased_at),
-                        None,
+                        input.if_tag.as_deref(),
                     )
                 })
                 .await
             }
             (None, None, Some(group), None) => {
-                run_tool(move |context| registry::build_release_group(context, group, None)).await
+                run_tool(move |context| {
+                    registry::build_release_group(context, group, input.if_tag.as_deref())
+                })
+                .await
             }
-            (None, None, None, Some(JsonObject(claim))) => {
+            (None, None, None, Some(JsonObject(claim))) if input.if_tag.is_none() => {
                 let protocol: Protocol = claim.protocol.unwrap_or_default().into();
                 run_tool(move |context| {
                     registry::build_release_claim(
@@ -681,7 +689,7 @@ impl TrollServer {
             }
             _ => tool_error(
                 "InvalidRequest",
-                "supply exactly one of port and leased_at, group, or claim",
+                "supply exactly one of port and leased_at, group, or claim (use claim.tag instead of if_tag for claims)",
                 2,
             ),
         }

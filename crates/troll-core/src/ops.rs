@@ -253,7 +253,8 @@ pub fn release_claim(
     release_claim_proto(store, port, Protocol::Tcp, force_shared, expected_tag)
 }
 
-/// Release the sole permanent claim on `(port, protocol)`, with confirmation for shared services.
+/// Release a permanent claim on `(port, protocol)`, using a supplied tag to select
+/// the reviewed bind, with confirmation for shared services.
 pub fn release_claim_proto(
     store: &Store,
     port: u16,
@@ -262,14 +263,15 @@ pub fn release_claim_proto(
     expected_tag: Option<&str>,
 ) -> Result<Permanent, UpdateError<OperationError>> {
     store.update_and_record_history(SystemClock.now(), |registry| {
-        let index = only_match(
+        let index = reviewed_match(
             port,
             registry
                 .permanent
                 .iter()
                 .enumerate()
                 .filter(|(_, claim)| claim.port == port && claim.protocol == protocol)
-                .map(|(index, _)| index),
+                .map(|(index, claim)| (index, claim.entry_tag())),
+            expected_tag,
         )?;
         check_claim_release(&registry.permanent[index], force_shared, expected_tag)?;
         let removed = registry.permanent.remove(index);
@@ -300,7 +302,8 @@ pub fn release_lease(
     )
 }
 
-/// Release the sole lease on `(port, protocol)` after checking any supplied tag, holder and start time.
+/// Release a lease on `(port, protocol)`, using a supplied tag to select the
+/// reviewed bind, after checking any supplied holder and start time.
 pub fn release_lease_proto(
     store: &Store,
     port: u16,
@@ -310,14 +313,15 @@ pub fn release_lease_proto(
     expected_tag: Option<&str>,
 ) -> Result<Lease, UpdateError<OperationError>> {
     store.update_and_record_history(SystemClock.now(), |registry| {
-        let index = only_match(
+        let index = reviewed_match(
             port,
             registry
                 .lease
                 .iter()
                 .enumerate()
                 .filter(|(_, lease)| lease.port == port && lease.protocol == protocol)
-                .map(|(index, _)| index),
+                .map(|(index, lease)| (index, lease.entry_tag())),
+            expected_tag,
         )?;
         let lease = &registry.lease[index];
         if let Some(expected_tag) = expected_tag {
@@ -342,6 +346,30 @@ pub(crate) fn only_match<T>(port: u16, mut matches: impl Iterator<Item = T>) -> 
     Ok(value)
 }
 
+/// Select a reviewed row within an already scoped tier, port and protocol.
+/// A stale tag must never fall back to another allocation.
+pub(crate) fn reviewed_match(
+    port: u16,
+    matches: impl Iterator<Item = (usize, String)>,
+    expected_tag: Option<&str>,
+) -> Result<usize, Refused> {
+    let Some(expected_tag) = expected_tag else {
+        return only_match(port, matches.map(|(index, _)| index));
+    };
+    let mut matches = matches.peekable();
+    if matches.peek().is_none() {
+        return Err(Refused::NotFound { port });
+    }
+    let mut reviewed = matches
+        .filter(|(_, tag)| tag == expected_tag)
+        .map(|(index, _)| index);
+    let index = reviewed.next().ok_or(Refused::Stale { port })?;
+    if reviewed.next().is_some() {
+        return Err(Refused::Ambiguous { port });
+    }
+    Ok(index)
+}
+
 pub(crate) fn check_holder(lease: &Lease, holder: Option<&str>) -> Result<(), Refused> {
     if let Some(holder) = holder
         && holder != lease.holder
@@ -362,4 +390,23 @@ pub(crate) fn check_lease_identity(
         return Err(Refused::Changed { port: lease.port });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::reviewed_match;
+    use crate::Refused;
+
+    #[test]
+    fn a_tag_matching_multiple_rows_is_ambiguous() {
+        let port = 21234;
+        assert_eq!(
+            reviewed_match(
+                port,
+                [(0, "same".to_owned()), (1, "same".to_owned())].into_iter(),
+                Some("same"),
+            ),
+            Err(Refused::Ambiguous { port }),
+        );
+    }
 }

@@ -723,6 +723,7 @@ async fn renew(
     State(context): State<Arc<Context>>,
     port: Result<Path<u16>, PathRejection>,
     uri: Uri,
+    headers: HeaderMap,
     body: Result<Json<JsonObject<RenewBody>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let port = path_port(port)?;
@@ -730,8 +731,16 @@ async fn renew(
     let body = json_body(body)?;
     let protocol = body.protocol.unwrap_or(query_proto);
     let duration = duration(body.duration.as_deref())?;
+    let tag = optional_if_match(&headers)?;
     let result = blocking(context, move |context| {
-        registry::build_renew(context, port, protocol, duration, body.leased_at)
+        registry::build_renew(
+            context,
+            port,
+            protocol,
+            duration,
+            body.leased_at,
+            tag.as_deref(),
+        )
     })
     .await?;
     reply(StatusCode::OK, result)

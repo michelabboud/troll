@@ -410,7 +410,7 @@ fn edits_validate_changed_fields_and_never_publish_a_partial_edit() {
 }
 
 #[test]
-fn edits_refuse_ambiguous_port_numbers_across_tiers() {
+fn edits_select_reviewed_entries_across_tiers() {
     let home = TestHome::new();
     let store = seed(&home);
     let registry = store
@@ -420,33 +420,31 @@ fn edits_refuse_ambiguous_port_numbers_across_tiers() {
             Ok::<_, Infallible>(registry.clone())
         })
         .unwrap();
-    let before = saved_files(&home);
-
-    assert_refused(
-        edit_permanent(
-            &store,
-            CLAIM_PORT,
-            &registry.permanent[0].entry_tag(),
-            PermanentChanges {
-                bind: Some("::1".parse().unwrap()),
-                ..PermanentChanges::default()
-            },
-        ),
-        Refused::Ambiguous { port: CLAIM_PORT },
-    );
-    assert_refused(
-        edit_lease(
-            &store,
-            &Policy::default(),
-            &FixedClock(registry.lease[0].leased_at),
-            CLAIM_PORT,
-            &registry.lease[0].entry_tag(),
-            Some("changed".into()),
-            None,
-        ),
-        Refused::Ambiguous { port: CLAIM_PORT },
-    );
-    assert_eq!(saved_files(&home), before);
+    let permanent = edit_permanent(
+        &store,
+        CLAIM_PORT,
+        &registry.permanent[0].entry_tag(),
+        PermanentChanges {
+            bind: Some("::1".parse().unwrap()),
+            ..PermanentChanges::default()
+        },
+    )
+    .unwrap();
+    let lease = edit_lease(
+        &store,
+        &Policy::default(),
+        &FixedClock(registry.lease[0].leased_at),
+        CLAIM_PORT,
+        &registry.lease[0].entry_tag(),
+        Some("changed".into()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(permanent.bind, "::1".parse::<std::net::IpAddr>().unwrap());
+    assert_eq!(lease.purpose, "changed");
+    let saved = store.load().unwrap();
+    assert_eq!(saved.permanent, vec![permanent]);
+    assert_eq!(saved.lease, vec![lease]);
 }
 
 #[test]

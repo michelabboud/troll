@@ -15,7 +15,7 @@ use crate::{
     app::validate_component_list,
     history::{HistoryReason, PendingHistory},
     model::utc_timestamp::in_utc,
-    ops::{check_holder, check_lease_identity, only_match},
+    ops::{check_holder, check_lease_identity, reviewed_match},
     validate::validate_lease_fields,
     zone::enabled_zone_ranges_for,
 };
@@ -586,14 +586,69 @@ pub fn renew_proto(
     duration: Option<SignedDuration>,
     expected_leased_at: Option<OffsetDateTime>,
 ) -> Result<Lease, UpdateError<OperationError>> {
+    renew_proto_matching(
+        store,
+        policy,
+        clock,
+        port,
+        protocol,
+        holder,
+        duration,
+        expected_leased_at,
+        None,
+    )
+}
+
+/// Renew the reviewed lease on `(port, protocol)` after checking its current tag.
+#[allow(clippy::too_many_arguments)]
+pub fn renew_proto_with_tag(
+    store: &Store,
+    policy: &Policy,
+    clock: &dyn Clock,
+    port: u16,
+    protocol: Protocol,
+    holder: Option<&str>,
+    duration: Option<SignedDuration>,
+    expected_leased_at: Option<OffsetDateTime>,
+    expected_tag: &str,
+) -> Result<Lease, UpdateError<OperationError>> {
+    renew_proto_matching(
+        store,
+        policy,
+        clock,
+        port,
+        protocol,
+        holder,
+        duration,
+        expected_leased_at,
+        Some(expected_tag),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn renew_proto_matching(
+    store: &Store,
+    policy: &Policy,
+    clock: &dyn Clock,
+    port: u16,
+    protocol: Protocol,
+    holder: Option<&str>,
+    duration: Option<SignedDuration>,
+    expected_leased_at: Option<OffsetDateTime>,
+    expected_tag: Option<&str>,
+) -> Result<Lease, UpdateError<OperationError>> {
     store.update(|registry| {
-        let lease = only_match(
+        let index = reviewed_match(
             port,
             registry
                 .lease
-                .iter_mut()
-                .filter(|lease| lease.port == port && lease.protocol == protocol),
+                .iter()
+                .enumerate()
+                .filter(|(_, lease)| lease.port == port && lease.protocol == protocol)
+                .map(|(index, lease)| (index, lease.entry_tag())),
+            expected_tag,
         )?;
+        let lease = &mut registry.lease[index];
         check_lease_identity(lease, expected_leased_at)?;
         check_holder(lease, holder)?;
         lease.expires_at = capped_expiry(policy, clock, duration)?;

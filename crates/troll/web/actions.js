@@ -82,6 +82,7 @@ function updateDialogControls() {
   // Leave the draft's controls alone during polls and while reporting errors.
   dialogSubmit.hidden = !spec.submit;
   dialogSubmit.disabled = pending || !canWrite() || Boolean(recover) || awaitingReview ||
+    Boolean(scope && spec.blocked?.(scope)) ||
     (spec.typed ? typed !== spec.typed : false);
   dialogRecover.hidden = !recover;
   dialogRecover.disabled = pending || !canWrite();
@@ -163,7 +164,6 @@ function updateOpenScope() {
   const current = session.spec.scope();
   if (JSON.stringify(current) === JSON.stringify(session.scope)) return;
   session.scope = current;
-  session.previewChanged = false;
   session.scopeChanged = true;
   renderActionTitle(session);
   renderScope(session);
@@ -226,6 +226,7 @@ async function submitAction(event) {
     // The preflight can take time. Read and validate the still-live draft again.
     const values = formValues(form);
     if (spec.typed && values.confirm_name !== spec.typed) return;
+    if (session.scope && spec.blocked?.(session.scope)) return;
     if (!form.reportValidity()) return;
     const { path, ...options } = spec.request(values, session);
     if ((options.method === "PATCH" || spec.tagRequired) && !options.tag) {
@@ -676,7 +677,7 @@ function currentZoneValues(zone) {
 }
 
 function permanentIdentity(row) {
-  return JSON.stringify([row.port, rowProtocol(row), row.project, row.claimed_by, row.claimed]);
+  return JSON.stringify([row.port, rowProtocol(row), row.bind, row.project, row.claimed_by, row.claimed]);
 }
 
 function selectedClaim(row) {
@@ -697,8 +698,10 @@ function selectedZone(label) {
 
 async function reloadPort(tier, original) {
   const result = await requestJson(portPath("ports", original));
-  if (result.permanent.length + result.lease.length > 1) return AMBIGUOUS_PORT;
-  const row = result[tier][0];
+  const matches = result[tier].filter(row =>
+    rowProtocol(row) === rowProtocol(original) && row.bind === original.bind);
+  if (matches.length > 1) return AMBIGUOUS_PORT;
+  const row = matches[0];
   if (!row) return null;
   if (tier === "lease") return row.leased_at === original.leased_at ? row : null;
   return permanentIdentity(row) === permanentIdentity(original) ? row : null;
@@ -909,12 +912,17 @@ function openAppAllocation(opener, name) {
 }
 
 function openAppRelease(opener, name) {
+  const blocked = ({ entries }) => entries.some(row => row.used_by?.some(project => project !== name));
   openAction(opener, {
     title: ["Release app ", isolatedText(name)], submit: "Release app", danger: true, typed: name,
     tagRequired: true,
     scope: () => snapshot.appDetails.get(name) ?? null,
+    blocked,
     describeScope: ({ entries: rows }) => ({
-      text: [
+      text: blocked({ entries: rows }) ? [
+        "Cannot release ", isolatedText(name),
+        ". Other projects depend on the services listed below. Review their dependencies before releasing this app.",
+      ] : [
         `Remove ${rows.length} ${rows.length === 1 ? "claim" : "claims"} for `, isolatedText(name),
         " from the registry.", LISTED_PORTS_RELEASE_EFFECT,
       ],
@@ -998,12 +1006,14 @@ function leaseScope(row) {
 function openLeaseRenew(opener, entry) {
   openAction(opener, {
     title: `Renew lease on ${portLabel(entry)}`, submit: "Renew lease",
+    tagRequired: true,
     scope: () => leaseScope(selectedLease(entry)),
     describeScope: row => ({ text: leaseWithExpiry(row) }),
     renderFields: () => [durationField()],
     request: (values, session) => ({
       path: portPath("leases", entry, "renew"), method: "POST",
-      body: { leased_at: session.scope.leased_at, duration: parseDuration(values.duration) },
+      tag: session.reviewedScope.tag,
+      body: { leased_at: session.reviewedScope.leased_at, duration: parseDuration(values.duration) },
     }),
     result: row => ["Lease renewed. ", ...leaseWithExpiry(row)],
   });
@@ -1184,10 +1194,16 @@ function openZoneRemove(opener, target) {
 function sweepScopeFromRows() {
   const leases = snapshot.ports.leases;
   return {
-    removed: leases.filter(row => row.state === "reclaimable").map(sweepLease),
+    removed: sweepEntries(leases.filter(row => row.state === "reclaimable")),
     overdue: leases.filter(row => row.state === "overdue").length,
     unknown: leases.filter(row => row.state === "unknown").length,
   };
+}
+
+// Snapshot and dry run have different tie-breakers for shared port numbers.
+function sweepEntries(rows) {
+  return rows.map(sweepLease).sort((a, b) => a.port - b.port ||
+    rowProtocol(a).localeCompare(rowProtocol(b)) || a.bind.localeCompare(b.bind));
 }
 
 function sweepLease(row) {
@@ -1197,7 +1213,7 @@ function sweepLease(row) {
 
 function sweepScopeFromReply(reply) {
   return {
-    removed: reply.removed.map(sweepLease),
+    removed: sweepEntries(reply.removed),
     overdue: reply.kept_overdue.length,
     unknown: reply.kept_unknown.length,
   };
@@ -1208,12 +1224,26 @@ function sweepCounts(scope, label) {
   return `${label} ${count} ${count === 1 ? "lease" : "leases"} · ${scope.overdue} overdue kept · ${scope.unknown} unknown kept`;
 }
 
+function changedSweep(session, next) {
+  session.scope = next;
+  session.scopeChanged = true;
+  renderScope(session);
+  showDialogStatus("The sweep preview changed. Review the updated leases before running the sweep.");
+  return false;
+}
+
 async function previewSweep(session, reviewing) {
+  const displayed = session.scope;
   try {
     const result = await requestJson(SWEEP_URL, { method: "POST", body: { dry_run: true } });
-    session.preview = sweepScopeFromReply(result);
-    session.scope = sweepScopeFromRows();
-    session.previewChanged = false;
+    // A dry run can observe changes after the last registry read. Only
+    // accept the list the operator actually saw when reviewing a change.
+    const next = sweepScopeFromReply(result);
+    if (reviewing && (JSON.stringify(next) !== JSON.stringify(displayed) || displayed !== session.scope)) {
+      return changedSweep(session, next);
+    }
+    session.scope = next;
+    session.hasPreview = true;
     acceptScope(session);
     showDialogStatus(reviewing ? "Updated preview reviewed. Confirm to run the sweep." : "");
     return true;
@@ -1225,16 +1255,11 @@ async function previewSweep(session, reviewing) {
 }
 
 async function verifySweep(session) {
-  const previous = session.preview;
+  const previous = session.reviewedScope;
   const result = await requestJson(SWEEP_URL, { method: "POST", body: { dry_run: true } });
   const latest = sweepScopeFromReply(result);
   if (JSON.stringify(latest) === JSON.stringify(previous)) return true;
-  session.preview = latest;
-  session.previewChanged = true;
-  session.scopeChanged = true;
-  renderScope(session);
-  showDialogStatus("The sweep preview changed. Review the updated leases before running the sweep.");
-  return false;
+  return changedSweep(session, latest);
 }
 
 function openSweep(opener) {
@@ -1242,15 +1267,14 @@ function openSweep(opener) {
     title: "Sweep leases", submit: "Run sweep", danger: true,
     scope: sweepScopeFromRows,
     describeScope: scope => {
-      const preview = active.scopeChanged && !active.previewChanged ? scope : active.preview;
-      if (!preview) return { text: "Checking for reclaimable leases…" };
-      return { text: sweepCounts(preview, "Would remove"), items: preview.removed.map(leaseSummary) };
+      if (!active.hasPreview && !active.scopeChanged) return { text: "Checking for reclaimable leases…" };
+      return { text: sweepCounts(scope, "Would remove"), items: scope.removed.map(leaseSummary) };
     },
     review: session => previewSweep(session, true),
     verify: verifySweep,
     request: (_, session) => ({
       path: SWEEP_URL, method: "POST",
-      body: { dry_run: false, leases: session.preview.removed.map(({ port, protocol, bind, leased_at }) => ({ port, protocol, bind, leased_at })) },
+      body: { dry_run: false, leases: session.reviewedScope.removed.map(({ port, protocol, bind, leased_at }) => ({ port, protocol, bind, leased_at })) },
     }),
     result: reply => summaryLines([
       [sweepCounts(sweepScopeFromReply(reply), "Removed")], ...reply.removed.map(leaseSummary),

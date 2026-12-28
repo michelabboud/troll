@@ -471,6 +471,9 @@ mod tests {
         let file = fs::File::create(dir.join("serve.lock")).unwrap();
         file.try_lock().unwrap();
         assert!(inactive(dir).is_err());
+        // A concurrent fork may retain the open file description until
+        // exec. End this fixture's lock explicitly before probing again.
+        file.unlock().unwrap();
         drop(file);
         assert!(inactive(dir).unwrap().is_none());
     }

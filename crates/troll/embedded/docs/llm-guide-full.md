@@ -54,7 +54,7 @@ With `--group`, troll acquires one port per component in one update. Human outpu
 
 ## release
 
-`troll release <port> [--proto tcp|udp] [--force-shared] [--leased-at <RFC 3339> | --if-tag TAG] [--json]` removes a claim or lease and leaves any process on the port running. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Multiple matching entries are ambiguous and refused.
+`troll release <port> [--proto tcp|udp] [--force-shared] [--leased-at <RFC 3339>] [--if-tag TAG] [--json]` removes a claim or lease and leaves any process on the port running. Any local user of the account can release a claim. A service listing dependents requires `--force-shared`. Human output confirms removal, and JSON returns the removed entry and tier. Use the lease tag with the original `--leased-at` to release only the reviewed lease. A tag can select one bind. Multiple unresolved matches are refused.
 
 ## history
 
@@ -62,7 +62,7 @@ With `--group`, troll acquires one port per component in one update. Human outpu
 
 For either command, `--leased-at` limits the operation to the lease with that exact start time. Pass the timestamp from your own lease reply. A different start time returns `Changed` (exit 3), and a malformed timestamp returns `Usage` (exit 2). The flag uses the same [RFC 3339 format](guides/json-output.md#json-endpoints) as the HTTP and MCP APIs. If omitted, renew acts on the current lease. CLI release searches both tiers by default. To release a permanent claim you manage, first confirm the claim and its dependents with `troll check PORT --json` and pass its current tag with `--if-tag`. Review any dependent projects before adding `--force-shared`. Any process on the port keeps running.
 
-Use `troll renew --group ID [--for DURATION]` or `troll release --group ID` with the ID from your stack's lease reply to act on the whole group under the original holder. Compare the group's current members in `troll list --json` with your own stack before acting. Group release leaves every process running. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
+Use `troll renew --group ID [--for DURATION] [--if-tag GROUP_TAG]` or `troll release --group ID [--if-tag GROUP_TAG]` with the ID from your stack's lease reply to act on the whole group under the original holder. Compare the group's current members in `troll list --json` with your own stack before acting. Group release leaves every process running. Group renew applies the same default duration and maximum as single renew. Supply either a port or a group ID. `--leased-at` and `--force-shared` are for individual ports.
 
 ## with
 
@@ -315,7 +315,7 @@ identity. Every request carries the version and client capabilities in
 - `troll_list` shows the port inventory. Pass `drift: true` to see differences between the registry and live listeners.
 - `troll_lease` picks the lowest free port in the configured lease range (or named `[pools]` sub-range when `pool` is supplied). When done, release the lease using its original `leased_at`. A new lease duration above the configured maximum is refused. A sweep reclaims silent expired leases and can reclaim a silent lease earlier if its supplied PID has exited. An expired lease on a listening port stays overdue. Release and sweep leave all processes running. Tests bind port 0 and never lease.
 - `troll_renew` sets expiry to now plus the duration, which defaults to the configured lease duration and is capped at the configured maximum. A shorter duration can shorten a lease.
-- `troll_release` releases a lease, a temporary stack or a permanent claim and leaves all processes running. Use the original lease reply for lease or stack identity as described below. Confirm a permanent claim you manage with `troll_check` and pass `claim: {port, tag}`. A shared service also requires `force_shared: true` inside `claim` after you confirm its dependents.
+- `troll_release` releases a lease, a temporary stack or a permanent claim and leaves all processes running. Use the original lease reply for lease or stack identity as described below. Pass `if_tag` with the reviewed lease tag or stack group_tag. For claims use `claim.tag`. Confirm a permanent claim you manage with `troll_check` and pass `claim: {port, tag}`. A shared service also requires `force_shared: true` inside `claim` after you confirm its dependents.
 - `troll_claim` registers a fixed port for a project's long-lived service or app. It accepts `component`, `web` (a path), and `web_scheme`.
 - `troll_edit` accepts a `port`, its `tag`, and a `changes` object. Fields are `service`, `role`, `bind`, `used_by`, `clear_used_by`, `container`, `web` (a path), `web_scheme`, `no_web`, `component` and `no_component`. Every field is optional: send only the ones you are changing, and the rest of the claim is left as it is. The port and project are fixed. Before clearing a field, confirm your claim and its current value with `troll_check`. Send the reviewed tag with the change, using `container: null` for the container name.
 - `troll_lease_edit` accepts a `port`, its `tag`, and optional `purpose` and `duration`.

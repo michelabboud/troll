@@ -25,6 +25,7 @@ from fixture import (
     CLAIM_SERVICE,
     LEASE_PROJECT,
     LOOPBACK,
+    REGISTRY_HOME,
     RELEASE_APP,
     RELEASE_COMPONENT,
     SHARED_PORT,
@@ -324,7 +325,7 @@ class LiveWriteTests(LiveMutationCase):
             sent, status, _ = await self.submit(page, dialog, "Renew lease", "POST")
             self.assertEqual(status, 200)
             self.assert_write(sent, "POST", f"/dashboard/api/v1/leases/{port}/renew",
-                              body={"leased_at": leased_at, "duration": "3h"})
+                              body={"leased_at": leased_at, "duration": "3h"}, if_match=edited["tag"])
             await self.expect_success(page, dialog, "Lease renewed.")
             renewed = self.lease(port)
             self.assertEqual(renewed["leased_at"], leased_at)
@@ -519,6 +520,59 @@ class LiveConcurrencyTests(LiveMutationCase):
             await self.expect_success(page, dialog, "Claim released.")
             self.assertIsNone(self.claim(SHARED_PORT))
 
+    async def test_edit_and_release_select_the_reviewed_bind_after_a_concurrent_edit(self):
+        # Current allocation policy prevents creating legacy duplicates via CLI.
+        # Add a second bind only to this isolated test registry before opening the page.
+        path = self.troll.config.parent / REGISTRY_HOME / "registry.toml"
+        self.troll._require_inside(path, "registry.toml")
+        with path.open("a", encoding="utf-8") as registry:
+            registry.write(f"""
+[[permanent]]
+port = {CLAIM_PORT}
+bind = "127.0.0.2"
+project = "{CLAIM_PROJECT}"
+service = "Other address"
+claimed_by = "browser-test"
+claimed = "2026-01-01"
+""")
+        def rows():
+            return {row["bind"]: row for row in self.claims() if row["port"] == CLAIM_PORT}
+        original = rows()
+        target = "127.0.0.2"
+        async with self.console_page() as page:
+            await self.open_paused(page)
+            label = f"{CLAIM_PROJECT} on port {CLAIM_PORT} on {target}"
+            dialog = await self.open_dialog(page, "Edit " + label)
+            await field(dialog, "service").fill("Edited second address")
+            self.troll.cli("edit", str(CLAIM_PORT), "--tag", original[target]["tag"], "--container", "changed")
+            _, status, _ = await self.submit(page, dialog, "Save claim", "PATCH")
+            self.assertEqual(status, 412)
+            await dialog.get_by_role("button", name="Review draft on current version", exact=True).click()
+            sent, status, _ = await self.submit(page, dialog, "Save claim", "PATCH")
+            self.assertEqual(status, 200)
+            await self.expect_success(page, dialog, "Claim updated.")
+            current = rows()
+            self.assertEqual(current[target]["service"], "Edited second address")
+            self.assertEqual(current[target]["container"], "changed")
+            self.assertEqual(current[LOOPBACK]["tag"], original[LOOPBACK]["tag"])
+            dialog = await self.open_dialog(page, "Release " + label)
+            sent, status, _ = await self.submit(page, dialog, "Confirm removal", "DELETE")
+            self.assertEqual(status, 200)
+            self.assertEqual(sent["if_match"], current[target]["tag"])
+            self.assertEqual({bind: row["tag"] for bind, row in rows().items()},
+                             {LOOPBACK: original[LOOPBACK]["tag"]})
+
+    async def test_app_release_blocks_external_dependents_before_writing(self):
+        async with self.console_page() as page:
+            writes = self.record_writes(page)
+            await self.open_paused(page, "/?screen=apps")
+            dialog = await self.open_dialog(page, f"Release app {SHARED_PROJECT}")
+            await expect(dialog.locator("#dialog-scope")).to_contain_text("Other projects depend")
+            await expect(dialog.locator("#dialog-scope")).to_contain_text(CLAIM_PROJECT)
+            await dialog.get_by_label(f"Type {SHARED_PROJECT} to confirm", exact=True).fill(SHARED_PROJECT)
+            await expect(dialog.get_by_role("button", name="Release app", exact=True)).to_be_disabled()
+            self.assertEqual(writes, [])
+
     async def test_app_release_refuses_a_changed_member_set(self):
         app = self.app(RELEASE_APP)
         path = f"/dashboard/api/v1/apps/{RELEASE_APP}"
@@ -706,13 +760,11 @@ class LiveConcurrencyTests(LiveMutationCase):
                 async with page.expect_response(lambda reply: reply.request.method == "POST") as answer:
                     await route.continue_()
                 refused = await answer.value
-            # Renew sends no tag: the reviewed start time identifies the lease, and the
-            # service refuses it with 409 because the lease on the port has a new one.
-            self.assert_write(first, "POST", path, body={"leased_at": first_start, "duration": "3h"})
-            self.assertEqual(refused.status, 409)
-            self.assertEqual((await refused.json())["error"]["message"], f"the lease on port {port} has changed")
+            self.assert_write(first, "POST", path, body={"leased_at": first_start, "duration": "3h"},
+                              if_match=reply["tag"])
+            self.assertEqual(refused.status, 412)
+            self.assertEqual((await refused.json())["error"]["kind"], "Stale")
             self.assertEqual(self.troll.registry_bytes(), replaced)
-            await expect(dialog.locator("#dialog-error")).to_have_text(f"the lease on port {port} has changed")
             await expect(dialog.locator("#dialog-status")).to_have_text(
                 "The target is gone.")
             await expect(dialog.get_by_role("button", name="Renew lease", exact=True)).to_be_disabled()
@@ -784,6 +836,28 @@ class LiveSweepTests(LiveMutationCase):
             self.assertIn((late["port"], late["leased_at"]), remaining)
             self.assertEqual(self.lease(late["port"])["state"], "reclaimable")
 
+    async def test_a_change_during_review_needs_a_fresh_confirmation(self):
+        self.reclaimable("first")
+        async with self.console_page() as page:
+            writes = self.record_writes(page)
+            await self.open_paused(page)
+            dialog = await self.open_preview(page, 1)
+            self.reclaimable("second")
+            run = dialog.get_by_role("button", name="Run sweep", exact=True)
+            review = dialog.get_by_role("button", name="Review updated details", exact=True)
+            await run.click()
+            await expect(review).to_be_enabled()
+            async with HeldWrite(page, self.troll.origin, SWEEP, "POST", dry_run=True) as held:
+                await review.click()
+                route = await held.route()
+                self.reclaimable("third")
+                await route.continue_()
+            await expect(dialog.locator("#dialog-scope > p")).to_contain_text("Would remove 3 leases")
+            await expect(run).to_be_disabled()
+            await review.click()
+            await expect(run).to_be_enabled()
+            self.assertEqual([r for r in writes if not is_dry_run(r)], [])
+
     async def test_a_changed_preview_requires_review_before_the_sweep(self):
         first = self.reclaimable("sweep-first")
         async with self.console_page() as page:
@@ -823,12 +897,7 @@ class LiveSweepTests(LiveMutationCase):
             self.assertEqual(self.troll.registry_bytes(), before)
             await review.click()
             await expect(status).to_have_text("Updated preview reviewed. Confirm to run the sweep.")
-            # The rows behind the dialog were read before the third lease: the next
-            # registry read changes the scope once more and asks for one more review.
-            await run.click()
-            await expect(status).to_have_text(CHANGED_SCOPE)
-            await review.click()
-            await expect(status).to_have_text("Updated preview reviewed. Confirm to run the sweep.")
+            # The dry run already included the third lease. A matching read needs no extra review.
             self.assertEqual([request for request in writes if not is_dry_run(request)], [])
 
             sent, code, _ = await self.submit(page, dialog, "Run sweep", "POST")

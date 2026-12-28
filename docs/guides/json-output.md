@@ -303,10 +303,16 @@ to release only that lease. It has the same format and refusal behavior as
 using `--force-shared`. A mismatch returns `Stale` (exit 3).
 
 Registries written by troll 0.0.16 or earlier can hold the same port on
-distinct binds. An operation returns `Ambiguous` when more than one entry
-matches in the tiers it searches. CLI `release` searches both tiers by
-default. `--leased-at` selects leases and `--if-tag` selects permanent
-claims. Lease-only API release and `renew` search leases.
+distinct binds. The CLI searches both tiers by default. With a port,
+`--if-tag` alone selects a permanent claim. Add `--leased-at` to target
+a lease using both its original timestamp and its reviewed entry tag.
+Use `troll release --group "$GROUP" --if-tag "$GROUP_TAG"` to check
+all members. Without a tag a stack release still targets the current group.
+
+A reviewed entry tag can distinguish binds within a tier, port and
+protocol. Unresolved multiple matches return `Ambiguous`. A changed
+tag returns `Stale` before the start-time check. Review the new state
+before retrying. A tag never grants authority to release a replacement.
 
 ```json
 {"schema":1,"tier":"permanent","port":6379,"bind":"127.0.0.1","project":"shared-cache","service":"Redis","claimed":"2026-11-29","claimed_by":"admin","role":"service","container":"shared-redis","used_by":["notes-app","blog"]}
@@ -514,7 +520,7 @@ unfiltered drift count names as `list --drift`. Counts are `null` if the
 registry or probe could not be read. If the listener scan skips rows, the
 drift-count check warns and reports how many rows were skipped. If the
 registry holds the same port more than once, a warning names the port.
-Troll refuses to choose. Agents report the duplicate to the maintainer.
+Without a unique selector Troll refuses to choose. Agents report the duplicate to the maintainer.
 The maintainer can verify the registry path and identify the duplicate
 entry to repair. Preserve the registry and its backup before repairing
 that entry under its write lock. Keep other entries and running processes
@@ -975,7 +981,7 @@ the same `PATCH` route to edit a component.
 |---|---|---|
 | `POST /api/v1/leases` | Strings `project` and `purpose`. Optional string `duration`, positive integer `pid`, IP address string `bind`, string `pool` (named `[pools]` entry from `config.toml`), and `group` (array of component names). | 201, the [lease](#lease) object, or `group`, `group_tag`, `contiguous` and tagged `leases` for a stack. |
 | `PATCH /api/v1/leases/{port}` | Optional strings `purpose` and `duration`. A supplied duration resets expiry from now and is capped at `lease_max`. Omit it to retain the expiry. | 200, the updated lease with `tag`. |
-| `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at`. | 200, the [renew](#renew) object. |
+| `POST /api/v1/leases/{port}/renew` | Optional strings `duration` and `leased_at`. Optional `If-Match` with the reviewed lease tag. | 200, the [renew](#renew) object. |
 | `DELETE /api/v1/leases/{port}` | Optional `leased_at` query parameter and optional `If-Match` with the lease's `tag`. | 200, the [release](#release) object with `tier: "lease"`. |
 | `POST /api/v1/lease-groups/{group}/renew` | Optional string `duration` and optional `If-Match` with the reviewed `group_tag`. A stale tag returns 412. | 200, `group`, `group_tag` and the renewed, tagged `leases`. |
 | `DELETE /api/v1/lease-groups/{group}` | Group ID in the path and optional `If-Match` with the stack's `group_tag`. | 200, `group` and the removed `leases`. |
@@ -1155,7 +1161,7 @@ version. Clients using the handshake revision `2025-11-25` can still start with
 | `troll_list` | | `kind`, `role`, `drift` | [List](#list) or [drift](#list---drift) |
 | `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind`, `pool`, `group` | [Lease or stack](#lease) |
 | `troll_renew` | `port` and `leased_at`, or `group` | `duration`, `if_tag` (group only) | Renewed lease or stack |
-| `troll_release` | `port` and `leased_at`, `group`, or `claim` | | Removed lease, stack or permanent claim |
+| `troll_release` | `port` and `leased_at`, `group`, or `claim` | `if_tag` for a lease or group | Removed lease, stack or permanent claim |
 | `troll_claim` | `port`, `project`, `service` | `role`, `bind`, `container`, `used_by`, `web`, `web_scheme`, `component` | [Claim](#claim) |
 | `troll_edit` | `port`, `tag`, `changes` | | Updated claim with `tag` and any eligible `link` |
 | `troll_lease_edit` | `port`, `tag` | `purpose`, `duration` | Updated lease with `tag` |
@@ -1174,9 +1180,10 @@ you no longer have it, let the lease expire. A stale timestamp returns
 Set `group` to an array of component names on `troll_lease` to lease a
 temporary stack. Pass the returned group ID as `group` to `troll_renew`
 or `troll_release` after confirming the current members of your stack with
-`troll_list`. For renewal, pass the reviewed `group_tag` as `if_tag`. If
+`troll_list`. For renewal or release, pass the reviewed `group_tag` as `if_tag`. If
 it changed, refresh and review the members again. Both operations use the server's holder and act on the entire stack. Group
 release preserves other allocations and all processes.
+For single lease release, pair `if_tag` with your original `leased_at`.
 To release a permanent claim you manage, confirm it with `troll_check` and pass
 `claim: {port, tag}` to `troll_release`. A release leaves all processes running.
 If the service has dependents, confirm them before adding

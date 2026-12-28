@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 — 2026-12-28
+
+- Check a reviewed lease or stack tag when releasing with the CLI or
+  MCP. Keep the original lease timestamp for single-lease release.
+- Distinguish addresses on the same port and protocol with a reviewed
+  tag, including console edits, releases and lease renewals.
+- Explain and block whole-app release when another project depends on
+  a member. Avoid repeat confirmation of an unchanged sweep preview.
+
 ## 0.7.0
 
 Renew the stack you reviewed, even when another client can change it

@@ -80,17 +80,25 @@ pub(crate) fn build_edit(
     changes: EditChanges,
 ) -> Result<EditOutput, CliError> {
     let registry = context.store.load()?;
-    let mut entries = registry
+    let mut candidates = registry
         .permanent
         .iter()
-        .filter(|entry| entry.port == port && entry.protocol == protocol);
-    let entry = entries.next().ok_or(Refused::NotFound { port })?;
-    // Check the entire (port, protocol), including leases, before choosing a snapshot.
+        .filter(|entry| entry.port == port && entry.protocol == protocol)
+        .peekable();
+    if candidates.peek().is_none() {
+        return Err(Refused::NotFound { port }.into());
+    }
+    // Select the exact snapshot for partial web changes. The core rechecks
+    // its tag under lock. Without a tag even a cross-tier match is ambiguous.
+    let mut entries =
+        candidates.filter(|entry| expected_tag.is_none_or(|tag| entry.entry_tag() == tag));
+    let entry = entries.next().ok_or(Refused::Stale { port })?;
     if entries.next().is_some()
-        || registry
-            .lease
-            .iter()
-            .any(|entry| entry.port == port && entry.protocol == protocol)
+        || (expected_tag.is_none()
+            && registry
+                .lease
+                .iter()
+                .any(|entry| entry.port == port && entry.protocol == protocol))
     {
         return Err(Refused::Ambiguous { port }.into());
     }
@@ -133,12 +141,20 @@ pub(crate) fn build_lease_edit(
         tag
     } else {
         let registry = context.store.load()?;
-        tag = registry
+        let mut matches = registry
             .lease
             .iter()
-            .find(|entry| entry.port == port && entry.protocol == protocol)
-            .ok_or(Refused::NotFound { port })?
-            .entry_tag();
+            .filter(|entry| entry.port == port && entry.protocol == protocol);
+        let first = matches.next().ok_or(Refused::NotFound { port })?;
+        if matches.next().is_some()
+            || registry
+                .permanent
+                .iter()
+                .any(|entry| entry.port == port && entry.protocol == protocol)
+        {
+            return Err(Refused::Ambiguous { port }.into());
+        }
+        tag = first.entry_tag();
         &tag
     };
     // A missing home is equivalent to an empty registry for reads.

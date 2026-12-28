@@ -2993,3 +2993,72 @@ fn with_heartbeat_renews_lease_within_lease_max_and_releases_on_exit() {
         "heartbeat renewal must not exceed lease_max from original leased_at"
     );
 }
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+#[test]
+fn reviewed_release_distinguishes_retasked_leases_and_changed_stacks() {
+    let fixture = Fixture::with_tcp_rows("");
+    let group = success(fixture.lease(&["--group", "web,db", "--json"]));
+    let id = group["group"].as_str().unwrap();
+    let first = &group["leases"][0];
+    let port = first["port"].to_string();
+    let start = first["leased_at"].as_str().unwrap();
+    let current = success(fixture.run(&["renew", "--group", id, "--for", "30m", "--json"]));
+    let files = || {
+        ["registry.toml", "registry.toml.bak"]
+            .map(|name| fs::read(fixture.registry_home().join(name)).unwrap())
+    };
+    let before = files();
+    failure(
+        fixture.run(&[
+            "release",
+            &port,
+            "--leased-at",
+            start,
+            "--if-tag",
+            first["tag"].as_str().unwrap(),
+            "--json",
+        ]),
+        3,
+        "Stale",
+    );
+    assert_eq!(files(), before);
+    let row = array(&current["leases"])
+        .iter()
+        .find(|row| row["port"] == first["port"])
+        .unwrap();
+    let released = success(fixture.run(&[
+        "release",
+        &port,
+        "--leased-at",
+        start,
+        "--if-tag",
+        row["tag"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(released["tier"], "lease");
+    let before = files();
+    failure(
+        fixture.run(&[
+            "release",
+            "--group",
+            id,
+            "--if-tag",
+            current["group_tag"].as_str().unwrap(),
+            "--json",
+        ]),
+        3,
+        "Stale",
+    );
+    assert_eq!(files(), before);
+    let remaining = success(fixture.run(&["list", "--json"]));
+    let released = success(fixture.run(&[
+        "release",
+        "--group",
+        id,
+        "--if-tag",
+        remaining["leases"][0]["group_tag"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(array(&released["leases"]).len(), 1);
+}

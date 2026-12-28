@@ -4,7 +4,7 @@ use time::SignedDuration;
 
 use crate::{
     Clock, Lease, OperationError, Permanent, Policy, Protocol, Refused, Registry, Role, Store,
-    Tier, UpdateError, Web, Zone, lease::capped_expiry, ops::only_match,
+    Tier, UpdateError, Web, Zone, lease::capped_expiry, ops::reviewed_match,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -41,7 +41,7 @@ pub fn edit_permanent_proto(
     changes: PermanentChanges,
 ) -> Result<Permanent, UpdateError<OperationError>> {
     store.update(|registry| {
-        let index = find_port(registry, port, protocol, Tier::Permanent)?;
+        let index = find_port(registry, port, protocol, Tier::Permanent, expected_tag)?;
         let entry = &mut registry.permanent[index];
         check_tag(port, expected_tag, &entry.entry_tag())?;
         if entry.role == Role::Service
@@ -116,7 +116,7 @@ pub fn edit_lease_proto(
     expires_in: Option<SignedDuration>,
 ) -> Result<Lease, UpdateError<OperationError>> {
     store.update(|registry| {
-        let index = find_port(registry, port, protocol, Tier::Lease)?;
+        let index = find_port(registry, port, protocol, Tier::Lease, expected_tag)?;
         let entry = &mut registry.lease[index];
         check_tag(port, expected_tag, &entry.entry_tag())?;
         if let Some(purpose) = purpose {
@@ -134,24 +134,30 @@ fn find_port(
     port: u16,
     protocol: Protocol,
     expected_tier: Tier,
+    expected_tag: &str,
 ) -> Result<usize, Refused> {
-    let permanent = registry
-        .permanent
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.port == port && entry.protocol == protocol)
-        .map(|(index, _)| (Tier::Permanent, index));
-    let leases = registry
-        .lease
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.port == port && entry.protocol == protocol)
-        .map(|(index, _)| (Tier::Lease, index));
-    let (tier, index) = only_match(port, permanent.chain(leases))?;
-    if tier != expected_tier {
-        return Err(Refused::NotFound { port });
+    match expected_tier {
+        Tier::Permanent => reviewed_match(
+            port,
+            registry
+                .permanent
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.port == port && entry.protocol == protocol)
+                .map(|(index, entry)| (index, entry.entry_tag())),
+            Some(expected_tag),
+        ),
+        Tier::Lease => reviewed_match(
+            port,
+            registry
+                .lease
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.port == port && entry.protocol == protocol)
+                .map(|(index, entry)| (index, entry.entry_tag())),
+            Some(expected_tag),
+        ),
     }
-    Ok(index)
 }
 
 pub(crate) fn check_tag(port: u16, expected: &str, current: &str) -> Result<(), Refused> {

@@ -162,18 +162,33 @@ pub(crate) fn build_renew(
     protocol: Protocol,
     duration: Option<SignedDuration>,
     expected_leased_at: Option<OffsetDateTime>,
+    expected_tag: Option<&str>,
 ) -> Result<LeaseOutput, CliError> {
     context.ensure_registry_home()?;
-    let entry = troll_core::renew_proto(
-        &context.store,
-        &context.config.policy,
-        &SystemClock,
-        port,
-        protocol,
-        None,
-        duration,
-        expected_leased_at,
-    )?;
+    let entry = if let Some(tag) = expected_tag {
+        troll_core::renew_proto_with_tag(
+            &context.store,
+            &context.config.policy,
+            &SystemClock,
+            port,
+            protocol,
+            None,
+            duration,
+            expected_leased_at,
+            tag,
+        )
+    } else {
+        troll_core::renew_proto(
+            &context.store,
+            &context.config.policy,
+            &SystemClock,
+            port,
+            protocol,
+            None,
+            duration,
+            expected_leased_at,
+        )
+    }?;
     Ok(LeaseOutput {
         schema: SCHEMA,
         lease: entry.into(),
@@ -240,7 +255,7 @@ pub(super) fn renew(
     }
     let port = target.port.expect("clap requires a port or group");
     let protocol: Protocol = target.proto.unwrap_or_default().into();
-    let result = build_renew(context, port, protocol, duration, target.leased_at)?;
+    let result = build_renew(context, port, protocol, duration, target.leased_at, None)?;
     output::write(json, &result, |out| {
         let expiry = output::timestamp(result.lease.entry.expires_at)?;
         writeln!(
@@ -343,7 +358,7 @@ pub(super) fn release(
         if_tag,
     } = target;
     if let Some(group) = target.group {
-        let result = build_release_group(context, group, None)?;
+        let result = build_release_group(context, group, if_tag.as_deref())?;
         return output::write(json, &result, |out| {
             writeln!(
                 out,
@@ -356,10 +371,10 @@ pub(super) fn release(
     }
     let port = target.port.expect("clap requires a port or group");
     let protocol: Protocol = target.proto.unwrap_or_default().into();
-    let result = if let Some(tag) = if_tag.as_deref() {
+    let result = if let Some(leased_at) = target.leased_at {
+        build_release_lease(context, port, protocol, Some(leased_at), if_tag.as_deref())?
+    } else if let Some(tag) = if_tag.as_deref() {
         build_release_claim(context, port, protocol, force_shared, Some(tag))?
-    } else if let Some(leased_at) = target.leased_at {
-        build_release_lease(context, port, protocol, Some(leased_at), None)?
     } else {
         build_release(context, port, protocol, force_shared)?
     };

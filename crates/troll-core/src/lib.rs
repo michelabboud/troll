@@ -40,7 +40,7 @@ pub use lease::{
     DEFAULT_APP_RANGE, DEFAULT_LEASE_DURATION, DEFAULT_LEASE_MAX, DEFAULT_LEASE_RANGE, LeaseGroup,
     LeaseGroupRequest, LeaseRequest, LeaseState, Policy, PolicyError, lease, lease_group,
     lease_state, release_group, release_group_with_tag, renew, renew_group, renew_group_with_tag,
-    renew_proto,
+    renew_proto, renew_proto_with_tag,
 };
 pub use model::{
     DEFAULT_BIND, Lease, MAX_SCHEMA_VERSION, Permanent, Protocol, Registry, Role,
