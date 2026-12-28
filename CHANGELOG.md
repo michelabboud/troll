@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 — 2026-12-28
+
+Use the reviewed tag when releasing a lease or stack from the command
+line or MCP. The console now distinguishes addresses sharing a port,
+prevents whole-app release while other projects depend on it and avoids
+asking twice about the same sweep preview. See the 0.7.1 checkpoint
+below. Registry schema 3 is unchanged.
+
 ## 0.7.1 — 2026-12-28
 
 - Check a reviewed lease or stack tag when releasing with the CLI or

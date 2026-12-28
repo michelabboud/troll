@@ -255,6 +255,7 @@ These are troll's promises:
 | 0.5.0 | Application dashboard, background service setup, upgrades and recovery history. |
 | 0.6.0 | More reliable platform scans, lease restoration, manifest sync and installer checks. Narrow layouts, labelled likely links and retryable History reads. |
 | 0.7.0 | Reviewed stack renewal, filtered snapshots, strict History restore requests and localized Windows port ranges. |
+| 0.8.0 | Reviewed lease and stack releases, address-specific changes and clearer app release and sweep confirmations. |
 
 ## Upgrade Troll
 
