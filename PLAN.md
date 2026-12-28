@@ -2,7 +2,7 @@
 
 ## [Troll 0.8.0 reliability](docs/plans/2026-12-28-troll-0.8.md)
 
-Approved 2026-12-28. In progress.
+Completed 2026-12-28. [Release 0.8.0](https://github.com/michelabboud/troll/releases/tag/v0.8.0) and [review](docs/reviews/2026-12-28-release-0.8.md).
 
 ## [Troll 0.7.0 reliability and automation](docs/plans/2026-12-27-troll-0.7.md)
 

@@ -1,28 +1,28 @@
 class Troll < Formula
   desc "Port manager for one machine: claims, expiring leases, live listeners, web console, and MCP"
   homepage "https://github.com/michelabboud/troll"
-  version "0.7.0"
+  version "0.8.0"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/michelabboud/troll/releases/download/v#{version}/troll-v#{version}-aarch64-macos.tar.gz"
-      sha256 "8f4828f594c942366ddbb437250399d7c67ae22ec727c26806d70380ed17a9fb"
+      sha256 "d70b3130a4598faff763246d1ff6fe06012f73a38a198d2b4a1348e497289681"
     end
     on_intel do
       url "https://github.com/michelabboud/troll/releases/download/v#{version}/troll-v#{version}-x86_64-macos.tar.gz"
-      sha256 "1fc2bdbcca38f838ae82304a3551464cd893dd718bd68b9816f01a28434339d4"
+      sha256 "d9338bbc225fdc88eed83a258ae61921aba0ef060a0cbce0df8abdb5f62f0914"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/michelabboud/troll/releases/download/v#{version}/troll-v#{version}-aarch64-linux.tar.gz"
-      sha256 "e7eb4eccb43cc5f349805cda3953b065daa2f64662b4eaabeb313afb6230692f"
+      sha256 "497ffeec5dbc97852485181c6a0a30c5d2cf65ebdd91d2d2914ff79a80b01a56"
     end
     on_intel do
       url "https://github.com/michelabboud/troll/releases/download/v#{version}/troll-v#{version}-x86_64-linux.tar.gz"
-      sha256 "a02deb6b6550fbd994c5ff649eba5f1e91a9280fe5cf89cba148a45c0b72a217"
+      sha256 "f6a1fec19fa129baef46f2fc9984bc455f5df4c8aa11785dd42ac563de3d1da7"
     end
   end
 

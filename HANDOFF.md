@@ -1,13 +1,21 @@
 # HANDOFF.md
 
-Completed on 2026-12-28 under the [reliability and automation plan](docs/plans/2026-12-27-troll-0.7.md).
+Completed on 2026-12-28 under the [reviewed writes plan](docs/plans/2026-12-28-troll-0.8.md).
 
 Previous handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
 Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Current release.** [v0.7.0](https://github.com/michelabboud/troll/releases/tag/v0.7.0) shipped from `aeaa4b7`.
+- **Current release.** [v0.8.0](https://github.com/michelabboud/troll/releases/tag/v0.8.0) shipped from `26e259e`.
+  [Native and browser checks](https://github.com/michelabboud/troll/actions/runs/52207882691) passed. All three crates and five
+  release archives were verified. The generated packaging files match
+  the tracked manifests. Linux installer checks used a disposable directory.
+  [Release review](docs/reviews/2026-12-28-release-0.8.md) and [backlog reassessment](BACKLOG.md#december-28-reassessment)
+  cover the checks and remaining work. Existing installations can upgrade
+  without changing the registry schema.
+
+- **Previous release.** [v0.7.0](https://github.com/michelabboud/troll/releases/tag/v0.7.0) shipped from `aeaa4b7`.
   [Native CI and both browser suites](https://github.com/michelabboud/troll/actions/runs/52177819467) passed. The coordinator verified
   all five archive checksums, three crate downloads and the Homebrew and
   WinGet manifests. The Linux installer ran twice in a disposable directory.

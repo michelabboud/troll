@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Distribution | [Troll 0.8.0](https://github.com/michelabboud/troll/releases/tag/v0.8.0) at `26e259e` | [Review](docs/reviews/2026-12-28-release-0.8.md), [native and browser CI](https://github.com/michelabboud/troll/actions/runs/52207882691), [release workflow](https://github.com/michelabboud/troll/actions/runs/52208497990), five archives and three crates verified. Installer pins match the workflow manifests. | `v0.8.0` |
 | Reliability | [Reviewed writes and sweep previews](docs/plans/2026-12-28-troll-0.8.md) | [Reviews](docs/reviews/2026-12-28-reviewed-writes.md), native CI and 115 browser cases plus the dashboard suite passed | `checkpoint/0.7.1` |
 | Distribution | [Troll 0.7.0](https://github.com/michelabboud/troll/releases/tag/v0.7.0) at `aeaa4b7` | [Review](docs/reviews/2026-12-28-release-0.7.md), [native and browser CI](https://github.com/michelabboud/troll/actions/runs/52177819467), [release workflow](https://github.com/michelabboud/troll/actions/runs/52178397773), five archives and three crates verified. Installer pins match the workflow manifests. | `v0.7.0` |
 | Reliability | [Reviewed renewal, Windows ranges and browser automation](docs/plans/2026-12-27-troll-0.7.md) | [Review](docs/reviews/2026-12-27-reliability-and-automation.md), native CI and both browser suites passed | `checkpoint/0.6.1` |
