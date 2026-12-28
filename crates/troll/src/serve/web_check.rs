@@ -21,7 +21,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use troll_core::Protocol;
 
 pub(super) fn routes() -> Router<Arc<Context>> {
     Router::new().route(
@@ -59,7 +58,7 @@ fn inspect_local(
 ) -> Result<Option<Report>, crate::error::CliError> {
     #[cfg(not(windows))]
     let uid = context.probe()?.current_uid()?;
-    let rows = inspect::build_tagged_check(context, selected.port, Protocol::Tcp)?;
+    let rows = inspect::build_ownership_check(context, selected.port)?;
     let [listener] = rows.listeners.as_slice() else {
         return Ok(None);
     };

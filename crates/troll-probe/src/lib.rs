@@ -7,6 +7,8 @@ use std::{net::IpAddr, ops::RangeInclusive, path::PathBuf};
 use troll_core::{ProbeError, Protocol};
 
 mod classify;
+mod launchd;
+pub use launchd::LaunchdLabels;
 mod container;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -117,6 +119,12 @@ pub struct Owner {
 /// Discover listening TCP and bound unconnected UDP sockets and visible owners, with scan diagnostics.
 pub trait ListenerProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError>;
+
+    /// For display only. Missing sockets on a failed protocol are unknown.
+    /// Never use this instead of strict checks for allocation or service ownership.
+    fn discovery(&self) -> Result<(ProbeReport, Vec<Protocol>), ProbeError> {
+        Ok((self.report()?, Vec::new()))
+    }
 }
 
 /// A listener scan with parse diagnostics from the OS socket tables.

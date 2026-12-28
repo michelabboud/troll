@@ -17,13 +17,14 @@ pub(crate) fn build_drift(
 ) -> Result<DriftOutput, CliError> {
     let registry = context.store.load()?;
     let probe = context.probe()?;
-    let scan = probe.report()?;
+    let (scan, incomplete) = probe.discovery()?;
     let listeners = inspect::observe(context, probe, scan.listeners, None, protocol)?;
     Ok(assemble_drift(
         context,
         &registry,
         &listeners,
         scan.skipped_rows,
+        &incomplete,
         OffsetDateTime::now_utc(),
         kind,
         role,
@@ -38,6 +39,7 @@ pub(super) fn assemble_drift(
     registry: &Registry,
     listeners: &[ListenerOutput],
     skipped_rows: usize,
+    incomplete: &[Protocol],
     now: OffsetDateTime,
     kind: Option<Kind>,
     role: Option<Role>,
@@ -51,9 +53,13 @@ pub(super) fn assemble_drift(
     let mut report = drift_with_protocols(registry, &sockets, now);
     report.claimed_silent.retain(|entry| match entry {
         SilentEntry::Permanent(e) => {
-            protocol.is_none_or(|p| p == e.protocol) && role.is_none_or(|r| r == e.role)
+            !incomplete.contains(&e.protocol)
+                && protocol.is_none_or(|p| p == e.protocol)
+                && role.is_none_or(|r| r == e.role)
         }
-        SilentEntry::Lease(e) => protocol.is_none_or(|p| p == e.protocol),
+        SilentEntry::Lease(e) => {
+            !incomplete.contains(&e.protocol) && protocol.is_none_or(|p| p == e.protocol)
+        }
     });
     report
         .leases_expiring
@@ -81,7 +87,8 @@ pub(super) fn assemble_drift(
     counts.listening_unclaimed = unclaimed.len();
     DriftOutput {
         schema: SCHEMA,
-        complete: skipped_rows == 0,
+        complete: skipped_rows == 0 && incomplete.is_empty(),
+        incomplete_protocols: incomplete.to_vec(),
         skipped_rows,
         listening_unclaimed: unclaimed,
         claimed_silent: report.claimed_silent.into_iter().map(Into::into).collect(),
@@ -102,7 +109,11 @@ pub(super) fn run(
 ) -> Result<(), CliError> {
     let result = build_drift(context, kind, role, protocol, include_ephemeral_udp)?;
     output::write(json, &result, |out| {
-        output::write_listener_scan_warning(out, result.skipped_rows)?;
+        output::write_listener_scan_warning(
+            out,
+            result.skipped_rows,
+            &result.incomplete_protocols,
+        )?;
         writeln!(out, "{}", style.heading("Listening but unclaimed"))?;
         for s in &result.listening_unclaimed {
             writeln!(

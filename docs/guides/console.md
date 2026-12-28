@@ -222,6 +222,18 @@ count on the summary tile, which the service computes. The page recalculates
 the relative time, the pills and the meter each time it renders, including
 after a renew.
 
+## When macOS cannot read all listeners
+
+A warning identifies the affected protocols. Review the observed port,
+address and process before using **Claim** on an unregistered user listener.
+If a listener is missing, use **Claim port** with the known port and address.
+Use **Edit** on a permanent claim to change its service description. System
+listener rows remain read-only. A claim records intent and leaves the process
+alone. A missing listener marked **Unknown** might still be running.
+
+Troll can show a launchd job label when the job is visible in its domain.
+A label is a hint and never changes a saved service name.
+
 ## Use the action buttons
 
 In **Cards**, each action shows an icon and a text label. In **List**, the

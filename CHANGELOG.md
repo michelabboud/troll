@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1 — 2026-12-28
+
+On macOS, a warning from lsof or a failed protocol scan no longer hides
+the registry or other observed listeners in the console. Keep using Claim
+and Edit during a partial scan. Missing observations are unknown. Visible
+launchd jobs can supply a label for an otherwise unidentified listener.
+Allocation and sweep checks stay strict. Registry schema 3 is unchanged.
+
 ## 0.8.0 — 2026-12-28
 
 Use the reviewed tag when releasing a lease or stack from the command

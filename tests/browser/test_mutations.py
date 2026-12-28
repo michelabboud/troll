@@ -447,6 +447,36 @@ class LiveWriteTests(LiveMutationCase):
             self.assertIsNone(self.zone(label))
             self.assertEqual(len(writes), 5)
 
+    async def test_partial_scan_still_allows_claim_and_rename(self):
+        listener = net.socket()
+        self.addCleanup(listener.close)
+        listener.bind((LOOPBACK, 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+
+        async def partial_scan(route):
+            response = await route.fetch()
+            snapshot = await response.json()
+            for key in ("ports", "drift"):
+                snapshot[key].update(complete=False, incomplete_protocols=["udp"])
+            await route.fulfill(response=response, json=snapshot)
+
+        async with self.console_page() as page:
+            await page.route("**/api/v1/snapshot", partial_scan)
+            await self.open_paused(page)
+            await expect(page.locator("#scan-warning")).to_contain_text("incomplete for UDP")
+            dialog = await self.open_dialog(page, f"Claim unregistered port {port} on {LOOPBACK}", "Claim port")
+            await field(dialog, "project").fill("partial-scan")
+            await field(dialog, "service").fill("Preview")
+            await self.submit(page, dialog, "Claim port", "POST")
+            await self.expect_success(page, dialog, "Claim registered.")
+            dialog = await self.open_dialog(page, f"Edit partial-scan on port {port}")
+            await field(dialog, "service").fill("Named preview")
+            await self.submit(page, dialog, "Save claim", "PATCH")
+            await self.expect_success(page, dialog, "Claim updated.")
+            self.assertEqual(self.claim(port)["service"], "Named preview")
+            await expect(page.locator("#scan-warning")).to_contain_text("incomplete for UDP")
+
     async def test_claim_from_a_listener_keeps_it_listening(self):
         listener = net.socket()
         self.addCleanup(listener.close)

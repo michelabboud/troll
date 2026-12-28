@@ -1895,8 +1895,8 @@
                   drift.listening_unclaimed.length + " unclaimed listeners",
                 ),
               );
-              if (ports.skipped_rows || drift.skipped_rows)
-                report.append(muted("Some listener rows could not be read."));
+              if (!ports.complete || !drift.complete)
+                report.append(muted("Listener scan incomplete. Some sockets may be missing."));
             })
             .catch((error) => {
               report.textContent = error.message;

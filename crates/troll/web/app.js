@@ -257,7 +257,9 @@ async function loadRegistry(request) {
     byId("fetch-error").hidden = true;
     setText(byId("fetch-error-message"), "");
     const skipped = Math.max(ports.skipped_rows, drift.skipped_rows);
+    const incomplete = [...new Set([...(ports.incomplete_protocols || []), ...(drift.incomplete_protocols || [])])];
     showMessage("scan-warning", ports.complete && drift.complete ? "" :
+      incomplete.length ? `Listener scan incomplete for ${incomplete.map(protocol => protocol.toUpperCase()).join(" and ")}. Missing listeners are unknown. You can still claim ports and edit names.` :
       `Listener scan incomplete: up to ${skipped} ${skipped === 1 ? "row" : "rows"} per scan could not be read. Ports or owners may be missing.`);
     const now = new Date();
     const lastRefresh = byId("last-refresh");

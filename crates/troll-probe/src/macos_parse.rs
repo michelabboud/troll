@@ -48,8 +48,38 @@ pub(crate) fn parse_lsof_output(
 pub(crate) fn scan_lsof_listeners(
     mut read: impl FnMut(Protocol) -> Result<ProbeReport, ProbeError>,
 ) -> Result<ProbeReport, ProbeError> {
-    let mut report = read(Protocol::Tcp)?;
-    let udp = read(Protocol::Udp)?;
+    Ok(combine(read(Protocol::Tcp)?, read(Protocol::Udp)?))
+}
+
+/// Keep only newline-terminated records from failed commands. A truncated
+/// endpoint such as ":80" might actually have been ":8080".
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn discover_lsof(
+    mut read: impl FnMut(Protocol) -> std::io::Result<(Option<i32>, Vec<u8>, Vec<u8>)>,
+) -> (ProbeReport, Vec<Protocol>) {
+    let mut failed = Vec::new();
+    let mut scan = |protocol| {
+        let output = read(protocol);
+        if let Ok((code, stdout, stderr)) = &output
+            && let Ok(report) = parse_lsof_output(*code, stdout, stderr, protocol)
+        {
+            if report.unreadable_rows != 0 {
+                failed.push(protocol);
+            }
+            return report;
+        }
+        failed.push(protocol);
+        let stdout = output.map(|(_, out, _)| out).unwrap_or_default();
+        let end = stdout
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        parse_lsof_listeners_with_proto(&String::from_utf8_lossy(&stdout[..end]), protocol)
+    };
+    (combine(scan(Protocol::Tcp), scan(Protocol::Udp)), failed)
+}
+
+fn combine(mut report: ProbeReport, udp: ProbeReport) -> ProbeReport {
     report.listeners.extend(udp.listeners);
     report.skipped_rows += udp.skipped_rows;
     report.unreadable_rows += udp.unreadable_rows;
@@ -59,7 +89,7 @@ pub(crate) fn scan_lsof_listeners(
     report
         .listeners
         .sort_by_key(|l| (l.port, l.protocol, l.addr, l.inode));
-    Ok(report)
+    report
 }
 
 /// Parse `lsof -nP -iTCP -sTCP:LISTEN -F pcuftn` output into a [`ProbeReport`].
@@ -337,6 +367,55 @@ mod tests {
             assert_eq!(report.listeners.len(), 1);
             assert_eq!(report.listeners[0].port, 8123);
             assert_eq!(report.listeners[0].protocol, protocol);
+        }
+    }
+
+    #[test]
+    fn discovery_keeps_complete_records_only_and_tracks_failed_protocols() {
+        for bad in [Protocol::Udp, Protocol::Tcp] {
+            let (report, failed) = discover_lsof(|proto| {
+                if proto == bad {
+                    Ok((
+                        Some(0),
+                        b"p42\ncnode\nf3\ntIPv4\nn127.0.0.1:8123\nf4\nn127.0.0.1:80".to_vec(),
+                        b"warning".to_vec(),
+                    ))
+                } else {
+                    Ok((
+                        Some(0),
+                        b"p12\ncother\nf3\ntIPv4\nn127.0.0.1:9000\n".to_vec(),
+                        vec![],
+                    ))
+                }
+            });
+            assert_eq!(failed, [bad]);
+            assert_eq!(report.listeners.len(), 2);
+            assert_eq!(
+                (report.listeners[0].port, report.listeners[0].protocol),
+                (8123, bad)
+            );
+            assert_eq!(report.listeners[1].port, 9000);
+            assert_eq!(report.skipped_rows, 0);
+        }
+        let (report, failed) = discover_lsof(|_| Err(std::io::ErrorKind::NotFound.into()));
+        assert!(report.listeners.is_empty());
+        assert_eq!(failed, [Protocol::Tcp, Protocol::Udp]);
+    }
+
+    #[test]
+    fn discovery_marks_malformed_socket_rows_on_their_own_protocol() {
+        for bad in [Protocol::Tcp, Protocol::Udp] {
+            let (report, failed) = discover_lsof(|protocol| {
+                let stdout = if protocol == bad {
+                    b"p42\nf3\ntIPv4\nninvalid\n".to_vec()
+                } else {
+                    vec![]
+                };
+                Ok((Some(0), stdout, vec![]))
+            });
+            assert_eq!(failed, [bad]);
+            assert_eq!(report.skipped_rows, 1);
+            assert_eq!(report.unreadable_rows, 1);
         }
     }
 

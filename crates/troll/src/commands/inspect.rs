@@ -71,6 +71,7 @@ pub(super) fn observe(
         )
     });
     let classifier = context.classifier(probe)?;
+    let labels = troll_probe::LaunchdLabels::snapshot();
     let live_service_pid = live_troll_service_pid(probe);
     Ok(listeners
         .into_iter()
@@ -83,7 +84,7 @@ pub(super) fn observe(
                 classification.kind = Kind::Ours;
                 classification.project = Some("troll".into());
             }
-            ListenerOutput::new(listener, classification)
+            ListenerOutput::new(listener, classification, &labels)
         })
         .collect())
 }
@@ -97,7 +98,32 @@ fn live_troll_service_pid(probe: &SystemProbe) -> Option<u32> {
     status.live_port(probe).ok().flatten().map(|_| status.pid())
 }
 
-fn build_check(context: &Context, port: u16, protocol: Protocol) -> Result<CheckOutput, CliError> {
+/// An active HTTP request needs the complete owner set from the very same scan.
+fn ownership_report(probe: &impl ListenerProbe) -> Result<troll_probe::ProbeReport, ProbeError> {
+    let report = probe.report()?;
+    if report.skipped_rows != 0 {
+        return Err(ProbeError::new(
+            "incomplete listener scan, cannot verify ownership",
+        ));
+    }
+    Ok(report)
+}
+
+pub(crate) fn build_ownership_check(
+    context: &Context,
+    port: u16,
+) -> Result<CheckOutput<TaggedPermanent, TaggedLease>, CliError> {
+    let report = ownership_report(context.probe()?)?;
+    check_from_report(context, port, Protocol::Tcp, report, vec![])
+}
+
+fn check_from_report(
+    context: &Context,
+    port: u16,
+    protocol: Protocol,
+    scan: troll_probe::ProbeReport,
+    incomplete: Vec<Protocol>,
+) -> Result<CheckOutput<TaggedPermanent, TaggedLease>, CliError> {
     let probe = context.probe()?;
     let mut registry = context.store.load()?;
     registry
@@ -109,12 +135,17 @@ fn build_check(context: &Context, port: u16, protocol: Protocol) -> Result<Check
     registry.permanent.sort_by_key(|entry| entry.bind);
     registry.lease.sort_by_key(|entry| entry.bind);
 
-    let scan = probe.report()?;
     let listeners = observe(context, probe, scan.listeners, Some(port), Some(protocol))?;
     let unparsed = match protocol {
         Protocol::Tcp => &scan.unparsed_listening_ports,
         Protocol::Udp => &scan.unparsed_udp_listening_ports,
     };
+    if listeners.is_empty() && incomplete.contains(&protocol) {
+        return Err(ProbeError::new(format!(
+            "incomplete {protocol} listener scan, cannot confirm absence"
+        ))
+        .into());
+    }
     let verdict = if !listeners.is_empty()
         || unparsed.contains(&port)
         || (scan.skipped_rows != 0 && probe.is_listening_proto(port, protocol)?)
@@ -131,8 +162,8 @@ fn build_check(context: &Context, port: u16, protocol: Protocol) -> Result<Check
         port,
         protocol,
         verdict,
-        permanent: registry.permanent,
-        lease: registry.lease,
+        permanent: registry.permanent.into_iter().map(Into::into).collect(),
+        lease: registry.lease.into_iter().map(Into::into).collect(),
         listeners,
     })
 }
@@ -246,16 +277,8 @@ pub(crate) fn build_tagged_check(
     port: u16,
     protocol: Protocol,
 ) -> Result<CheckOutput<TaggedPermanent, TaggedLease>, CliError> {
-    let result = build_check(context, port, protocol)?;
-    Ok(CheckOutput {
-        schema: result.schema,
-        port: result.port,
-        protocol: result.protocol,
-        verdict: result.verdict,
-        permanent: result.permanent.into_iter().map(Into::into).collect(),
-        lease: result.lease.into_iter().map(Into::into).collect(),
-        listeners: result.listeners,
-    })
+    let (scan, incomplete) = context.probe()?.discovery()?;
+    check_from_report(context, port, protocol, scan, incomplete)
 }
 
 pub(super) fn list(
@@ -290,7 +313,7 @@ pub(crate) fn build_snapshot(
 ) -> Result<SnapshotOutput, CliError> {
     let probe = context.probe()?;
     let registry = context.store.load()?;
-    let scan = probe.report()?;
+    let (scan, incomplete) = probe.discovery()?;
     let observed_listeners = observe(context, probe, scan.listeners, None, protocol)?;
     let now = SystemClock.now();
 
@@ -299,6 +322,7 @@ pub(crate) fn build_snapshot(
         &registry,
         &observed_listeners,
         scan.skipped_rows,
+        &incomplete,
         now,
         kind,
         role,
@@ -343,6 +367,7 @@ pub(crate) fn build_snapshot(
         scan.unparsed_udp_listening_ports,
         scan.unreadable_rows,
         scan.skipped_rows,
+        incomplete,
         probe,
         now,
         kind,
@@ -396,7 +421,7 @@ pub(crate) fn build_explain(
 ) -> Result<ExplainOutput, CliError> {
     let probe = context.probe()?;
     let registry = context.store.load()?;
-    let scan = probe.report()?;
+    let (scan, incomplete) = probe.discovery()?;
     let listeners = observe(context, probe, scan.listeners, Some(port), Some(protocol))?;
     let now = SystemClock.now();
     let observed = ListenersByPort::new(
@@ -404,6 +429,7 @@ pub(crate) fn build_explain(
         scan.unparsed_listening_ports.clone(),
         scan.unparsed_udp_listening_ports.clone(),
         scan.unreadable_rows,
+        &incomplete,
     );
 
     let mut permanent: Vec<_> = registry
@@ -425,6 +451,12 @@ pub(crate) fn build_explain(
         Protocol::Tcp => &scan.unparsed_listening_ports,
         Protocol::Udp => &scan.unparsed_udp_listening_ports,
     };
+    if listeners.is_empty() && incomplete.contains(&protocol) {
+        return Err(ProbeError::new(format!(
+            "incomplete {protocol} listener scan, cannot confirm absence"
+        ))
+        .into());
+    }
     let verdict = if !listeners.is_empty()
         || unparsed.contains(&port)
         || (scan.skipped_rows != 0 && probe.is_listening_proto(port, protocol)?)
@@ -711,7 +743,7 @@ pub(crate) fn build_list(
 ) -> Result<ListOutput, CliError> {
     let probe = context.probe()?;
     let registry = context.store.load()?;
-    let scan = probe.report()?;
+    let (scan, incomplete) = probe.discovery()?;
     let observed = observe(context, probe, scan.listeners, None, protocol)?;
     Ok(assemble_list(
         registry,
@@ -720,6 +752,7 @@ pub(crate) fn build_list(
         scan.unparsed_udp_listening_ports,
         scan.unreadable_rows,
         scan.skipped_rows,
+        incomplete,
         probe,
         SystemClock.now(),
         kind,
@@ -738,6 +771,7 @@ fn assemble_list(
     unparsed_udp_listening_ports: Vec<u16>,
     unreadable_rows: usize,
     skipped_rows: usize,
+    incomplete: Vec<Protocol>,
     probe: &SystemProbe,
     now: OffsetDateTime,
     kind: Option<Kind>,
@@ -751,6 +785,7 @@ fn assemble_list(
         unparsed_listening_ports,
         unparsed_udp_listening_ports,
         unreadable_rows,
+        &incomplete,
     );
     registry
         .permanent
@@ -761,7 +796,8 @@ fn assemble_list(
 
     let mut result = ListOutput {
         schema: SCHEMA,
-        complete: skipped_rows == 0,
+        complete: skipped_rows == 0 && incomplete.is_empty(),
+        incomplete_protocols: incomplete,
         skipped_rows,
         services: Vec::new(),
         apps: Vec::new(),
@@ -855,9 +891,12 @@ fn identify_row_service(
     has_web: bool,
 ) -> Option<ServiceInfoOutput> {
     if !has_web
-        && let Some(detected) = listeners
-            .iter()
-            .find_map(|listener| listener.service_info.clone())
+        && let Some(detected) = listeners.iter().find_map(|listener| {
+            listener
+                .service_info
+                .clone()
+                .filter(|info| info.detected_by != "launchd" || registry_service.is_none())
+        })
     {
         return Some(detected);
     }
@@ -912,6 +951,7 @@ struct ListenersByPort {
     unparsed_tcp_ports: Vec<u16>,
     unparsed_udp_ports: Vec<u16>,
     unreadable_rows: usize,
+    incomplete: Vec<Protocol>,
 }
 
 impl ListenersByPort {
@@ -920,6 +960,7 @@ impl ListenersByPort {
         unparsed_tcp_ports: Vec<u16>,
         unparsed_udp_ports: Vec<u16>,
         unreadable_rows: usize,
+        incomplete: &[Protocol],
     ) -> Self {
         let mut sockets = BTreeMap::<_, Vec<_>>::new();
         for socket in listeners {
@@ -935,7 +976,14 @@ impl ListenersByPort {
             sockets,
             unparsed_tcp_ports,
             unparsed_udp_ports,
-            unreadable_rows,
+            // macOS identifies every affected protocol. Other probes only
+            // supply an aggregate count and must conservatively cover both.
+            unreadable_rows: if incomplete.is_empty() {
+                unreadable_rows
+            } else {
+                0
+            },
+            incomplete: incomplete.to_vec(),
         }
     }
 
@@ -976,7 +1024,10 @@ impl ListenersByPort {
         };
         if !listeners.is_empty() {
             "listening"
-        } else if self.unreadable_rows != 0 || unparsed.contains(&port) {
+        } else if self.incomplete.contains(&protocol)
+            || self.unreadable_rows != 0
+            || unparsed.contains(&port)
+        {
             "unknown"
         } else {
             "silent"
@@ -1022,6 +1073,11 @@ impl ListenerCheck for ListenersByPort {
         if self.sockets.contains_key(&(port, protocol)) || unparsed.contains(&port) {
             return Ok(true);
         }
+        if self.incomplete.contains(&protocol) {
+            return Err(ProbeError::new(format!(
+                "incomplete {protocol} listener scan"
+            )));
+        }
         if self.unreadable_rows != 0 {
             return Err(ProbeError::new(format!(
                 "listener scan was incomplete ({} unreadable rows)",
@@ -1035,7 +1091,7 @@ impl ListenerCheck for ListenersByPort {
 const HEADINGS: &str = "PORT   BIND             STATUS     PROJECT           KIND          OWNER";
 
 fn write_list(out: &mut dyn Write, result: &ListOutput, style: Style) -> Result<(), CliError> {
-    output::write_listener_scan_warning(out, result.skipped_rows)?;
+    output::write_listener_scan_warning(out, result.skipped_rows, &result.incomplete_protocols)?;
     if style.is_human() {
         return write_list_human(out, result, style);
     }
@@ -1383,10 +1439,38 @@ mod tests {
                 project: None,
                 kind: Kind::System,
             };
-            serde_json::to_value(ListenerOutput::new(listener, classification)).unwrap()
+            serde_json::to_value(ListenerOutput::new(
+                listener,
+                classification,
+                &Default::default(),
+            ))
+            .unwrap()
         };
         assert_eq!(render(u64::MAX)["id"], u64::MAX.to_string());
         assert_ne!(render(u64::MAX)["id"], render(u64::MAX - 1)["id"]);
+    }
+
+    #[test]
+    fn active_checks_reject_partial_ownership_evidence() {
+        struct Partial;
+        impl ListenerProbe for Partial {
+            fn report(&self) -> Result<troll_probe::ProbeReport, ProbeError> {
+                Err(ProbeError::new("fixture scan warning"))
+            }
+            fn discovery(&self) -> Result<(troll_probe::ProbeReport, Vec<Protocol>), ProbeError> {
+                panic!("ownership must not use partial discovery")
+            }
+        }
+        assert!(ownership_report(&Partial).is_err());
+    }
+
+    #[test]
+    fn failed_protocol_cannot_prove_silence_or_reclaimability() {
+        let observed = ListenersByPort::new(vec![], vec![], vec![], 1, &[Protocol::Udp]);
+        assert_eq!(observed.bind_status(8123, Protocol::Udp, &[]), "unknown");
+        assert!(observed.is_listening_proto(8123, Protocol::Udp).is_err());
+        assert_eq!(observed.bind_status(8123, Protocol::Tcp, &[]), "silent");
+        assert!(!observed.is_listening(8123).unwrap());
     }
 
     #[test]
@@ -1406,6 +1490,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             0,
+            &[],
         );
         let rows = observed.attach(8123, Protocol::Tcp, "127.0.0.1".parse().unwrap(), None);
         assert_eq!(rows.len(), 1);
@@ -1430,6 +1515,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             0,
+            &[],
         );
         assert!(
             observed

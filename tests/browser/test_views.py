@@ -1737,6 +1737,12 @@ class SearchTests(SyntheticPage):
             await expect(page.locator("#scan-warning")).to_contain_text("Listener scan incomplete")
             await expect(page.locator("#match-summary")).to_have_text("3 matched")
 
+            self.responses[DRIFT]["skipped_rows"] = 0
+            self.responses[DRIFT]["incomplete_protocols"] = ["tcp", "udp"]
+            await page.get_by_role("button", name="Refresh now").click()
+            await expect(page.locator("#scan-warning")).to_contain_text("TCP and UDP")
+            await expect(page.locator("#match-summary")).to_have_text("3 matched")
+
             # Stale: a failed read keeps the searched rows, outlined, with a Retry that recovers.
             failing = True
             await page.get_by_role("button", name="Refresh now").click()

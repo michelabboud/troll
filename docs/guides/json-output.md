@@ -10,6 +10,16 @@ TCP and UDP on the same numeric port are separate allocations.
 Stored lease timestamps use RFC 3339 in UTC and end in `Z`. An empty result
 set is an array with no elements. Help and version flags print plain text.
 
+## Incomplete macOS discovery
+
+Check `complete` before interpreting a list, drift report or either part of
+a snapshot. If lsof warns or fails, `complete` is false and the optional
+`incomplete_protocols` array names the affected protocols (`tcp`, `udp` or
+both). The malformed row count `skipped_rows` can still be zero. Observed
+listeners remain visible. Missing listeners on those protocols are unknown
+and excluded from silent drift. A check or explanation cannot report a
+port free on incomplete evidence. Use `troll doctor` for scan diagnostics.
+
 ## First-run setup
 
 ### `init`
@@ -455,7 +465,7 @@ Registered rows include a `tag`. Permanent rows include `link` when a
 local link can be built.
 
 `skipped_rows` counts TCP and UDP table rows that could not be fully parsed, before
-any filters are applied. `complete` is `true` when `skipped_rows` is zero.
+any filters are applied. `complete` is `true` when `skipped_rows` is zero and `incomplete_protocols` is absent.
 With `complete: false`, `unregistered` can omit listening sockets. Human
 output warns before printing the grouped sections.
 
@@ -502,8 +512,8 @@ permanent entries in the silent list. Leases remain visible under either filter.
 Filters never change whether a socket is considered claimed. Counts describe
 the filtered lists.
 
-`skipped_rows` counts TCP table rows that could not be fully parsed. `complete`
-is `true` when `skipped_rows` is zero. With `complete: false`, the listener
+`skipped_rows` counts TCP and UDP table rows that could not be fully parsed. `complete`
+is `true` when `skipped_rows` is zero and `incomplete_protocols` is absent. With `complete: false`, the listener
 buckets and their counts reflect only parsed listeners, so `claimed_silent`
 can include an entry whose bind is actually listening. Human output warns
 before printing the buckets.

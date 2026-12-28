@@ -10,8 +10,8 @@ use troll_core::{
     ZoneResult,
 };
 use troll_probe::{
-    Classification, ContainerInfo, Kind, Listener, OwnerDetails, ServiceCategory, ServiceInfo,
-    identify_service, inspect_owner_details,
+    Classification, ContainerInfo, Kind, LaunchdLabels, Listener, OwnerDetails, ServiceCategory,
+    ServiceInfo, identify_service, inspect_owner_details,
 };
 
 use crate::error::CliError;
@@ -196,6 +196,8 @@ pub struct ListOutput {
     pub schema: u32,
     pub complete: bool,
     pub skipped_rows: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub incomplete_protocols: Vec<Protocol>,
     pub services: Vec<PermanentRow>,
     pub apps: Vec<PermanentRow>,
     pub leases: Vec<LeaseRow>,
@@ -274,6 +276,8 @@ pub(crate) struct DriftOutput {
     pub schema: u32,
     pub complete: bool,
     pub skipped_rows: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub incomplete_protocols: Vec<Protocol>,
     pub listening_unclaimed: Vec<ListenerOutput>,
     pub claimed_silent: Vec<TaggedSilentEntry>,
     pub leases_expiring: Vec<TaggedLease>,
@@ -362,11 +366,11 @@ pub struct ListenerOutput {
 }
 
 impl ListenerOutput {
-    pub fn new(listener: Listener, classification: Classification) -> Self {
-        let details: Vec<OwnerDetails> =
+    pub fn new(listener: Listener, classification: Classification, labels: &LaunchdLabels) -> Self {
+        let mut details: Vec<OwnerDetails> =
             listener.owners.iter().map(inspect_owner_details).collect();
         let container_name = listener.container.as_ref().map(|c| c.name.as_str());
-        let service_info = ServiceInfoOutput::from_info(identify_service(
+        let mut info = identify_service(
             listener.port,
             &listener.owners,
             &details,
@@ -374,7 +378,9 @@ impl ListenerOutput {
             None,
             container_name,
             false,
-        ));
+        );
+        labels.enrich(&listener.owners, &mut details, &mut info);
+        let service_info = ServiceInfoOutput::from_info(info);
         let container = listener.container.map(ContainerOutput::from);
         let owners = listener
             .owners
@@ -491,7 +497,17 @@ pub fn write<T: Serialize>(
     Ok(())
 }
 
-pub fn write_listener_scan_warning(out: &mut dyn Write, skipped_rows: usize) -> io::Result<()> {
+pub fn write_listener_scan_warning(
+    out: &mut dyn Write,
+    skipped_rows: usize,
+    incomplete: &[Protocol],
+) -> io::Result<()> {
+    for protocol in incomplete {
+        writeln!(
+            out,
+            "Warning: incomplete {protocol} listener scan. Missing listeners are unknown."
+        )?;
+    }
     if skipped_rows != 0 {
         writeln!(
             out,

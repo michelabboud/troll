@@ -12,8 +12,8 @@ use troll_core::{ListenerCheck, ProbeError, ProcessCheck, Protocol};
 use crate::{
     ListenerProbe, ProbeReport,
     macos_parse::{
-        parse_boot_session_uuid, parse_lsof_output, parse_lsof_paths, parse_ps_start_time_token,
-        parse_sysctl_ephemeral_range, scan_lsof_listeners,
+        discover_lsof, parse_boot_session_uuid, parse_lsof_output, parse_lsof_paths,
+        parse_ps_start_time_token, parse_sysctl_ephemeral_range, scan_lsof_listeners,
     },
 };
 
@@ -82,15 +82,19 @@ impl MacosProbe {
         Ok(report.listeners.into_iter().map(|l| l.port).collect())
     }
 
-    fn scan_lsof(&self, protocol: Protocol) -> Result<ProbeReport, ProbeError> {
+    fn lsof(protocol: Protocol) -> std::io::Result<std::process::Output> {
         let args: &[&str] = match protocol {
             Protocol::Tcp => &["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcuftn"],
             Protocol::Udp => &["-nP", "-iUDP", "-F", "pcuftn"],
         };
-        let output = Command::new("lsof")
+        Command::new("lsof")
             .args(args)
             .stdin(Stdio::null())
             .output()
+    }
+
+    fn scan_lsof(&self, protocol: Protocol) -> Result<ProbeReport, ProbeError> {
+        let output = Self::lsof(protocol)
             .map_err(|err| ProbeError::new(format!("could not run lsof: {err}")))?;
 
         parse_lsof_output(
@@ -149,35 +153,48 @@ impl ListenerProbe for MacosProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError> {
         let mut report = scan_lsof_listeners(|protocol| self.scan_lsof(protocol))?;
 
-        // Enrich owners with cwd and exe paths in one batched `lsof` call.
-        let pids: Vec<String> = report
-            .listeners
-            .iter()
-            .flat_map(|l| l.owners.iter().map(|o| o.pid))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .map(|pid| pid.to_string())
-            .collect();
-        if !pids.is_empty() {
-            let pid_list = pids.join(",");
-            if let Ok(path_out) = Command::new("lsof")
-                .args(["-nP", "-a", "-p", &pid_list, "-d", "cwd,txt", "-F", "pfn"])
-                .stdin(Stdio::null())
-                .output()
-                && !path_out.stdout.is_empty()
-            {
-                let paths = parse_lsof_paths(&String::from_utf8_lossy(&path_out.stdout));
-                for listener in &mut report.listeners {
-                    for owner in &mut listener.owners {
-                        if let Some((cwd, exe)) = paths.get(&owner.pid) {
-                            owner.cwd = cwd.clone();
-                            owner.exe = exe.clone();
-                        }
+        enrich(&mut report);
+        Ok(report)
+    }
+
+    fn discovery(&self) -> Result<(ProbeReport, Vec<Protocol>), ProbeError> {
+        let (mut report, failed) = discover_lsof(|protocol| {
+            let out = Self::lsof(protocol)?;
+            Ok((out.status.code(), out.stdout, out.stderr))
+        });
+        enrich(&mut report);
+        Ok((report, failed))
+    }
+}
+
+fn enrich(report: &mut ProbeReport) {
+    // Enrich owners with cwd and exe paths in one batched `lsof` call.
+    let pids: Vec<String> = report
+        .listeners
+        .iter()
+        .flat_map(|l| l.owners.iter().map(|o| o.pid))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(|pid| pid.to_string())
+        .collect();
+    if !pids.is_empty() {
+        let pid_list = pids.join(",");
+        if let Ok(path_out) = Command::new("lsof")
+            .args(["-nP", "-a", "-p", &pid_list, "-d", "cwd,txt", "-F", "pfn"])
+            .stdin(Stdio::null())
+            .output()
+            && !path_out.stdout.is_empty()
+        {
+            let paths = parse_lsof_paths(&String::from_utf8_lossy(&path_out.stdout));
+            for listener in &mut report.listeners {
+                for owner in &mut listener.owners {
+                    if let Some((cwd, exe)) = paths.get(&owner.pid) {
+                        owner.cwd = cwd.clone();
+                        owner.exe = exe.clone();
                     }
                 }
             }
         }
-        Ok(report)
     }
 }
 
