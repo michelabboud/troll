@@ -1,13 +1,17 @@
 # HANDOFF.md
 
-0.9.0 released on 2026-12-29. See [release evidence](PROGRESS.md).
+0.9.1 released on 2026-12-29. See [release evidence](PROGRESS.md).
 
 Previous handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
 Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Current release.** [0.9.0](https://github.com/michelabboud/troll/releases/tag/v0.9.0) shipped from `011376a`. See the [release review](docs/reviews/2026-12-29-release-0.9.md)
+- **Current release.** [0.9.1](https://github.com/michelabboud/troll/releases/tag/v0.9.1) shipped from `0b92616`. See the [release review](docs/reviews/2026-12-29-release-0.9.1.md)
+  and [console guide](docs/guides/console.md). Scan results lead to the
+  unclaimed list. Process identification still depends on OS visibility.
+
+- **Previous release.** [0.9.0](https://github.com/michelabboud/troll/releases/tag/v0.9.0) shipped from `011376a`. See the [release review](docs/reviews/2026-12-29-release-0.9.md)
   and [standalone skill guide](docs/guides/skills.md). Existing plugin
   registrations and registry schema 3 remain usable. Preserve allocation
   receipts with the registry. See [request IDs](docs/guides/json-output.md).

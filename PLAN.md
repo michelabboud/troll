@@ -2,7 +2,7 @@
 
 ## [Troll 0.9.1 · discovery and recovery](docs/plans/2026-12-29-troll-0.9.1.md)
 
-Approved 2026-12-29.
+Completed 2026-12-29. See [0.9.1](https://github.com/michelabboud/troll/releases/tag/v0.9.1) and the [release review](docs/reviews/2026-12-29-release-0.9.1.md).
 
 ## [Troll 0.9.0 · integrations and reliable writes](docs/plans/2026-12-29-troll-0.9.md)
 
