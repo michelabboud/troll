@@ -52,6 +52,9 @@ either operation on a current skill leaves it untouched.
 
 For an edited, unrecognized or newer file, inspect the reported path and
 preserve your changes before moving the file aside and running install.
+Each successful upgrade keeps the previous file beside the skill as
+`.troll-<nonce>` on Linux and macOS or `.troll-<nonce>.previous` on Windows.
+This preserves late saves through already open file handles.
 Avoid concurrent edits. If a concurrent change interrupts publication,
 inspect the reported directory, including hidden `.troll-*` files, before
 retrying. On Windows a displaced copy may need to be restored from a

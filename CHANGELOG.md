@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3 — 2026-12-29
+
+Keep the displaced skill file after an upgrade so late editor saves remain
+recoverable.
+
 ## 0.8.2 — 2026-12-29
 
 Install or upgrade standalone Codex and Claude Code skills with automatic

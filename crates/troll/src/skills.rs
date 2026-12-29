@@ -275,9 +275,7 @@ fn read_file(file: fs::File) -> io::Result<String> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod destination {
     use super::*;
-    use rustix::fs::{
-        AtFlags, Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with, unlinkat,
-    };
+    use rustix::fs::{Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with};
     use std::os::unix::fs::MetadataExt;
 
     pub(super) struct Folder(fs::File);
@@ -340,13 +338,13 @@ mod destination {
                 RenameFlags::NOREPLACE
             };
             renameat_with(&self.0, stage, &self.0, FILE, flags)?;
-            if previous.is_some() {
-                if !matches!(self.read(stage), Ok(text) if text.as_deref() == previous) {
-                    return Err(io::Error::other(format!(
-                        "skill changed during upgrade, displaced file retained at {stage}"
-                    )));
-                }
-                unlinkat(&self.0, stage, AtFlags::empty())?;
+            // Keep the displaced inode under the stage name for late editor writes.
+            if previous.is_some()
+                && !matches!(self.read(stage), Ok(text) if text.as_deref() == previous)
+            {
+                return Err(io::Error::other(format!(
+                    "skill changed during upgrade, displaced file retained at {stage}"
+                )));
             }
             Ok(())
         }
@@ -464,9 +462,7 @@ mod destination {
                 });
             }
             fs::remove_file(staged)?;
-            if previous.is_some() {
-                fs::remove_file(self.path.join(backup))?;
-            }
+            // Keep the backup even after success for late editor writes.
             Ok(())
         }
     }
@@ -476,6 +472,27 @@ mod destination {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    #[test]
+    fn late_editor_write_survives_skill_upgrade() {
+        let home = TempDir::new();
+        let root = home.path().canonicalize().unwrap();
+        let path = root.join(FILE);
+        let old = managed("codex", "0.0.1", "previous content");
+        fs::write(&path, &old).unwrap();
+        let mut editor = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        manage(&root, Action::Upgrade, "codex", "current content").unwrap();
+        editor.write_all(b"late change").unwrap();
+        drop(editor);
+        assert!(fs::read_dir(&root).unwrap().flatten().any(|entry| {
+            entry.path() != path
+                && fs::read_to_string(entry.path()).unwrap() == format!("{old}late change")
+        }));
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            managed("codex", VERSION, "current content")
+        );
+    }
 
     #[test]
     fn only_upgrade_older_intact_host_specific_skills() {
