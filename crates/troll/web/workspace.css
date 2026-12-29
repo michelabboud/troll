@@ -111,6 +111,17 @@
     color: var(--mint);
     background: color-mix(in srgb, var(--mint) 13%, transparent);
   }
+  & nav a[aria-current="page"] {
+    color: var(--ink);
+    box-shadow: inset 3px 0 var(--mint);
+    font-weight: 700;
+  }
+  & .discovery a {
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    padding: 8px 4px;
+  }
   & .desk {
     margin-left: var(--rail);
   }

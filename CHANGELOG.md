@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.1 — 2026-12-29
+
+The dashboard shows unclaimed listeners alongside applications, even on
+an empty registry. Review detected details when claiming a port and choose
+an editable name for supported services. On phones, competing edits show
+saved and draft names together. Reactivation keeps replacement ports and
+recheck actions visible. The selected navigation item has stronger contrast.
+No registry migration is needed to upgrade.
+
 ## 0.9.0 — 2026-12-29
 
 Run `troll skills status`, `troll skills install` and `troll skills upgrade`

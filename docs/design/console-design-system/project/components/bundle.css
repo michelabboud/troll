@@ -567,6 +567,8 @@ dialog::backdrop { background: rgb(12 19 34 / 55%); }
 #action-result:empty { display: block; margin: 0; padding: 0; border: 0; }
 .previous-scope { margin-block-start: .6rem; color: var(--muted); }
 .previous-scope summary { color: var(--accent); }
+#dialog-error-box, #dialog-current { scroll-margin-block-start: 1rem; }
+#dialog-current .pairs { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 #dialog-current p { white-space: pre-line; }
 
 .history-note { margin-block-end: .75rem; }

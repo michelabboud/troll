@@ -76,6 +76,13 @@ function renderFields(session) {
 function updateDialogControls() {
   if (!active) return;
   const { spec, scopeChanged, scope, pending, candidate, recover } = active;
+  // Put the decision next to the comparison, before the long editable form.
+  const choices = byId("dialog-choices");
+  if (candidate && !choices.hasChildNodes()) choices.append(dialogUseCurrent, dialogReview);
+  if (!candidate && choices.hasChildNodes()) dialogSubmit.before(dialogUseCurrent, dialogReview);
+  choices.hidden = !candidate;
+  const draft = byId("dialog-draft-name");
+  if (draft) draft.textContent = form.elements.namedItem("service").value || "—";
   const typed = spec.typed && form.elements.namedItem("confirm_name")?.value;
   const awaitingReview = scopeChanged || candidate !== undefined;
   dialogCancel.disabled = pending;
@@ -199,6 +206,13 @@ function formValues(formNode) {
   return Object.fromEntries(new FormData(formNode));
 }
 
+function focusComparison() {
+  const comparison = byId("dialog-current");
+  comparison.focus({ preventScroll: true });
+  const error = byId("dialog-error-box");
+  (error.hidden ? comparison : error).scrollIntoView({ block: "start" });
+}
+
 function dismissOrReviewFocus() {
   const target = [dialogRecover, dialogReview, byId("dialog-reload"), dialogSubmit]
     .find(node => !node.hidden && !node.disabled && !node.closest("[hidden]"));
@@ -259,7 +273,8 @@ async function submitAction(event) {
   } finally {
     if (active === session) {
       setPending(session, false);
-      if (!dialog.contains(document.activeElement)) {
+      if (session.candidate) focusComparison();
+      else if (!dialog.contains(document.activeElement)) {
         if (fields.contains(focusBeforeSubmit)) focusBeforeSubmit.focus({ preventScroll: true });
         else dismissOrReviewFocus();
       }
@@ -285,6 +300,9 @@ async function readForAction(session) {
 async function recoverFromRefusal(session, error) {
   const { spec } = session;
   if (spec.reload && (error.status === 412 || error.status === 404)) {
+    if (error.status === 412 && form.elements.namedItem("service")) {
+      showDialogError("This claim changed while you were editing. Your draft is still here.");
+    }
     await reloadPatchTarget(session, true);
     return;
   }
@@ -344,8 +362,13 @@ async function reloadPatchTarget(session, mustReview) {
     if (mustReview || current.tag !== session.tag) {
       session.candidate = current;
       const changes = spec.changesBetween?.(session.base, current);
-      if (changes?.length) showCurrent(changes, "Changes since last review");
-      else showCurrent(spec.currentValues(current));
+      const details = changes?.length ? changes : spec.currentValues(current);
+      if (form.elements.namedItem("service")) {
+        const draft = isolatedText("");
+        draft.id = "dialog-draft-name";
+        details.unshift(["Saved service", current.service], ["Your draft", [draft]]);
+      }
+      showCurrent(details, changes?.length ? "Changes since last review" : "Current values");
       showDialogStatus("Compare these values with your draft, then review the draft on the current version to resume.");
     } else {
       session.candidate = undefined;
@@ -368,6 +391,7 @@ function acceptCurrentVersion(session, discardDraft) {
     session.spec.resetDraft?.(current);
   }
   if (session.spec.scope) acceptScope(session);
+  showDialogError("");
   showDialogStatus("Current version reviewed. Save to submit the draft.");
   showCurrent(null);
 }
@@ -389,7 +413,8 @@ async function reviewScope() {
     showDialogStatus("Updated details reviewed. Confirm to submit.");
   }
   updateDialogControls();
-  dismissOrReviewFocus();
+  if (session.spec.reload && !dialogSubmit.disabled) dialogSubmit.focus();
+  else dismissOrReviewFocus();
 }
 
 function acceptScope(session) {
@@ -409,7 +434,8 @@ async function retryRead() {
     await recover();
   } finally {
     setPending(session, false);
-    dismissOrReviewFocus();
+    if (session.candidate) focusComparison();
+    else dismissOrReviewFocus();
   }
 }
 
@@ -747,6 +773,53 @@ function creationRead(rows, describe) {
   return rows.length ? element("p", summaryLines(rows.map(describe))) : "No matching entry is currently registered.";
 }
 
+function listenerDescription(listener) {
+  if (!listener) return "";
+  const owners = listener.owners ?? [];
+  const info = listener.service_info;
+  const names = [...new Set(owners.map(owner => owner.name).filter(Boolean))];
+  const summary = [
+    `Detected on ${rowProtocol(listener).toUpperCase()} ${listener.port} · `,
+    isolatedText(listener.bind), " · ", isolatedText(names.join(", ") || "Unknown process"),
+  ];
+  if (info?.name) {
+    summary.push(info.detected_by === "well-known-port" ? " · Port hint: " : " · ", isolatedText(info.name));
+  }
+  return summary;
+}
+
+function listenerClaimFields(listener, defaults) {
+  const controls = claimForm({
+    port: listener?.port ?? defaults.port, protocol: listener?.protocol ?? defaults.protocol,
+    bind: listener?.bind, container: listener?.container?.name,
+  }, false);
+  const info = listener?.service_info;
+  // A shared socket, generic runtime or port number cannot identify the app.
+  const specific = info?.detected_by === "launchd" || (info?.detected_by === "process" &&
+    ["database", "cache", "broker", "proxy", "webui"].includes(info.category));
+  if (listener?.owners?.length === 1 && specific && info.name?.trim() &&
+      [...info.name].length <= 120 && !/[\p{Cc}\p{Cf}]/u.test(info.name)) {
+    const grid = controls[0];
+    const service = grid.querySelector('[name="service"]');
+    const use = button("Use detected name", () => {
+      service.value = info.name;
+      service.dispatchEvent(new Event("input", { bubbles: true }));
+      service.focus();
+    });
+    const update = () => {
+      use.disabled = Boolean(service.value) ||
+        grid.querySelector('[name="port"]').value !== String(listener.port) ||
+        grid.querySelector('[name="protocol"]').value !== rowProtocol(listener) ||
+        grid.querySelector('[name="bind"]').value !== listener.bind;
+    };
+    grid.addEventListener("input", update);
+    grid.addEventListener("change", update);
+    service.parentElement.append(use);
+    update();
+  }
+  return controls;
+}
+
 function openClaimCreate(opener, listener, defaults = {}) {
   if (listener?.kind === "system") throw new Error("System listeners are read-only.");
   if (listener && !snapshot.ports.unregistered.some(row =>
@@ -755,7 +828,8 @@ function openClaimCreate(opener, listener, defaults = {}) {
   }
   openAction(opener, {
     title: "Claim port", submit: "Claim port",
-    renderFields: () => claimForm({ port: listener?.port ?? defaults.port, protocol: listener?.protocol ?? defaults.protocol, bind: listener?.bind, container: listener?.container?.name }, false),
+    description: listenerDescription(listener),
+    renderFields: () => listenerClaimFields(listener, defaults),
     request: values => ({ path: endpoint("claims"), method: "POST", body: claimBody(values) }),
     result: row => claimResult(row, "Claim registered."),
     observed: values => creationRead(snapshot.permanent.filter(row => row.port === Number(values.port) && rowProtocol(row) === (values.protocol || "tcp")), claimSummary),

@@ -645,6 +645,24 @@
       void inspect();
     } else port.focus();
   }
+  function replacementNotice(app, entries) {
+    const changes = entries.filter((e) => e.port !== e.old_port);
+    return [
+      isolatedText(app),
+      " · Reservations changed. Troll did not move any running processes. Update your app settings, then check the ports again.",
+      ...changes.map((entry) => {
+        const protocol = rowProtocol(entry);
+        return line(
+          element("strong", entry.component || entry.kind),
+          element("code", protocol.toUpperCase() + " " + entry.old_port + " → " + entry.port),
+          muted("At preview: " + entry.reason),
+          btn("Recheck original port", () => checkPort({ port: entry.old_port, protocol })),
+          btn("Check new port", () => checkPort({ port: entry.port, protocol })),
+        );
+      }),
+    ];
+  }
+
   async function parking(app, verb, item) {
     const row = item?.row;
     const target = { app, scope: section === "claims" ? "claims" : "all" };
@@ -701,7 +719,11 @@
           try {
             await api("parking/" + verb, body);
             sheet.close();
-            showActionResult(app + " updated.");
+            showActionResult(
+              verb === "reactivate" && plan.changed
+                ? replacementNotice(app, plan.entries)
+                : app + " updated.",
+            );
             await refresh({ fresh: true });
           } catch (e) {
             error.textContent = e.message + " Close and preview again.";
@@ -1191,6 +1213,27 @@
     }
     return [...groups].sort(([a], [b]) => a.localeCompare(b));
   }
+  function listenerSummary() {
+    const { ports, drift } = snapshot;
+    const system = ports.unregistered.filter((r) => r.kind === "system").length;
+    const count = ports.unregistered.length - system;
+    const partial = !ports.complete || !drift.complete;
+    const label = (n, kind) => n + " " + kind + (n === 1 ? " listener" : " listeners");
+    return { partial, count, system, unclaimed: label(count, "unclaimed"), readOnly: label(system, "system") };
+  }
+
+  function discovery() {
+    const { partial, count, system, unclaimed, readOnly } = listenerSummary();
+    const panel = line(
+      ...(partial ? [muted("Partial scan · visible results only")] : []),
+      element("strong", unclaimed),
+    );
+    panel.classList.add("panel", "discovery");
+    if (count) panel.append(link("Review unclaimed", "#/unclaimed"));
+    if (system) panel.append(link(readOnly, "#/system"), muted("Read only"));
+    return panel;
+  }
+
   function applications() {
     if (section === "claims") return claimsPage(applicationRows(true));
     const rows = applicationRows(false);
@@ -1277,6 +1320,7 @@
         summary,
         action("+ Add app", openAppAllocation, undefined, "primary"),
       ),
+      discovery(),
       actions,
       tabs,
     );
@@ -1309,12 +1353,13 @@
     if (snapshot && ["apps", "web"].includes(section)) {
       const scan = btn([ico(7), "Scan local ports"], async () => {
         scan.disabled = true;
-        if (await refresh({ fresh: true }))
+        if (await refresh({ fresh: true })) {
+          const { partial, unclaimed, readOnly } = listenerSummary();
           showActionResult(
-            "Local listener scan updated at " +
-              byId("last-refresh").textContent +
-              ".",
+            (partial ? "Partial scan" : "Scan") + " at " +
+              byId("last-refresh").textContent + " · " + unclaimed + " · " + readOnly,
           );
+        }
         scan.disabled = false;
       });
       if (section === "web") scan.className = "primary";
@@ -1521,6 +1566,7 @@
         "Review web paths and open local interfaces. Group actions include all ports of the app.",
       ),
     );
+    page.append(discovery());
     const apps = applicationRows(false);
     // A parked, previously detected interface can lose its listener and URL.
     // Retain the group for reactivation without assigning a URL to saved ports.

@@ -870,6 +870,45 @@ class LivePollingTests(ConsoleTestCase):
         row, = check["permanent"]
         return row
 
+    async def test_phone_conflict_shows_saved_and_draft_names_before_review(self):
+        for width, height in [(320, 700), (390, 844)]:
+            with self.subTest(width=width):
+                async with self.console_page() as page:
+                    await page.set_viewport_size({"width": width, "height": height})
+                    await self.load_console(page)
+                    await page.get_by_role("button", name=f"Edit {CLAIM_PROJECT} on port {CLAIM_PORT}").click()
+                    dialog = page.get_by_role("dialog")
+                    draft = dialog.locator('[name="service"]')
+                    await draft.fill("Orders draft")
+                    saved = f"Orders live {width}"
+                    self.troll.cli("edit", str(CLAIM_PORT), "--service", saved)
+                    if width == 390:
+                        await page.route(f"**{PORTS}/{CLAIM_PORT}*", lambda route: fail_read(route), times=1)
+                    save = dialog.get_by_role("button", name="Save claim", exact=True)
+                    await save.click()
+                    if width == 390:
+                        await dialog.get_by_role("button", name="Retry read").click()
+
+                    current = dialog.locator("#dialog-current")
+                    await expect(current).to_be_focused()
+                    await expect(current).to_contain_text(saved)
+                    await expect(current).to_contain_text("Orders draft")
+                    await expect(dialog.locator("#dialog-error")).to_contain_text("changed while you were editing")
+                    await expect(save).to_be_disabled()
+                    use_saved = dialog.get_by_role("button", name="Use current values")
+                    review = dialog.get_by_role("button", name="Review draft on current version")
+                    for target in (dialog.locator("#dialog-error"), current, use_saved, review):
+                        await expect(target).to_be_in_viewport(ratio=0.99)
+                    await page.keyboard.press("Tab")
+                    await expect(use_saved).to_be_focused()
+                    await page.keyboard.press("Tab")
+                    await expect(review).to_be_focused()
+                    await draft.fill("Revised draft")
+                    await expect(current).to_contain_text("Revised draft")
+                    await page.keyboard.press("Escape")
+                    await expect(dialog).to_be_hidden()
+                    self.assertEqual(self.seeded()["service"], saved)
+
     async def test_an_open_edit_keeps_its_draft_over_two_polls_and_reviews_a_concurrent_edit(self):
         original = self.seeded()
         draft = "Draft service text"

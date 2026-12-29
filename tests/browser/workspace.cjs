@@ -446,6 +446,7 @@ async function test() {
     const url = "http://" + JSON.parse(line.toString().split("\n")[0]).addr;
     server.stderr.resume();
     browser = await chromium.launch();
+    await require("./navigation-contrast.cjs")(browser, url);
     await detectedLinksAndReflow(browser, url);
     console.log("Passed 12 layout cases and detected link checks");
     await consoleMilestone(browser, url);
@@ -474,8 +475,10 @@ async function test() {
     });
     const listeners = [
       demoListener("127.0.0.1", "resolver", "system"),
-      demoListener("127.0.0.1", "first", "ours"),
-      demoListener("127.0.0.2", "second", "ours"),
+      { ...demoListener("127.0.0.1", "first", "ours"),
+        service_info: {name: "Node.js", category: "api", detected_by: "process"} },
+      { ...demoListener("127.0.0.2", "second", "ours"),
+        service_info: {name: "PostgreSQL", category: "database", detected_by: "process"} },
     ];
     await page.route("**/api/v1/snapshot", async (route) => {
       const response = await route.fetch(),
@@ -498,6 +501,33 @@ async function test() {
       );
     }
     await page.goto(url);
+    await atlas.waitFor();
+    const discovery = workspace.locator(".discovery");
+    await discovery.getByText("2 unclaimed listeners", { exact: true }).waitFor();
+    await discovery.getByText("1 system listener", { exact: true }).waitFor();
+    await click("Scan local ports");
+    await workspace.locator("#action-result").getByText(/2 unclaimed listeners/).waitFor();
+    await discovery.getByRole("link", { name: "Review unclaimed" }).click();
+    await workspace.locator(".listener-panel").first().waitFor();
+    assert.equal(await workspace.locator(".listener-panel").count(), 2);
+    for (const [owner, name, suggested] of [["first", "Node.js", false], ["second", "PostgreSQL", true]]) {
+      await workspace.locator(".listener-panel").filter({ hasText: owner }).getByText("Claim").click();
+      const description = await page.locator("#dialog-description").innerText();
+      assert.ok(description.includes(owner) && description.includes(name) && description.includes("31055"));
+      assert.equal(await page.locator("#field-project").inputValue(), "");
+      const service = page.locator("#field-service");
+      assert.equal(await service.inputValue(), "");
+      const use = page.getByRole("button", { name: "Use detected name" });
+      assert.equal(await use.count(), Number(suggested));
+      if (suggested) {
+        await use.click();
+        assert.equal(await service.inputValue(), name);
+        await service.fill("My database");
+        assert.equal(await use.isDisabled(), true);
+      }
+      await page.keyboard.press("Escape");
+    }
+    await click("Applications");
     await atlas.waitFor();
     assert.equal(await atlas.locator(".chip").count(), 4);
     await click("List");
@@ -569,6 +599,13 @@ async function test() {
     await app("sample").getByText("Reactivate", { exact: true }).click();
     await page.locator("#sheet .primary").click();
     await page.locator("#sheet").waitFor({ state: "hidden" });
+    const notice = workspace.locator("#action-result");
+    await notice.getByText("Recheck original port").waitFor();
+    assert.ok((await notice.innerText()).includes(String(web.address().port)));
+    assert.match(await notice.innerText(), /TCP [0-9]+ → [0-9]+/);
+    await notice.getByText("Recheck original port").click();
+    await page.locator("#sheet").getByText(/In use/).first().waitFor();
+    await click("Close");
     assert.equal(await atlas.locator(".web-row").count(), 4);
     await atlas.locator('a[href="http://127.0.0.1:31234/admin"]').waitFor();
     await atlas.getByRole("button", { name: "Collapse atlas" }).click();

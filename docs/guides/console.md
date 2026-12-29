@@ -9,6 +9,22 @@ to allocate a set of ports together, **Claim port** for a specific permanent
 reservation, or **Lease port** for a temporary allocation. The layout and
 theme are local display preferences. Auto follows the operating system.
 
+**Scan local ports** updates the listener counts on Applications and Web
+interfaces. **Review unclaimed** opens the detected sockets, including
+listeners that have no project yet. A partial count covers visible results
+only. System listeners appear separately and are read-only.
+
+Choose **Claim** on a listener to check its original address, process and
+service label. **Use detected name** fills the description for a specific
+supported process or launchd label. Generic runtimes and port hints still
+need your own description. Enter the project and review the role before
+submitting. Choose **Service** for a shared service. Find the result under
+**Claims & services**.
+
+If another editor saves first, compare **Saved service** with **Your draft**.
+Use the saved values or review the draft against the current revision.
+Save again to apply your changes.
+
 Use **Needs attention** to review expiring leases, conflicts and unclaimed
 listeners. **Open UIs** lets you choose an interface when an app has several.
 In **Claims & services**, filters keep other components marked **Context**.
@@ -26,7 +42,9 @@ read installation guidance without changing the current host.
 
 **Park all** frees the reservations but keeps the component settings.
 **Reactivate** proposes original ports first. Review replacements and update
-affected application configuration yourself. **Release all** removes both
+affected application configuration yourself. When a reservation moves,
+the confirmation lists each old and new port. Recheck the original and
+new port to verify where the process listens. Troll leaves processes alone. **Release all** removes both
 active and parked entries after you type the project name. **Claims & services**
 limits these actions to permanent claims. None stops a running process.
 The first park upgrades the registry to schema 4. Upgrade all clients that

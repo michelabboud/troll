@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Console | [Discovery and recovery](docs/plans/2026-12-29-troll-0.9.1.md) | Scan results, claim context, concurrent edits, replacement checks and navigation contrast | `checkpoint/0.9.1` |
 | Distribution | [0.9.0](https://github.com/michelabboud/troll/releases/tag/v0.9.0) at `011376a` | [Batch review](docs/reviews/2026-12-29-integrations.md), [release review](docs/reviews/2026-12-29-release-0.9.md), [native and browser CI](https://github.com/michelabboud/troll/actions/runs/52421671479), [distribution](https://github.com/michelabboud/troll/actions/runs/52422418730), five archives, three crates and installer pins verified | `v0.9.0` |
 | Review fixes | Preserve skill edits | Keep late saves through an open file handle | `checkpoint/0.8.3` |
 | Integrations | [Skills and reliable writes](docs/plans/2026-12-29-troll-0.9.md) | Standalone skills, configuration races, service identity, allocation recovery and large sweeps | `checkpoint/0.8.2` |
