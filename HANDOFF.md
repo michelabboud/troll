@@ -1,13 +1,18 @@
 # HANDOFF.md
 
-0.8.1 released on 2026-12-29. See [release evidence](PROGRESS.md).
+0.9.0 released on 2026-12-29. See [release evidence](PROGRESS.md).
 
 Previous handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
 Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Current release.** [v0.8.1](https://github.com/michelabboud/troll/releases/tag/v0.8.1) shipped from `c36e65c`.
+- **Current release.** [0.9.0](https://github.com/michelabboud/troll/releases/tag/v0.9.0) shipped from `011376a`. See the [release review](docs/reviews/2026-12-29-release-0.9.md)
+  and [standalone skill guide](docs/guides/skills.md). Existing plugin
+  registrations and registry schema 3 remain usable. Preserve allocation
+  receipts with the registry. See [request IDs](docs/guides/json-output.md).
+
+- **Previous release.** [v0.8.1](https://github.com/michelabboud/troll/releases/tag/v0.8.1) shipped from `c36e65c`.
   The [release review](docs/reviews/2026-12-29-release-0.8.1.md) covers macOS discovery and its limits.
 
 - **Previous release.** [v0.8.0](https://github.com/michelabboud/troll/releases/tag/v0.8.0) shipped from `26e259e`.

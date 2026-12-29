@@ -152,3 +152,16 @@ the lock boundaries (23, 49, 50, 96). Next, address large sweep requests
 (61) and verify service identity across installation and runtime changes
 (44–46). The other items remain candidates for focused reproduction or
 documentation work. Keep historical handoffs and source snapshots intact.
+
+
+## December 29 follow-up
+
+The [0.9 release](docs/plans/2026-12-29-troll-0.9.md) addresses editor
+saves and init diagnostics (39, 62), Linux unit identity and configured
+registry aliases (44, 45), large sweep confirmations (61) and duplicate
+allocation after a lost response (24, 59). For CLI and MCP callers,
+recovery requires providing the same request ID before the first write
+and on retry. Keep the receipt. The browser retains the ID within the open
+form. MCP cancellation can still race a commit (31). Check the registry
+before retrying other writes. Automatic cleanup after a durability warning
+in `troll with` (20) remains separate.

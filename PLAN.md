@@ -2,7 +2,7 @@
 
 ## [Troll 0.9.0 · integrations and reliable writes](docs/plans/2026-12-29-troll-0.9.md)
 
-Approved 2026-12-29. In progress.
+Completed 2026-12-29. See [0.9.0](https://github.com/michelabboud/troll/releases/tag/v0.9.0) and the [release review](docs/reviews/2026-12-29-release-0.9.md).
 
 ## 0.8.1 macOS discovery fix
 
