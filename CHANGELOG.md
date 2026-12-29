@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0 — 2026-12-29
+
+Run `troll skills status`, `troll skills install` and `troll skills upgrade`
+for standalone Codex and Claude Code skills. Use `--host` to choose a client.
+Troll leaves plugin and MCP registrations unchanged.
+
+Configuration saves and skill upgrades retain displaced files. Service
+startup checks systemd identity and pins the registry path. Supply a unique
+`--request-id` to recover a lease or stack after a lost reply. The console
+does this automatically within the same form and can now confirm large
+sweeps without raising the HTTP limit. Registry schema 3 is unchanged.
+This release includes the 0.8.1 macOS discovery fixes.
+
 ## 0.8.3 — 2026-12-29
 
 Keep the displaced skill file after an upgrade so late editor saves remain
