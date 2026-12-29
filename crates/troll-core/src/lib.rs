@@ -13,6 +13,7 @@ mod model;
 mod ops;
 mod parking;
 mod probe;
+mod recovery;
 mod store;
 mod sweep;
 mod validate;
@@ -39,8 +40,9 @@ pub use history::{
 pub use lease::{
     DEFAULT_APP_RANGE, DEFAULT_LEASE_DURATION, DEFAULT_LEASE_MAX, DEFAULT_LEASE_RANGE, LeaseGroup,
     LeaseGroupRequest, LeaseRequest, LeaseState, Policy, PolicyError, lease, lease_group,
-    lease_state, release_group, release_group_with_tag, renew, renew_group, renew_group_with_tag,
-    renew_proto, renew_proto_with_tag,
+    lease_group_with_request_id, lease_state, lease_with_request_id, release_group,
+    release_group_with_tag, renew, renew_group, renew_group_with_tag, renew_proto,
+    renew_proto_with_tag,
 };
 pub use model::{
     DEFAULT_BIND, Lease, MAX_SCHEMA_VERSION, Permanent, Protocol, Registry, Role,
@@ -52,7 +54,7 @@ pub use ops::{
 };
 pub use probe::{Clock, ListenerCheck, ProbeError, ProcessCheck, SystemClock};
 pub use store::{DEFAULT_LOCK_TIMEOUT, Store};
-pub use sweep::{SweepReport, list_leases, sweep};
+pub use sweep::{SweepReport, list_leases, sweep, sweep_reviewed};
 pub use validate::{Entry, TextField, Tier, ValidationError, binds_overlap, validate};
 pub use zone::{
     ZoneChanges, ZoneConflict, ZoneResult, add_zone, edit_zone, edit_zone_if_match, remove_zone,

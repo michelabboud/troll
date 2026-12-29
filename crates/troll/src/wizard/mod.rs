@@ -17,8 +17,8 @@ use std::{
 
 use serde::Serialize;
 use troll_core::{
-    ClaimRequest, Config, ConfigError, Permanent, ProbeError, Registry, Role, SystemClock,
-    UpdateError, Zone, ZoneResult,
+    ClaimRequest, Config, ConfigError, Permanent, ProbeError, Registry, Role, StoreError,
+    SystemClock, UpdateError, Zone, ZoneResult,
 };
 use troll_probe::{ListenerProbe, SystemProbe};
 
@@ -57,6 +57,10 @@ pub(crate) fn run(yes: bool, service: bool, json: bool, color: Color) -> Result<
         read_range: &platform::setup_ephemeral_range,
         yes,
         service,
+        #[cfg(test)]
+        after_config_check: &|| {},
+        #[cfg(test)]
+        fail_registry_sync: false,
     };
     let result = if yes {
         init.run(&mut Defaults, &mut SystemctlProcess)?
@@ -81,6 +85,10 @@ struct Init<'a> {
     read_range: &'a dyn Fn() -> Result<EphemeralRange, ProbeError>,
     yes: bool,
     service: bool,
+    #[cfg(test)]
+    after_config_check: &'a dyn Fn(),
+    #[cfg(test)]
+    fail_registry_sync: bool,
 }
 
 impl Init<'_> {
@@ -465,52 +473,91 @@ impl Init<'_> {
             return Ok(());
         }
         config::check_unchanged(path, previous)?;
+        if updated.is_some()
+            && previous.is_some()
+            && !path
+                .symlink_metadata()
+                .map_err(|error| CliError::ReadConfig(path.to_owned(), error))?
+                .is_file()
+        {
+            return Err(CliError::InvalidInit(format!(
+                "cannot replace {path:?} through a symbolic link. Edit the target directly"
+            )));
+        }
 
         let ephemeral = self.ephemeral_range()?;
         ports::validate_range(&config.policy, ephemeral.as_ref())?;
         let home = &config.registry_home;
         fs::create_dir_all(home).map_err(|error| CliError::RegistryHome(home.clone(), error))?;
-        let (claim, zone) = platform::open_store(home)
-            .update(|registry| -> Result<_, CliError> {
-                let zone = self.stage_well_known_zone(registry, changes.zone)?;
-                let ports = self.service_ports(config, registry, ephemeral.as_ref())?;
-                let port = changes.port;
-                let claim = match ports.check(port)? {
-                    AvailablePort::Claimed { entry, running } => ClaimResult {
-                        status: "reused",
-                        entry: entry.clone(),
-                        running,
-                    },
-                    AvailablePort::Free => ClaimResult {
-                        status: "created",
-                        entry: registry
-                            .insert_claim(&SystemClock, service_claim_request(port))
-                            .map_err(CliError::Operation)?,
-                        running: false,
-                    },
-                };
-                // An editor can save while init is waiting for the registry
-                // lock. A closure error discards the staged claim and zone.
-                config::check_unchanged(path, previous)?;
-                Ok((claim, zone))
-            })
-            .map_err(|error| match error {
-                UpdateError::Store(error) => CliError::from(error),
-                UpdateError::Operation(error) => error,
-            })?;
+        // Store::update drops its return value on a final sync error. Keep
+        // these details outside the closure, using them only after commit.
+        let mut staged = None;
+        let update = platform::open_store(home).update(|registry| -> Result<_, CliError> {
+            let zone = self.stage_well_known_zone(registry, changes.zone)?;
+            let ports = self.service_ports(config, registry, ephemeral.as_ref())?;
+            let port = changes.port;
+            let claim = match ports.check(port)? {
+                AvailablePort::Claimed { entry, running } => ClaimResult {
+                    status: "reused",
+                    entry: entry.clone(),
+                    running,
+                },
+                AvailablePort::Free => ClaimResult {
+                    status: "created",
+                    entry: registry
+                        .insert_claim(&SystemClock, service_claim_request(port))
+                        .map_err(CliError::Operation)?,
+                    running: false,
+                },
+            };
+            // An editor can save while init is waiting for the registry
+            // lock. A closure error discards the staged claim and zone.
+            config::check_unchanged(path, previous)?;
+            staged = Some((claim, zone));
+            Ok(())
+        });
+        #[cfg(test)]
+        let update = if self.fail_registry_sync && update.is_ok() {
+            Err(UpdateError::Store(StoreError::CommittedNotDurable {
+                path: home.join("registry.toml"),
+                source: io::Error::other("injected directory sync failure"),
+            }))
+        } else {
+            update
+        };
+        update.map_err(|error| match error {
+            UpdateError::Store(StoreError::CommittedNotDurable {
+                path: registry,
+                source,
+            }) => {
+                let (claim, zone) = staged
+                    .as_ref()
+                    .expect("commit requires a successful change");
+                let details = committed_entries(home, claim, zone.as_ref());
+                CliError::Store(StoreError::CommittedNotDurable {
+                    path: registry,
+                    source: io::Error::new(
+                        source.kind(),
+                        format!("{source}. Init did not write configuration {path:?}. {details}"),
+                    ),
+                })
+            }
+            UpdateError::Store(error) => CliError::from(error),
+            UpdateError::Operation(error) => error,
+        })?;
+        let (claim, zone) = staged.expect("successful update ran the change");
         if let Some(text) = updated {
-            let publish = config::check_unchanged(path, previous)
-                .map_err(|error| io::Error::other(error.to_string()))
-                .and_then(|()| {
-                    platform::write_setup_file(
-                        &self.config_home,
-                        config::FILE_NAME,
-                        text.as_bytes(),
-                        previous.is_some(),
-                    )
-                });
-            publish.map_err(|error| {
-                config_publication_error(path, home, &claim, zone.as_ref(), error)
+            result.config.backup = config::publish(&self.config_home, previous, text, || {
+                #[cfg(test)]
+                (self.after_config_check)();
+            })
+            .map_err(|error| {
+                let details = committed_entries(home, &claim, zone.as_ref());
+                CliError::SetupIo(
+                    "complete configuration publication for",
+                    path.to_owned(),
+                    io::Error::new(error.kind(), format!("{error}. {details}")),
+                )
             })?;
             result.config.status = "written";
         }
@@ -520,17 +567,11 @@ impl Init<'_> {
     }
 }
 
-fn config_publication_error(
-    path: &Path,
-    home: &Path,
-    claim: &ClaimResult,
-    zone: Option<&ZoneResult>,
-    error: io::Error,
-) -> CliError {
+fn committed_entries(home: &Path, claim: &ClaimResult, zone: Option<&ZoneResult>) -> String {
     let port = claim.entry.port;
     let project = &claim.entry.project;
     let mut message = format!(
-        "{error}. In registry {home:?}, init {} the claim for port {port} (project {project:?})",
+        "In registry {home:?}, init {} the claim for port {port} (project {project:?})",
         claim.status
     );
     let mut undo = Vec::new();
@@ -554,11 +595,7 @@ fn config_publication_error(
             undo.join(" and ")
         ));
     }
-    CliError::SetupIo(
-        "write the configuration",
-        path.to_owned(),
-        io::Error::new(error.kind(), message),
-    )
+    message
 }
 
 fn service_claim_request(port: u16) -> ClaimRequest {
@@ -596,6 +633,8 @@ struct InitResult {
 #[derive(Serialize)]
 struct ConfigResult {
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup: Option<String>,
     status: &'static str,
 }
 
@@ -615,6 +654,7 @@ impl InitResult {
             config: ConfigResult {
                 path: path.to_string_lossy().into_owned(),
                 status: "skipped",
+                backup: None,
             },
             claim: None,
             zone: None,
@@ -636,6 +676,9 @@ impl InitResult {
             "Configuration {:?}: {}.",
             self.config.path, self.config.status
         )?;
+        if let Some(backup) = &self.config.backup {
+            writeln!(out, "Previous configuration retained at {backup:?}.")?;
+        }
         if let Some(claim) = &self.claim {
             writeln!(
                 out,

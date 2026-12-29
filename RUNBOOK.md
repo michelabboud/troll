@@ -10,18 +10,19 @@ and [HTTP and MCP reference](docs/guides/json-output.md#service).
 Run `troll init` for first-time setup. Review the configuration,
 registry, state directory and proposed changes before applying them. If init
 offers to replace an existing `config.toml`, verify its path and registry,
-review the proposed changes, and preserve the existing file or symlink before
-confirming. Init reads the existing file through any symlink and publishes the
-replacement at the `config.toml` entry in the configuration home, by rename;
-`path_resolution(7)` and `rename(2)` cover what that does to a link at that
-path. The replacement retains other supported settings. A service already
-running keeps the settings it loaded at launch, so editing `config.toml` —
-`registry_home` included — reaches that service only on its next start. What
-*is* re-read while it runs is the filesystem under the path it already holds:
-each registry operation resolves that path once, when the operation starts,
-and a symlink repointed along it redirects the next operation, a later sweep
-included, with no configuration change (see the
-[sweep note](#activate-a-systemd-user-service)).
+review the proposed changes. Init keeps a symlink when reading but refuses
+to replace one. For a regular file, the replacement preserves the displaced
+file at the reported backup path. If a concurrent save is detected, compare
+both files before retrying. A Windows replacement briefly leaves the path
+vacant. If restoration fails, use the reported recovery directory. A registry
+commit can precede a failed config save. Inspect the reported claim and zone
+before making any further changes.
+
+The service resolves its registry directory at startup and keeps using that
+path if an alias changes. Restart it to select a different registry.
+Interactive Linux activation checks the loaded unit path, installed contents,
+reload status and absence of overrides before enabling the service.
+
 The wizard's unit question is **Background service — write a systemd user unit
 for troll serve?**, and it reads the same whether or not a unit is already
 installed, so work through the
@@ -312,9 +313,9 @@ page source and request headers.
    `http://127.0.0.1:<port>/` from the status file. A `--port` override can
    make it different from `service_port` in `config.toml`.
 
-The canonical path in `serve.status` is sampled at startup. Each store
-operation resolves the configured path once when it starts, following any
-symlinks, and uses the resolved directory for the rest of that operation.
+The service pins the resolved path at startup. Do not move or replace the
+resolved directory itself while the service runs. The CLI and new MCP
+sessions resolve the current configuration independently.
 
 If any check is inconclusive or the registry differs, ask the operator which
 instance serves your registry. Independent instances require distinct state

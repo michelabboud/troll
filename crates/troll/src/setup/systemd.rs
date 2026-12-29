@@ -104,6 +104,7 @@ impl SystemdUnit {
             }
         };
         Ok(ServiceResult {
+            expected_unit: self.contents.clone(),
             kind_label: "Systemd user unit",
             path: self.path.to_string_lossy().into_owned(),
             status,
@@ -157,6 +158,19 @@ impl SystemdUnit {
 
 pub(super) fn activate(result: &mut ServiceResult, runner: &mut dyn Systemctl) {
     for args in [RELOAD, ENABLE] {
+        if args == ENABLE
+            && let Err(error) = runner.verify_unit(&result.path, &result.expected_unit)
+        {
+            result.activation.push(CommandResult {
+                command: "Verify loaded troll.service".into(),
+                success: false,
+                exit_code: None,
+                status: format!("Service not enabled. {error}"),
+            });
+            // Do not offer a blind retry by unit name after an identity failure.
+            result.next_commands.clear();
+            return;
+        }
         let (success, exit_code, status) = match runner.run(args) {
             Ok(status) => (status.success(), status.code(), status.to_string()),
             Err(error) => (false, None, format!("could not run: {error}")),
@@ -173,6 +187,54 @@ pub(super) fn activate(result: &mut ServiceResult, runner: &mut dyn Systemctl) {
         }
     }
     result.next_commands.clear();
+}
+
+pub(super) fn verify_loaded_unit(path: &str, expected: &str) -> io::Result<()> {
+    let output = Command::new(SYSTEMCTL)
+        .args([
+            "--user",
+            "show",
+            UNIT_FILE,
+            "--no-pager",
+            "-p",
+            "LoadState,FragmentPath,DropInPaths,NeedDaemonReload",
+        ])
+        .stdin(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            "Cannot read the user manager's unit definition",
+        ));
+    }
+    check_loaded_unit(
+        Path::new(path),
+        expected,
+        std::str::from_utf8(&output.stdout).map_err(io::Error::other)?,
+    )
+}
+
+fn check_loaded_unit(path: &Path, expected: &str, report: &str) -> io::Result<()> {
+    let field = |key: &str| {
+        let mut values = report.lines().filter_map(|line| line.strip_prefix(key));
+        let first = values.next()?;
+        values.next().is_none().then_some(first)
+    };
+    let mismatch = || {
+        io::Error::other(
+            "The user manager must load the installed troll.service without overrides. Check the unit path and run daemon-reload.",
+        )
+    };
+    let loaded = field("FragmentPath=").ok_or_else(mismatch)?;
+    if field("LoadState=") != Some("loaded")
+        || field("DropInPaths=") != Some("")
+        || field("NeedDaemonReload=") != Some("no")
+        || !Path::new(loaded).is_absolute()
+        || fs::canonicalize(loaded)? != fs::canonicalize(path)?
+        || fs::read(path)? != expected.as_bytes()
+    {
+        return Err(mismatch());
+    }
+    Ok(())
 }
 
 pub(super) fn run_systemctl(args: &[&str]) -> io::Result<ExitStatus> {
@@ -279,6 +341,29 @@ fn unit_contents(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loaded_unit_must_match_installed_definition_without_overrides() {
+        let dir = crate::test_support::TempDir::new();
+        let path = dir.path().join(UNIT_FILE);
+        fs::write(&path, "installed").unwrap();
+        let report = format!(
+            "FragmentPath={}\nDropInPaths=\nLoadState=loaded\nNeedDaemonReload=no",
+            path.display()
+        );
+        check_loaded_unit(&path, "installed", &report).unwrap();
+        for wrong in [
+            report.replace("loaded", "masked"),
+            report.replace("Reload=no", "Reload=yes"),
+            report.replace("Paths=", "Paths=override"),
+            report.replace("troll.service", "other.service"),
+            format!("{report}\nDropInPaths="),
+        ] {
+            assert!(check_loaded_unit(&path, "installed", &wrong).is_err());
+        }
+        fs::write(&path, "changed").unwrap();
+        assert!(check_loaded_unit(&path, "installed", &report).is_err());
+    }
 
     #[test]
     fn unit_escapes_spaces_and_percent_in_executable_paths() {

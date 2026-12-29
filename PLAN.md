@@ -1,5 +1,9 @@
 # Troll plans
 
+## [Troll 0.9.0 · integrations and reliable writes](docs/plans/2026-12-29-troll-0.9.md)
+
+Approved 2026-12-29. In progress.
+
 ## 0.8.1 macOS discovery fix
 
 Keep strict allocation checks. Show partial listener evidence and editable registry rows when macOS scans fail, with unknown status for missing observations. Resolve visible launchd labels once per observation. Test a 0.4.x registry with degraded scans and guarded edits, then run the repository gate.

@@ -176,6 +176,10 @@ class LiveMutationCase(ConsoleTestCase):
         return await self.describe(request), response.status, await response.json()
 
     def assert_write(self, sent, method, path, *, body=None, if_match=None, query=None):
+        if method == "POST" and path == "/dashboard/api/v1/leases":
+            request_id = sent["body"]["request_id"]
+            self.assertRegex(request_id, r"^[0-9a-f]{32}$")
+            body = {**body, "request_id": request_id}
         self.assertEqual(sent, {
             "method": method, "path": path, "query": query or {}, "if_match": if_match,
             "origin": self.troll.origin, "token": True, "json": body is not None, "body": body,
@@ -350,6 +354,31 @@ class LiveWriteTests(LiveMutationCase):
             await self.expect_success(page, dialog, "Lease released.")
             self.assertIsNone(self.lease(port))
             self.assertEqual(len(writes), 4)
+
+    async def test_lost_lease_reply_retries_one_allocation(self):
+        async with self.console_page() as page:
+            await self.open_paused(page)
+            dialog = await self.open_dialog(page, "Take lease", "Take lease")
+            await field(dialog, "project").fill("retry-one")
+            await field(dialog, "purpose").fill("Lost reply")
+            ids = []
+
+            async def lose_first_reply(route):
+                ids.append(route.request.post_data_json["request_id"])
+                response = await route.fetch()
+                if len(ids) == 1:
+                    await route.abort()
+                else:
+                    await route.fulfill(response=response)
+
+            await page.route("**/api/v1/leases", lose_first_reply)
+            await dialog.get_by_role("button", name="Take lease", exact=True).click()
+            await expect(dialog).to_contain_text("outcome is uncertain")
+            await dialog.get_by_role("button", name="Take lease", exact=True).click()
+            await self.expect_success(page, dialog, "Lease taken.")
+            self.assertEqual(len(ids), 2)
+            self.assertEqual(ids[0], ids[1])
+            self.assertEqual(len([r for r in self.leases() if r["project"] == "retry-one"]), 1)
 
     async def test_stack_take_renew_and_release(self):
         project = "mutation-stack"
@@ -823,6 +852,17 @@ class LiveSweepTests(LiveMutationCase):
 
     def identities(self):
         return [(row["port"], row["leased_at"]) for row in self.leases()]
+
+    async def test_large_sweep_confirmation_uses_bounded_payload(self):
+        async with self.console_page() as page:
+            await self.open_paused(page)
+            result = await page.evaluate("""() => {
+                const removed = Array.from({length:1024}, (_,i) => ({
+                    port:20000+i,bind:"127.0.0.1",leased_at:"2026-12-01T01:02:03Z"
+                }));
+                return sweepConfirmation({reviewedScope:{removed}, sweepTag:"sweep-abcdefabcdef1234"});
+            }""")
+            self.assertEqual(result, {"dry_run": False, "review_tag": "sweep-abcdefabcdef1234"})
 
     async def test_preview_cancel_confirm_removes_only_the_reviewed_identities(self):
         first, second = self.reclaimable("sweep-first"), self.reclaimable("sweep-second")

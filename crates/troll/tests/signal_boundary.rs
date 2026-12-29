@@ -139,7 +139,9 @@ fn adr_0004_allows_only_one_child_signal_send_in_the_platform_function() {
                 "forwarding function referenced in {}",
                 path.display(),
             );
-            let rustix_refs = source.matches("rustix::").count();
+            // Permit only the filesystem and identity operations used for
+            // publication. All other rustix references stay in the handler.
+            let rustix_refs = non_file_rustix_refs(source);
             let mut outside = source.to_owned();
             if path == platform {
                 let (before, from_function) = source.split_once(FORWARD_FUNCTION).unwrap();
@@ -274,4 +276,27 @@ fn child_kill_scan_covers_associated_calls() {
     assert!(has_child_kill("Child::kill(&mutchild)"));
     assert!(has_child_kill("std::process::Child::kill(&mutchild)"));
     assert!(!has_child_kill("Child::kill_on_drop(&mutchild)"));
+}
+
+fn non_file_rustix_refs(source: &str) -> usize {
+    let compact: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
+    compact
+        .replace("rustix::fs::", "")
+        .replace("rustix::io::Errno::", "")
+        .replace("rustix::process::geteuid()", "")
+        .matches("rustix::")
+        .count()
+}
+
+#[test]
+fn filesystem_imports_do_not_exempt_other_rustix_calls() {
+    assert_eq!(
+        non_file_rustix_refs("use rustix::fs::openat; rustix::process::geteuid()"),
+        0
+    );
+    assert_eq!(
+        non_file_rustix_refs("use rustix::fs::openat; use rustix :: process :: kill_process;"),
+        1
+    );
+    assert_eq!(non_file_rustix_refs("use rustix::{fs, process};"), 1);
 }

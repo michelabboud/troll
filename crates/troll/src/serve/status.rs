@@ -80,7 +80,7 @@ impl ServiceStatus {
     }
 }
 
-fn canonical_registry_home(home: &Path) -> Option<PathBuf> {
+pub(super) fn canonical_registry_home(home: &Path) -> Option<PathBuf> {
     // A fresh service can start before the registry directory is created.
     // Resolve existing ancestors and append only ordinary missing components.
     for ancestor in home.ancestors() {

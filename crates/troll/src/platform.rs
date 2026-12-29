@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{self, Child},
     sync::atomic::{AtomicU64, Ordering},
     thread,
@@ -91,6 +91,20 @@ pub fn write_setup_file(dir: &Path, name: &str, contents: &[u8], replace: bool) 
 }
 
 fn publish_private_file(dir: &Path, name: &str, contents: &[u8], replace: bool) -> io::Result<()> {
+    let temp = stage_private_file(dir, name, contents)?;
+    let destination = dir.join(name);
+    let result = if replace {
+        fs::rename(&temp, destination)
+    } else {
+        fs::hard_link(&temp, destination)
+    };
+    if !replace || result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+fn stage_private_file(dir: &Path, name: &str, contents: &[u8]) -> io::Result<PathBuf> {
     let (temp, mut file) = loop {
         let sequence = NEXT_STATE_TEMP.fetch_add(1, Ordering::Relaxed);
         let temp = dir.join(format!(".{name}-{}-{sequence}", process::id()));
@@ -104,17 +118,64 @@ fn publish_private_file(dir: &Path, name: &str, contents: &[u8], replace: bool) 
         set_private_file_permissions(&file)?;
         file.write_all(contents)?;
         file.sync_all()?;
-        drop(file);
-        let destination = dir.join(name);
-        if replace {
-            fs::rename(&temp, destination)
-        } else {
-            fs::hard_link(&temp, destination)
-        }
+        Ok(())
     })();
-    if !replace || result.is_err() {
+    drop(file);
+    if let Err(error) = result {
         let _ = fs::remove_file(&temp);
+        return Err(error);
     }
+    Ok(temp)
+}
+
+/// Preserve the actual file displaced by publication. Even a matching file
+/// can still receive a late save through an editor's open descriptor.
+pub fn replace_with_backup(dir: &Path, name: &str, contents: &[u8]) -> io::Result<PathBuf> {
+    let temp = stage_private_file(dir, &format!("{name}.previous"), contents)?;
+    let destination = dir.join(name);
+    displace(&temp, &destination)
+}
+
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+fn displace(temp: &Path, destination: &Path) -> io::Result<PathBuf> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+    // Never fall back to an unconditional rename on unsupported filesystems.
+    if let Err(error) = renameat_with(CWD, temp, CWD, destination, RenameFlags::EXCHANGE) {
+        let _ = fs::remove_file(temp);
+        return Err(error.into());
+    }
+    Ok(temp.to_owned())
+}
+
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+fn displace(temp: &Path, destination: &Path) -> io::Result<PathBuf> {
+    // Windows has no safe std exchange. Reserve an unused recovery directory
+    // before moving the old file, then install with create-if-absent semantics.
+    let recovery = temp.with_added_extension("recovery");
+    let backup = recovery.join("original");
+    let result = (|| {
+        fs::create_dir(&recovery)?;
+        fs::rename(destination, &backup).inspect_err(|_| {
+            let _ = fs::remove_dir(&recovery);
+        })?;
+        if let Err(error) = fs::hard_link(temp, destination) {
+            // Restore only if the destination is still vacant. An intervening
+            // editor save always wins, including during this recovery step.
+            let restore = match fs::hard_link(&backup, destination) {
+                Ok(()) => "restored the displaced file".to_string(),
+                Err(reason) => format!("could not restore the displaced file: {reason}"),
+            };
+            return Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "could not install {destination:?}: {error}. {restore}. Original retained at {backup:?}"
+                ),
+            ));
+        }
+        Ok(backup)
+    })();
+    let _ = fs::remove_file(temp);
     result
 }
 

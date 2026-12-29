@@ -15,8 +15,8 @@ readme = "README.md"
 exclude = ["tests/*"]
 
 [dependencies]
-troll-core = { version = "=0.8.1", path = "../troll-core" }
-troll-probe = { version = "=0.8.1", path = "../troll-probe" }
+troll-core = { version = "=0.8.2", path = "../troll-core" }
+troll-probe = { version = "=0.8.2", path = "../troll-probe" }
 clap = { version = "=4.6.10", default-features = false, features = ["derive", "env", "std", "help", "usage", "error-context"] }
 serde = { version = "=1.0.230", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
@@ -27,7 +27,7 @@ getrandom = { version = "=0.4.3", default-features = false }
 rmcp = { version = "=3.12.0", default-features = false, features = ["server", "macros", "transport-io"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.6", default-features = false, features = ["std", "process", "termios"] }
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "process", "termios", "fs"] }
 
 [lints]
 workspace = true

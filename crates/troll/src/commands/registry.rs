@@ -85,12 +85,16 @@ pub(crate) fn build_lease(context: &Context, args: LeaseArgs) -> Result<LeaseOut
     let policy = context.config.policy_for_pool(args.pool.as_deref())?;
     let probe = context.probe()?;
     context.ensure_registry_home()?;
-    let entry = troll_core::lease(
+    let id = args.request_id.clone();
+    let pool = args.pool.clone();
+    let entry = troll_core::lease_with_request_id(
         &context.store,
         &policy,
         probe,
         &SystemClock,
         lease_request(args),
+        id.as_deref(),
+        pool.as_deref(),
     )?;
     Ok(LeaseOutput {
         schema: SCHEMA,
@@ -108,7 +112,9 @@ pub(crate) fn build_lease_group(
     let probe = context.probe()?;
     context.ensure_registry_home()?;
     let protocol: Protocol = args.proto.into();
-    let result = troll_core::lease_group(
+    let id = args.request_id.clone();
+    let pool = args.pool.clone();
+    let result = troll_core::lease_group_with_request_id(
         &context.store,
         &policy,
         &|| allocation_snapshot_proto(probe, protocol),
@@ -117,6 +123,8 @@ pub(crate) fn build_lease_group(
             lease: lease_request(args),
             components,
         },
+        id.as_deref(),
+        pool.as_deref(),
     )?;
     let leases: Vec<TaggedLease> = result.leases.into_iter().map(Into::into).collect();
     Ok(LeaseGroupOutput {
@@ -147,12 +155,26 @@ pub(super) fn lease(
                 writeln!(out, "{}={}", component_env_name(component), lease.port)?;
             }
             Ok(())
+        })
+        .inspect_err(|_| {
+            let _ = writeln!(
+                io::stderr().lock(),
+                "Stack {} is registered. Check troll list --json before retrying.",
+                result.group
+            );
         });
     }
     let result = build_lease(context, args)?;
     output::write(json, &result, |out| {
         writeln!(out, "{}", result.lease.entry.port)?;
         Ok(())
+    })
+    .inspect_err(|_| {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "Lease on {} is registered. Check troll list --json before retrying.",
+            format_port(result.lease.entry.port, result.lease.entry.protocol)
+        );
     })
 }
 
@@ -408,7 +430,7 @@ pub(crate) fn build_sweep(
     if !dry_run {
         context.ensure_registry_home()?;
     }
-    let mut report = troll_core::sweep(
+    let report = troll_core::sweep(
         &context.store,
         probe,
         probe,
@@ -416,6 +438,22 @@ pub(crate) fn build_sweep(
         dry_run,
         approved,
     )?;
+    Ok(sweep_output(report, dry_run, approved.is_some()))
+}
+
+pub(crate) fn reviewed_sweep(
+    context: &Context,
+    tag: &str,
+) -> Result<Option<SweepOutput>, CliError> {
+    let probe = context.probe()?;
+    context.ensure_registry_home()?;
+    Ok(
+        troll_core::sweep_reviewed(&context.store, probe, probe, &SystemClock, tag)?
+            .map(|report| sweep_output(report, false, true)),
+    )
+}
+
+fn sweep_output(mut report: troll_core::SweepReport, dry_run: bool, reviewed: bool) -> SweepOutput {
     for leases in [
         &mut report.removed,
         &mut report.kept_overdue,
@@ -423,13 +461,14 @@ pub(crate) fn build_sweep(
     ] {
         leases.sort_by_key(|entry| (entry.port, entry.bind));
     }
-    Ok(SweepOutput {
+    SweepOutput {
+        review_tag: dry_run.then(|| report.review_tag()),
         schema: SCHEMA,
         dry_run,
         removed: report.removed,
         kept_overdue: report.kept_overdue,
         kept_unknown: report.kept_unknown,
-        kept: approved.map(|_| {
+        kept: reviewed.then(|| {
             report
                 .kept
                 .into_iter()
@@ -441,7 +480,7 @@ pub(crate) fn build_sweep(
                 })
                 .collect()
         }),
-    })
+    }
 }
 
 pub(super) fn sweep(context: &Context, dry_run: bool, json: bool) -> Result<(), CliError> {

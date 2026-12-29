@@ -647,6 +647,8 @@ async fn release_claim(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LeaseBody {
+    #[serde(default, deserialize_with = "present_string")]
+    request_id: Option<String>,
     #[serde(default)]
     protocol: Protocol,
     project: String,
@@ -664,6 +666,7 @@ async fn lease(
 ) -> Result<Response, ApiError> {
     let body = json_body(body)?;
     let args = LeaseArgs {
+        request_id: body.request_id,
         proto: body.protocol.into(),
         project: body.project,
         purpose: body.purpose,
@@ -1103,6 +1106,8 @@ async fn release_app(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SweepBody {
+    #[serde(default, deserialize_with = "present_string")]
+    review_tag: Option<String>,
     #[serde(default)]
     dry_run: bool,
     #[serde(default, deserialize_with = "deserialize_sweep_leases")]
@@ -1120,6 +1125,11 @@ struct SweepLeaseBody {
     leased_at: OffsetDateTime,
 }
 
+// Explicit null must never downgrade a guarded mutation to an unguarded one.
+fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
 fn deserialize_sweep_leases<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Vec<JsonObject<SweepLeaseBody>>>, D::Error> {
@@ -1131,6 +1141,30 @@ async fn sweep(
     body: Result<Json<JsonObject<SweepBody>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let body = json_body(body)?;
+    if let Some(tag) = body.review_tag {
+        let valid = tag.strip_prefix("sweep-").is_some_and(|value| {
+            value.len() == 16
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        });
+        if body.dry_run || body.leases.is_some() || !valid {
+            return Err(ApiError::bad_request(
+                "review_tag requires a sweep preview tag and cannot accompany leases or a dry run",
+            ));
+        }
+        let result = blocking(context, move |ctx| registry::reviewed_sweep(ctx, &tag))
+            .await?
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::CONFLICT,
+                    "SweepChanged",
+                    "The removal set changed. Review a new sweep preview.",
+                    3,
+                )
+            })?;
+        return reply(StatusCode::OK, result);
+    }
     if body.dry_run && body.leases.is_some() {
         return Err(ApiError::bad_request(
             "leases is only accepted when dry_run is false",
@@ -2993,6 +3027,11 @@ mod tests {
 
         let before = registry_files(&fixture);
         for body in [
+            json!({"review_tag": null}),
+            json!({"review_tag": ""}),
+            json!({"review_tag": "sweep-0123456789abcdeG"}),
+            json!({"review_tag": "sweep-0123456789abcdef", "dry_run": true}),
+            json!({"review_tag": "sweep-0123456789abcdef", "leases": []}),
             json!({"leases": null}),
             json!({"leases": [[20000, "2000-01-01T00:00:00Z"]]}),
             json!({"leases": [{"port": 20000, "leased_at": "2000-01-01T00:00:00Z"}]}),
@@ -3009,6 +3048,16 @@ mod tests {
                 .await;
             assert_eq!(registry_files(&fixture), before);
         }
+        console
+            .call(
+                Method::POST,
+                "/sweep",
+                Some(json!({"review_tag": preview["review_tag"]})),
+                None,
+                StatusCode::CONFLICT,
+            )
+            .await;
+        assert_eq!(registry_files(&fixture), before);
         let empty = console
             .call(
                 Method::POST,
@@ -3032,11 +3081,20 @@ mod tests {
             .await;
         assert_eq!(result["removed"], json!([preview["removed"][0]]));
         assert_eq!(result["kept"], json!([approved[1]]));
+        let current = console
+            .call(
+                Method::POST,
+                "/sweep",
+                Some(json!({"dry_run": true})),
+                None,
+                StatusCode::OK,
+            )
+            .await;
         let result = console
             .call(
                 Method::POST,
                 "/sweep",
-                Some(json!({})),
+                Some(json!({"review_tag": current["review_tag"]})),
                 None,
                 StatusCode::OK,
             )

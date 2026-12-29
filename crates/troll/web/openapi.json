@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Troll HTTP API",
-    "version": "0.8.1",
+    "version": "0.8.2",
     "description": "External loopback HTTP API for port reservations, leases, zones and saved components. All requests require Host 127.0.0.1:<bound-port> or localhost:<bound-port> (port may be omitted at 80). Mutations additionally require exact same Origin and X-Troll-Token from private serve.token. No CORS is enabled. Bodies are JSON objects, maximum 65536 bytes; unknown and repeated fields are rejected. HTTP API Off denies all /api/v1 requests; Read-only allows GET only; Read-write permits mutations. Dashboard controls, private service observations and commands use a separate token and namespace and are excluded from this external contract. Settings are same-user controls, not an operating-system isolation boundary. HEAD and OPTIONS are unsupported. See the bundled JSON output guide for complete field semantics."
   },
   "servers": [
@@ -704,7 +704,7 @@
         "tags": [
           "Leases"
         ],
-        "description": "dry_run previews without changing the registry. For an actual sweep, send reviewed leases to bound reclamation to those identities. dry_run true and leases together are invalid. No process is stopped or signalled.",
+        "description": "dry_run previews without changing the registry. For an actual sweep, send the preview review_tag alone to require the same removal set (409 on drift), or send reviewed leases to bound reclamation to those identities. dry_run true and leases together are invalid. No process is stopped or signalled.",
         "parameters": [
           {
             "name": "Origin",
@@ -4130,6 +4130,7 @@
       "SweepResult": {
         "type": "object",
         "properties": {
+          "review_tag": { "type": "string", "pattern": "^sweep-[0-9a-f]{16}$" },
           "schema": {
             "type": "integer",
             "enum": [
@@ -4320,6 +4321,7 @@
       "LeaseRequest": {
         "type": "object",
         "properties": {
+          "request_id": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
           "protocol": {
             "type": "string",
             "enum": [
@@ -4531,6 +4533,7 @@
       "SweepRequest": {
         "type": "object",
         "properties": {
+          "review_tag": { "type": "string", "pattern": "^sweep-[0-9a-f]{16}$" },
           "dry_run": {
             "type": "boolean",
             "default": false

@@ -94,6 +94,8 @@ pub enum Command {
         #[arg(long, requires = "yes")]
         service: bool,
     },
+    /// Detect, install or upgrade standalone skills for supported AI CLIs
+    Skills(crate::skills::Skills),
     /// Install one integration
     Setup {
         #[command(subcommand)]
@@ -365,6 +367,9 @@ pub struct EditArgs {
 
 #[derive(Args)]
 pub struct LeaseArgs {
+    /// Recover the same allocation after a lost reply. Reuse only with identical fields.
+    #[arg(long, value_name = "32_LOWERCASE_HEX")]
+    pub request_id: Option<String>,
     /// Transport protocol for the leased port(s)
     #[arg(long = "proto", alias = "protocol", value_enum, default_value = "tcp")]
     pub proto: ProtocolArg,

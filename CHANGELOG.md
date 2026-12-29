@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.2 — 2026-12-29
+
+Install or upgrade standalone Codex and Claude Code skills with automatic
+host detection. Protect concurrent configuration edits and check service
+identity. Retry allocations with a request ID after a lost response and
+confirm large sweeps with a bounded preview tag. Registry schema 3 remains
+unchanged.
+
 ## 0.8.1 — 2026-12-28
 
 On macOS, a warning from lsof or a failed protocol scan no longer hides

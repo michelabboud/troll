@@ -41,7 +41,18 @@ const DRAIN_DEADLINE: Duration = Duration::from_secs(10);
 
 pub(crate) fn run(port: Option<u16>, bind: IpAddr, json: bool) -> Result<(), CliError> {
     let bind = validate_bind(bind)?;
-    let context = Context::load()?;
+    let mut context = Context::load()?;
+    // Resolve the configured alias once for the status file and all requests,
+    // including the scheduler. A later symlink switch must not redirect writes.
+    let pinned =
+        status::canonical_registry_home(&context.config.registry_home).ok_or_else(|| {
+            CliError::Serve(
+                "resolve the service registry",
+                io::Error::other("ambiguous registry path"),
+            )
+        })?;
+    context.store = platform::open_store(&pinned);
+    context.config.registry_home = pinned;
     let port = resolve_port(port, context.config.service_port)?;
     let addr = SocketAddrV4::new(bind, port);
     let state_dir = platform::state_home()?;

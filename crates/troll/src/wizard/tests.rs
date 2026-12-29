@@ -63,6 +63,8 @@ impl Fixture {
             read_range: &|| Ok(Some(32768..=60999)),
             yes: false,
             service: false,
+            after_config_check: &|| {},
+            fail_registry_sync: false,
         }
     }
 
@@ -246,6 +248,11 @@ struct Runner {
 }
 
 impl Systemctl for Runner {
+    #[cfg(target_os = "linux")]
+    fn verify_unit(&mut self, _: &str, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+
     fn run(&mut self, args: &[&str]) -> io::Result<ExitStatus> {
         self.calls
             .push(args.iter().map(|arg| (*arg).to_owned()).collect());
@@ -529,6 +536,8 @@ service_port = 8123
             assert_eq!(fs::read_to_string(f.config()).unwrap(), text);
             assert!(!f.home().join("separate").exists());
         } else {
+            let backup = result.config.backup.as_ref().unwrap();
+            assert_eq!(fs::read_to_string(backup).unwrap(), text);
             let updated = fs::read_to_string(f.config()).unwrap();
             let before = Config::parse(&f.home(), text, None).unwrap();
             let after = Config::parse(&f.home(), &updated, None).unwrap();
@@ -1166,6 +1175,126 @@ fn init_preserves_config_changed_while_waiting_for_the_registry_lock() {
     assert_eq!(registry.permanent, [before]);
     assert!(registry.zone.is_empty());
     assert!(!f.home().join("registry.toml.bak").exists());
+}
+
+#[test]
+fn init_preserves_editor_saves_after_the_final_config_check() {
+    for existing in [true, false] {
+        let f = Fixture::new();
+        if existing {
+            f.write_config("service_port = 8201\n");
+        }
+        let mut script = Script::new([
+            ("Registry home", Yes),
+            ("Lease range", Default),
+            ("Service port", Text("8202")),
+            ("Well-known ports", Default),
+            ("Background service", No),
+        ]);
+        if existing {
+            script
+                .answers
+                .push_back(("Replace existing config.toml", Yes));
+        }
+        script.answers.push_back(("Summary", Yes));
+        let edited = "service_port = 8899\n";
+        let save = || {
+            let temp = f.home().join("editor-save");
+            fs::write(&temp, edited).unwrap();
+            fs::rename(temp, f.config()).unwrap();
+        };
+        let mut init = f.init();
+        init.after_config_check = &save;
+        let error = init.run(&mut script, &mut Runner::default()).err().unwrap();
+        assert_eq!(error.kind_and_code(), ("SetupIo", 1));
+        let message = error.to_string();
+        assert!(
+            message.contains("created the claim for port 8202"),
+            "{message}"
+        );
+        assert!(message.contains("added zone \"well-known\""), "{message}");
+        if existing {
+            let backup = fs::read_dir(f.home())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(".config.toml.previous-")
+                })
+                .unwrap();
+            assert_eq!(fs::read_to_string(&backup).unwrap(), edited);
+            assert!(message.contains(&format!("{backup:?}")), "{message}");
+            assert!(
+                fs::read_to_string(f.config())
+                    .unwrap()
+                    .contains("service_port = 8202")
+            );
+        } else {
+            assert_eq!(fs::read_to_string(f.config()).unwrap(), edited);
+            assert!(message.contains("appeared during init"), "{message}");
+        }
+    }
+}
+
+#[test]
+fn init_refuses_to_displace_a_hand_managed_config_link_before_committing() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.home()).unwrap();
+    let target = f.home().join("managed.toml");
+    let text = "service_port = 8201\n";
+    fs::write(&target, text).unwrap();
+    symlink("managed.toml", f.config()).unwrap();
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Text("8202")),
+        ("Well-known ports", Default),
+        ("Background service", No),
+        ("Replace existing config.toml", Yes),
+        ("Summary", Yes),
+    ]);
+    let error = f
+        .init()
+        .run(&mut script, &mut Runner::default())
+        .err()
+        .unwrap();
+    assert!(matches!(error, CliError::InvalidInit(_)));
+    assert!(f.config().is_symlink());
+    assert_eq!(fs::read_to_string(target).unwrap(), text);
+    assert!(!f.home().join("registry.toml").exists());
+}
+
+#[test]
+fn init_reports_committed_claim_and_zone_when_registry_sync_fails() {
+    let f = Fixture::new();
+    let mut init = f.init();
+    init.yes = true;
+    init.service = true;
+    init.fail_registry_sync = true;
+    let error = init
+        .run(&mut Defaults, &mut Runner::default())
+        .err()
+        .unwrap();
+    assert_eq!(error.kind_and_code(), ("CommittedNotDurable", 1));
+    let message = error.to_string();
+    let registry = Store::new(f.home()).load().unwrap();
+    let claim = &registry.permanent[0];
+    let zone = &registry.zone[0];
+    assert!(message.contains("durability is uncertain"), "{message}");
+    assert!(
+        message.contains("injected directory sync failure"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("created the claim for port {}", claim.port)),
+        "{message}"
+    );
+    assert!(message.contains("added zone \"well-known\""), "{message}");
+    assert!(message.contains(&claim.entry_tag()), "{message}");
+    assert!(message.contains(&zone.entry_tag()), "{message}");
+    assert!(!f.config().exists() && !f.unit().exists());
 }
 
 #[test]

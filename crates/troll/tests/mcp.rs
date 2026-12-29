@@ -1901,3 +1901,29 @@ fn reviewed_release_refuses_stale_tags_and_malformed_guards() {
     assert_eq!(removed["leases"].as_array().unwrap().len(), 1);
     client.finish();
 }
+
+#[test]
+fn retry_cli_allocation_from_mcp_after_reply_loss() {
+    let fixture = Fixture::new();
+    let id = "abcdeabcdeabcdeabcdeabcdeabcde12";
+    let created = fixture.cli(
+        &[
+            "lease",
+            "--project",
+            "demo",
+            "--purpose",
+            "recovery",
+            "--request-id",
+            id,
+        ],
+        0,
+    );
+    let before = fixture.registry();
+    let mut client = Client::start(&fixture);
+    let mut request = json!({"project":"demo","purpose":"recovery","request_id":id});
+    assert_eq!(client.call("troll_lease", request.clone(), false), created);
+    request["purpose"] = json!("other");
+    client.call("troll_lease", request, true);
+    assert_eq!(fixture.registry(), before);
+    client.finish();
+}

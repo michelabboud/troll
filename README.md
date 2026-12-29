@@ -398,6 +398,8 @@ MIT. Copyright (c) 2026 Michel Abboud. See [LICENSE](LICENSE).
 
 ## Agents
 
+For standalone skills, run `troll skills status`, `troll skills install` or `troll skills upgrade`. See the [skills guide](docs/guides/skills.md).
+
 Run `troll setup claude` or `troll setup codex` to prepare the corresponding
 plugin marketplace. Verify the host, account and staged `troll-local`
 marketplace and `troll@troll-local` plugin before using the printed host

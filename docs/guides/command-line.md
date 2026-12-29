@@ -65,7 +65,7 @@ troll release <port> --leased-at <leased_at>
 ```
 
 Release removes the registry entry; the process keeps running. The start time
-guards against acting on a replacement lease. If the reply is lost, take a new
+guards against acting on a replacement lease. If you supplied `--request-id`, [retry the identical request](json-output.md#recovering-a-lost-write-reply) with that ID after a lost reply. Without an ID, take a new
 lease if needed and let the unknown one expire. The default lease is 24 hours,
 maximum seven days, unless configured otherwise. Renew resets expiry from now;
 a shorter duration can shorten the lease. A lease reserves a registry entry,

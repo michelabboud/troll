@@ -2,7 +2,7 @@ use std::{fs, io, path::Path};
 
 use troll_core::Config;
 
-use crate::error::CliError;
+use crate::{error::CliError, platform};
 
 pub(super) const FILE_NAME: &str = "config.toml";
 
@@ -38,6 +38,61 @@ pub(super) fn read(path: &Path) -> Result<Option<String>, CliError> {
 pub(super) fn check_unchanged(path: &Path, previous: Option<&str>) -> Result<(), CliError> {
     if read(path)?.as_deref() != previous {
         return Err(CliError::InitConfigChanged(path.to_owned()));
+    }
+    Ok(())
+}
+
+pub(super) fn publish(
+    home: &Path,
+    previous: Option<&str>,
+    updated: &str,
+    after_check: impl FnOnce(),
+) -> io::Result<Option<String>> {
+    let path = home.join(FILE_NAME);
+    check_unchanged(&path, previous).map_err(|error| io::Error::other(error.to_string()))?;
+    after_check();
+    let backup = if let Some(expected) = previous {
+        let backup = platform::replace_with_backup(home, FILE_NAME, updated.as_bytes())?;
+        verify_file(&backup, expected.as_bytes()).map_err(|error| {
+            io::Error::new(error.kind(), format!(
+                "configuration changed during init or could not be verified ({error}). \
+                 Init installed its settings at {path:?}. Review the displaced file retained at {backup:?} and reconcile both files before retrying"
+            ))
+        })?;
+        Some(backup)
+    } else {
+        platform::write_setup_file(home, FILE_NAME, updated.as_bytes(), false).map_err(
+            |error| {
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    io::Error::new(
+                        error.kind(),
+                        format!("configuration appeared during init. Left {path:?} untouched"),
+                    )
+                } else {
+                    error
+                }
+            },
+        )?;
+        None
+    };
+    verify_file(&path, updated.as_bytes()).map_err(|error| {
+        let recovery = backup.as_ref().map_or_else(String::new, |path| {
+            format!(". Previous configuration retained at {path:?}")
+        });
+        io::Error::new(
+            error.kind(),
+            format!("review configuration {path:?} after publication: {error}{recovery}"),
+        )
+    })?;
+    Ok(backup.map(|path| path.to_string_lossy().into_owned()))
+}
+
+fn verify_file(path: &Path, expected: &[u8]) -> io::Result<()> {
+    if !path.symlink_metadata()?.is_file() || fs::read(path)? != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file differs from the reviewed contents",
+        ));
     }
     Ok(())
 }
@@ -140,4 +195,25 @@ pub(super) fn replacement_preview(path: &Path, before: &str, after: &str) -> Str
         }
     }
     detail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+    use std::io::Write;
+
+    #[test]
+    fn init_backup_retains_late_writes_to_an_open_editor_handle() {
+        let dir = TempDir::new();
+        let path = dir.path().join(FILE_NAME);
+        fs::write(&path, "before").unwrap();
+        let mut editor = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let backup = publish(dir.path(), Some("before"), "after", || {})
+            .unwrap()
+            .unwrap();
+        editor.write_all(b" and late save").unwrap();
+        assert_eq!(fs::read_to_string(backup).unwrap(), "before and late save");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
+    }
 }

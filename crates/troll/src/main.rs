@@ -19,6 +19,7 @@ mod output;
 mod platform;
 mod serve;
 mod setup;
+mod skills;
 mod style;
 mod upgrade;
 mod wizard;

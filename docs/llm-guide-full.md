@@ -38,6 +38,11 @@ and the field to clear with `troll check PORT --json`, then supply its reviewed 
 
 ## lease
 
+For recoverable allocations pass `--request-id` with 32 random lowercase
+hex digits (`request_id` on HTTP and MCP). Retry the identical request with
+that ID after a lost reply. A successful replay returns the same unchanged
+unexpired lease or stack. Keep the receipt files alongside the registry.
+
 `troll lease --project P --purpose S [--proto tcp|udp] [--for DURATION] [--pid N] [--bind ADDRESS] [--pool NAME] [--group a,b,...] [--json]` reserves an available port. For a single lease, human output is the port and newline, and JSON returns the lease. Protocol defaults to `tcp` and bind to `127.0.0.1`. Duration defaults to `lease_default`, and cannot exceed `lease_max`. Pass `--pool NAME` to allocate within a named sub-range defined under `[pools]` in `config.toml`. The optional PID informs lease state; it is not signalled.
 
 Keep the `leased_at` from your own `troll lease --json` or MCP lease reply for renew or release. A port lookup shows the current lease, which may belong to someone else. If you no longer have your lease's timestamp, let it expire without renewing or releasing it.
@@ -167,6 +172,14 @@ Before accepting a wizard replacement of `config.toml`, verify the exact file an
 If the saved service port is inside an enabled zone, the wizard names the zone and offers a replacement. Review the saved and proposed ports for the verified configuration and registry before accepting. `init --yes` returns `InZone` when it checks that port. If a config edit is detected before the registry update is published, init returns `ConfigChanged` without publishing the claim or zone. If saving the configuration fails after the registry update, init returns `SetupIo` and reports guarded undo commands for entries it created. Before using them, verify the registry and the claim or zone against that invocation's report. The commands leave other entries and all processes in place.
 
 Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` byte for byte and skips registry changes. Adding `--service` also installs the user unit. Before using either install path on an existing unit, review it as described under [setup](#setup). Decline the interactive wizard's activation prompt and use the [runbook activation preflight](../RUNBOOK.md#activate-a-systemd-user-service) for the installed unit. The automatic sweep evaluates the whole registry the process actually opens and preserves permanent claims, active, overdue and unknown leases, and all processes. If the wizard ran activation, a systemctl failure is reported with its status and the installed configuration is usable. Interactive prompts go to standard error. `--json` alone still requires terminal input.
+
+## skills
+
+Use `troll skills status --json` to detect Codex and Claude Code without
+launching them. `troll skills install` installs standalone skills for detected
+hosts. `troll skills upgrade` updates older managed copies. Select
+`--host codex` or `--host claude` for one client. Restart the host session.
+Existing plugin registrations and MCP settings remain untouched.
 
 ## setup
 
@@ -337,7 +350,7 @@ with the `leased_at` you already had. A different `leased_at` on that
 port identifies a replacement. Leave it alone. A guarded release leaves
 other allocations and all processes in place.
 
-If a lease reply was lost, do not renew or release any lease you find. Take
+If a lease reply was lost without a request ID, do not renew or release any lease you find. Take
 a new lease if needed and let the unknown one expire. For cleanup, use the
 [scoped sweep or whole-registry procedure](#sweep). Sweeps leave permanent
 claims and processes in place.

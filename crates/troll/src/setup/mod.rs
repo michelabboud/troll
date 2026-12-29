@@ -105,12 +105,18 @@ pub(crate) fn run(force: bool, json: bool) -> Result<(), CliError> {
 }
 
 pub(crate) trait Systemctl {
+    #[cfg(target_os = "linux")]
+    fn verify_unit(&mut self, path: &str, contents: &str) -> io::Result<()>;
     fn run(&mut self, args: &[&str]) -> io::Result<ExitStatus>;
 }
 
 pub(crate) struct SystemctlProcess;
 
 impl Systemctl for SystemctlProcess {
+    #[cfg(target_os = "linux")]
+    fn verify_unit(&mut self, path: &str, contents: &str) -> io::Result<()> {
+        systemd::verify_loaded_unit(path, contents)
+    }
     fn run(&mut self, args: &[&str]) -> io::Result<ExitStatus> {
         #[cfg(target_os = "linux")]
         {
@@ -137,6 +143,9 @@ impl Systemctl for SystemctlProcess {
 
 #[derive(Serialize)]
 pub(crate) struct ServiceResult {
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    pub(super) expected_unit: String,
     #[serde(skip)]
     pub(super) kind_label: &'static str,
     pub(super) path: String,

@@ -40,6 +40,12 @@ pub struct Store {
     test_hook: Option<TestHook>,
 }
 
+pub(crate) trait Receipt<T, E> {
+    fn filename(&self) -> String;
+    fn recover(&self, registry: &Registry, bytes: &[u8]) -> Result<T, E>;
+    fn describe(&self, result: &T) -> String;
+}
+
 struct RegistryFile {
     text: String,
     permissions: Permissions,
@@ -140,12 +146,42 @@ impl Store {
         &self,
         change: impl FnOnce(&mut Registry) -> Result<T, E>,
     ) -> Result<T, UpdateError<E>> {
+        self.update_with_receipt(None, change)
+    }
+
+    /// The caller constructs a single safe filename from a validated request ID.
+    /// A receipt hit returns directly, without normalizing or rewriting either file.
+    pub(crate) fn update_with_receipt<T, E>(
+        &self,
+        receipt: Option<&dyn Receipt<T, E>>,
+        change: impl FnOnce(&mut Registry) -> Result<T, E>,
+    ) -> Result<T, UpdateError<E>> {
         let home = fs::canonicalize(&self.home)
             .map_err(|source| io_error(&self.home, "inspect registry home", source))?;
         let _lock = self.acquire_lock(&home)?;
         let path = home.join(REGISTRY_FILE);
         let backup = home.join(BACKUP_FILE);
         let (mut registry, previous) = self.read_current(&path, &backup)?;
+        let receipt = receipt.map(|key| (home.join(key.filename()), key));
+        if let Some((path, key)) = &receipt
+            && let Some(metadata) = regular_file_metadata(path)?
+        {
+            // Only two fixed-width tags and a format marker are expected.
+            const MAX_RECEIPT_BYTES: u64 = 64;
+            if metadata.len() > MAX_RECEIPT_BYTES {
+                return Err(io_error(
+                    path,
+                    "read lease receipt",
+                    io::Error::new(io::ErrorKind::InvalidData, "oversized lease receipt"),
+                )
+                .into());
+            }
+            let bytes =
+                fs::read(path).map_err(|source| io_error(path, "read lease receipt", source))?;
+            return key
+                .recover(&registry, &bytes)
+                .map_err(UpdateError::Operation);
+        }
         let result = change(&mut registry).map_err(UpdateError::Operation)?;
         #[cfg(test)]
         self.at_test_point(TestPoint::AfterChange);
@@ -156,6 +192,18 @@ impl Store {
             registry.schema = registry.schema.max(SAVED_SCHEMA_VERSION);
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
+        if let Some((path, key)) = receipt {
+            // Publish before the registry. Failure after this point may leave a
+            // receipt without an allocation, so every replay must verify both.
+            write_temp(&home, key.describe(&result).as_bytes(), None)?.install(&path)?;
+            if self.sync_directories {
+                File::open(&home)
+                    .and_then(|dir| dir.sync_all())
+                    .map_err(|source| {
+                        io_error(&home, "sync registry home after lease receipt", source)
+                    })?;
+            }
+        }
         self.write(&home, &path, &backup, &registry, previous.as_ref())?;
         Ok(result)
     }

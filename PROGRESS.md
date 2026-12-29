@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Integrations | [Skills and reliable writes](docs/plans/2026-12-29-troll-0.9.md) | Standalone skills, configuration races, service identity, allocation recovery and large sweeps | `checkpoint/0.8.2` |
 | Distribution | [0.8.1](https://github.com/michelabboud/troll/releases/tag/v0.8.1) at `c36e65c` | [Review](docs/reviews/2026-12-29-release-0.8.1.md), [CI](https://github.com/michelabboud/troll/actions/runs/52392764326), [distribution](https://github.com/michelabboud/troll/actions/runs/52418744799), all five archives, three crates and installer pins verified | `v0.8.1` |
 | macOS | [Partial discovery and service labels](docs/adr/0027-macos-discovery.md) | Check partial scans, claims and edits against a 0.4.x registry fixture | `checkpoint/0.8.1` |
 | Distribution | [Troll 0.8.0](https://github.com/michelabboud/troll/releases/tag/v0.8.0) at `26e259e` | [Review](docs/reviews/2026-12-28-release-0.8.md), [native and browser CI](https://github.com/michelabboud/troll/actions/runs/52207882691), [release workflow](https://github.com/michelabboud/troll/actions/runs/52208497990), five archives and three crates verified. Installer pins match the workflow manifests. | `v0.8.0` |

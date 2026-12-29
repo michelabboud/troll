@@ -20,6 +20,26 @@ listeners remain visible. Missing listeners on those protocols are unknown
 and excluded from silent drift. A check or explanation cannot report a
 port free on incomplete evidence. Use `troll doctor` for scan diagnostics.
 
+## Recovering a lost write reply
+
+For lease or stack creation, generate 16 random bytes as 32 lowercase hex
+digits before the first attempt. Pass them as `request_id` to HTTP
+`POST /api/v1/leases` or MCP `troll_lease`, or as `--request-id` to the CLI.
+Retry the identical request with the same holder, registry, pool and ID. A
+successful replay returns the original unexpired allocation, including the
+original timestamps. A changed, expired or removed allocation, an abandoned
+receipt or a mismatched intent is refused. Check current entries and history
+before considering another request. Never reuse an ID for a new operation.
+
+The console keeps one ID per open allocation form. Reopening starts a new
+request. Receipts named `.troll-lease-<id>.receipt` contain opaque tags,
+inherit ordinary file permissions and remain alongside the registry. Keep
+the directory private. Preserve receipts across backups and restores.
+Deleting a receipt loses duplicate protection. There is no automatic expiry
+of these files. Without an ID, do not adopt a lease found after a lost reply.
+For other writes, compare the current entry tag, intended fields and history
+before retrying. A durability error means the change may already be visible.
+
 ## First-run setup
 
 ### `init`
@@ -942,7 +962,7 @@ curl -X POST 'http://127.0.0.1:<port>/api/v1/sweep' \
 | `GET /api/v1/drift` | Same optional filters as `/api/v1/ports` | 200, the [drift](#list---drift) object |
 | `GET /api/v1/history` | — | 200, `retention_days` (30) and `entries` removed within the last 30 days |
 | `POST /api/v1/history/{id}/restore` | Empty JSON object `{}` only | 200, restored `history_id`, `kind`, `project`, `tier`, and tagged `entries` (404 `HistoryNotFound` if absent or expired, 409 on registry/listener/zone conflict or OS-excluded lease, 500 `Probe` on failed lease restore observations) |
-| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, optionally send `leases`, an array of `{port, protocol, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
+| `POST /api/v1/sweep` | Optional boolean `dry_run` (default `false`). For a real sweep, send the dry run’s `review_tag` for an exact-set check (409 on drift), or optionally send `leases`, an array of `{port, protocol, bind, leased_at}` identities from the reviewed preview. | 200, the [sweep](#sweep) object. A scoped sweep also returns `kept`, the requested identities it skipped. |
 
 External `GET` requests require the allowed `Host` and an access policy that
 permits reads; they do not require a token or `Origin`. The corresponding
@@ -1256,7 +1276,7 @@ only with the `leased_at` you already had. For a claim, app or zone, compare
 the current entry with the approved target before retrying with its tag. A
 release or zone removal leaves all processes running.
 
-If a lease reply was lost, do not renew or release any lease you find. Take
+If a lease reply was lost without a request ID, do not renew or release any lease you find. Take
 a new lease if needed and let the unknown one expire. To clean up reclaimable
 leases you manage, pass the identities from a preview to the
 [scoped HTTP sweep](#read-the-registry-and-preview-or-run-a-sweep). A bare

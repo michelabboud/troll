@@ -16,6 +16,7 @@ use crate::{
     history::{HistoryReason, PendingHistory},
     model::utc_timestamp::in_utc,
     ops::{check_holder, check_lease_identity, reviewed_match},
+    recovery::Recovery,
     validate::validate_lease_fields,
     zone::enabled_zone_ranges_for,
 };
@@ -257,10 +258,28 @@ pub fn lease(
     clock: &dyn Clock,
     request: LeaseRequest,
 ) -> Result<Lease, UpdateError<OperationError>> {
+    lease_with_request_id(store, policy, listeners, clock, request, None, None)
+}
+
+/// Like [`lease()`], with optional lost-reply recovery in this registry home.
+/// Use a fresh 32-character lowercase hex ID per intent. Repeat all arguments
+/// (including pool and explicit defaults) to recover the unchanged live result.
+/// Keep the home private. Opaque receipts inherit normal file creation permissions.
+pub fn lease_with_request_id(
+    store: &Store,
+    policy: &Policy,
+    listeners: &dyn ListenerCheck,
+    clock: &dyn Clock,
+    request: LeaseRequest,
+    request_id: Option<&str>,
+    pool: Option<&str>,
+) -> Result<Lease, UpdateError<OperationError>> {
     let duration = requested_duration(policy, request.duration).map_err(UpdateError::Operation)?;
     request.validate_fields(policy)?;
 
-    store.update(|registry| {
+    let recovery = Recovery::new(request_id, pool, &request, &[], duration, clock)
+        .map_err(UpdateError::Operation)?;
+    crate::recovery::allocate(store, recovery, |registry| {
         if duration > policy.lease_max {
             return Err(Refused::DurationTooLong {
                 max: policy.lease_max,
@@ -328,13 +347,38 @@ pub fn lease_group(
     clock: &dyn Clock,
     request: LeaseGroupRequest,
 ) -> Result<LeaseGroup, UpdateError<OperationError>> {
+    lease_group_with_request_id(store, policy, scan_listeners, clock, request, None, None)
+}
+
+/// Like [`lease_group()`], with optional lost-reply recovery in this registry home.
+/// Use a fresh 32-character lowercase hex ID per intent. Repeat all arguments
+/// (including pool and explicit defaults) to recover the unchanged live result.
+/// Keep the home private. Opaque receipts inherit normal file creation permissions.
+pub fn lease_group_with_request_id(
+    store: &Store,
+    policy: &Policy,
+    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
+    clock: &dyn Clock,
+    request: LeaseGroupRequest,
+    request_id: Option<&str>,
+    pool: Option<&str>,
+) -> Result<LeaseGroup, UpdateError<OperationError>> {
     let duration =
         requested_duration(policy, request.lease.duration).map_err(UpdateError::Operation)?;
     request.lease.validate_fields(policy)?;
     validate_component_list(request.components.iter().map(String::as_str))
         .map_err(UpdateError::Operation)?;
 
-    store.update(|registry| {
+    let recovery = Recovery::new(
+        request_id,
+        pool,
+        &request.lease,
+        &request.components,
+        duration,
+        clock,
+    )
+    .map_err(UpdateError::Operation)?;
+    crate::recovery::allocate(store, recovery, |registry| {
         if duration > policy.lease_max {
             return Err(Refused::DurationTooLong {
                 max: policy.lease_max,

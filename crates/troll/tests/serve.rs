@@ -865,6 +865,15 @@ fn live_serve_status_records_the_canonical_registry_home_from_startup() {
         status["registry_home"],
         json!(actual_home.canonicalize().unwrap())
     );
+    let other = root.join("other-registry");
+    fs::create_dir(&other).unwrap();
+    fs::remove_file(root.join("registry")).unwrap();
+    symlink(&other, root.join("registry")).unwrap();
+    let body = r#"{"project":"fixture","purpose":"recovery","request_id":"123456789abcdef0123456789abcdef0"}"#;
+    let original = server.mutate("POST", LEASES, body).success(201);
+    assert_eq!(original, server.mutate("POST", LEASES, body).success(201));
+    assert!(actual_home.join("registry.toml").is_file());
+    assert!(!other.join("registry.toml").exists());
     server.stop();
 }
 

@@ -296,7 +296,7 @@ async function recoverFromRefusal(session, error) {
     await readForAction(session);
     return;
   }
-  if (error instanceof ApiError) return;
+  if (error instanceof ApiError && error.status < 500) return;
 
   // A connection failure does not tell us whether the write took effect.
   await recoverUncertainWrite(session);
@@ -951,6 +951,10 @@ function leaseBody(values, stack) {
 }
 
 function openLeaseCreate(opener, stack) {
+  // Keep one identity for the lifetime of this form, including a timeout
+  // followed by a retry. A new dialog starts a distinct allocation.
+  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, "0")).join("");
   const title = stack ? "Take stack" : "Take lease";
   openAction(opener, {
     title, submit: title,
@@ -965,7 +969,7 @@ function openLeaseCreate(opener, stack) {
         required: true, wide: true, hint: "Separate names such as frontend, backend with commas. Use 1–32 lowercase letters, digits or hyphens per name.",
       })] : []),
     )],
-    request: values => ({ path: endpoint("leases"), method: "POST", body: leaseBody(values, stack) }),
+    request: values => ({ path: endpoint("leases"), method: "POST", body: { ...leaseBody(values, stack), request_id: requestId } }),
     result: reply => stack ? summaryLines([
       ["Stack ", isolatedText(reply.group), " leased."], ...reply.leases.map(leaseWithExpiry),
     ]) : ["Lease taken. ", ...leaseWithExpiry(reply)],
@@ -1243,6 +1247,7 @@ async function previewSweep(session, reviewing) {
       return changedSweep(session, next);
     }
     session.scope = next;
+    session.sweepTag = result.review_tag;
     session.hasPreview = true;
     acceptScope(session);
     showDialogStatus(reviewing ? "Updated preview reviewed. Confirm to run the sweep." : "");
@@ -1258,8 +1263,16 @@ async function verifySweep(session) {
   const previous = session.reviewedScope;
   const result = await requestJson(SWEEP_URL, { method: "POST", body: { dry_run: true } });
   const latest = sweepScopeFromReply(result);
-  if (JSON.stringify(latest) === JSON.stringify(previous)) return true;
+  if (JSON.stringify(latest) === JSON.stringify(previous) && result.review_tag === session.sweepTag) return true;
   return changedSweep(session, latest);
+}
+
+function sweepConfirmation(session) {
+  const leases = session.reviewedScope.removed.map(({ port, protocol, bind, leased_at }) => ({ port, protocol, bind, leased_at }));
+  const body = { dry_run: false, leases };
+  if (new TextEncoder().encode(JSON.stringify(body)).length <= 64 * 1024) return body;
+  if (!session.sweepTag) throw new Error("A fresh sweep review tag is required for this many leases.");
+  return { dry_run: false, review_tag: session.sweepTag };
 }
 
 function openSweep(opener) {
@@ -1274,7 +1287,7 @@ function openSweep(opener) {
     verify: verifySweep,
     request: (_, session) => ({
       path: SWEEP_URL, method: "POST",
-      body: { dry_run: false, leases: session.reviewedScope.removed.map(({ port, protocol, bind, leased_at }) => ({ port, protocol, bind, leased_at })) },
+      body: sweepConfirmation(session),
     }),
     result: reply => summaryLines([
       [sweepCounts(sweepScopeFromReply(reply), "Removed")], ...reply.removed.map(leaseSummary),

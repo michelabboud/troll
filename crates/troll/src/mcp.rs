@@ -108,6 +108,10 @@ struct ListInput {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LeaseInput {
+    /// Unique 32 lowercase hex digits. Retry identical input with the same ID after a lost reply.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schemars(with = "Option<String>", regex(pattern = "^[a-f0-9]{32}$"))]
+    request_id: Option<String>,
     #[serde(deserialize_with = "deserialize_project")]
     project: String,
     #[serde(deserialize_with = "deserialize_purpose")]
@@ -561,7 +565,7 @@ impl TrollServer {
 
     #[tool(
         description = "Lease the lowest free port in the configured range, or set group to lease one \
-                       port per component. For a group, keep the returned ID for troll_renew or \
+                       port per component. For lost-reply recovery, supply request_id before creation and retry the same arguments and ID. Without a request ID, use the lost-reply guidance below. For a group, keep the returned ID for troll_renew or \
                        troll_release. For a single port, keep the leased_at from your own lease reply to renew or release. If you no longer have it, let the \
                        lease expire. \
                        Durations above the maximum are refused. A sweep reclaims a silent port \
@@ -575,6 +579,7 @@ impl TrollServer {
         Parameters(input): Parameters<LeaseInput>,
     ) -> Result<CallToolResult, ErrorData> {
         let args = LeaseArgs {
+            request_id: input.request_id,
             proto: input.protocol.unwrap_or_default(),
             project: input.project,
             purpose: input.purpose,
