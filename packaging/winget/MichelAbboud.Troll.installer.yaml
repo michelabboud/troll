@@ -1,16 +1,16 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
 
 PackageIdentifier: MichelAbboud.Troll
-PackageVersion: 0.9.1
+PackageVersion: 0.9.2
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
   - RelativeFilePath: troll.exe
     PortableCommandAlias: troll
-ReleaseDate: 2026-12-29
+ReleaseDate: 2026-12-30
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/michelabboud/troll/releases/download/v0.9.1/troll-v0.9.1-x86_64-windows.zip
-    InstallerSha256: EDA72F1474E92AD9E34CC07956D6676C9D74412B135063877D533B9CD0573E6B
+    InstallerUrl: https://github.com/michelabboud/troll/releases/download/v0.9.2/troll-v0.9.2-x86_64-windows.zip
+    InstallerSha256: 629E81BE7E40216930CEF725C77D323B5D57E4E005708A8B56D1378F23B1F877
 ManifestType: installer
 ManifestVersion: 1.12.0

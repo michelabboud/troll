@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Distribution | [0.9.2](https://github.com/michelabboud/troll/releases/tag/v0.9.2) at `95a59c7` | [release review](docs/reviews/2026-12-30-release-0.9.2.md), [native and browser CI](https://github.com/michelabboud/troll/actions/runs/52753091199), [five verified archives](https://github.com/michelabboud/troll/actions/runs/52753859770), installer pins and three crates.io checksums verified | `v0.9.2` |
 | Integrations | [Skill catalog](docs/guides/skills.md) | Shared clients, desktop paths and explicit runtime exports | `checkpoint/0.9.2` |
 | Distribution | [0.9.1](https://github.com/michelabboud/troll/releases/tag/v0.9.1) at `0b92616` | [Batch review](docs/reviews/2026-12-29-discovery.md), [release review](docs/reviews/2026-12-29-release-0.9.1.md), [native and browser CI](https://github.com/michelabboud/troll/actions/runs/52506952214), [distribution](https://github.com/michelabboud/troll/actions/runs/52507771422), five archives, three crates and installer pins verified | `v0.9.1` |
 | Console | [Discovery and recovery](docs/plans/2026-12-29-troll-0.9.1.md) | Scan results, claim context, concurrent edits, replacement checks and navigation contrast | `checkpoint/0.9.1` |

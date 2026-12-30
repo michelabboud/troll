@@ -2,7 +2,7 @@
 
 ## Standalone skill hosts · 2026-12-30
 
-Dev mode: mvp. Tasks run back to back.
+Dev mode: mvp. Tasks run back to back. Completed 2026-12-30. See [0.9.2](https://github.com/michelabboud/troll/releases/tag/v0.9.2) and the [release review](docs/reviews/2026-12-30-release-0.9.2.md).
 
 Threat sketch. A misleading launcher, path override or link could redirect
 a local install or damage personal guidance. Never execute clients. Validate

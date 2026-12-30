@@ -1,13 +1,19 @@
 # HANDOFF.md
 
-0.9.1 released on 2026-12-29. See [release evidence](PROGRESS.md).
+0.9.2 released on 2026-12-30. See [release evidence](PROGRESS.md).
 
 Previous handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
 Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Current release.** [0.9.1](https://github.com/michelabboud/troll/releases/tag/v0.9.1) shipped from `0b92616`. See the [release review](docs/reviews/2026-12-29-release-0.9.1.md)
+- **Current release.** [0.9.2](https://github.com/michelabboud/troll/releases/tag/v0.9.2) shipped from `95a59c7`. See the [release review](docs/reviews/2026-12-30-release-0.9.2.md)
+  and [skills guide](docs/guides/skills.md). Verify destinations before installing.
+  The automated registry job skipped publication. The maintainer route published
+  all three crates in dependency order after comparing the packaged sources
+  to the tested commit. Cargo's duplicate build was skipped with `--no-verify`.
+  All three registry checksums match the local packages.
+- **Previous release.** [0.9.1](https://github.com/michelabboud/troll/releases/tag/v0.9.1) shipped from `0b92616`. See the [release review](docs/reviews/2026-12-29-release-0.9.1.md)
   and [console guide](docs/guides/console.md). Scan results lead to the
   unclaimed list. Process identification still depends on OS visibility.
 
