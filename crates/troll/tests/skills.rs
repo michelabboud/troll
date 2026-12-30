@@ -12,6 +12,10 @@ fn run(home: &Path, args: &[&str], success: bool) -> Value {
         .env("USERPROFILE", home)
         .env("PATH", home.join("bin"))
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("HERMES_HOME")
+        .env_remove("KIRO_HOME")
+        .env_remove("OPENCLAW_HOME")
+        .env_remove("OPENCLAW_STATE_DIR")
         .current_dir(home)
         .output()
         .unwrap();
@@ -137,4 +141,197 @@ fn rejects_links_at_every_skill_component_and_preserves_targets() {
             assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
         }
     }
+}
+
+#[test]
+fn catalog_selects_each_launcher_and_alias_without_executing_it() {
+    let temp = TempDir::new();
+    let home = temp.path().canonicalize().unwrap();
+    let catalog = run(&home, &["list"], true);
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let mut names = std::collections::HashSet::new();
+    for client in catalog["hosts"].as_array().unwrap() {
+        let host = client["host"].as_str().unwrap();
+        assert!(names.insert(host));
+        for alias in client["aliases"].as_array().unwrap() {
+            let alias = alias.as_str().unwrap();
+            assert!(names.insert(alias));
+            assert_eq!(
+                run(&home, &["list", "--host", alias], true)["hosts"],
+                serde_json::json!([client])
+            );
+        }
+        for executable in client["launchers"].as_array().unwrap() {
+            let file = bin.join(executable.as_str().unwrap());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::write(&file, "#!/bin/sh\n: > launched\n").unwrap();
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            #[cfg(windows)]
+            fs::write(file.with_extension("cmd"), "@echo launched>launched\r\n").unwrap();
+        }
+    }
+    let installed = run(&home, &["install"], true);
+    for (host, root) in [
+        ("codex", ".agents"),
+        ("claude", ".claude"),
+        ("agy", ".agents"),
+        ("muse", ".agents"),
+        ("grok", ".agents"),
+        ("grok-build", ".agents"),
+        ("pi", ".agents"),
+        ("opencode", ".agents"),
+        ("openhands", ".agents"),
+        ("kiro", ".kiro"),
+        ("hermes", ".hermes"),
+        ("openclaw", ".openclaw"),
+        ("picoclaw", ".picoclaw"),
+        ("zeroclaw", ".zeroclaw/workspace"),
+        ("cursor", ".cursor"),
+    ] {
+        let row = installed["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["host"] == host)
+            .unwrap();
+        assert_eq!(row["status"], "installed");
+        let path = home.join(root).join("skills/troll/SKILL.md");
+        assert_eq!(Path::new(row["path"].as_str().unwrap()), path);
+        assert!(path.is_file());
+    }
+    for row in run(&home, &["upgrade"], true)["hosts"].as_array().unwrap() {
+        assert_eq!(row["status"], "current");
+        assert_eq!(row["detected"], true);
+    }
+    assert!(!home.join("launched").exists());
+}
+
+#[test]
+fn explicit_exports_require_one_absolute_destination_and_preserve_edits() {
+    for host in ["crewclaw", "nanoclaw", "ironclaw", "custom"] {
+        let temp = TempDir::new();
+        let home = temp.path().canonicalize().unwrap();
+        run(&home, &["install", "--host", host], false);
+        run(
+            &home,
+            &["install", "--host", host, "--skills-dir", "relative"],
+            false,
+        );
+        let bad = home.join("untrusted/../skills");
+        run(
+            &home,
+            &[
+                "install",
+                "--host",
+                host,
+                "--skills-dir",
+                bad.to_str().unwrap(),
+            ],
+            false,
+        );
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+        let dir = home.join("agent skills");
+        let apply = |action, ok| {
+            run(
+                &home,
+                &[
+                    action,
+                    "--host",
+                    host,
+                    "--skills-dir",
+                    dir.to_str().unwrap(),
+                ],
+                ok,
+            )
+        };
+        assert_eq!(apply("status", true)["hosts"][0]["status"], "missing");
+        assert!(!dir.exists());
+        apply("install", true);
+        let skill = dir.join("troll/SKILL.md");
+        assert!(
+            fs::read_to_string(&skill)
+                .unwrap()
+                .starts_with("---\nname: troll")
+        );
+        fs::write(&skill, "private").unwrap();
+        apply("upgrade", false);
+        assert_eq!(fs::read_to_string(&skill).unwrap(), "private");
+    }
+}
+
+#[test]
+fn private_roots_and_explicit_folders_are_scoped_to_a_single_target() {
+    let temp = TempDir::new();
+    let home = temp.path().canonicalize().unwrap();
+    for (host, variable, suffix) in [
+        ("hermes-agent", "HERMES_HOME", "skills"),
+        ("kiro-cli", "KIRO_HOME", "skills"),
+        ("openclaw", "OPENCLAW_HOME", ".openclaw/skills"),
+        ("openclaw", "OPENCLAW_STATE_DIR", "skills"),
+    ] {
+        let base = home.join(variable);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_troll"));
+        cmd.args(["skills", "install", "--host", host])
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env_remove("OPENCLAW_STATE_DIR")
+            .env_remove("OPENCLAW_HOME")
+            .env(variable, "relative")
+            .current_dir(&home);
+        assert!(!cmd.output().unwrap().status.success());
+        assert!(!home.join("relative").exists());
+        assert!(cmd.env(variable, &base).output().unwrap().status.success());
+        assert!(base.join(suffix).join("troll/SKILL.md").is_file());
+    }
+    for host in ["auto", "all"] {
+        let dest = home.join("unexpected");
+        let result = Command::new(env!("CARGO_BIN_EXE_troll"))
+            .args(["skills", "install", "--host", host, "--skills-dir"])
+            .arg(&dest)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("PATH", home.join("bin"))
+            .env_remove("OPENCLAW_STATE_DIR")
+            .env_remove("OPENCLAW_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("HERMES_HOME")
+            .env_remove("KIRO_HOME")
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(!dest.exists());
+    }
+}
+
+#[test]
+fn shared_clients_upgrade_one_legacy_codex_file_once() {
+    let temp = TempDir::new();
+    let home = temp.path().canonicalize().unwrap();
+    let dir = home.join(".agents/skills/troll");
+    fs::create_dir_all(&dir).unwrap();
+    let prefix = "old\n<!-- troll-skill-v1 codex 0.9.1 ";
+    let checksum = prefix.bytes().fold(0xcbf29ce484222325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    });
+    fs::write(
+        dir.join("SKILL.md"),
+        format!("{prefix}{checksum:016x} -->\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        run(&home, &["upgrade", "--host", "grok-build"], true)["hosts"][0]["status"],
+        "upgraded"
+    );
+    for host in ["codex", "agy", "grok", "pi", "muse"] {
+        assert_eq!(
+            run(&home, &["upgrade", "--host", host], true)["hosts"][0]["status"],
+            "current"
+        );
+    }
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
 }

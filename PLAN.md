@@ -1,5 +1,20 @@
 # Troll plans
 
+## Standalone skill hosts · 2026-12-30
+
+Dev mode: mvp. Tasks run back to back.
+
+Threat sketch. A misleading launcher, path override or link could redirect
+a local install or damage personal guidance. Never execute clients. Validate
+absolute paths, retain link and edit guards and require explicit workspace
+selection. No credentials, network, agent settings or registry access.
+
+One integration task. Independent research agents report host contracts by
+message (coordinator checks docs directly if unavailable). The coordinator
+owns the CLI catalog, installer, guide and tests per [decision 0032](docs/adr/0032-skill-hosts.md).
+Check isolated homes, shared upgrades and failures, then run `just ci`
+and independent review before pushing the checkpoint.
+
 ## [Troll 0.9.1 · discovery and recovery](docs/plans/2026-12-29-troll-0.9.1.md)
 
 Completed 2026-12-29. See [0.9.1](https://github.com/michelabboud/troll/releases/tag/v0.9.1) and the [release review](docs/reviews/2026-12-29-release-0.9.1.md).

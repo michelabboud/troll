@@ -94,7 +94,7 @@ pub enum Command {
         #[arg(long, requires = "yes")]
         service: bool,
     },
-    /// Detect, install or upgrade standalone skills for supported AI CLIs
+    /// List clients and manage the troll skill for CLIs and desktop agents
     Skills(crate::skills::Skills),
     /// Install one integration
     Setup {

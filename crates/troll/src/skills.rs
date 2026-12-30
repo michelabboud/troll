@@ -5,7 +5,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use clap::{Args, Subcommand, ValueEnum};
+mod catalog;
+use catalog::HOSTS;
+use clap::{Args, Subcommand};
 use serde::Serialize;
 
 use crate::{error::CliError, output};
@@ -20,26 +22,23 @@ pub struct Skills {
     #[command(subcommand)]
     action: Action,
     /// Auto targets clients on PATH. Explicit hosts also work offline.
-    #[arg(long, global = true, value_enum, default_value = "auto")]
-    host: Target,
+    #[arg(long, global = true, value_parser = catalog::targets(), default_value = "auto")]
+    host: String,
+    /// Absolute skills folder for one named host. Appends troll/SKILL.md.
+    #[arg(long, global = true)]
+    skills_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand, Clone, Copy, PartialEq)]
 enum Action {
+    /// List supported clients and manual export targets
+    List,
     /// Inspect the installed skills without writing anything
     Status,
     /// Install missing skills without replacing existing files
     Install,
     /// Refresh older, unchanged skills managed by troll
     Upgrade,
-}
-
-#[derive(ValueEnum, Clone, Copy, PartialEq)]
-enum Target {
-    Auto,
-    Codex,
-    Claude,
-    All,
 }
 
 #[derive(Serialize)]
@@ -60,26 +59,46 @@ struct Row {
 }
 
 pub fn run(args: Skills, json: bool) -> Result<i32, CliError> {
+    let multiple = matches!(args.host.as_str(), "auto" | "all");
+    if args.skills_dir.is_some() && (multiple || args.action == Action::List) {
+        return Err(CliError::Usage(clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--skills-dir requires one named --host and status, install or upgrade",
+        )));
+    }
+    let clients = HOSTS.iter().filter(|h| multiple || h.matches(&args.host));
+    if args.action == Action::List {
+        let entries = clients.collect::<Vec<_>>();
+        let report =
+            serde_json::json!({"schema": output::SCHEMA, "version": VERSION, "hosts": entries});
+        output::write(json, &report, |out| {
+            for h in entries {
+                let location = h.root.map_or_else(
+                    || "export only, supply --skills-dir".to_owned(),
+                    |root| format!("~/{root}/skills"),
+                );
+                writeln!(out, "{:14} {:22} {location}", h.host, h.name)?;
+            }
+            Ok(())
+        })?;
+        return Ok(0);
+    }
     let mut hosts = Vec::new();
     let mut selected = false;
     let mut failed = false;
-    for (target, host, body) in [
-        (
-            Target::Codex,
-            "codex",
-            include_str!("../embedded/integrations/codex/skills/troll/SKILL.md"),
-        ),
-        (
-            Target::Claude,
-            "claude",
-            include_str!("../embedded/integrations/claude-code/skills/troll/SKILL.md"),
-        ),
-    ] {
-        if !matches!(args.host, Target::Auto | Target::All) && args.host != target {
+    let mut shared_result = None;
+    for client in clients {
+        if multiple && client.root.is_none() {
             continue;
         }
-        let detected = on_path(host);
-        let dir = directory(target);
+        let host = client.host;
+        let detected = client.launchers.iter().any(|name| on_path(name));
+        let dir = args
+            .skills_dir
+            .clone()
+            .or_else(|| client.directory())
+            .filter(|p| p.is_absolute() && !p.components().any(|c| c == Component::ParentDir))
+            .map(|p| p.join("troll"));
         let mut row = Row {
             host,
             detected,
@@ -87,20 +106,37 @@ pub fn run(args: Skills, json: bool) -> Result<i32, CliError> {
             status: "not_detected",
             detail: None,
         };
-        if args.action == Action::Status || args.host != Target::Auto || detected {
+        if args.action == Action::Status || args.host != "auto" || detected {
             selected = true;
-            let result = match dir {
-                Some(dir) => manage(&dir, args.action, host, body),
-                None => Err(io::Error::other(
-                    "expected an absolute user home or host directory without '..'",
-                )),
+            let marker = client.marker();
+            let apply = || {
+                let body = if marker == "claude" {
+                    include_str!("../embedded/integrations/claude-code/skills/troll/SKILL.md")
+                } else {
+                    include_str!("../embedded/integrations/codex/skills/troll/SKILL.md")
+                };
+                match dir {
+                    Some(dir) => manage(&dir, args.action, marker, body).map_err(|e| e.to_string()),
+                    None if client.root.is_none() => {
+                        Err("export requires an absolute --skills-dir without '..'".to_owned())
+                    }
+                    None => Err(
+                        "expected an absolute user home or skills directory without '..'"
+                            .to_owned(),
+                    ),
+                }
+            };
+            let result = if marker == "codex" {
+                shared_result.get_or_insert_with(apply).clone()
+            } else {
+                apply()
             };
             match result {
                 Ok(status) => row.status = status,
                 Err(error) => {
                     failed = true;
                     row.status = "error";
-                    row.detail = Some(error.to_string());
+                    row.detail = Some(error);
                 }
             }
         }
@@ -133,26 +169,12 @@ pub fn run(args: Skills, json: bool) -> Result<i32, CliError> {
         if !selected {
             writeln!(
                 out,
-                "No clients detected. Select --host codex or --host claude explicitly."
+                "No clients detected. Run troll skills list and select --host explicitly."
             )?;
         }
         Ok(())
     })?;
     Ok(i32::from(failed || !selected))
-}
-
-fn directory(target: Target) -> Option<PathBuf> {
-    let home =
-        || env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    let base = if target == Target::Claude {
-        env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .or_else(|| home().map(|p| p.join(".claude")))?
-    } else {
-        home()?.join(".agents")
-    };
-    (base.is_absolute() && !base.components().any(|c| c == Component::ParentDir))
-        .then(|| base.join("skills/troll"))
 }
 
 fn on_path(host: &str) -> bool {
@@ -228,7 +250,7 @@ fn manage(dir: &Path, action: Action, host: &str, body: &str) -> io::Result<&'st
         None => return missing(),
         Some(text) if text == expected => return Ok("current"),
         Some(text) if older(text, host) => match action {
-            Action::Status => return Ok("outdated"),
+            Action::List | Action::Status => return Ok("outdated"),
             Action::Install => {
                 return Err(io::Error::other(
                     "older skill installed, run troll skills upgrade",

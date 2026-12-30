@@ -17,25 +17,87 @@ plugin packages alone. It never runs an AI client.
 
 ## Choose a host
 
-By default, status inspects both destinations. Install and upgrade select
-clients found in absolute directories on `PATH`. Detection looks for
-`codex` and `claude` with executable permission bits on Unix, or the usual
-`.exe`, `.cmd`, `.bat` and `.com` launchers on Windows. A match does not
-guarantee the client starts or discovers the skill.
+Run `troll skills list` for host names and default directories. Add `--json`
+to see aliases, launchers, home-relative roots and override variables.
+A null root marks an export target. Use `status` to see the actual paths.
 
-Use `--host codex`, `--host claude` or `--host all` to select explicitly,
-even before installing the client. Use `--host auto` for the default.
+```sh
+troll skills list
+troll skills status --host agy
+troll skills install --host kiro
+troll skills install --host hermes-agent
+troll skills install --host openclaw
+```
 
-| Host | User skill file |
+Status checks every default destination. Automatic install and upgrade
+select launchers found in absolute directories on PATH (Unix execute bits
+or Windows .exe, .cmd, .bat and .com). A launcher name can match an unrelated
+program. Review status first. Use one named host to work offline or without
+a launcher. **`--host all` creates files even for absent clients** on install.
+It excludes exports. The installer never searches projects for agents.
+
+### Shared clients
+
+These selectors use one file at `~/.agents/skills/troll/SKILL.md`.
+Installing or upgrading through any of them affects every reader. The
+marker stays `codex` for compatibility with older installations. Each
+selected row shows the result of the same operation. An undetected client
+can still see that file. A higher-priority local skill can shadow it.
+
+| Clients | Selectors |
 | --- | --- |
-| Codex | `~/.agents/skills/troll/SKILL.md` |
-| Claude Code | `~/.claude/skills/troll/SKILL.md` |
+| Codex, [Antigravity](https://antigravity.google/docs/customization-discovery/), [Muse Code](https://dev.meta.ai/docs/muse-code/extending), [Grok terminal and Build](https://docs.grok.com/build/agents-window/skills) | `codex`, `agy`, `muse`, `grok`, `grok-build` |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md), [OpenHands](https://github.com/OpenHands/enterprise-cookbook/blob/main/upload-skills/README.md), [OpenCode](https://opencode.ai/docs/skills/) | `pi`, `openhands`, `opencode` |
+| [Gemini CLI](https://geminicli.com/docs/cli/skills/), GitHub Copilot, [VS Code](https://code.visualstudio.com/docs/agents/reference/ai-settings), [Cline](https://docs.cline.bot/getting-started/config), [Mistral Vibe](https://docs.mistral.ai/vibe/code/cli/skills) | `gemini`, `copilot`, `vscode`, `cline`, `vibe` |
+| Additional [shared directory clients](https://github.com/vercel-labs/skills/blob/main/docs/agents.md) | `amp`, `auggie`, `crush`, `devin`, `droid`, `goose`, `junie`, `kilo`, `kimi`, `qwen`, `windsurf`, `zed` |
 
-Here `~` means `HOME` on Unix and `USERPROFILE` on Windows. Codex uses the
-shared user skills directory independently of `CODEX_HOME`. If set,
-`CLAUDE_CONFIG_DIR` replaces the entire `~/.claude` directory. Use absolute
-paths without `..` and avoid symlinks or Windows reparse points anywhere
-along the path.
+### Separate destinations
+
+Append `/troll/SKILL.md` to each directory below. A variable in the last
+column replaces the base before `/skills`. Here `~` is HOME or Windows
+USERPROFILE. CODEX_HOME has no effect on the shared folder.
+
+| Host | Default directory | Optional base |
+| --- | --- | --- |
+| `claude` | `~/.claude/skills` | CLAUDE_CONFIG_DIR |
+| [`kiro` or `kiro-cli`](https://kiro.dev/docs/cli/skills/) | `~/.kiro/skills` | KIRO_HOME |
+| [`hermes` or `hermes-agent`](https://github.com/NousResearch/hermes-agent/blob/main/tools/skills_tool.py) | `~/.hermes/skills` | HERMES_HOME |
+| [`openclaw`](https://docs.openclaw.ai/skills) | `~/.openclaw/skills` | OPENCLAW_STATE_DIR, otherwise .openclaw under OPENCLAW_HOME if set |
+| [`picoclaw`](https://github.com/sipeed/picoclaw/blob/main/docs/guides/configuration.md) | `~/.picoclaw/skills` | |
+| [`zeroclaw`](https://github.com/zeroclaw-labs/zeroclaw/discussions/2149) | `~/.zeroclaw/workspace/skills` | |
+| `cursor` | `~/.cursor/skills` | |
+| `continue` | `~/.continue/skills` | |
+
+### Desktop, sandbox and hosted agents
+
+Run Troll under the same user and OS as the agent. For example, use
+`--host kiro` for the [Kiro IDE](https://kiro.dev/docs/skills/) and
+`--host grok-build` for local Grok Build. Restart the agent and check its
+skills menu. Custom agents may need skills enabled. A Windows launcher on
+a Linux PATH can be detected even though the desktop reads a different home.
+For remote work, install the skill and the Troll binary inside the agent
+environment. Its ports belong to that environment.
+
+Use `--skills-dir` with **one** host to target a nondefault profile, a
+workspace you control or a staging directory. Use the same arguments
+for status and upgrade. Supply an absolute path without `..`, symlinks
+or Windows reparse points. Troll appends `troll/SKILL.md`.
+
+```sh
+troll skills install --host crewclaw --skills-dir "$HOME/exports/skills"
+troll skills install --host nanoclaw --skills-dir "$PWD/container/skills"
+troll skills install --host custom --skills-dir "$HOME/my-agent/skills"
+```
+
+The export selectors `crewclaw`, `nanoclaw`, `ironclaw` and `custom`
+only write local files. For [CrewClaw](https://crewclaw.com/), check
+whether your deployment accepts custom skills before transferring the
+folder. For a self-managed OpenClaw runtime, prefer `--host openclaw`
+on that runtime. Use [NanoClaw's container skills](https://github.com/nanocoai/nanoclaw/blob/main/CONTRIBUTING.md)
+from the project root. For IronClaw, confirm the profile's file import
+support first. Other compatible agents such as [nanobot](https://github.com/HKUDS/nanobot/blob/main/nanobot/skills/skill-creator/SKILL.md)
+can use `custom` with the active workspace skills folder. Troll never
+uploads a file or enables shell permissions.
 
 ## Refresh the skill after updating troll
 
@@ -67,6 +129,6 @@ With `--json`, stdout contains `schema` (1), the running `version`, and a
 unresolvable), `status`, and an optional error `detail`. Status values are
 `missing`, `current`, `outdated`, `installed`, `upgraded`, `not_detected`
 or `error`. A host skipped by automatic selection gets `not_detected`.
-Each host is processed independently. Exit 1 means a host failed or an
+Distinct destinations can succeed or fail separately. Exit 1 means a host failed or an
 automatic write found no clients. Inspect all rows since another host may
 have succeeded.

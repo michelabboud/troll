@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.2 — unreleased
+
+List supported clients with `troll skills list`. Install and upgrade the shared
+skill once across compatible CLIs and desktop agents. Use a named host and
+`--skills-dir` for a custom profile or local export. Review `skills status`
+before using automatic selection or the expanded `--host all`.
+
+
 ## 0.9.1 — 2026-12-29
 
 The dashboard shows unclaimed listeners alongside applications, even on

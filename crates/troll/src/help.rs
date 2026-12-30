@@ -45,7 +45,7 @@ const QUICK_START: &[(&str, &str)] = &[
 const BUILT: &[(&str, &str)] = &[
     (
         "skills",
-        "Detect, install or upgrade standalone Codex and Claude Code skills.",
+        "List clients and manage the standalone troll skill.",
     ),
     ("upgrade", "Check for updates or upgrade this installation."),
     ("doctor", "Inspect registry health and drift."),
