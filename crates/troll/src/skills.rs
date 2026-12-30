@@ -58,6 +58,12 @@ struct Row {
     detail: Option<String>,
 }
 
+// Windows verbatim paths can collapse parent components during PathBuf::push.
+// Validate raw user input before appending even a fixed directory name.
+fn valid_root(path: &Path) -> bool {
+    path.is_absolute() && !path.components().any(|c| c == Component::ParentDir)
+}
+
 pub fn run(args: Skills, json: bool) -> Result<i32, CliError> {
     let multiple = matches!(args.host.as_str(), "auto" | "all");
     if args.skills_dir.is_some() && (multiple || args.action == Action::List) {
@@ -97,7 +103,7 @@ pub fn run(args: Skills, json: bool) -> Result<i32, CliError> {
             .skills_dir
             .clone()
             .or_else(|| client.directory())
-            .filter(|p| p.is_absolute() && !p.components().any(|c| c == Component::ParentDir))
+            .filter(|p| valid_root(p))
             .map(|p| p.join("troll"));
         let mut row = Row {
             host,

@@ -1,11 +1,12 @@
 # Changelog
 
-## 0.9.2 — unreleased
+## 0.9.2 — 2026-12-30
 
 List supported clients with `troll skills list`. Install and upgrade the shared
 skill once across compatible CLIs and desktop agents. Use a named host and
 `--skills-dir` for a custom profile or local export. Review `skills status`
-before using automatic selection or the expanded `--host all`.
+before using automatic selection or the expanded `--host all`. Skill paths
+containing parent components are rejected before Windows can simplify them.
 
 
 ## 0.9.1 — 2026-12-29

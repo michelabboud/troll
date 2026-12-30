@@ -72,9 +72,10 @@ impl Host {
                 } else {
                     None
                 };
-                Some(PathBuf::from(user.or_else(|| env::var_os(home))?).join(root))
+                let user = PathBuf::from(user.or_else(|| env::var_os(home))?);
+                valid_root(&user).then(|| user.join(root))
             })?;
-        Some(base.join("skills"))
+        valid_root(&base).then(|| base.join("skills"))
     }
 }
 

@@ -211,6 +211,11 @@ fn catalog_selects_each_launcher_and_alias_without_executing_it() {
     assert!(!home.join("launched").exists());
 }
 
+fn parent_path(home: &Path) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    format!("{}{sep}untrusted{sep}..{sep}skills", home.display())
+}
+
 #[test]
 fn explicit_exports_require_one_absolute_destination_and_preserve_edits() {
     for host in ["crewclaw", "nanoclaw", "ironclaw", "custom"] {
@@ -222,16 +227,11 @@ fn explicit_exports_require_one_absolute_destination_and_preserve_edits() {
             &["install", "--host", host, "--skills-dir", "relative"],
             false,
         );
-        let bad = home.join("untrusted/../skills");
+        // Preserve the literal parent component even for Windows verbatim paths.
+        let bad = parent_path(&home);
         run(
             &home,
-            &[
-                "install",
-                "--host",
-                host,
-                "--skills-dir",
-                bad.to_str().unwrap(),
-            ],
+            &["install", "--host", host, "--skills-dir", &bad],
             false,
         );
         assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
@@ -285,6 +285,14 @@ fn private_roots_and_explicit_folders_are_scoped_to_a_single_target() {
             .current_dir(&home);
         assert!(!cmd.output().unwrap().status.success());
         assert!(!home.join("relative").exists());
+        assert!(
+            !cmd.env(variable, parent_path(&home))
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(!home.join("skills").exists());
         assert!(cmd.env(variable, &base).output().unwrap().status.success());
         assert!(base.join(suffix).join("troll/SKILL.md").is_file());
     }
