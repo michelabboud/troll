@@ -25,3 +25,14 @@ resource loader found it after the harness supplied its required agent
 directory. The installed OpenCode lacked the attempted debug skill command.
 Other clients, native desktop sessions and hosted imports remain unverified.
 Export success establishes local file creation only.
+
+## Windows correction
+
+[Windows CI](https://github.com/michelabboud/troll/actions/runs/52721287532)
+showed that building the test input with a verbatim path join simplified
+the parent segment before the command saw it. The same normalization was
+possible for environment roots. Both readers separately reviewed the delta
+from `086e099` through `95a59c7df0793e6639119e85f55e22261cf61e6d`.
+They confirmed raw input validation before joining and literal parent path
+coverage for both arguments and environment overrides. Neither identified a
+blocker. Native test results are a separate release check.
