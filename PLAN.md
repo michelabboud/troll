@@ -2,7 +2,7 @@
 
 ## Skills output · 2026-12-31
 
-Dev mode: mvp. Tasks run back to back.
+Dev mode: mvp. Tasks run back to back. Completed 2026-12-31. See [0.9.3](https://github.com/michelabboud/troll/releases/tag/v0.9.3) and the [release review](docs/reviews/2026-12-31-release-0.9.3.md).
 
 Threat sketch. A display option must never expand write access. Check PATH
 without launching clients. Escape untrusted text for terminals, preserve raw

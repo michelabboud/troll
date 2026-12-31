@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.3 — unreleased
+## 0.9.3 — 2026-12-31
 
 Skill commands show detected clients by default. Add `--all` to include
 supported clients without changing write targets. Human terminals group
