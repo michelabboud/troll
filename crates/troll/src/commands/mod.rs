@@ -157,7 +157,7 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             standalone,
         } => crate::upgrade::run(check, yes, standalone, json),
         Command::Init { yes, service } => wizard::run(yes, service, json, color),
-        Command::Skills(args) => return crate::skills::run(args, json),
+        Command::Skills(args) => return crate::skills::run(args, json, style),
         Command::Setup { integration } => match integration {
             Integration::Claude { force } => setup::plugins::run("claude", force, json),
             Integration::Codex { force } => setup::plugins::run("codex", force, json),

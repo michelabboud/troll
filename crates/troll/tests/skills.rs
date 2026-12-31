@@ -4,10 +4,10 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 use support::TempDir;
 
-fn run(home: &Path, args: &[&str], success: bool) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_troll"))
-        .args(["skills", "--json"])
-        .args(args)
+fn skills(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_troll"));
+    command
+        .arg("skills")
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("PATH", home.join("bin"))
@@ -16,21 +16,40 @@ fn run(home: &Path, args: &[&str], success: bool) -> Value {
         .env_remove("KIRO_HOME")
         .env_remove("OPENCLAW_HOME")
         .env_remove("OPENCLAW_STATE_DIR")
-        .current_dir(home)
-        .output()
-        .unwrap();
+        .current_dir(home);
+    command
+}
+
+fn run(home: &Path, args: &[&str], success: bool) -> Value {
+    let output = skills(home).arg("--json").args(args).output().unwrap();
     assert_eq!(output.status.success(), success, "{output:?}");
+    assert!(!output.stdout.contains(&0x1b));
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn launcher(file: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(file, "#!/bin/sh\n: > launched\n").unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    #[cfg(windows)]
+    fs::write(file.with_extension("cmd"), "@echo launched>launched\r\n").unwrap();
 }
 
 #[test]
 fn status_and_auto_without_hosts_leave_the_home_empty() {
     let temp = TempDir::new();
     let home = temp.path().canonicalize().unwrap();
-    let report = run(&home, &["status"], true);
+    for action in ["status", "list", "install", "upgrade"] {
+        let report = run(&home, &[action], matches!(action, "status" | "list"));
+        assert!(report["hosts"].as_array().unwrap().is_empty());
+    }
+    let report = run(&home, &["status", "--all"], true);
     assert_eq!(report["hosts"][0]["status"], "missing");
     assert_eq!(report["hosts"][1]["detected"], false);
-    let report = run(&home, &["install"], false);
+    let report = run(&home, &["install", "--all"], false);
     assert_eq!(report["hosts"][0]["status"], "not_detected");
     run(&home, &["upgrade", "--host", "codex"], false);
     assert_eq!(fs::read_dir(home).unwrap().count(), 0);
@@ -42,19 +61,17 @@ fn auto_detects_only_executables_and_never_launches_them() {
     let home = temp.path().canonicalize().unwrap();
     let bin = home.join("bin");
     fs::create_dir(&bin).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let codex = bin.join("codex");
-        fs::write(&codex, "#!/bin/sh\n: > launched\n").unwrap();
-        fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(bin.join("claude"), "not executable").unwrap();
+    launcher(&bin.join("codex"));
+    fs::write(bin.join("claude"), "not executable").unwrap();
+    for action in ["status", "list"] {
+        let report = run(&home, &[action], true);
+        assert_eq!(report["hosts"].as_array().unwrap().len(), 1);
+        assert_eq!(report["hosts"][0]["host"], "codex");
+        assert_eq!(report["hosts"][0]["detected"], true);
     }
-    #[cfg(windows)]
-    fs::write(bin.join("codex.cmd"), "@echo launched>launched\r\n").unwrap();
     let report = run(&home, &["install"], true);
     assert_eq!(report["hosts"][0]["status"], "installed");
-    assert_eq!(report["hosts"][1]["status"], "not_detected");
+    assert_eq!(report["hosts"].as_array().unwrap().len(), 1);
     assert!(!home.join(".claude").exists());
     assert!(!home.join("launched").exists());
     let skill = home.join(".agents/skills/troll/SKILL.md");
@@ -64,6 +81,7 @@ fn auto_detects_only_executables_and_never_launches_them() {
     )));
     for action in ["install", "upgrade", "status"] {
         let report = run(&home, &[action], true);
+        assert_eq!(report["hosts"].as_array().unwrap().len(), 1);
         assert_eq!(report["hosts"][0]["status"], "current");
         assert_eq!(fs::read_to_string(&skill).unwrap(), installed);
     }
@@ -73,6 +91,109 @@ fn auto_detects_only_executables_and_never_launches_them() {
         run(&home, &[action], false);
         assert_eq!(fs::read_to_string(&skill).unwrap(), personal);
     }
+}
+
+#[test]
+fn all_expands_the_report_without_expanding_the_write_targets() {
+    let temp = TempDir::new();
+    let home = temp.path().canonicalize().unwrap();
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    launcher(&bin.join("claude"));
+
+    for action in ["install", "upgrade"] {
+        let report = run(&home, &[action, "--all"], true);
+        let rows = report["hosts"].as_array().unwrap();
+        assert!(
+            rows.iter()
+                .any(|r| r["host"] == "claude" && r["detected"] == true)
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r["host"] == "codex" && r["detected"] == false)
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r["host"] == "claude" || r["status"] == "not_detected")
+        );
+        assert!(home.join(".claude/skills/troll/SKILL.md").is_file());
+        assert!(!home.join(".agents").exists());
+        assert!(!home.join(".kiro").exists());
+    }
+    let report = run(&home, &["status", "--host", "codex"], true);
+    assert_eq!(report["hosts"][0]["detected"], false);
+    assert_eq!(report["hosts"][0]["status"], "missing");
+    assert!(!home.join("launched").exists());
+}
+
+#[test]
+fn hidden_invalid_destination_does_not_break_default_status() {
+    let temp = TempDir::new();
+    let home = temp.path().canonicalize().unwrap();
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    launcher(&bin.join("codex"));
+    for all in [false, true] {
+        let mut cmd = skills(&home);
+        cmd.env("CLAUDE_CONFIG_DIR", "relative")
+            .args(["status", "--json"]);
+        if all {
+            cmd.arg("--all");
+        }
+        let result = cmd.output().unwrap();
+        assert_eq!(result.status.success(), !all, "{result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let rows = report["hosts"].as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .any(|r| r["host"] == "claude" && r["status"] == "error"),
+            all
+        );
+    }
+    assert!(!home.join("relative").exists());
+}
+
+#[test]
+fn human_sections_group_by_detection_and_pipes_stay_plain() {
+    let temp = TempDir::new();
+    let home = temp.path().canonicalize().unwrap();
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    // Claude is second in the catalog. The first section must follow detection.
+    launcher(&bin.join("claude"));
+    for action in ["list", "status", "install", "upgrade"] {
+        let render = |args: &[&str]| {
+            let output = skills(&home).arg(action).args(args).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let plain = render(&[]);
+        assert!(plain.starts_with("claude"));
+        assert_eq!(plain.lines().count(), 1);
+        assert!(!plain.contains('\x1b'));
+        assert!(!plain.contains("Installed"));
+        let human = render(&["--all", "--color", "always"]);
+        assert!(human.contains("\x1b["));
+        let (installed, supported) = human
+            .split_once("Supported")
+            .unwrap_or_else(|| panic!("{human}"));
+        assert!(
+            installed.contains("Installed") && installed.contains("claude"),
+            "{human}"
+        );
+        let has_codex = |section: &str| {
+            section.lines().any(|line| {
+                line.split_whitespace()
+                    .next()
+                    .is_some_and(|key| key.contains("codex"))
+            })
+        };
+        assert!(!has_codex(installed) && has_codex(supported), "{human}");
+        let report = run(&home, &[action, "--color", "always"], true);
+        assert_eq!(report["hosts"].as_array().unwrap().len(), 1);
+    }
+    assert!(!home.join(".agents").exists());
+    assert!(!home.join("launched").exists());
 }
 
 #[test]
@@ -147,7 +268,14 @@ fn rejects_links_at_every_skill_component_and_preserves_targets() {
 fn catalog_selects_each_launcher_and_alias_without_executing_it() {
     let temp = TempDir::new();
     let home = temp.path().canonicalize().unwrap();
-    let catalog = run(&home, &["list"], true);
+    let catalog = run(&home, &["list", "--all"], true);
+    assert!(
+        catalog["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["host"] == "crewclaw" && row["detected"] == false)
+    );
     assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
     let bin = home.join("bin");
     fs::create_dir(&bin).unwrap();
@@ -164,15 +292,7 @@ fn catalog_selects_each_launcher_and_alias_without_executing_it() {
             );
         }
         for executable in client["launchers"].as_array().unwrap() {
-            let file = bin.join(executable.as_str().unwrap());
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::write(&file, "#!/bin/sh\n: > launched\n").unwrap();
-                fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
-            }
-            #[cfg(windows)]
-            fs::write(file.with_extension("cmd"), "@echo launched>launched\r\n").unwrap();
+            launcher(&bin.join(executable.as_str().unwrap()));
         }
     }
     let installed = run(&home, &["install"], true);

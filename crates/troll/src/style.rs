@@ -46,7 +46,13 @@ pub(crate) const OUTPUT_MODE_VARIABLE: &str = "TROLL_OUTPUT";
 /// Environment variables set by coding agents or CI runners. A terminal with
 /// one of these set to a truthy value is treated as machine-consumed unless
 /// `TROLL_OUTPUT=human` or `--color always` overrides it.
-pub(crate) const AGENT_MARKERS: [&str; 4] = ["CLAUDECODE", "GEMINI_CLI", "CURSOR_AGENT", "CI"];
+pub(crate) const AGENT_MARKERS: [&str; 5] = [
+    "CODEX_THREAD_ID",
+    "CLAUDECODE",
+    "GEMINI_CLI",
+    "CURSOR_AGENT",
+    "CI",
+];
 
 /// Global flags that disable ANSI color in addition to `--color never`.
 pub(crate) const NO_COLOR_FLAGS: [&str; 3] = ["--no-color", "--no-colors", "--no-ansi-colors"];
@@ -253,10 +259,12 @@ impl Style {
 
 pub(crate) fn tone(word: &str) -> Tone {
     match word {
-        "listening" | "ok" | "active" | "free" | "enabled" => Tone::Good,
-        "warning" | "overdue" | "expiring" | "claimed" | "in use" | "unknown" => Tone::Pending,
-        "failed" | "reclaimable" | "conflict" => Tone::Bad,
-        "silent" | "disabled" => Tone::Muted,
+        "listening" | "ok" | "active" | "free" | "enabled" | "current" | "installed"
+        | "upgraded" => Tone::Good,
+        "warning" | "overdue" | "expiring" | "claimed" | "in use" | "unknown" | "missing"
+        | "outdated" => Tone::Pending,
+        "error" | "failed" | "reclaimable" | "conflict" => Tone::Bad,
+        "skipped" | "silent" | "disabled" => Tone::Muted,
         _ => Tone::Neutral,
     }
 }

@@ -114,6 +114,7 @@ fn pty_auto_color_respects_no_color_including_empty() {
         let mut script = pty_help_command();
         script.env("TERM", "xterm-256color");
         for marker in [
+            "CODEX_THREAD_ID",
             "CLAUDECODE",
             "GEMINI_CLI",
             "CURSOR_AGENT",
@@ -150,7 +151,11 @@ fn pty_auto_color_respects_no_color_including_empty() {
     }
 
     // Recognized AI agent markers and TERM=dumb switch PTY output to raw text.
-    for (env_key, env_val) in [("CLAUDECODE", "1"), ("TERM", "dumb")] {
+    for (env_key, env_val) in [
+        ("CODEX_THREAD_ID", "test"),
+        ("CLAUDECODE", "1"),
+        ("TERM", "dumb"),
+    ] {
         let mut agent = pty_help_command();
         agent
             .env("TERM", "xterm-256color")

@@ -398,7 +398,7 @@ MIT. Copyright (c) 2026 Michel Abboud. See [LICENSE](LICENSE).
 
 ## Agents
 
-For standalone CLI and desktop skills, start with `troll skills list`. Then run `troll skills status`, `troll skills install` or `troll skills upgrade`. See the [skills guide](docs/guides/skills.md).
+For standalone CLI and desktop skills, run `troll skills list` for detected clients or `troll skills list --all` for the full catalog. Then run `troll skills status`, `troll skills install` or `troll skills upgrade`. See the [skills guide](docs/guides/skills.md).
 
 Run `troll setup claude` or `troll setup codex` to prepare the corresponding
 plugin marketplace. Verify the host, account and staged `troll-local`

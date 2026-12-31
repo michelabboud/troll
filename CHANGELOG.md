@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.3 — unreleased
+
+Skill commands show detected clients by default. Add `--all` to include
+supported clients without changing write targets. Human terminals group
+the results by launcher detection. Scripts can use `--all --json` to
+keep the previous full result set. The list now includes `detected`.
+
 ## 0.9.2 — 2026-12-30
 
 List supported clients with `troll skills list`. Install and upgrade the shared

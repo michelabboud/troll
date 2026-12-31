@@ -17,24 +17,42 @@ plugin packages alone. It never runs an AI client.
 
 ## Choose a host
 
+By default, list, status, install and upgrade show clients detected on PATH.
+The **Installed** section means the launcher was found. The Skill column
+reports whether the skill itself is current, missing or needs attention.
+Use `--all` to see other clients in **Supported**. The list command includes
+manual exports with `--all`. Status checks all default destinations with
+`--all`, including shared files an absent client could read.
+
+**`install --all` and `upgrade --all` still target detected clients only.**
+Absent clients appear as skipped. Use `--host NAME` for a specific offline
+client. The separate write selector `--host all` targets every default
+destination, even when there is no launcher.
+
+Terminals use aligned columns, with a stacked layout for narrow terminals.
+Use `--no-color` for a monochrome table. Pipes, recognized agent shells and
+`TROLL_OUTPUT=plain` keep plain records. JSON stays unstyled even with
+`--color always`. Scripts that previously expected the full catalog or every
+status row should now pass `--all`. Use `detected` to group results.
+
 Run `troll skills list` for host names and default directories. Add `--json`
 to see aliases, launchers, home-relative roots and override variables.
 A null root marks an export target. Use `status` to see the actual paths.
 
 ```sh
-troll skills list
+troll skills list --all
+troll skills status --all --json
+troll skills install --all
 troll skills status --host agy
 troll skills install --host kiro
 troll skills install --host hermes-agent
 troll skills install --host openclaw
 ```
 
-Status checks every default destination. Automatic install and upgrade
+Automatic install and upgrade
 select launchers found in absolute directories on PATH (Unix execute bits
 or Windows .exe, .cmd, .bat and .com). A launcher name can match an unrelated
-program. Review status first. Use one named host to work offline or without
-a launcher. **`--host all` creates files even for absent clients** on install.
-It excludes exports. The installer never searches projects for agents.
+program. Review status first. Bulk operations exclude manual exports. The installer never searches projects for agents.
 
 ### Shared clients
 
@@ -124,7 +142,7 @@ retrying. On Windows a displaced copy may need to be restored from a
 
 ## Read results in scripts
 
-With `--json`, stdout contains `schema` (1), the running `version`, and a
+For status, install and upgrade with `--json`, stdout contains `schema` (1), the running `version`, and a
 `hosts` array. Each row reports `host`, `detected`, `path` (null if
 unresolvable), `status`, and an optional error `detail`. Status values are
 `missing`, `current`, `outdated`, `installed`, `upgraded`, `not_detected`

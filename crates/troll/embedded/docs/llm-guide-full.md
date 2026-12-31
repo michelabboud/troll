@@ -175,8 +175,10 @@ Use `--yes` for defaults without a terminal. It keeps an existing `config.toml` 
 
 ## skills
 
-Use `troll skills status --json` to detect Codex and Claude Code without
-launching them. `troll skills install` installs standalone skills for detected
+Use `troll skills status --json` for clients on PATH without launching them.
+Use `troll skills list --all --json` for the full catalog including exports.
+Filter by `detected`. The display flag `--all` keeps automatic writes scoped
+to detected clients. The selector `--host all` also targets absent clients. `troll skills install` installs standalone skills for detected
 hosts. `troll skills upgrade` updates older managed copies. Select
 `--host codex` or `--host claude` for one client. Restart the host session.
 Existing plugin registrations and MCP settings remain untouched.

@@ -6,11 +6,12 @@ use std::{
 };
 
 mod catalog;
+mod render;
 use catalog::HOSTS;
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
-use crate::{error::CliError, output};
+use crate::{error::CliError, output, style::Style};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FILE: &str = "SKILL.md";
@@ -21,7 +22,10 @@ const MAX_SIZE: u64 = 1024 * 1024;
 pub struct Skills {
     #[command(subcommand)]
     action: Action,
-    /// Auto targets clients on PATH. Explicit hosts also work offline.
+    /// Show supported clients too. This does not expand installation or upgrade targets.
+    #[arg(long, global = true)]
+    all: bool,
+    /// Auto targets clients on PATH. A named host works offline. "all" writes even for absent clients.
     #[arg(long, global = true, value_parser = catalog::targets(), default_value = "auto")]
     host: String,
     /// Absolute skills folder for one named host. Appends troll/SKILL.md.
@@ -31,7 +35,7 @@ pub struct Skills {
 
 #[derive(Subcommand, Clone, Copy, PartialEq)]
 enum Action {
-    /// List supported clients and manual export targets
+    /// List installed clients. Add --all for supported clients and manual exports
     List,
     /// Inspect the installed skills without writing anything
     Status,
@@ -42,10 +46,17 @@ enum Action {
 }
 
 #[derive(Serialize)]
-struct Report {
+struct Client {
+    #[serde(flatten)]
+    info: &'static catalog::Host,
+    detected: bool,
+}
+
+#[derive(Serialize)]
+struct Report<T> {
     schema: u32,
     version: &'static str,
-    hosts: Vec<Row>,
+    hosts: Vec<T>,
 }
 
 #[derive(Serialize)]
@@ -64,7 +75,7 @@ fn valid_root(path: &Path) -> bool {
     path.is_absolute() && !path.components().any(|c| c == Component::ParentDir)
 }
 
-pub fn run(args: Skills, json: bool) -> Result<i32, CliError> {
+pub fn run(args: Skills, json: bool, style: Style) -> Result<i32, CliError> {
     let multiple = matches!(args.host.as_str(), "auto" | "all");
     if args.skills_dir.is_some() && (multiple || args.action == Action::List) {
         return Err(CliError::Usage(clap::Error::raw(
@@ -72,33 +83,36 @@ pub fn run(args: Skills, json: bool) -> Result<i32, CliError> {
             "--skills-dir requires one named --host and status, install or upgrade",
         )));
     }
-    let clients = HOSTS.iter().filter(|h| multiple || h.matches(&args.host));
+    let clients = HOSTS
+        .iter()
+        .filter(|h| multiple || h.matches(&args.host))
+        .map(|info| Client {
+            info,
+            detected: info.launchers.iter().any(|name| on_path(name)),
+        })
+        .filter(|client| args.host != "auto" || args.all || client.detected);
     if args.action == Action::List {
-        let entries = clients.collect::<Vec<_>>();
-        let report =
-            serde_json::json!({"schema": output::SCHEMA, "version": VERSION, "hosts": entries});
-        output::write(json, &report, |out| {
-            for h in entries {
-                let location = h.root.map_or_else(
-                    || "export only, supply --skills-dir".to_owned(),
-                    |root| format!("~/{root}/skills"),
-                );
-                writeln!(out, "{:14} {:22} {location}", h.host, h.name)?;
-            }
-            Ok(())
-        })?;
+        let report = Report {
+            schema: output::SCHEMA,
+            version: VERSION,
+            hosts: clients.collect(),
+        };
+        output::write(json, &report, |out| render::list(out, style, &report.hosts))?;
         return Ok(0);
     }
     let mut hosts = Vec::new();
     let mut selected = false;
     let mut failed = false;
     let mut shared_result = None;
-    for client in clients {
+    for Client {
+        info: client,
+        detected,
+    } in clients
+    {
         if multiple && client.root.is_none() {
             continue;
         }
         let host = client.host;
-        let detected = client.launchers.iter().any(|name| on_path(name));
         let dir = args
             .skills_dir
             .clone()
@@ -153,34 +167,11 @@ pub fn run(args: Skills, json: bool) -> Result<i32, CliError> {
         version: VERSION,
         hosts,
     };
+    let no_targets = !selected && args.action != Action::Status;
     output::write(json, &report, |out| {
-        for row in &report.hosts {
-            let detection = if row.detected {
-                "on PATH"
-            } else {
-                "not on PATH"
-            };
-            write!(
-                out,
-                "{} ({detection})  {}  {:?}",
-                row.host,
-                row.status,
-                row.path.as_deref().unwrap_or("unknown path")
-            )?;
-            if let Some(detail) = &row.detail {
-                write!(out, "  {detail}")?;
-            }
-            writeln!(out)?;
-        }
-        if !selected {
-            writeln!(
-                out,
-                "No clients detected. Run troll skills list and select --host explicitly."
-            )?;
-        }
-        Ok(())
+        render::results(out, style, &report.hosts, no_targets)
     })?;
-    Ok(i32::from(failed || !selected))
+    Ok(i32::from(failed || no_targets))
 }
 
 fn on_path(host: &str) -> bool {
