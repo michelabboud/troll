@@ -1,10 +1,8 @@
 # Changelog
 
-## 0.10.1 · Unreleased
+## 0.10.1 — 2027-01-02
 
-- Restore Windows Clippy checks by placing the platform helper before test modules.
-
-## 0.10.0 · Unreleased
+Includes the 0.10.0 source checkpoint, which was never released.
 
 - Inspect other visible Linux network namespaces with `troll namespaces`.
   Host allocations remain independent.
@@ -14,6 +12,26 @@
 - Bound MCP requests and diagnostic queues. Reject malformed calls earlier.
 - Distinguish duplicate sockets and review replacement claims. Lease
   receipts include holder and start time. Setup refuses linked package paths.
+- Restore Windows Clippy checks by placing the platform helper before test modules.
+
+Changes to check when upgrading:
+
+- The HTTP API answers 403 to `GET` and `HEAD` requests under `/api/` that
+  carry a foreign `Origin`, or a `Sec-Fetch-Site` other than `same-origin`
+  or `none`.
+- On Linux, `troll with` refuses before allocating when its launcher blocked
+  SIGINT, SIGTERM or SIGHUP.
+- `troll with` queues its diagnostics. With `--json`, a `diagnostics_dropped`
+  event reports any that were dropped.
+- `troll mcp` rejects duplicate JSON keys and an explicit `null` for
+  `arguments`, `requestState` or `inputResponses`. It accepts at most 16
+  outstanding requests and 256 `used_by` entries per call.
+- On Unix, registry files that troll creates have mode 0600. Existing files
+  keep their mode.
+- Git project detection requires a valid `HEAD` with `objects` and `refs`.
+- On Linux, when the default app range overlaps the lease range, the derived
+  replacement starts at or above `ip_unprivileged_port_start`. A configured
+  `app_range` is unchanged.
 
 ## 0.9.3 — 2026-12-31
 

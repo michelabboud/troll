@@ -190,3 +190,15 @@ for the separate hardening list. Original line numbers refer to `f204748`.
 Still requires the original workstation: repeat the 0.4.x upgrade discovery,
 naming and claim workflow on the affected Mac. Native CI and fixtures
 cannot establish what that account can see.
+
+## January 2 release review · 0.10.1
+
+From the [release review](docs/reviews/2027-01-02-release-0.10.1.md). None blocked the release.
+
+| Date | Item | Status |
+|---|---|---|
+| 2027-01-02 | Apply long-hex redaction to MCP tool errors and to the cancellation and release events of `troll with`. | open |
+| 2027-01-02 | Report `unreadable_rows` in the text output of `troll namespaces`. | open |
+| 2027-01-02 | State the cross-origin read refusal and private login in the `openapi.json` description. | open |
+| 2027-01-02 | Update the `style::display` comment for whitespace-only text and line separators. | open |
+| 2027-01-02 | Write `serve.password` before the status file and remove an old one on a default start. | open |
