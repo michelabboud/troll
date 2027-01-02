@@ -1,6 +1,6 @@
 # HANDOFF.md
 
-0.10.0 is a source candidate. See the [integration table](BACKLOG.md#january-2-integration--0100)
+0.10.1 is a source candidate. See the [integration table](BACKLOG.md#january-2-integration--0100)
 and [security dispositions](docs/security/backlog.md#january-2-defensive-work).
 The affected Mac still needs a discovery, naming and claim check.
 

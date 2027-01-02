@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1 · Unreleased
+
+- Restore Windows Clippy checks by placing the platform helper before test modules.
+
 ## 0.10.0 · Unreleased
 
 - Inspect other visible Linux network namespaces with `troll namespaces`.

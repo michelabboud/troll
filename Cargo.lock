@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "troll"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "axum",
  "base64",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "troll-core"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "serde",
  "time",
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "troll-probe"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "troll-core",
 ]
