@@ -575,7 +575,7 @@ mod managed_fixture {
                     let _ = std::io::stdin().read_exact(&mut [0u8]);
                     std::process::exit(0);
                 });
-                crate::serve::run(None, Ipv4Addr::LOCALHOST.into(), true).unwrap()
+                crate::serve::run(None, Ipv4Addr::LOCALHOST.into(), true, false).unwrap()
             }
             Ok("coordinator") => {
                 MANAGER.set(Some(Manager::start()));

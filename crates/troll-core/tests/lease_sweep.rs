@@ -284,6 +284,63 @@ fn fresh_home_sweep_leaves_the_home_missing() {
 }
 
 #[test]
+fn automatic_sweep_rechecks_holder_and_listener_under_the_registry_lock() {
+    struct LockObserver {
+        lock: fs::File,
+        process_checks: Cell<usize>,
+        listener_checks: Cell<usize>,
+    }
+
+    impl LockObserver {
+        fn observe(&self, checks: &Cell<usize>) {
+            match checks.get() {
+                0 => {
+                    self.lock.try_lock().expect("preview should be unlocked");
+                    self.lock.unlock().unwrap();
+                }
+                1 => assert!(matches!(
+                    self.lock.try_lock(),
+                    Err(fs::TryLockError::WouldBlock)
+                )),
+                _ => panic!("unexpected extra evaluation"),
+            }
+            checks.set(checks.get() + 1);
+        }
+    }
+    impl ProcessCheck for LockObserver {
+        fn is_alive(&self, pid: u32) -> Result<bool, ProbeError> {
+            assert_eq!(pid, DEAD_PID);
+            self.observe(&self.process_checks);
+            Ok(false)
+        }
+    }
+    impl ListenerCheck for LockObserver {
+        fn is_listening(&self, port: u16) -> Result<bool, ProbeError> {
+            assert_eq!(port, PORT);
+            self.observe(&self.listener_checks);
+            Ok(false)
+        }
+    }
+    let home = TestHome::new();
+    let clock = clock();
+    let candidate = lease_at(PORT, clock.now() + SignedDuration::HOUR, Some(DEAD_PID));
+    seed(&home, vec![candidate.clone()]);
+    let probes = LockObserver {
+        lock: fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(home.path().join("registry.lock"))
+            .unwrap(),
+        process_checks: Cell::new(0),
+        listener_checks: Cell::new(0),
+    };
+    let report = sweep(&home.store(), &probes, &probes, &clock, false, None).unwrap();
+    assert_eq!(report.removed, [candidate]);
+    assert_eq!(probes.process_checks.get(), 2);
+    assert_eq!(probes.listener_checks.get(), 2);
+}
+
+#[test]
 fn sweep_rechecks_a_candidate_and_skips_writes_if_it_becomes_overdue() {
     struct StartingListener(Cell<usize>);
 
@@ -517,4 +574,16 @@ fn confirmed_sweep_reports_a_legacy_bind_that_disappeared_after_preview() {
     );
     assert_eq!(store.load().unwrap().lease, [first]);
     assert_eq!(registry_bytes(&home), before);
+}
+
+#[test]
+fn existing_store_clients_can_catch_unwinds_and_match_config_errors() {
+    fn assert_safe<T: std::panic::RefUnwindSafe + std::panic::UnwindSafe>() {}
+    assert_safe::<Store>();
+    let error = troll_core::ConfigError::NoImplicitAppRange {
+        lease: 1024..=65535,
+        ephemeral: None,
+        suggestion: None,
+    };
+    assert!(error.to_string().contains("app range"));
 }

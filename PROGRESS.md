@@ -2,6 +2,7 @@
 
 | Phase | Task | State | Checkpoint |
 |---|---|---|---|
+| Reliability | [0.10.0 integration](BACKLOG.md#january-2-integration--0100) | In qualification, including CLI, MCP, storage and console checks | Pending |
 | Distribution | [0.9.3](https://github.com/michelabboud/troll/releases/tag/v0.9.3) at `b61fd12` | [release review](docs/reviews/2026-12-31-release-0.9.3.md), [native and browser CI](https://github.com/michelabboud/troll/actions/runs/52964651773), [five verified archives](https://github.com/michelabboud/troll/actions/runs/52972428216), installer pins and three crates.io checksums verified | `v0.9.3` |
 | CLI | [Skills output](docs/guides/skills.md) | Detected clients by default, optional full view, terminal grouping and plain records | `checkpoint/0.9.3` |
 | Distribution | [0.9.2](https://github.com/michelabboud/troll/releases/tag/v0.9.2) at `95a59c7` | [release review](docs/reviews/2026-12-30-release-0.9.2.md), [native and browser CI](https://github.com/michelabboud/troll/actions/runs/52753091199), [five verified archives](https://github.com/michelabboud/troll/actions/runs/52753859770), installer pins and three crates.io checksums verified | `v0.9.2` |

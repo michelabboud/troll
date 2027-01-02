@@ -53,14 +53,18 @@ fn project_root(fixture: &Fixture) -> PathBuf {
     root
 }
 
+fn git_directory(path: &Path) {
+    fs::create_dir_all(path.join("objects")).unwrap();
+    fs::create_dir_all(path.join("refs")).unwrap();
+    fs::write(path.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+}
+
 #[test]
 fn uses_git_directory_nearest_to_working_directory() {
     let fixture = Fixture::new();
     let root = project_root(&fixture);
-    fs::create_dir_all(root.join("group/.git")).unwrap();
-    fs::create_dir_all(root.join("group/app/.git")).unwrap();
-    fs::write(root.join("group/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
-    fs::write(root.join("group/app/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    git_directory(&root.join("group/.git"));
+    git_directory(&root.join("group/app/.git"));
     let cwd = root.join("group/app/src/server");
     fs::create_dir_all(&cwd).unwrap();
     let socket = listener(vec![Owner {
@@ -82,7 +86,12 @@ fn uses_git_file_from_executable_path() {
     let root = project_root(&fixture);
     let worktree = root.join("group/worktree");
     fs::create_dir_all(worktree.join("target/debug")).unwrap();
-    fs::create_dir_all(root.join("group/main/.git/worktrees/one")).unwrap();
+    let main = root.join("group/main/.git");
+    git_directory(&main);
+    let lane = main.join("worktrees/one");
+    fs::create_dir_all(&lane).unwrap();
+    fs::write(lane.join("commondir"), "../..\n").unwrap();
+    fs::write(lane.join("HEAD"), "ref: refs/heads/one\n").unwrap();
     fs::write(
         worktree.join(".git"),
         "gitdir: ../main/.git/worktrees/one\n",
@@ -103,7 +112,7 @@ fn uses_git_file_from_executable_path() {
     // Non-worktree `.git` files (e.g. separate gitdir) keep the folder's own name.
     let detached = root.join("group/detached");
     fs::create_dir_all(detached.join("target/debug")).unwrap();
-    fs::create_dir_all(root.join("group/separate-gitdir")).unwrap();
+    git_directory(&root.join("group/separate-gitdir"));
     fs::write(detached.join(".git"), "gitdir: ../separate-gitdir\n").unwrap();
     let detached_socket = listener(vec![Owner {
         cwd: Some("/tmp".into()),
@@ -136,7 +145,7 @@ fn falls_back_to_first_component_below_project_root() {
 }
 
 #[test]
-fn git_top_level_requires_head_or_an_existing_gitdir_target() {
+fn git_top_level_requires_valid_head_objects_and_refs() {
     let fixture = Fixture::new();
     let empty = fixture.path().join("empty");
     let directory = fixture.path().join("directory");
@@ -147,10 +156,15 @@ fn git_top_level_requires_head_or_an_existing_gitdir_target() {
         fs::create_dir(path).unwrap();
     }
     fs::create_dir(empty.join(".git")).unwrap();
-    fs::create_dir(directory.join(".git")).unwrap();
-    fs::write(directory.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-    fs::create_dir(worktree.join("elsewhere")).unwrap();
-    fs::write(worktree.join(".git"), "gitdir: elsewhere \r\n").unwrap();
+    let repo = directory.join(".git");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    assert!(!is_git_top_level(&directory));
+    fs::create_dir(repo.join("objects")).unwrap();
+    assert!(!is_git_top_level(&directory));
+    fs::create_dir(repo.join("refs")).unwrap();
+    git_directory(&worktree.join("elsewhere"));
+    fs::write(worktree.join(".git"), "gitdir: elsewhere\r\n").unwrap();
     fs::write(invalid.join(".git"), "not a gitdir\n").unwrap();
     fs::write(dangling.join(".git"), "gitdir: elsewhere\n").unwrap();
     assert!(!is_git_top_level(&empty));
@@ -165,7 +179,8 @@ fn git_top_level_requires_head_or_an_existing_gitdir_target() {
 fn dangling_head_symlink_marks_a_git_top_level() {
     let fixture = Fixture::new();
     let git_dir = fixture.path().join(".git");
-    fs::create_dir(&git_dir).unwrap();
+    fs::create_dir_all(git_dir.join("objects")).unwrap();
+    fs::create_dir_all(git_dir.join("refs")).unwrap();
     let head = git_dir.join("HEAD");
     std::os::unix::fs::symlink("refs/heads/unborn", &head).unwrap();
 
@@ -383,7 +398,12 @@ fn git_worktree_resolves_project_name_to_main_repository() {
     let main_repo = root.join("main-repo");
     let worktree_git_dir = main_repo.join(".git/worktrees/feature-lane");
     fs::create_dir_all(&worktree_git_dir).unwrap();
-    fs::write(main_repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    git_directory(&main_repo.join(".git"));
+    fs::write(
+        worktree_git_dir.join("HEAD"),
+        "ref: refs/heads/feature-lane\n",
+    )
+    .unwrap();
     fs::write(worktree_git_dir.join("commondir"), "../..\n").unwrap();
 
     let worktree = root.join("lanes/feature-lane");
@@ -404,4 +424,31 @@ fn git_worktree_resolves_project_name_to_main_repository() {
         config(vec![root]).classify(&socket),
         expected(Kind::Ours, Some("main-repo"))
     );
+}
+
+#[test]
+fn git_marker_requires_a_valid_common_directory_and_head() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    let repo = root.join(".git");
+    git_directory(&repo);
+    fs::write(repo.join("commondir"), "../missing\n").unwrap();
+    assert!(!is_git_top_level(root));
+    fs::write(repo.join("commondir"), ".\n").unwrap();
+    fs::write(repo.join("HEAD"), "not a reference\n").unwrap();
+    assert!(!is_git_top_level(root));
+    fs::write(repo.join("HEAD"), "a".repeat(40)).unwrap();
+    assert!(is_git_top_level(root));
+}
+
+#[cfg(unix)]
+#[test]
+fn gitfile_preserves_spaces_in_the_directory_name() {
+    let fixture = Fixture::new();
+    let root = fixture.path();
+    git_directory(&root.join("elsewhere"));
+    fs::write(root.join(".git"), "gitdir: elsewhere \r\n").unwrap();
+    assert!(!is_git_top_level(root));
+    git_directory(&root.join("elsewhere "));
+    assert!(is_git_top_level(root));
 }

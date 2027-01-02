@@ -20,3 +20,21 @@ public (`docs/security/backlog.local.md`, git-ignored).
 | S-011 | 2026-11-30 | task 3.1 deep review, `8335e73` | The token comparison relies on `std::hint::black_box`, a best-effort barrier; a compiler could in principle reintroduce an early exit. Missing step: a measurable secret-dependent timing in the built binary and a caller able to measure it over loopback. | low | low | hardening | open |
 | S-012 | 2026-11-30 | task 3.3 deep review, `754b3d6` | `troll mcp` puts no limit on in-flight requests or on the length of a claim's `used_by` list; a flood or a huge list can tie up workers or produce a reply larger than the host accepts. Missing step: the plan's attacker (a hostile web page) cannot reach the private stdio channel; it needs the same user's own agent to misbehave. | low | low | hardening | open |
 | S-013 | 2026-11-30 | batch B deep review (setup), `dd088d7` | `troll setup claude|codex --force` follows ancestor symlinks in its export directory; if the local user redirects the export's `.agents` directory to another location, a forced export overwrites the marketplace file there, and a FIFO at an expected file name can stall the setup while it holds the marketplace lock. Missing step: the plan's attacker (a hostile web page) has no route to create filesystem entries; the local user arranges them. | low | low | hardening | open |
+
+## January 2 defensive work
+
+These dispositions distinguish defenses from trust boundaries. Retain the
+original entries above for provenance. Verify the integrated changes against
+the candidate before closing a finding.
+
+| IDs | Change and remaining scope |
+|---|---|
+| S-001 | Optional [private loopback login](../../SECURITY.md#private-loopback-access) protects dashboard, static assets and API. Single-account mode remains the default. |
+| S-002 | Same-account programs retain the owner's authority. Use separate accounts for isolation. Open trust boundary. |
+| S-003, S-006 | Host file policy creates Unix staging files privately and retains registry mode on replacement. Portable library users supply their own creation policy. |
+| S-004, S-005, S-007 | Verify file identity and contents, recheck the held lock and detect competing changes. Cooperating writers must still honor the lock. No guarantee against arbitrary same-user swaps between a final check and publication. |
+| S-008 | Explicit interpreter guidance for scripts. GNU Linux support starts at glibc 2.24. No new runtime glibc detection. |
+| S-009 | Refuse blocked stop signals before allocation on Linux with accessible thread status. Other platforms and inaccessible procfs still depend on the launcher. |
+| S-010, S-011 | Omit encoded paths from logs, redact long hexadecimal credentials in diagnostics and use a dedicated constant-time comparison. |
+| S-012 | Enforce per-frame, reply, active job and dependent list limits. Wait for writes already publishing at shutdown and prevent later publication. |
+| S-013 | Reject redirected package directories and non-regular destinations before reading, including forced upgrades. Keep the data root private while installing. |

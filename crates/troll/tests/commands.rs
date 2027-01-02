@@ -2240,7 +2240,7 @@ fn app_commands_manage_components_and_environment_output() {
         "--port",
         "backend=8101",
     ]));
-    assert!(added.contains("8101") && added.contains("contiguous"));
+    assert!(added.contains("8101") && !added.contains("Automatically allocated"));
 
     refused_with_subject(
         fixture.run(&["app", "reserve", "demo", "--components", "api", "--json"]),

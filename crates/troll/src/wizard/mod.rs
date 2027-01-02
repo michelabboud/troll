@@ -231,7 +231,8 @@ impl Init<'_> {
         ephemeral: Option<&RangeInclusive<u16>>,
         prompter: &mut dyn Prompter,
     ) -> Result<bool, CliError> {
-        let initial = config.resolve_app_range(ephemeral.cloned());
+        let initial =
+            config.resolve_app_range_with_floor(ephemeral.cloned(), platform::app_port_floor());
         let mut lease_detail = String::from("Enter an inclusive range as FIRST-LAST.");
         if let Some(range) = ephemeral {
             lease_detail.push_str(&format!(
@@ -259,7 +260,8 @@ impl Init<'_> {
         // introduced overlap still receives the usual input validation.
         if (config.app_range_notice().is_some()
             || matches!(initial, Err(ConfigError::NoImplicitAppRange { .. })))
-            && let Err(error) = config.resolve_app_range(ephemeral.cloned())
+            && let Err(error) =
+                config.resolve_app_range_with_floor(ephemeral.cloned(), platform::app_port_floor())
         {
             match error {
                 ConfigError::NoImplicitAppRange {
@@ -458,6 +460,18 @@ impl Init<'_> {
         changes: RegistryChanges,
         result: &mut InitResult,
     ) -> Result<(), CliError> {
+        // Recheck the selection after confirmation before creating the
+        // configuration directory. Repeat under lock for publication.
+        if !self
+            .config_home
+            .try_exists()
+            .map_err(|e| CliError::ReadConfig(path.to_owned(), e))?
+        {
+            let registry = platform::open_store(&config.registry_home).load()?;
+            let range = self.ephemeral_range()?;
+            self.service_ports(config, &registry, range.as_ref())?
+                .check(changes.port)?;
+        }
         let _lock = platform::lock_setup_dir(&self.config_home).map_err(|error| {
             CliError::SetupIo(
                 "lock the configuration directory",
@@ -492,30 +506,45 @@ impl Init<'_> {
         // Store::update drops its return value on a final sync error. Keep
         // these details outside the closure, using them only after commit.
         let mut staged = None;
-        let update = platform::open_store(home).update(|registry| -> Result<_, CliError> {
-            let zone = self.stage_well_known_zone(registry, changes.zone)?;
-            let ports = self.service_ports(config, registry, ephemeral.as_ref())?;
-            let port = changes.port;
-            let claim = match ports.check(port)? {
-                AvailablePort::Claimed { entry, running } => ClaimResult {
-                    status: "reused",
-                    entry: entry.clone(),
-                    running,
-                },
-                AvailablePort::Free => ClaimResult {
-                    status: "created",
-                    entry: registry
-                        .insert_claim(&SystemClock, service_claim_request(port))
-                        .map_err(CliError::Operation)?,
-                    running: false,
-                },
-            };
-            // An editor can save while init is waiting for the registry
-            // lock. A closure error discards the staged claim and zone.
-            config::check_unchanged(path, previous)?;
-            staged = Some((claim, zone));
-            Ok(())
-        });
+        let update = platform::open_store(home).update_then(
+            |registry| -> Result<_, CliError> {
+                let zone = self.stage_well_known_zone(registry, changes.zone)?;
+                let ports = self.service_ports(config, registry, ephemeral.as_ref())?;
+                let port = changes.port;
+                let claim = match ports.check(port)? {
+                    AvailablePort::Claimed { entry, running } => ClaimResult {
+                        status: "reused",
+                        entry: entry.clone(),
+                        running,
+                    },
+                    AvailablePort::Free => ClaimResult {
+                        status: "created",
+                        entry: registry
+                            .insert_claim(&SystemClock, service_claim_request(port))
+                            .map_err(CliError::Operation)?,
+                        running: false,
+                    },
+                };
+                // An editor can save while init is waiting for the registry
+                // lock. A closure error discards the staged claim and zone.
+                config::check_unchanged(path, previous)?;
+                staged = Some((claim, zone));
+                Ok(())
+            },
+            |()| {
+                // Keep cooperating releases out until config names the committed claim.
+                #[cfg(test)]
+                if self.fail_registry_sync {
+                    return None;
+                }
+                updated.map(|text| {
+                    config::publish(&self.config_home, previous, text, || {
+                        #[cfg(test)]
+                        (self.after_config_check)();
+                    })
+                })
+            },
+        );
         #[cfg(test)]
         let update = if self.fail_registry_sync && update.is_ok() {
             Err(UpdateError::Store(StoreError::CommittedNotDurable {
@@ -525,7 +554,7 @@ impl Init<'_> {
         } else {
             update
         };
-        update.map_err(|error| match error {
+        let publication = update.map_err(|error| match error {
             UpdateError::Store(StoreError::CommittedNotDurable {
                 path: registry,
                 source,
@@ -546,12 +575,8 @@ impl Init<'_> {
             UpdateError::Operation(error) => error,
         })?;
         let (claim, zone) = staged.expect("successful update ran the change");
-        if let Some(text) = updated {
-            result.config.backup = config::publish(&self.config_home, previous, text, || {
-                #[cfg(test)]
-                (self.after_config_check)();
-            })
-            .map_err(|error| {
+        if let Some(published) = publication {
+            result.config.backup = published.map_err(|error| {
                 let details = committed_entries(home, &claim, zone.as_ref());
                 CliError::SetupIo(
                     "complete configuration publication for",

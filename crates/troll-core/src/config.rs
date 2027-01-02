@@ -106,7 +106,7 @@ impl fmt::Display for ConfigError {
             } => {
                 write!(
                     f,
-                    "default app range {}-{} overlaps lease range {}-{}. The automatic search found no span of at least {MIN_IMPLICIT_APP_PORTS} ports from port {FIRST_UNPRIVILEGED_PORT} upward outside the lease range",
+                    "default app range {}-{} overlaps lease range {}-{}. The automatic search found no span of at least {MIN_IMPLICIT_APP_PORTS} ports above the host’s privileged ports outside the lease range",
                     DEFAULT_APP_RANGE.start(),
                     DEFAULT_APP_RANGE.end(),
                     lease.start(),
@@ -177,8 +177,18 @@ impl Config {
         text: &str,
         os_ephemeral: Option<RangeInclusive<u16>>,
     ) -> Result<Self, ConfigError> {
+        Self::parse_with_floor(config_home, text, os_ephemeral, FIRST_UNPRIVILEGED_PORT)
+    }
+
+    /// Apply a host-supplied lower bound only to derived compatibility ranges.
+    pub fn parse_with_floor(
+        config_home: &Path,
+        text: &str,
+        os_ephemeral: Option<RangeInclusive<u16>>,
+        floor: u16,
+    ) -> Result<Self, ConfigError> {
         let mut config = Self::decode(config_home, text)?;
-        config.resolve_app_range(os_ephemeral)?;
+        config.resolve_app_range_with_floor(os_ephemeral, floor)?;
         Ok(config)
     }
 
@@ -234,6 +244,16 @@ impl Config {
         &mut self,
         os_ephemeral: Option<RangeInclusive<u16>>,
     ) -> Result<(), ConfigError> {
+        self.resolve_app_range_with_floor(os_ephemeral, FIRST_UNPRIVILEGED_PORT)
+    }
+
+    /// Resolve an implicit range without suggesting privileged host ports.
+    pub fn resolve_app_range_with_floor(
+        &mut self,
+        os_ephemeral: Option<RangeInclusive<u16>>,
+        floor: u16,
+    ) -> Result<(), ConfigError> {
+        let floor = floor.max(FIRST_UNPRIVILEGED_PORT);
         let policy = &mut self.policy;
         if !self.app_range_explicit {
             policy.app_range = DEFAULT_APP_RANGE;
@@ -241,7 +261,7 @@ impl Config {
         match (policy.validate(os_ephemeral.clone()), os_ephemeral) {
             (Ok(()), _) => Ok(()),
             (Err(PolicyError::AppLeaseOverlap), ephemeral) if !self.app_range_explicit => {
-                let suggestion = largest_free_span(&policy.lease_range, ephemeral.as_ref());
+                let suggestion = largest_free_span(&policy.lease_range, ephemeral.as_ref(), floor);
                 if let Some(range) = suggestion.as_ref()
                     && range.len() >= MIN_IMPLICIT_APP_PORTS
                 {
@@ -363,6 +383,7 @@ impl Config {
 fn largest_free_span(
     lease: &RangeInclusive<u16>,
     ephemeral: Option<&RangeInclusive<u16>>,
+    floor: u16,
 ) -> Option<RangeInclusive<u16>> {
     let mut excluded = [Some(lease), ephemeral];
     excluded.sort_by_key(|range| range.map(RangeInclusive::start));
@@ -374,7 +395,7 @@ fn largest_free_span(
         .filter(|range| !range.is_empty())
         .map(|range| (u32::from(*range.start()), u32::from(*range.end())))
         .chain([(end_of_ports, end_of_ports)]);
-    let mut first = u32::from(FIRST_UNPRIVILEGED_PORT);
+    let mut first = u32::from(floor);
     let mut largest: Option<RangeInclusive<u16>> = None;
     for (start, end) in boundaries {
         if first < start {
@@ -392,6 +413,21 @@ fn largest_free_span(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derived_ranges_respect_host_floor_but_keep_explicit_ranges() {
+        let text = "lease_range = [15000, 65535]";
+        let cfg = Config::parse_with_floor(Path::new("."), text, None, 12000).unwrap();
+        assert_eq!(cfg.policy.app_range, 12000..=14999);
+        let explicit = Config::parse_with_floor(
+            Path::new("."),
+            &format!("{text}\napp_range = [8080, 8081]"),
+            None,
+            12000,
+        )
+        .unwrap();
+        assert_eq!(explicit.policy.app_range, 8080..=8081);
+    }
 
     #[test]
     fn empty_config_uses_the_registry_home_and_policy_defaults() {
@@ -465,7 +501,7 @@ mod tests {
         assert!(message.contains("10000-19999"), "{message}");
         assert!(message.contains("1024-65000"), "{message}");
         assert!(message.contains("1-1023"), "{message}");
-        assert!(message.contains("from port 1024 upward"), "{message}");
+        assert!(message.contains("privileged ports"), "{message}");
         assert!(message.contains("app_range = [65001, 65535]"), "{message}");
     }
 

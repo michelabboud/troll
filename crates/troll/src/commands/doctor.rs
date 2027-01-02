@@ -52,7 +52,7 @@ fn build_report() -> (DoctorOutput, i32) {
         let path = home.join("config.toml");
         let text = read_config(&path).map_err(|e| e.to_string())?;
         let range = ephemeral.as_ref().ok().and_then(|range| range.clone());
-        match Config::parse(&home, &text, range) {
+        match Config::parse_with_floor(&home, &text, range, platform::app_port_floor()) {
             Err(
                 error @ (ConfigError::EphemeralOverlap { .. }
                 | ConfigError::AppEphemeralOverlap { .. }),
@@ -60,7 +60,7 @@ fn build_report() -> (DoctorOutput, i32) {
                 // Diagnose kernel range conflicts separately so the registry
                 // can still be inspected with the configured location.
                 overlap = Some(error);
-                Config::parse(&home, &text, None)
+                Config::parse_with_floor(&home, &text, None, platform::app_port_floor())
             }
             result => result,
         }

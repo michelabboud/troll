@@ -5,7 +5,7 @@ use std::{
     io::{self, Write},
     os::{
         fd::AsFd,
-        unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -29,7 +29,15 @@ pub(super) fn troll_home(
 }
 
 pub fn open_store(home: impl Into<PathBuf>) -> Store {
-    Store::new(home)
+    Store::new(home).with_file_policy(
+        |options| {
+            use rustix::fs::OFlags;
+            options
+                .mode(0o600)
+                .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+        },
+        |a, b| a.dev() == b.dev() && a.ino() == b.ino(),
+    )
 }
 
 pub fn private_state_dir(path: &Path) -> io::Result<()> {
@@ -82,4 +90,36 @@ pub fn service_shutdown() -> io::Result<impl Future<Output = ()>> {
             _ = terminate.recv() => {}
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+    use std::convert::Infallible;
+    use troll_core::{StoreError, UpdateError};
+
+    #[test]
+    fn store_creates_private_files_and_refuses_a_replaced_lock() {
+        let dir = TempDir::new();
+        let home = dir.path().canonicalize().unwrap();
+        let store = open_store(&home);
+        store.update(|_| Ok::<_, Infallible>(())).unwrap();
+        let lock = home.join("registry.lock");
+        let registry = home.join("registry.toml");
+        for path in [&lock, &registry] {
+            assert_eq!(fs::metadata(path).unwrap().mode() & 0o077, 0);
+        }
+        let before = fs::read(&registry).unwrap();
+        let result = store.update(|_| {
+            fs::rename(&lock, home.join("old.lock")).unwrap();
+            File::create_new(&lock).unwrap();
+            Ok::<_, Infallible>(())
+        });
+        assert!(
+            matches!(result, Err(UpdateError::Store(StoreError::ChangedDuringUpdate { path })) if path == lock)
+        );
+        assert_eq!(fs::read(registry).unwrap(), before);
+        assert!(!home.join("registry.toml.bak").exists());
+    }
 }

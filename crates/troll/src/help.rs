@@ -80,6 +80,11 @@ const BUILT: &[(&str, &str)] = &[
         "Explain a port's claims, leases, red zones, files, and history.",
     ),
     ("list", "List entries and listeners."),
+    #[cfg(target_os = "linux")]
+    (
+        "namespaces",
+        "List visible listeners in other network namespaces.",
+    ),
     ("sweep", "Remove reclaimable leases."),
     ("serve", "Run the local HTTP API and automatic sweep."),
     ("init", "Configure troll and claim its service port."),

@@ -103,6 +103,9 @@ pub enum Command {
     },
     /// Check the registry, configuration and live listeners
     Doctor,
+    /// List visible listeners in other Linux network namespaces (read-only)
+    #[cfg(target_os = "linux")]
+    Namespaces,
     /// Register a permanent port
     Claim(ClaimArgs),
     /// Edit a permanent claim in place
@@ -257,6 +260,9 @@ pub enum Command {
     },
     /// Serve the local HTTP API and run automatic sweeps
     Serve {
+        /// Require user troll and the password in the state directory's serve.password
+        #[arg(long)]
+        private: bool,
         /// Listening port (0 asks the operating system to choose)
         #[arg(long)]
         port: Option<u16>,

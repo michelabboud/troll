@@ -29,3 +29,5 @@
 | [0025](0025-reviewed-renewal-and-snapshot.md) | Reviewed renewals, Restore input and snapshot filters | accepted 2026-12-27 |
 | [0026](0026-reviewed-entry-selection.md) | Select reviewed allocations across binds | accepted 2026-12-28 |
 | [0032](0032-skill-hosts.md) | Shared and runtime-specific skill installations | accepted 2026-12-30 |
+| [0033](0033-write-and-transport-boundaries.md) | Registry publication and transport boundaries | accepted 2027-01-01 |
+| [0034](0034-private-loopback.md) | Optional private loopback access | accepted 2027-01-01 |

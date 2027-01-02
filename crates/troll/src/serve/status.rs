@@ -59,6 +59,18 @@ impl ServiceStatus {
                 "invalid service status schema, PID, or port",
             ));
         }
+        #[cfg(target_os = "linux")]
+        if status.boot_id.len() != 36
+            || !status.boot_id.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_hexdigit() && !b.is_ascii_uppercase(),
+            })
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Linux boot ID",
+            ));
+        }
         Ok(Some(status))
     }
 
@@ -150,6 +162,20 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[test]
+    fn invalid_boot_id_is_not_a_stale_service() {
+        let fixture = crate::test_support::TempDir::new();
+        let path = fixture.path().join(FILE_NAME);
+        fs::write(
+            &path,
+            json!({"schema":1,"pid":1,"start_time":1,"port":1234,"boot_id":"broken"}).to_string(),
+        )
+        .unwrap();
+        assert!(
+            matches!(ServiceStatus::read(&path),Err(e) if e.kind()==io::ErrorKind::InvalidData)
+        );
+    }
 
     #[test]
     fn status_is_private_atomically_replaces_stale_file_and_is_removed() {

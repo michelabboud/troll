@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.0 · Unreleased
+
+- Inspect other visible Linux network namespaces with `troll namespaces`.
+  Host allocations remain independent.
+- Use `troll serve --private` for an additional loopback login.
+- Preserve supervised allocations through durability warnings for cleanup,
+  guard registry updates and serialize init configuration publication.
+- Bound MCP requests and diagnostic queues. Reject malformed calls earlier.
+- Distinguish duplicate sockets and review replacement claims. Lease
+  receipts include holder and start time. Setup refuses linked package paths.
+
 ## 0.9.3 — 2026-12-31
 
 Skill commands show detected clients by default. Add `--all` to include

@@ -16,6 +16,8 @@ pub(crate) mod history;
 mod import;
 pub(crate) mod inspect;
 pub(crate) mod list;
+#[cfg(target_os = "linux")]
+mod namespaces;
 mod parking;
 pub(crate) mod registry;
 pub(crate) mod sync;
@@ -44,8 +46,13 @@ impl Context {
             Ok(range) => (range, None),
             Err(error) => (None, Some(error)),
         };
-        let mut config = Config::parse(config_home, &text, range.clone())
-            .map_err(|error| CliError::Config(path, error))?;
+        let mut config = Config::parse_with_floor(
+            config_home,
+            &text,
+            range.clone(),
+            platform::app_port_floor(),
+        )
+        .map_err(|error| CliError::Config(path, error))?;
         // Exclusion failures must block allocation just like a missing dynamic
         // range. Keep read-only commands available for diagnostics.
         let mut exclusion_errors = Vec::new();
@@ -164,6 +171,8 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
             Integration::Service { force } => setup::run(force, json),
         },
         Command::Doctor => return doctor::run(json, style),
+        #[cfg(target_os = "linux")]
+        Command::Namespaces => namespaces::run(json, style),
         Command::With {
             project,
             purpose,
@@ -180,7 +189,11 @@ pub fn run(command: Command, json: bool, color: Color) -> Result<i32, CliError> 
         Command::ImportLegacy { dir, apply, .. } => {
             return import::run(&Context::load()?, &dir, apply, json);
         }
-        Command::Serve { port, bind } => serve::run(port, bind, json),
+        Command::Serve {
+            port,
+            bind,
+            private,
+        } => serve::run(port, bind, json, private),
         Command::Mcp => mcp::run(),
         Command::List {
             drift: true,

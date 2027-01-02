@@ -40,9 +40,9 @@ pub use history::{
 pub use lease::{
     DEFAULT_APP_RANGE, DEFAULT_LEASE_DURATION, DEFAULT_LEASE_MAX, DEFAULT_LEASE_RANGE, LeaseGroup,
     LeaseGroupRequest, LeaseRequest, LeaseState, Policy, PolicyError, lease, lease_group,
-    lease_group_with_request_id, lease_state, lease_with_request_id, release_group,
-    release_group_with_tag, renew, renew_group, renew_group_with_tag, renew_proto,
-    renew_proto_with_tag,
+    lease_group_supervised, lease_group_with_request_id, lease_state, lease_supervised,
+    lease_with_request_id, release_group, release_group_with_tag, renew, renew_group,
+    renew_group_with_tag, renew_proto, renew_proto_with_tag,
 };
 pub use model::{
     DEFAULT_BIND, Lease, MAX_SCHEMA_VERSION, Permanent, Protocol, Registry, Role,
@@ -53,7 +53,7 @@ pub use ops::{
     release_claim_proto, release_lease, release_lease_proto, release_proto,
 };
 pub use probe::{Clock, ListenerCheck, ProbeError, ProcessCheck, SystemClock};
-pub use store::{DEFAULT_LOCK_TIMEOUT, Store};
+pub use store::{DEFAULT_LOCK_TIMEOUT, PublicationGate, Store};
 pub use sweep::{SweepReport, list_leases, sweep, sweep_reviewed};
 pub use validate::{Entry, TextField, Tier, ValidationError, binds_overlap, validate};
 pub use zone::{

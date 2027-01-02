@@ -56,8 +56,15 @@ troll lease --project myapp --purpose preview --for 2h --json
 Use the returned `port` in your application and save `leased_at`.
 Pass `--pool NAME` to allocate within a named sub-range defined under `[pools]`
 in `config.toml`.
-To renew or release that exact lease, substitute those values without angle
-brackets:
+Before an optional edit, run `troll check <port> --json` for your returned
+port. Match the port, protocol, bind, holder, project and `leased_at` to your
+own lease reply. If they differ or the reply is missing, leave the lease
+alone. Review the current purpose and expiry and copy that lease's tag into
+`LEASE_TAG`. Use `troll lease-edit <port> --tag "$LEASE_TAG" --purpose 'Review'`
+to change its purpose. A stale tag requires a fresh comparison.
+
+To renew or release that exact lease, substitute your original port and
+timestamp without angle brackets:
 
 ```sh
 troll renew <port> --leased-at <leased_at> --for 2h
@@ -87,6 +94,14 @@ periodically renew the lease while the child runs (strictly capped at
 stack, use `--group frontend,backend`; the child receives `PORT_FRONTEND` and
 `PORT_BACKEND`. Troll never signals arbitrary processes. Its one exception
 is passing a received stop signal to its own child without escalation.
+
+## Inspect other network namespaces on Linux
+
+Use `troll namespaces` to see other visible network namespaces and their
+listeners. Run `troll namespaces --json` for [the observation details](json-output.md#other-network-namespaces-on-linux).
+The results depend on visibility in procfs. An internal port and a host
+publication can differ. Use `troll check` on the host to inspect its own
+port before making any host claim.
 
 ## Explain a port and restore from 30-day history
 
@@ -156,7 +171,15 @@ The [JSON reference](json-output.md#import-legacy) shows the report fields.
 ## Edit an entry
 
 ```sh
-troll edit "$CLAIM_PORT" --service 'API preview'
+troll check "$CLAIM_PORT" --json
+```
+
+Match the permanent entry to the `myapp` claim you created above. Check the
+bind, protocol, claimant and current service. Set `CLAIM_TAG` to that entry's
+tag. Leave an unexpected row alone.
+
+```sh
+troll edit "$CLAIM_PORT" --tag "$CLAIM_TAG" --service 'API preview'
 troll check "$CLAIM_PORT"
 ```
 
@@ -200,7 +223,15 @@ To change a reservation after the fact:
 
 ```sh
 troll app add "$APP" --components metrics
-troll app edit "$APP" web --service 'Web front end'
+troll app show "$APP"
+```
+
+Compare the `web` component, port and bind with the reservation you made.
+Review its current description and set `WEB_TAG` to the component's own tag.
+The header tag covers the entire app.
+
+```sh
+troll app edit "$APP" web --tag "$WEB_TAG" --service 'Web front end'
 troll app show "$APP"
 ```
 

@@ -523,7 +523,7 @@ fn exited_leader_with_one_thread_uses_task_state() {
     write_task_stat(&fixture, 7, 'X');
     fs::write(fixture.path().join("7/status"), "Threads:\t1\n").unwrap();
 
-    assert!(!probe.is_alive(7).unwrap());
+    assert!(probe.is_alive(7).is_err());
     write_task_stat(&fixture, 7, 'R');
     assert!(probe.is_alive(7).unwrap());
 }
@@ -570,6 +570,26 @@ fn zombie_leader_with_one_thread_and_only_itself_is_dead() {
     .unwrap();
 
     assert!(!probe.is_alive(7).unwrap());
+}
+
+#[test]
+fn zombie_with_an_inconsistent_dead_task_walk_is_unknown() {
+    for include_leader in [false, true] {
+        let (fixture, probe) = proc_fixture();
+        process_fds(&fixture, 7, Some(b"7 (leader) Z 1 0\n"));
+        fs::write(fixture.path().join("7/status"), "Threads:\t1\n").unwrap();
+        if include_leader {
+            write_task_stat(&fixture, 7, 'Z');
+        }
+        write_task_stat(&fixture, 8, 'Z');
+        assert!(
+            probe
+                .is_alive(7)
+                .unwrap_err()
+                .to_string()
+                .contains("unstable task membership")
+        );
+    }
 }
 
 #[test]
@@ -777,7 +797,15 @@ fn live_ipv4_self_bind() {
 fn live_ipv4_self_bind_repeated() {
     let _guard = LIVE_SOCKETS.lock().unwrap_or_else(|err| err.into_inner());
     let probe = LinuxProbe::new();
-    for _ in 0..200 {
+    // Keep the full stress run on fast hosts. Always sample independent
+    // sockets even on hosts with a large process table.
+    const MIN_SCANS: usize = 20;
+    const BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
+    let started = std::time::Instant::now();
+    for scan in 0..200 {
+        if scan >= MIN_SCANS && started.elapsed() >= BUDGET {
+            break;
+        }
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         assert_self_owner(&probe, socket.local_addr().unwrap());
     }
@@ -828,4 +856,46 @@ fn assert_self_owner(probe: &LinuxProbe, address: SocketAddr) {
         .unwrap_or_else(|| panic!("process {pid} should own the listener on {address}"));
     assert!(owner.name.is_some());
     assert!(owner.exe.is_some());
+}
+
+#[test]
+fn foreign_namespaces_are_deduplicated_and_excluded_from_host_allocations() {
+    let (fixture, probe) = proc_fixture();
+    let root = fixture.path();
+    write_tcp(&fixture, "tcp", &[]);
+    fs::create_dir_all(root.join("self/ns")).unwrap();
+    fs::write(root.join("self/ns/net"), "").unwrap();
+    for pid in [7, 8, 9, 10] {
+        let dir = root.join(pid.to_string());
+        let fds = process_fds(&fixture, pid, Some(STAT_WORKER));
+        fs::create_dir_all(dir.join("ns")).unwrap();
+        match pid {
+            7 => {
+                fs::write(dir.join("ns/net"), "").unwrap();
+                symlink(INODE_LINK, fds.join("4")).unwrap();
+            }
+            8 => fs::hard_link(root.join("7/ns/net"), dir.join("ns/net")).unwrap(),
+            9 => fs::hard_link(root.join("self/ns/net"), dir.join("ns/net")).unwrap(),
+            10 => fs::write(dir.join("ns/net"), "").unwrap(),
+            _ => unreachable!(),
+        }
+        if pid != 10 {
+            fs::create_dir(dir.join("net")).unwrap();
+            fs::write(dir.join("net/tcp"), format!("{HEADER}{IPV4_LISTENER}\n")).unwrap();
+        }
+    }
+    fs::create_dir(root.join("11")).unwrap();
+    let scan = probe.network_namespaces().unwrap();
+    assert_eq!(scan.unreadable_processes, 1);
+    assert_eq!(scan.unreadable_namespaces, 1);
+    assert_eq!(scan.namespaces.len(), 1);
+    let ns = &scan.namespaces[0];
+    assert_eq!(ns.id, fs::metadata(root.join("7/ns/net")).unwrap().ino());
+    assert_eq!(ns.report.listeners.len(), 1);
+    let socket = &ns.report.listeners[0];
+    assert_eq!(socket.port, 8080);
+    assert_eq!(socket.owners[0].pid, 7);
+    assert!(probe.report().unwrap().listeners.is_empty());
+    assert!(!probe.is_listening(8080).unwrap());
+    assert!(probe.listening_ports().unwrap().is_empty());
 }

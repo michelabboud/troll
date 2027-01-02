@@ -785,6 +785,31 @@ fn init_refuses_an_old_service_detected_at_port_selection_or_apply() {
 }
 
 #[test]
+fn old_service_appearing_at_confirmation_leaves_fresh_home_absent() {
+    let f = Fixture::new();
+    let mut script = Script::new([
+        ("Registry home", Yes),
+        ("Lease range", Default),
+        ("Service port", Text("8234")),
+        ("Well-known ports", Default),
+        ("Background service", No),
+        ("Summary", Yes),
+    ]);
+    script.on_summary = Some(Box::new(|| {
+        f.listeners(&[8234]);
+        f.listener_owner("troll", None);
+        f.service_status_for(8234, 42, 1, BOOT_ID, None);
+    }));
+    let error = f
+        .init()
+        .run(&mut script, &mut Runner::default())
+        .err()
+        .unwrap();
+    assert_unknown_service(error, 8234);
+    assert!(!f.home().exists());
+}
+
+#[test]
 fn init_refuses_an_old_service_when_no_port_or_claim_is_set() {
     for yes in [false, true] {
         let f = Fixture::new();

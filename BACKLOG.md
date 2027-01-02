@@ -165,3 +165,28 @@ and on retry. Keep the receipt. The browser retains the ID within the open
 form. MCP cancellation can still race a commit (31). Check the registry
 before retrying other writes. Automatic cleanup after a durability warning
 in `troll with` (20) remains separate.
+
+## January 2 integration · 0.10.0
+
+This table supersedes historical status labels for the 49 general entries
+remaining after the December 29 follow-up. It records implementation scope.
+See [progress](PROGRESS.md) for verification and [security work](docs/security/backlog.md)
+for the separate hardening list. Original line numbers refer to `f204748`.
+
+| Original lines | Change or disposition |
+|---|---|
+| 20, 23, 31, 40, 46, 49, 50, 96 | Supervised cleanup on committed sync warnings, sweep and publication checks, cancellation before publication, init publication under lock and fresh-home preflight. A cancellation after publication starts still requires inspection. |
+| 63 | Warn that a changed claim could be a replacement before applying a draft. |
+| 9, 17, 19, 22, 26, 27, 42, 64 | Separate Linux namespace inventory, bounded live repetitions, queued supervision diagnostics, Git marker validation, conservative thread checks, Linux boot identity validation, log recovery and host-aware derived ranges. Process snapshots cannot prove continuity across arbitrary repeated handoffs. |
+| 32–36 | Bound stdio delivery, validate duplicate keys, startup versions and nulls before typed dispatch, identify result metadata. |
+| 37 | Conditional on public Claude marketplace submission. This package remains local. No catalogue submission or icon change. |
+| 38 | Fresh Codex app-server process with a separate home and reviewed local marketplace plugin listed all 11 tools on 0.9.3. No model call or reuse of personal registrations. |
+| 12, 29, 47, 54, 57, 58, 60 | Visible text escapes, parsed DOM and Trusted Types checks, legacy released dates, diagnostic redaction, media-type and stack isolation tests, browser read restrictions. |
+| 66, 70, 105, 109 | Drift and guide checks, truthful pinned allocation output, socket-specific labels and aligned zone summary. |
+| 65, 75, 76, 78–81, 86 | Clarify range repair, activation and manager scope, MCP registration, edit receipts and setup paths. Review the generated unit before activation. |
+| 74 | Rehearsed generated enable and disable links under an offline root and separately started, health-checked and stopped a transient user unit on port 0. An end-to-end persistent enable and reload in a disposable manager remains unverified. |
+| 82–84, 98, 101 | [Current guidance](docs/guides/historical-corrections.md) replaces obsolete procedures. Corrected D12 heading. Preserve the recorded design snapshot unchanged. |
+
+Still requires the original workstation: repeat the 0.4.x upgrade discovery,
+naming and claim workflow on the affected Mac. Native CI and fixtures
+cannot establish what that account can see.

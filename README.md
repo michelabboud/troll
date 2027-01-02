@@ -167,9 +167,14 @@ before starting the console. The automatic sweep evaluates the whole registry
 the process actually opens, removing reclaimable leases and keeping permanent
 claims and leases that are active, overdue or of unknown state.
 
-Register `troll mcp` as a standard-input/output server in your agent's Model
-Context Protocol client. The [agent guide](docs/llm-guide-full.md#mcp) has a
-configuration example.
+On a shared workstation, use `troll serve --private` to require a login
+for the console and API. Read the [private access guide](SECURITY.md#private-loopback-access)
+before starting it. The default assumes a single user.
+
+Before registering `troll mcp`, check the client account, configuration scope
+and any existing server named `troll`. Confirm which executable, configuration
+and registry the client will use. Follow the [MCP registration guide](docs/llm-guide-full.md#mcp)
+to add just that entry. Keep other servers and running services in place.
 
 ## Chapter 4 · A lease's little life
 
@@ -380,6 +385,8 @@ The workspace publishes three crates from this repository on crates.io:
 
 ## Documents
 
+- [Corrections to early plans and handoffs](docs/guides/historical-corrections.md)
+  explain role grouping, sample owners, integration, build cleanup and service review.
 - [Illustrated tour](https://claude.ai/artifact/Y1Q8J5EuoXw7HBa9dDd79y): an interactive explainer of claims, leases and the bridge.
 - [Plan](docs/plans/2026-11-29-troll-plan.md): the design and task list.
 - [Feature ideas](docs/ideas/port-management-improvements.md): exploratory follow-up ideas for diagnosis, leases and local history.
@@ -400,10 +407,9 @@ MIT. Copyright (c) 2026 Michel Abboud. See [LICENSE](LICENSE).
 
 For standalone CLI and desktop skills, run `troll skills list` for detected clients or `troll skills list --all` for the full catalog. Then run `troll skills status`, `troll skills install` or `troll skills upgrade`. See the [skills guide](docs/guides/skills.md).
 
-Run `troll setup claude` or `troll setup codex` to prepare the corresponding
-plugin marketplace. Verify the host, account and staged `troll-local`
-marketplace and `troll@troll-local` plugin before using the printed host
-commands. For an existing marketplace or plugin, follow the
-[setup review steps](docs/guides/json-output.md#setup-claude-and-setup-codex)
-before changing it. Troll's CLI setup leaves its registry and running service
+Before running `troll setup claude` or `troll setup codex`, review the
+[five package destinations](docs/guides/json-output.md#setup-claude-and-setup-codex).
+Setup writes the marketplace files locally. The two printed host commands
+separately register the marketplace and install the plugin. Verify the staged
+files, host, account, scope and existing registrations before either step. Troll's CLI setup leaves its registry and running service
 in place. The bundled skill teaches agents when to use claims, leases and port 0.

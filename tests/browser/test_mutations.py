@@ -308,6 +308,9 @@ class LiveWriteTests(LiveMutationCase):
             })
             await self.expect_success(page, dialog, "Lease taken.")
             port, leased_at = created["port"], created["leased_at"]
+            receipt = page.locator("#action-result")
+            await expect(receipt).to_contain_text(created["holder"])
+            await expect(receipt).to_contain_text(leased_at)
             # The reply's port and start time identify the lease the CLI reads back.
             row = self.lease(port)
             self.assertEqual((row["project"], row["leased_at"], row["holder_pid"], row["state"]),

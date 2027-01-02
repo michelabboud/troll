@@ -82,7 +82,7 @@ function updateDialogControls() {
   if (!candidate && choices.hasChildNodes()) dialogSubmit.before(dialogUseCurrent, dialogReview);
   choices.hidden = !candidate;
   const draft = byId("dialog-draft-name");
-  if (draft) draft.textContent = form.elements.namedItem("service").value || "—";
+  if (draft) draft.textContent = displayText(form.elements.namedItem("service").value) || "—";
   const typed = spec.typed && form.elements.namedItem("confirm_name")?.value;
   const awaitingReview = scopeChanged || candidate !== undefined;
   dialogCancel.disabled = pending;
@@ -369,7 +369,8 @@ async function reloadPatchTarget(session, mustReview) {
         details.unshift(["Saved service", current.service], ["Your draft", [draft]]);
       }
       showCurrent(details, changes?.length ? "Changes since last review" : "Current values");
-      showDialogStatus("Compare these values with your draft, then review the draft on the current version to resume.");
+      showDialogStatus(spec.reviewMessage ??
+        "Compare these values with your draft, then review the draft on the current version to resume.");
     } else {
       session.candidate = undefined;
       showCurrent(spec.currentValues(current));
@@ -765,6 +766,10 @@ function leaseWithExpiry(row) {
   return [...leaseSummary(row), ` · Expires ${row.expires_at}`];
 }
 
+function leaseReceipt(row) {
+  return [...leaseWithExpiry(row), " · Holder ", isolatedText(row.holder), ` · Leased at ${row.leased_at}`];
+}
+
 function summaryLines(lines) {
   return lines.flatMap((line, index) => index ? ["\n", ...line] : line);
 }
@@ -780,8 +785,9 @@ function listenerDescription(listener) {
   const names = [...new Set(owners.map(owner => owner.name).filter(Boolean))];
   const summary = [
     `Detected on ${rowProtocol(listener).toUpperCase()} ${listener.port} · `,
-    isolatedText(listener.bind), " · ", isolatedText(names.join(", ") || "Unknown process"),
+    isolatedText(listener.bind), socketNote(listener), " · ", isolatedText(names.map(displayText).join(", ") || "Unknown process"),
   ];
+  if (socketNote(listener)) summary.push(" · This claim covers all sockets at this address and port.");
   if (info?.name) {
     summary.push(info.detected_by === "well-known-port" ? " · Port hint: " : " · ", isolatedText(info.name));
   }
@@ -847,6 +853,7 @@ function openClaimEdit(opener, target) {
     renderFields: row => claimForm(row, true),
     resetDraft: current => { original = current; },
     reload: () => reloadPort("permanent", entry), currentValues: currentClaimValues, changesBetween: claimChanges,
+    reviewMessage: "This could be a replacement claim. Check the current details before applying your draft.",
     editFocus: row => `edit-${rowId("permanent", row)}`,
     request: (values, session) => ({
       path: portPath("claims", entry), method: "PATCH", tag: session.tag,
@@ -1045,8 +1052,8 @@ function openLeaseCreate(opener, stack) {
     )],
     request: values => ({ path: endpoint("leases"), method: "POST", body: { ...leaseBody(values, stack), request_id: requestId } }),
     result: reply => stack ? summaryLines([
-      ["Stack ", isolatedText(reply.group), " leased."], ...reply.leases.map(leaseWithExpiry),
-    ]) : ["Lease taken. ", ...leaseWithExpiry(reply)],
+      ["Stack ", isolatedText(reply.group), " leased."], ...reply.leases.map(leaseReceipt),
+    ]) : ["Lease taken. ", ...leaseReceipt(reply)],
     observed: values => creationRead(snapshot.ports.leases.filter(row => row.project === values.project &&
       row.purpose === values.purpose && Boolean(row.group) === stack), leaseWithExpiry),
   });
@@ -1479,7 +1486,7 @@ function infoDefinitionList(rows) {
 
 function openInfoDialog(tier, row, opener) {
   infoOpener = captureRowFocus(opener) ?? { node: opener, headings: sectionHeadings(opener) };
-  const label = tier === "unregistered" ? [`Port ${portDisplay(row)} (unregistered)`] :
+  const label = tier === "unregistered" ? [`Port ${portDisplay(row)} (unregistered)${socketNote(row)}`] :
     [isolatedText(row.project), ...(row.component ? [" · ", isolatedText(row.component)] : []),
       ` — port ${portDisplay(row)}`];
   setContent(byId("info-title"), label);

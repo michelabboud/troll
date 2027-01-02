@@ -1,8 +1,10 @@
 # troll plugin for Codex
 
-Install `troll` on the host's PATH, then run `troll setup codex`. It writes this package under its own data directory and prints a marketplace command and a plugin command.
-
-Before running either printed command, establish what it would act on. Setup's five destinations, relative to the directory it reports, are:
+Before running `troll setup codex`, use the directory rules in
+`troll --llm-guide --full` to locate the marketplace for your account.
+Review the following five paths relative to that directory and preserve
+local edits. Setup rejects symlinks in the package tree and requires
+regular files at existing destinations.
 
 - `.agents/plugins/marketplace.json`
 - `integrations/codex/.codex-plugin/plugin.json`
@@ -10,8 +12,24 @@ Before running either printed command, establish what it would act on. Setup's f
 - `integrations/codex/skills/troll/SKILL.md`
 - `integrations/codex/README.md` (this file)
 
-Those are the paths setup may write, not the ones it will: it skips every one whose contents already match what it would put there, and writes only the rest. Resolve all five fully, following every symlinked parent directory — each destination's parent is resolved on its own, so a symlinked directory redirects the paths beneath it and no others — and confirm each resolved path lands inside the package you intend. A path that does not exist yet is published by hard link; only a path being replaced is published by rename. Those two are setup's choices; `path_resolution(7)`, `link(2)` and `rename(2)` are where to read what they mean on disk. Then confirm that the marketplace `troll-local` and the plugin `troll@troll-local` would name this package rather than a registration already held under those names on this account. The `setup codex` section of `troll --llm-guide --full` has the directory resolution rules in full.
+Once the paths are confirmed, `troll setup codex` writes this package
+under Troll's data directory. It can create missing directories and staging
+files. Matching files stay unchanged. Only use `--force` for differing
+regular files that you intend to replace.
 
-Then start a fresh session and select the troll skill. The plugin starts `troll mcp` over stdio and has no hooks.
+Setup itself leaves host registrations alone. Check the reported directory
+and all five files again before using the printed commands. Confirm the
+host account and configuration scope. Inspect existing registrations for
+`troll-local` and `troll@troll-local`. If either points elsewhere, stop and
+resolve the name conflict without replacing someone else's registration.
+
+The first host command adds the local marketplace to the host's sources.
+Confirm it points to the reviewed directory before the second command,
+which installs the plugin and makes its skill and MCP configuration available
+to that host. Preserve other registrations and running services. Verify that
+the host's PATH resolves `troll` to the intended binary and that it selects
+your registry. Start a fresh host session to use the plugin.
+
+The plugin starts `troll mcp` over standard input and output and has no hooks.
 
 The skill text is identical in both plugin packages. Update both copies together.

@@ -112,7 +112,14 @@ function element(tag, content, className) {
 
 function setContent(node, content) {
   if (Array.isArray(content)) node.replaceChildren(...content);
-  else if (content !== undefined) node.textContent = content;
+  else if (content !== undefined) node.textContent = displayText(content);
+}
+
+// Keep registry values intact for edits, matching and clipboard actions.
+function displayText(value) {
+  if (typeof value !== "string") return value;
+  const invisible = value.trim() ? /[\u2028\u2029]/gu : /\s/gu;
+  return value.replace(invisible, ch => "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0"));
 }
 
 function isolatedText(value) {
@@ -434,6 +441,13 @@ function registrySnapshot(ports, drift, apps, zones) {
     portCounts.set(row.port, (portCounts.get(row.port) ?? 0) + 1);
   }
   const sharedPorts = new Set([...portCounts].filter(([, count]) => count > 1).map(([port]) => port));
+  const endpoints = new Set();
+  const sharedEndpoints = new Set();
+  for (const row of ports.unregistered) {
+    const key = driftKey("unregistered", row);
+    if (endpoints.has(key)) sharedEndpoints.add(key);
+    endpoints.add(key);
+  }
   const protocolPairs = new Set();
   const protocolsByPort = new Map();
   for (const row of [...permanent, ...ports.leases, ...ports.unregistered]) {
@@ -443,7 +457,7 @@ function registrySnapshot(ports, drift, apps, zones) {
   }
   return {
     ports, drift, zones: zones.zones, permanent, projects, appGroups, appDetails, singles, stacks, sharedPorts, protocolPairs,
-    ...conflicts,
+    sharedEndpoints, ...conflicts,
   };
 }
 
@@ -974,6 +988,11 @@ function bindNote(row) {
   return snapshot.sharedPorts.has(row.port) ? ` on ${row.bind}` : "";
 }
 
+// Keep names stable across search filters. A claim still targets the endpoint.
+function socketNote(row) {
+  return snapshot.sharedEndpoints.has(driftKey("unregistered", row)) ? " · socket " + row.id : "";
+}
+
 function portLabel(row) {
   return `port ${portDisplay(row)}${bindNote(row)}`;
 }
@@ -1174,7 +1193,8 @@ function openLink(row, href, tier = "permanent") {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.dataset.focusKey = `web-${rowId(tier, row)}`;
-  link.ariaLabel = `${likely ? "Open Likely UI for" : "Open"} ${name} ${onPort(row)} (opens in a new tab)`;
+  const socket = tier === "unregistered" ? socketNote(row) : "";
+  link.ariaLabel = `${likely ? "Open Likely UI for" : "Open"} ${displayText(name)} ${onPort(row)}${socket} (opens in a new tab)`;
   return link;
 }
 
@@ -1313,6 +1333,7 @@ const PROCESS_KINDS = new Map([["ours", "Ours"], ["system", "System"], ["third-p
 
 function listenerEntry(row) {
   const id = rowId("unregistered", row);
+  const socket = socketNote(row);
   const owners = ownerNotes([row]);
   const names = [...new Set(row.owners.map(owner => owner.name || "Unknown process"))];
   const status = element("div", [pill("Listening", "live")], "state-line");
@@ -1321,16 +1342,16 @@ function listenerEntry(row) {
   const href = detectedWebLink("unregistered", row);
   const actions = href ? [openLink(row, href, "unregistered")] : [];
   actions.push(
-    infoButton("unregistered", row, `unregistered listener ${onPort(row)}`, id),
+    infoButton("unregistered", row, `unregistered listener ${onPort(row)}${socket}`, id),
   );
   if (row.kind !== "system") actions.push(
-    writeButton("Claim", `Claim unregistered port ${portDisplay(row)} on ${row.bind}`,
+    writeButton("Claim", `Claim unregistered port ${portDisplay(row)} on ${row.bind}${socket}`,
       `claim-${id}`, openClaimCreate, row, { icon: "claim", primary: true }),
   );
   return entry(id, {
-    label: `Unregistered listener ${onPort(row)}`, port: portBlock(row),
+    label: `Unregistered listener ${onPort(row)}${socket}`, port: portBlock(row),
     name: names.length ? isolatedNames(names) : "Unknown process",
-    notes: [note(`Process kind · ${PROCESS_KINDS.get(row.kind) ?? "Unknown"}`)],
+    notes: [note(`Process kind · ${PROCESS_KINDS.get(row.kind) ?? "Unknown"}${socket}`)],
     facts: [status, ...owners],
     actions,
     kind: "entry-unregistered",

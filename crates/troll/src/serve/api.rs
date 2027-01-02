@@ -55,6 +55,7 @@ pub(super) fn router_with_policy(
     dashboard_token: SessionToken,
     log: Logger,
     policy: PolicyStore,
+    password: Option<SessionToken>,
 ) -> Router {
     let routes = Router::new()
         .route("/api/v1/ports", get(ports))
@@ -142,7 +143,8 @@ pub(super) fn router_with_policy(
         .method_not_allowed_fallback(not_found)
         .layer(middleware::from_fn_with_state(
             Arc::new((
-                Access::with_dashboard(port, token, dashboard_token, policy),
+                Access::with_dashboard(port, token, dashboard_token, policy)
+                    .with_password(password),
                 log,
             )),
             guard_request,
@@ -151,6 +153,7 @@ pub(super) fn router_with_policy(
 
 struct Access {
     hosts: Vec<String>,
+    basic: Option<String>,
     token: SessionToken,
     dashboard_token: Option<SessionToken>,
     policy: Option<PolicyStore>,
@@ -164,6 +167,7 @@ impl Access {
         }
         Self {
             hosts,
+            basic: None,
             token,
             dashboard_token: None,
             policy: None,
@@ -180,6 +184,12 @@ impl Access {
         access.dashboard_token = Some(dashboard_token);
         access.policy = Some(policy);
         access
+    }
+
+    fn with_password(mut self, password: Option<SessionToken>) -> Self {
+        use base64::prelude::{BASE64_STANDARD, Engine as _};
+        self.basic = password.map(|p| BASE64_STANDARD.encode(format!("troll:{}", p.as_str())));
+        self
     }
 
     fn allows_host(&self, host: &[u8]) -> bool {
@@ -211,11 +221,44 @@ impl Access {
                 3,
             ));
         }
+        if let Some(expected) = &self.basic
+            && request.uri().path() != "/healthz"
+            && !single_header(headers, header::AUTHORIZATION).is_some_and(|value| {
+                let bytes = value.as_bytes();
+                bytes
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"Basic "))
+                    && constant_time_eq::constant_time_eq(expected.as_bytes(), &bytes[6..])
+            })
+        {
+            return Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "AuthenticationRequired",
+                "Private loopback access requires authentication",
+                3,
+            ));
+        }
         let dashboard = request.uri().path().starts_with(DASHBOARD_PREFIX);
         let mutation = matches!(
             *request.method(),
             Method::POST | Method::PATCH | Method::DELETE
         );
+        if matches!(*request.method(), Method::GET | Method::HEAD)
+            && !dashboard
+            && request.uri().path().starts_with("/api/")
+            && ((headers.contains_key(header::ORIGIN) && !self.is_same_origin(headers, host))
+                || headers
+                    .get_all("sec-fetch-site")
+                    .iter()
+                    .any(|v| !matches!(v.as_bytes(), b"same-origin" | b"none")))
+        {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+                "Cross-origin reads are not allowed",
+                3,
+            ));
+        }
         if mutation || dashboard {
             if (mutation || headers.contains_key(header::ORIGIN))
                 && !self.is_same_origin(headers, host)
@@ -300,7 +343,11 @@ async fn guard_request(
     log.line(format_args!(
         "troll serve {} {} {} {}ms",
         redact(access, method.as_str()),
-        redact(access, &path),
+        if path.contains('%') {
+            "[encoded path]".to_owned()
+        } else {
+            crate::error::diagnostic(&redact(access, &path))
+        },
         response.status().as_u16(),
         started.elapsed().as_millis(),
     ));
@@ -1413,8 +1460,15 @@ impl From<CliError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = ErrorOutput::new(self.kind, self.message.trim_end(), self.exit_code);
+        let message = crate::error::diagnostic(self.message.trim_end());
+        let body = ErrorOutput::new(self.kind, &message, self.exit_code);
         let mut response = (self.status, Json(body)).into_response();
+        if self.kind == "AuthenticationRequired" {
+            response.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_static("Basic realm=\"Troll\""),
+            );
+        }
         if self.status == StatusCode::SERVICE_UNAVAILABLE {
             response
                 .headers_mut()
@@ -1488,6 +1542,43 @@ mod tests {
                 .unwrap();
             assert!(access.check(&request).is_ok(), "{host}");
         }
+    }
+
+    #[test]
+    fn private_access_guards_page_and_api_independently_of_mutation_token() {
+        use base64::prelude::{BASE64_STANDARD, Engine as _};
+        let password = SessionToken::generate().unwrap();
+        let auth = format!(
+            "Basic {}",
+            BASE64_STANDARD.encode(format!("troll:{}", password.as_str()))
+        );
+        let access =
+            Access::new(8123, SessionToken::generate().unwrap()).with_password(Some(password));
+        for path in ["/", "/api/v1/ports", "/dashboard/api/v1/ports"] {
+            let request = || {
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, "localhost:8123")
+            };
+            let error = access
+                .check(&request().body(Body::empty()).unwrap())
+                .unwrap_err();
+            assert_eq!(
+                error.into_response().headers()[header::WWW_AUTHENTICATE],
+                "Basic realm=\"Troll\""
+            );
+            let req = request()
+                .header(header::AUTHORIZATION, &auth)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(access.check(&req).is_ok(), !path.starts_with("/dashboard"));
+        }
+        let health = Request::builder()
+            .uri("/healthz")
+            .header(header::HOST, "localhost:8123")
+            .body(Body::empty())
+            .unwrap();
+        assert!(access.check(&health).is_ok());
     }
 
     #[test]
@@ -1781,6 +1872,7 @@ mod tests {
                 dashboard_token,
                 log,
                 policy.clone(),
+                None,
             ),
             credential,
             dashboard_credential,
@@ -2059,6 +2151,57 @@ mod tests {
     fn registry_files(fixture: &crate::test_support::TempDir) -> [Vec<u8>; 2] {
         ["registry.toml", "registry.toml.bak"]
             .map(|name| std::fs::read(fixture.path().join(name)).unwrap())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn foreign_reads_and_query_only_tokens_are_refused() {
+        let fixture = crate::test_support::TempDir::new();
+        let Console { router, token } = Console::new(&fixture);
+        for (key, value) in [
+            ("origin", "https://example.invalid"),
+            ("sec-fetch-site", "cross-site"),
+            ("sec-fetch-site", "same-site"),
+        ] {
+            let request = Request::builder()
+                .uri("/api/v1/ports")
+                .header(header::HOST, "localhost:8123")
+                .header(key, value)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                dispatch(router.clone(), request).await.0,
+                StatusCode::FORBIDDEN
+            );
+        }
+        for media in [
+            "application/x-www-form-urlencoded",
+            "multipart/form-data; boundary=demo",
+            "text/plain",
+        ] {
+            for send_header in [false, true] {
+                let mut request = Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/claims?token={token}"))
+                    .header(header::HOST, "localhost:8123")
+                    .header(header::ORIGIN, "http://localhost:8123")
+                    .header(header::CONTENT_TYPE, media);
+                if send_header {
+                    request = request.header(TOKEN_HEADER, &token);
+                }
+                let status = dispatch(router.clone(), request.body(Body::from("{}")).unwrap())
+                    .await
+                    .0;
+                assert_eq!(
+                    status,
+                    if send_header {
+                        StatusCode::UNSUPPORTED_MEDIA_TYPE
+                    } else {
+                        StatusCode::UNAUTHORIZED
+                    }
+                );
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -3293,6 +3436,15 @@ mod tests {
         .unwrap();
         assert!((lower_bound..=upper_bound).contains(&expiry));
 
+        let independent = console
+            .call(
+                Method::POST,
+                "/leases",
+                Some(json!({"project":"separate","purpose":"Other","group":["web","api"]})),
+                None,
+                StatusCode::CREATED,
+            )
+            .await;
         let released = console
             .call(
                 Method::DELETE,
@@ -3321,7 +3473,20 @@ mod tests {
         let list = console
             .call(Method::GET, "/ports", None, None, StatusCode::OK)
             .await;
-        assert_eq!(list["leases"], json!([]));
+        // The live view adds listener, service and state fields. Every
+        // field from the original allocation receipt must remain intact.
+        let remaining = list["leases"].as_array().unwrap();
+        let expected = independent["leases"].as_array().unwrap();
+        assert_eq!(remaining.len(), expected.len());
+        for receipt in expected {
+            let live = remaining
+                .iter()
+                .find(|row| row["port"] == receipt["port"])
+                .unwrap();
+            for (key, value) in receipt.as_object().unwrap() {
+                assert_eq!(live.get(key), Some(value), "{key}");
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -3333,6 +3498,13 @@ mod tests {
         let path = fixture.path().join("request.log");
         let (logger, drain) = Logger::start(fs::File::create(&path).unwrap()).unwrap();
         let (router, token) = fixture_router_with_log(&fixture, logger);
+        let encoded = format!("%{:02x}{}", token.as_bytes()[0], &token[1..]);
+        let request = Request::builder()
+            .uri(format!("/api/v1/{encoded}"))
+            .header(header::HOST, "localhost:8123")
+            .body(Body::empty())
+            .unwrap();
+        let _ = dispatch_response(router.clone(), request).await;
         let tag = "private-tag-marker";
         let request = Request::builder()
             .method(Method::PATCH)
@@ -3356,6 +3528,7 @@ mod tests {
             !logs.contains(&token),
             "request log leaked the session token"
         );
+        assert!(!logs.contains(&encoded));
         assert!(!logs.contains(tag), "request log leaked the If-Match value");
         assert!(
             !logs.contains("?token="),

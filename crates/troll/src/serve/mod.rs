@@ -24,7 +24,7 @@ use crate::{
 };
 
 mod api;
-mod log;
+pub(crate) mod log;
 mod parking;
 pub(crate) mod policy;
 mod service;
@@ -39,7 +39,12 @@ use token::SessionToken;
 
 const DRAIN_DEADLINE: Duration = Duration::from_secs(10);
 
-pub(crate) fn run(port: Option<u16>, bind: IpAddr, json: bool) -> Result<(), CliError> {
+pub(crate) fn run(
+    port: Option<u16>,
+    bind: IpAddr,
+    json: bool,
+    private: bool,
+) -> Result<(), CliError> {
     let bind = validate_bind(bind)?;
     let mut context = Context::load()?;
     // Resolve the configured alias once for the status file and all requests,
@@ -74,7 +79,7 @@ pub(crate) fn run(port: Option<u16>, bind: IpAddr, json: bool) -> Result<(), Cli
         .enable_all()
         .build()
         .map_err(|error| CliError::Serve("start the service runtime", error))?;
-    let stopped = runtime.block_on(listen(addr, Arc::new(context), &state_dir, json))?;
+    let stopped = runtime.block_on(listen(addr, Arc::new(context), &state_dir, json, private))?;
     // Tokio's default shutdown waits indefinitely for any remaining blocking jobs.
     runtime.shutdown_timeout(stopped.deadline.saturating_duration_since(Instant::now()));
     stopped.logs.wait();
@@ -111,6 +116,7 @@ async fn listen(
     context: Arc<Context>,
     state_dir: &Path,
     json: bool,
+    private: bool,
 ) -> Result<Stopped, CliError> {
     // Install both receivers before announcing readiness.
     let shutdown = platform::service_shutdown()
@@ -132,6 +138,18 @@ async fn listen(
     let _status = PublishedStatus::write(state_dir, addr.port(), &context.config.registry_home)
         .map_err(|error| CliError::Serve("store the service status", error))?;
 
+    let password = if private {
+        let password = SessionToken::generate()?;
+        platform::write_private_state_file(
+            state_dir,
+            "serve.password",
+            password.as_str().as_bytes(),
+        )
+        .map_err(|e| CliError::Serve("store private HTTP password", e))?;
+        Some(password)
+    } else {
+        None
+    };
     let app = api::router_with_policy(
         context.clone(),
         addr.port(),
@@ -139,6 +157,7 @@ async fn listen(
         SessionToken::generate()?,
         log.clone(),
         policy::PolicyStore::new(state_dir),
+        password,
     );
     let (stop_sweeping, sweep_shutdown) = oneshot::channel();
     let sweep_task = tokio::spawn(periodic_sweep(context, sweep_shutdown, log.clone()));

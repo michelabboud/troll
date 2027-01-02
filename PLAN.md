@@ -1,5 +1,29 @@
 # Troll plans
 
+## Reliability backlog · 2027-01-01
+
+In progress on main. MVP, tasks run back to back. Scope is the 49 remaining
+rows from the December reassessment and 12 open security entries. Preserve
+historical artifacts and distinguish shipped fixes from conditional checks.
+See [ADR 0033](docs/adr/0033-write-and-transport-boundaries.md).
+
+Threats include concurrent local writers, late cancellation, misleading
+listener identities, stalled pipes and unintended disclosure of credentials.
+Keep the single-account boundary, no process control beyond ADR 0004, no
+changes to live services, registry or client registrations.
+
+1. Store worker covers lock admission, publication and regression tests.
+   MCP worker covers frame validation, limits, delivery and cancellation.
+   Coordinator integrates init, recovery and supervised children.
+2. Console worker covers display, drift and recovery. Coordinator covers
+   probe behavior, HTTP, setup, CLI and guidance. Verify each historical
+   row against current behavior before changing it.
+3. Validate on disposable homes with focused checks, browser fixtures,
+   independent review and locked two-job `just ci`. Track outstanding
+   native checks separately, including discovery on the affected Mac.
+   Budget 8 GiB for a shared disposable build and keep receipts under logs.
+
+
 ## Skills output · 2026-12-31
 
 Dev mode: mvp. Tasks run back to back. Completed 2026-12-31. See [0.9.3](https://github.com/michelabboud/troll/releases/tag/v0.9.3) and the [release review](docs/reviews/2026-12-31-release-0.9.3.md).

@@ -104,32 +104,14 @@ startup registry using the original launch details before following the
 
 ### `setup claude` and `setup codex`
 
-The result has `directory`, a `files` array of objects with absolute `path`
-and `status` (`written` or `unchanged`), and `next_commands`, the host commands
-printed by setup. **Setup checks the whole package before it writes any of
-it:** for each of the five destinations it reads the path's current contents
-and notes whether they already match and whether the path exists at all. An
-entry that exists, differs, and is not forced returns `PluginExists` (exit 3)
-from that preflight. **A conflict found in preflight is the case that cannot
-leave the package half-updated** — nothing has been written yet. `--force`
-suppresses only that refusal: a read or metadata check can still fail there
-with `SetupIo`, and publication afterwards can still fail, including with
-`PluginExists` for a path that appeared between the check and the write, which
-can happen at the first destination or after earlier ones were written or
-skipped.
-
-Each entry's own preflight result decides how it is published: an entry whose
-contents already match is skipped and not published at all, an entry that did
-not exist is hard-linked, and an entry being replaced is renamed over. The
-contents comparison follows a symlink, so a link whose target already matches
-is skipped as a match — and if that target is another of the five
-destinations, the link reads different bytes once setup replaces it.
-
-Before using `--force`, resolve the marketplace directory for the chosen host.
-Troll uses the absolute `XDG_DATA_HOME`, or `.local/share` under an absolute
-`HOME`, then appends `troll/plugins/<host>`. Resolve symlinked parent
-directories and inspect each of the five destination entries below. Preserve
-the files and symlinks you need before proceeding.
+Find the package directory before running setup. Use the setup process's
+absolute `XDG_DATA_HOME` when set. Otherwise use `$HOME/.local/share` on Linux,
+`$HOME/Library/Application Support` on macOS or `%APPDATA%` on Windows.
+Append `troll/plugins/claude` or `troll/plugins/codex`. Verify the resolved
+data location belongs to the intended account. Inspect all five paths and
+their parents, preserving any local edits. Keep other writers away throughout
+setup. Troll rejects symlinks in the package tree and requires existing
+destination files to be regular files, even with `--force`.
 
 | File | Claude Code path | Codex path |
 |---|---|---|
@@ -139,25 +121,30 @@ the files and symlinks you need before proceeding.
 | Skill | `integrations/claude-code/skills/troll/SKILL.md` | `integrations/codex/skills/troll/SKILL.md` |
 | README | `integrations/claude-code/README.md` | `integrations/codex/README.md` |
 
-The five paths above are the destinations setup *may* write, not the ones it
-will: the preflight above decides each one separately. Each destination's
-parent is resolved on its own, so a symlinked directory — the plugin directory
-itself, `troll/`, or anything above it — redirects the destinations beneath
-that directory and no others, into whatever installation the link leads to,
-under the same names. `path_resolution(7)`, `link(2)` and `rename(2)` are
-where to read what traversal, a second name for one file, and replacement by
-rename mean on disk; the decisions above are setup's.
+Setup can create missing directories before comparing files. Windows also
+uses a `.troll-setup.lock` coordination file in the marketplace directory.
+A differing regular file causes `PluginExists` (exit 3) during preflight
+unless you supply `--force`. This refusal leaves all five files unchanged.
+Matching files are skipped. On Unix, setup stages changes beside each file,
+publishes a new file by hard link and replaces a differing file by rename.
+An I/O error or a competing creation during publication can leave some
+files updated. Inspect all five before retrying.
 
-**Establish where those five paths resolve to before forcing a run.** Resolve
-each destination fully, confirm every one lands inside the package you intend,
-inspect any link you find, and check the five resolved paths against each
-other as well as against the directory around them. Until that is done, which
-files a forced run can reach is not established.
+JSON returns `directory`, a `files` array with absolute `path` and `status`
+(`written` or `unchanged`) per entry, and `next_commands`.
 
-Before using the printed host commands, check the target host and account, and
-verify that the marketplace `troll-local` and plugin `troll@troll-local` refer
-to the package you reviewed. If they are already registered, verify what the
-host would replace and what it would preserve before proceeding.
+Setup itself leaves host registrations alone. Check the reported directory
+and all five files again before using the printed commands. Confirm the
+host account and configuration scope. Inspect existing registrations for
+`troll-local` and `troll@troll-local`. If either points elsewhere, stop and
+resolve the name conflict without replacing someone else's registration.
+
+The first host command adds the local marketplace to the host's sources.
+Confirm it points to the reviewed directory before the second command,
+which installs the plugin and makes its skill and MCP configuration available
+to that host. Preserve other registrations and running services. Verify that
+the host's PATH resolves `troll` to the intended binary and that it selects
+your registry. Start a fresh host session to use the plugin.
 
 Output example with an abbreviated file list.
 
@@ -356,6 +343,12 @@ standard input, standard output and standard error. Its output on standard
 error can appear alongside troll's diagnostics. Automatic cleanup attempts
 to release the lease or stack acquired by that invocation.
 
+Diagnostics use a bounded queue so an unread pipe cannot stall supervision.
+A `diagnostics_dropped` event carries the number lost in `count` when the
+writer recovers. The final result has its own slot. Delivery is best effort
+if standard error remains blocked or unavailable at shutdown. Inspect the
+registry before retrying when the final result is missing.
+
 - `started` follows a successful spawn. `lease` contains the lease fields
   above, including troll's own process ID in `holder_pid`. The child receives
   this lease's port in both `PORT` and `TROLL_PORT`.
@@ -401,9 +394,23 @@ including their `leased_at` timestamps.
 {"schema":1,"event":"finished","group":"g-7f3a1bc84e21","components":[{"component":"web","port":20000},{"component":"db","port":20001}],"status":{"exit_code":0,"signal":null},"exit_code":0,"release":{"result":"released"}}
 ```
 
-The default project uses the nearest Git marker. A `.git` directory must
-contain a regular or symlinked `HEAD`. A `.git` file must start with
-`gitdir:` and point to an existing directory. Relative targets resolve
+On GNU/Linux use glibc 2.24 or later. Choose a known executable or specify
+the interpreter explicitly for scripts. Older glibc versions may hand a file
+without an interpreter line to the shell. Troll does not probe the libc version.
+On Linux the supervisor checks the inherited signal mask when procfs permits
+it. A detected block on SIGINT, SIGTERM or SIGHUP prevents allocation.
+Configure the launcher to leave all three signals unblocked.
+
+Keep reading standard error. Supervision queues diagnostics separately, so
+some can be lost if the reader stalls. The child still shares standard error
+and can block on its own writes. When an allocation is visible but its
+durability is uncertain, Troll skips launch and attempts to release that
+allocation by identity. Inspect the registry before retrying.
+
+The default project uses the nearest valid Git marker. The Git directory
+must have a `HEAD` and the shared or local Git directory must contain
+`objects` and `refs`. A `.git` file starts with `gitdir:` followed by a space
+and the path to the Git directory. Path spaces are significant. Relative targets resolve
 against the folder containing the file. The search checks the current folder
 and stops before examining any ceiling above it. A ceiling equal to the
 current folder is ignored. In
@@ -415,6 +422,16 @@ With no marker, the default is the current folder.
 {"schema":1,"event":"started","lease":{"port":20000,"bind":"127.0.0.1","project":"blog","purpose":"dev-server","holder":"agent@blog","holder_pid":12345,"leased_at":"2026-11-29T10:00:00Z","expires_at":"2026-11-30T10:00:00Z"}}
 {"schema":1,"event":"finished","port":20000,"status":{"exit_code":null,"signal":15},"exit_code":143,"release":{"result":"released"}}
 ```
+
+## Other network namespaces on Linux
+
+`troll namespaces --json` returns `schema`, `unreadable_processes`,
+`unreadable_namespaces` and a `namespaces` array. Each namespace has
+`id`, `skipped_rows`, `unreadable_rows` and `listeners`. Each listener
+includes `port`, explicit `protocol` (including TCP), `bind`, `inode`,
+`uid` and visible `owners` with `pid` and an optional name.
+Results depend on procfs visibility. Missing observations give no assurance
+that a port is free. The command neither reads nor modifies host claims.
 
 ## Listener objects
 
@@ -751,6 +768,13 @@ maximum (or the default duration when the original was not positive), and no
 
 ## Service
 
+When started with `--private`, the server requires HTTP Basic authentication
+for every route except `/healthz`. Use username `troll` and the per-start
+password in `serve.password` in the service state directory. The API token
+and origin requirements still apply. An unauthenticated private request
+returns 401 with `AuthenticationRequired`. Keep credentials out of command
+arguments and URLs. See [private mode](../../SECURITY.md#private-loopback-access).
+
 Before launching `troll serve`, complete the
 [startup preflight](../../RUNBOOK.md#startup-preflight) for the intended launch
 environment. The automatic sweep evaluates the whole registry the process
@@ -775,7 +799,9 @@ Every external API `POST`, `PATCH` and `DELETE` requires exactly one `X-Troll-To
 header with the current external API session token and one `Origin` header matching
 the served HTTP origin for the request's `Host`. The port may be omitted
 on either side for port 80. The two allowed hostnames are distinct origins.
-The service sends no cross-origin resource sharing (CORS) headers.
+External API reads reject a foreign `Origin` or a `Sec-Fetch-Site` value
+other than `same-origin` or `none`. The service sends no cross-origin
+resource sharing (CORS) headers.
 
 Read the 64-character token
 from `$XDG_STATE_HOME/troll/serve.token` if `XDG_STATE_HOME` is absolute,
@@ -1154,8 +1180,9 @@ codes as the CLI where applicable.
 
 An automatic sweep first runs after one `sweep_interval`, which defaults to one
 hour and can be at most seven days. Request logs contain method, path, status
-and elapsed milliseconds. The service drops ordinary log lines when its queue
-fills and reports their count when standard error resumes. SIGINT or SIGTERM
+and elapsed milliseconds. A path containing a percent sign is logged as
+`[encoded path]`. The service counts dropped log lines after a write error
+or queue overflow and attempts to report them when standard error resumes. SIGINT or SIGTERM
 stops acceptance of new connections and gives active requests and any sweep
 in progress up to 10 seconds to finish. If the deadline is reached, the service
 exits 0 and makes a best-effort attempt to log the drain timeout.
@@ -1178,18 +1205,26 @@ capabilities in `params._meta`.
 {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"my-client","version":"1.0"}}}}
 ```
 
-The discovery result lists `supportedVersions` and identifies troll in
-`_meta["io.modelcontextprotocol/serverInfo"]`. An unsupported inline version
-returns `-32022` with `error.data.supported`, except that a startup `ping`
-before lifecycle selection returns an empty result without validating the
-version. Clients using the handshake revision `2025-11-25` can still start with
-`initialize`.
+The discovery result lists `supportedVersions`. Modern results identify
+Troll in `_meta["io.modelcontextprotocol/serverInfo"]`. Unknown inline
+versions return `-32022` with `error.data.supported`, including on startup
+`ping`. A modern `ping` returns method not found (`-32601`). Legacy clients
+can send an unversioned startup ping or negotiate `2025-11-25` with
+`initialize`. An `initialize` offering `2026-07-28` receives the legacy
+counteroffer. Use `server/discover` for the newer protocol.
+
+Keep request lines within 1 MiB including the newline. Each encoded reply
+is limited to 8 MiB before the newline. Use at most 16 outstanding requests
+with distinct JSON-RPC IDs. Excess concurrency returns `-32000`. A supplied
+`used_by` list may contain at most 256 projects. Keep draining standard
+output. A blocked write ends the stream after five seconds. If a reply is
+truncated or too large, check the registry before retrying a write.
 
 | Tool | Required arguments | Optional arguments | Reply |
 |---|---|---|---|
 | `troll_check` | `port` | | [Check](#check) |
 | `troll_list` | | `kind`, `role`, `drift` | [List](#list) or [drift](#list---drift) |
-| `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind`, `pool`, `group` | [Lease or stack](#lease) |
+| `troll_lease` | `project`, `purpose` | `duration`, `pid`, `bind`, `pool`, `group`, `protocol`, `request_id` | [Lease or stack](#lease) |
 | `troll_renew` | `port` and `leased_at`, or `group` | `duration`, `if_tag` (group only) | Renewed lease or stack |
 | `troll_release` | `port` and `leased_at`, `group`, or `claim` | `if_tag` for a lease or group | Removed lease, stack or permanent claim |
 | `troll_claim` | `port`, `project`, `service` | `role`, `bind`, `container`, `used_by`, `web`, `web_scheme`, `component` | [Claim](#claim) |
@@ -1219,7 +1254,9 @@ To release a permanent claim you manage, confirm it with `troll_check` and pass
 If the service has dependents, confirm them before adding
 `claim.force_shared: true`.
 
-The edit tools take the current `tag` from `troll_check`. If you get
+Before editing a lease, match the port, protocol, bind, holder, project and
+`leased_at` to your own lease reply. The edit tools take the current `tag`
+from `troll_check`. If you get
 `Stale`, re-read before editing. The `changes` object and the steps for
 reviewing fields to clear are the same as for the
 [claim PATCH body](#register-and-edit-permanent-claims).
@@ -1267,14 +1304,15 @@ the duration. It uses the configured lease duration by default and caps
 the duration at the configured maximum.
 A shorter duration can shorten the lease.
 
-After a cancelled, timed-out or failed claim, renew or release call, wait for
-the registry lock timeout (10 seconds by default), then read the port with
-`troll_check` or use `troll_list` if the port is unknown. The original call may
-still be on its way to the lock and can commit after that read. Check again
-later if the outcome is uncertain. For a single lease, retry renew or release
-only with the `leased_at` you already had. For a claim, app or zone, compare
-the current entry with the approved target before retrying with its tag. A
-release or zone removal leaves all processes running.
+Troll checks for cancellation while waiting for the registry lock, after
+acquiring it and before publication. Once publication starts, cancellation
+cannot roll back a write or guarantee a reply. After cancellation, a timeout
+or a lost response, check the current allocation with `troll_check` or use
+`troll_list` if the port is unknown. Check again if the outcome is uncertain.
+For lease or stack creation with a `request_id`, retry only with the same
+arguments and the original ID. For renewal or release of a single lease,
+keep the original `leased_at`. Compare the current target and reviewed tag
+before retrying other changes. Leave replacement entries alone.
 
 If a lease reply was lost without a request ID, do not renew or release any lease you find. Take
 a new lease if needed and let the unknown one expire. To clean up reclaimable
@@ -1289,11 +1327,9 @@ line's `--json` output. The result also carries that object as JSON text in
 [CLI error envelope](#errors-and-exit-codes) in both forms, including the CLI's
 exit code for the error. Invalid arguments to a known tool also use this
 envelope with `InvalidRequest` and exit code 2. An unknown tool or malformed
-call envelope returns JSON-RPC invalid params (`-32602`). The rmcp SDK decodes
-explicit `arguments: null` and inline `requestState: null` or
-`inputResponses: null` as omission, so such a spec-invalid call envelope
-reaches the tool instead; for example, `troll_list` answers and `troll_check`
-returns an `InvalidRequest` tool error.
+call envelope returns JSON-RPC invalid params (`-32602`). Repeated JSON keys and explicit
+`null` in `arguments`, `requestState` or `inputResponses` on a tool call
+also return `-32602`. Omit optional envelope fields when unused.
 
 ## Errors and exit codes
 
@@ -1361,7 +1397,7 @@ third_party = ["docker-proxy", "com.docker.*", "wslrelay", "qemu-system-*", "adb
 | `registry_home` | Directory for `registry.toml` and `registry.lock`. Defaults to the config directory. |
 | `lease_default`, `lease_max` | Default and maximum positive durations, using an integer followed by `s`, `m`, `h` or `d`. Defaults are `24h` and `7d`. |
 | `lease_range` | Two integers in an array, inclusive. Defaults to `[20000, 24999]`. A known operating-system ephemeral range must be disjoint from this range. |
-| `app_range` | Two integers in an array, inclusive. Defaults to `[10000, 19999]`. If omitted and the default overlaps `lease_range`, troll uses the largest free span of at least 1,000 ports from port 1024 upward, outside the lease range and any known operating-system ephemeral range. Ties go to the lowest span. If no span qualifies, set a disjoint `app_range` explicitly. |
+| `app_range` | Two integers in an array, inclusive. Defaults to `[10000, 19999]`. If omitted and the default overlaps `lease_range`, troll uses the largest free span of at least 1,000 ports outside the lease range and any known operating-system ephemeral range. The lower bound is 1024 or, on Linux, the configured `ip_unprivileged_port_start` if readable and higher. Ties go to the lowest span. If no span qualifies, set a disjoint `app_range` explicitly. |
 | `service_port` | Optional port from 1 to 65535 for `troll serve`. |
 | `sweep_interval` | Positive duration between automatic sweeps. Defaults to `1h`. |
 | `project_roots` | Directories the classifier checks. Defaults to `$HOME/projects` when `HOME` is set. Linked Git worktrees resolve to their main repository name. |

@@ -273,12 +273,17 @@ pub(crate) fn tone(word: &str) -> Tone {
 /// keeping ordinary printable Unicode text intact.
 pub(crate) fn display(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
+    let blank = raw.trim().is_empty();
     for character in raw.chars() {
         match character {
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
             '\r' => out.push_str("\\r"),
-            ch if ch.is_control() || is_bidi_control(ch) => {
+            ch if blank
+                || ch.is_control()
+                || matches!(ch, '\u{2028}' | '\u{2029}')
+                || is_bidi_control(ch) =>
+            {
                 out.push_str(&format!("\\u{{{:x}}}", u32::from(ch)));
             }
             other => out.push(other),
@@ -442,6 +447,8 @@ mod tests {
 
     #[test]
     fn display_escapes_control_and_bidi_override_characters() {
+        assert_eq!(display("  "), r"\u{20}\u{20}");
+        assert_eq!(display("x\u{2028}y\u{2029}"), r"x\u{2028}y\u{2029}");
         assert_eq!(display("safe-name"), "safe-name");
         assert_eq!(
             display("a\x1b[31mb\u{202e}c\nd"),

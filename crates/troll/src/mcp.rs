@@ -1,8 +1,12 @@
+mod wire;
+
 use std::{
     borrow::Cow,
     io,
     net::IpAddr,
     num::{NonZeroU16, NonZeroU32},
+    sync::Arc,
+    time::Duration,
 };
 
 use rmcp::{
@@ -22,7 +26,7 @@ use rmcp::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use time::{OffsetDateTime, SignedDuration};
-use tokio::{runtime::Builder, task::spawn_blocking};
+use tokio::{runtime::Builder, sync::Semaphore, task::spawn_blocking};
 use troll_core::{Protocol, Zone, ZoneChanges, parse_duration};
 
 use crate::{
@@ -42,6 +46,15 @@ use crate::{
 const PRIMARY_PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;
 const SUPPORTED_PROTOCOL_VERSIONS: &[ProtocolVersion] =
     &[PRIMARY_PROTOCOL_VERSION, ProtocolVersion::V_2025_11_25];
+
+// A cancelled request loses its response slot, but its blocking job can
+// outlive it. Hold a separate permit through the end of that job.
+const MAX_CALLS: usize = 16;
+const MAX_DEPENDENTS: usize = 256;
+tokio::task_local! {
+    static PUBLICATION: troll_core::PublicationGate;
+    static CANCELLED: Arc<dyn Fn() -> bool + Send + Sync>;
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -233,6 +246,7 @@ struct ClaimInput {
     #[serde(deserialize_with = "deserialize_container", default)]
     container: Option<String>,
     #[serde(deserialize_with = "deserialize_used_by", default)]
+    #[schemars(extend("maxItems" = MAX_DEPENDENTS))]
     used_by: Option<Vec<String>>,
     /// Local web path, such as /admin.
     web: Option<String>,
@@ -261,6 +275,8 @@ struct EditFields {
     service: Option<String>,
     role: Option<PortRole>,
     bind: Option<IpAddr>,
+    #[serde(deserialize_with = "deserialize_used_by", default)]
+    #[schemars(extend("maxItems" = MAX_DEPENDENTS))]
     used_by: Option<Vec<String>>,
     #[serde(default)]
     clear_used_by: bool,
@@ -459,9 +475,19 @@ field_deserializer! {
     deserialize_pid => "pid",
     deserialize_bind => "bind",
     deserialize_container => "container",
-    deserialize_used_by => "used_by",
     deserialize_group => "group",
     deserialize_pool => "pool",
+}
+
+fn deserialize_used_by<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    let entries = Option::<Vec<String>>::deserialize(d)
+        .map_err(|_| serde::de::Error::custom("used_by: expected an array of project names"))?;
+    if entries.as_ref().is_some_and(|v| v.len() > MAX_DEPENDENTS) {
+        return Err(serde::de::Error::custom(format!(
+            "used_by: expected at most {MAX_DEPENDENTS} projects"
+        )));
+    }
+    Ok(entries)
 }
 
 fn deserialize_nullable_protocol<'de, D: Deserializer<'de>>(
@@ -523,6 +549,8 @@ fn deserialize_target_leased_at<'de, D: Deserializer<'de>>(
 
 struct TrollServer {
     tool_router: ToolRouter<Self>,
+    calls: Arc<Semaphore>,
+    publication: troll_core::PublicationGate,
 }
 
 #[tool_router]
@@ -936,10 +964,20 @@ impl ServerHandler for TrollServer {
             .map
             .get(request.name.as_ref())
             .ok_or_else(|| ErrorData::invalid_params("tool not found", None))?;
+        let permit = self
+            .calls
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| wire::busy())?;
+        let token = context.ct.clone();
+        let cancelled = Arc::new(move || {
+            let _keep_permit = &permit;
+            token.is_cancelled()
+        });
         // Policies are read per call, rather than when the client launches this
         // process, so dashboard changes reach an existing MCP connection.
         let mutation = tool_is_mutation(request.name.as_ref(), request.arguments.as_ref());
-        let policy = spawn_blocking(|| {
+        let policy = admitted_job(cancelled.clone(), || {
             let dir = crate::platform::state_home()
                 .map_err(|error| io::Error::other(error.to_string()))?;
             PolicyStore::new(&dir).read()
@@ -974,7 +1012,11 @@ impl ServerHandler for TrollServer {
         }
         // Keep unknown tools as protocol errors. Convert only rmcp's typed
         // argument extraction errors into troll's structured tool error envelope.
-        match (route.call)(ToolCallContext::new(self, request, context)).await {
+        let call = (route.call)(ToolCallContext::new(self, request, context));
+        match PUBLICATION
+            .scope(self.publication.clone(), CANCELLED.scope(cancelled, call))
+            .await
+        {
             Err(error)
                 if error.code == ErrorCode::INVALID_PARAMS
                     && error
@@ -1038,12 +1080,33 @@ fn tool_is_mutation(
     )
 }
 
+/// Dropping the caller does not abort blocking filesystem work. Keep the
+/// permit until that work returns so it still counts toward the concurrency limit.
+fn admitted_job<T: Send + 'static>(
+    guard: Arc<dyn Fn() -> bool + Send + Sync>,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    spawn_blocking(move || {
+        let _permit = guard;
+        job()
+    })
+}
+
 async fn run_tool<T: Serialize>(
     build: impl FnOnce(&Context) -> Result<T, CliError> + Send + 'static,
 ) -> Result<CallToolResult, ErrorData> {
     // Load config per call, as the CLI does, so config errors are tool results.
-    let result = spawn_blocking(move || {
-        let context = Context::load()?;
+    // This adapter only reads rmcp's cancellation flag. The guard and
+    // mutable request state are never exposed to the store.
+    let publication = PUBLICATION.with(Clone::clone);
+    let guard = CANCELLED.with(Arc::clone);
+    let cancelled = std::panic::AssertUnwindSafe(guard.clone());
+    let result = admitted_job(guard, move || {
+        let mut context = Context::load()?;
+        context.store = context
+            .store
+            .with_publication_gate(publication)
+            .with_cancellation(move || std::ops::Deref::deref(&cancelled)());
         serde_json::to_value(build(&context)?).map_err(CliError::Json)
     })
     .await
@@ -1073,14 +1136,27 @@ pub(crate) fn run() -> Result<(), CliError> {
         .enable_all()
         .build()
         .map_err(|error| CliError::Serve("start the MCP runtime", error))?;
-    runtime.block_on(serve_stdio())
+    let publication = troll_core::PublicationGate::default();
+    let result = runtime.block_on(wire::serve(publication.clone()));
+    // Wait only for durable publication. Requests blocked reading input or
+    // configuration cannot enter the publication section after this point.
+    publication.close();
+    // Some platforms use Tokio's blocking stdio adapter. A stopped host
+    // cannot be allowed to keep runtime teardown waiting on its pipe.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    result
 }
 
-async fn serve_stdio() -> Result<(), CliError> {
+async fn serve_stdio(
+    transport: wire::Transport,
+    publication: troll_core::PublicationGate,
+) -> Result<(), CliError> {
     let server = TrollServer {
         tool_router: TrollServer::tool_router(),
+        calls: Arc::new(Semaphore::new(MAX_CALLS)),
+        publication,
     };
-    let service = match server.serve(rmcp::transport::stdio_pipes()).await {
+    let service = match server.serve(transport).await {
         Ok(service) => service,
         Err(ServerInitializeError::ConnectionClosed(_)) => return Ok(()),
         Err(error) => return Err(service_error("initialize the MCP server", error)),
@@ -1104,6 +1180,31 @@ fn service_error(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn detached_jobs_retain_admission_until_the_last_file_operation() {
+        let calls = Arc::new(Semaphore::new(MAX_CALLS));
+        let permit = calls.clone().try_acquire_owned().unwrap();
+        let guard = Arc::new(move || {
+            let _keep = &permit;
+            false
+        });
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (resume, paused) = std::sync::mpsc::channel();
+        let job = admitted_job(guard, move || {
+            started.send(()).unwrap();
+            paused.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        ready.await.unwrap();
+        drop(job);
+        assert!(calls.try_acquire_many(MAX_CALLS as u32).is_err());
+        resume.send(()).unwrap();
+        let _drained =
+            tokio::time::timeout(Duration::from_secs(5), calls.acquire_many(MAX_CALLS as u32))
+                .await
+                .unwrap()
+                .unwrap();
+    }
 
     #[test]
     fn read_only_policy_classifies_each_action_and_denies_unknown_actions() {

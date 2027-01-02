@@ -914,7 +914,12 @@ fn release_marker<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Option<&'a
         status
             .split_at_checked(RELEASED.len())
             .is_some_and(|(word, tail)| {
-                word.eq_ignore_ascii_case(RELEASED) && !tail.starts_with(char::is_alphanumeric)
+                word.eq_ignore_ascii_case(RELEASED)
+                    && (!tail.starts_with(char::is_alphanumeric)
+                        || (tail.len() == 10
+                            && tail.as_bytes()[4] == b'-'
+                            && tail.as_bytes()[7] == b'-'
+                            && parse_date(tail).is_ok()))
             })
     })
 }
@@ -1031,6 +1036,7 @@ mod tests {
         for status in [
             "released",
             "Released 2026-11-01",
+            "released2026-11-01",
             "released:",
             "\t RELEASED",
         ] {
@@ -1044,6 +1050,8 @@ mod tests {
             "releasedBuilds",
             "ReleasedBuilds",
             "released2",
+            "released2026-02-31",
+            "released2026-11-01x",
             "releasedé",
             "pending release",
             "",

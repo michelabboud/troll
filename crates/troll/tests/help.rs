@@ -80,16 +80,22 @@ fn help_starts_with_agent_section_and_subcommand_help_is_clap() {
 #[test]
 fn guides_are_embedded_and_work_in_an_empty_directory() {
     let directory = support::TempDir::new();
-    for (args, heading) in [
-        (&["--llm-guide"][..], "# troll: agent guide"),
-        (&["--llm-guide", "--full"], "# troll: full manual"),
+    for (args, guide) in [
+        (
+            &["--llm-guide"][..],
+            include_str!("../../../docs/llm-guide.md"),
+        ),
+        (
+            &["--llm-guide", "--full"],
+            include_str!("../../../docs/llm-guide-full.md"),
+        ),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_troll"))
             .current_dir(directory.path())
             .args(args)
             .output()
             .unwrap();
-        assert!(text(output).contains(heading));
+        assert_eq!(text(output), guide);
     }
 }
 

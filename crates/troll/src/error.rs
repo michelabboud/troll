@@ -211,6 +211,28 @@ struct ErrorBody<'a> {
     exit_code: u8,
 }
 
+/// Refusals can quote user-supplied labels. Keep long hex credentials out
+/// of terminal output and API diagnostics without altering registry values.
+pub(crate) fn diagnostic(text: &str) -> String {
+    const TOKEN_HEX_LENGTH: usize = 64;
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    for (end, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        if !c.is_ascii_hexdigit() {
+            if end - start >= TOKEN_HEX_LENGTH {
+                out.push_str("[redacted]");
+            } else {
+                out.push_str(&text[start..end]);
+            }
+            if end < text.len() {
+                out.push(c);
+            }
+            start = end + c.len_utf8();
+        }
+    }
+    out
+}
+
 impl CliError {
     pub(crate) fn invalid_request(message: impl Into<String>) -> Self {
         OperationError::InvalidRequest(message.into()).into()
@@ -305,7 +327,7 @@ impl CliError {
 
     pub fn report(self, json: bool) -> ExitCode {
         let (kind, exit_code) = self.kind_and_code();
-        let message = self.to_string();
+        let message = diagnostic(&self.to_string());
         let message = message.trim_end();
         // Preserve the command's exit status even if its diagnostic pipe closed.
         let _ = writeln!(io::stderr().lock(), "{message}");
@@ -324,7 +346,7 @@ impl CliError {
             return self.report(false);
         }
         let (kind, exit_code) = self.kind_and_code();
-        let message = self.to_string();
+        let message = diagnostic(&self.to_string());
         let output = ErrorOutput::new(kind, message.trim_end(), exit_code);
         crate::output::stderr_json(&output);
         ExitCode::from(exit_code)
@@ -345,6 +367,15 @@ mod tests {
 
     fn assert_mapping(error: impl Into<CliError>, expected: (&str, u8)) {
         assert_eq!(error.into().kind_and_code(), expected);
+    }
+
+    #[test]
+    fn diagnostics_omit_pasted_credentials_but_keep_short_tags() {
+        assert_eq!(
+            diagnostic(&format!("é {} abcd", "aB".repeat(32))),
+            "é [redacted] abcd"
+        );
+        assert_eq!(diagnostic(&"a".repeat(65)), "[redacted]");
     }
 
     #[test]

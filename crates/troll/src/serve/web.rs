@@ -337,6 +337,57 @@ mod tests {
         assert!(html.contains(r#"<meta name="troll-token" content="a&quot;&#39;&gt;&lt;&amp;">"#));
     }
 
+    // Scan only start tags in our static templates. Quotes can end a value
+    // without intervening whitespace before the next attribute. The browser
+    // tests also inspect the live DOM after parsing and rendering.
+    fn has_inline_handler(source: &str) -> bool {
+        let html = source.to_ascii_lowercase();
+        for tag in html.split('<').skip(1) {
+            if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                continue;
+            }
+            let mut quote = None;
+            let mut boundary = false;
+            for (offset, ch) in tag.char_indices() {
+                if let Some(end) = quote {
+                    if ch == end {
+                        quote = None;
+                        boundary = true;
+                    }
+                } else if ch == '>' {
+                    break;
+                } else if matches!(ch, '"' | '\'') {
+                    quote = Some(ch);
+                } else {
+                    if boundary
+                        && tag[offset..].strip_prefix("on").is_some_and(|suffix| {
+                            suffix.starts_with(|c: char| c.is_ascii_alphabetic())
+                        })
+                    {
+                        return true;
+                    }
+                    boundary = ch.is_ascii_whitespace() || ch == '/';
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn checks_inline_handlers_even_without_a_value_or_separator() {
+        for tag in [
+            "<div onload>",
+            r#"<div id="x"onload="">"#,
+            "<div id='x'ONCLICK />",
+            "<div/onfocus>",
+        ] {
+            assert!(has_inline_handler(tag), "{tag}");
+        }
+        assert!(!has_inline_handler(
+            r#"<p title="click onload here">One onload</p>"#
+        ));
+    }
+
     #[test]
     fn embedded_page_uses_only_local_assets_and_safe_dom_apis() {
         for (asset, source) in [
@@ -415,16 +466,8 @@ mod tests {
                 "found an inline style attribute"
             );
         }
-        for (index, _) in html.match_indices("on") {
-            let (before, after) = html.split_at(index);
-            let name_len = after
-                .find(|c: char| c.is_whitespace() || "=/>\"'<".contains(c))
-                .unwrap_or(after.len());
-            assert!(
-                !(before.ends_with(char::is_whitespace)
-                    && after[name_len..].trim_start().starts_with('=')),
-                "found an HTML event-handler attribute"
-            );
+        for page in [INDEX, include_str!("../../web/docs.html")] {
+            assert!(!has_inline_handler(page), "found an HTML event handler");
         }
         let mut scripts = html.split("<script").skip(1);
         for expected in ["/app.js", "/actions.js", "/service.js", "/workspace.js"] {

@@ -84,6 +84,7 @@ impl Fixture {
 }
 
 struct Client {
+    pid: u32,
     stdin: ChildStdin,
     stdout: Receiver<io::Result<String>>,
     exit: Receiver<io::Result<Output>>,
@@ -98,6 +99,7 @@ impl Client {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let pid = child.id();
         let stdin = child.stdin.take().unwrap();
         let reader = BufReader::new(child.stdout.take().unwrap());
         let (lines, stdout) = mpsc::channel();
@@ -114,6 +116,7 @@ impl Client {
             let _ = finish.send(child.wait_with_output());
         });
         Self {
+            pid,
             stdin,
             stdout,
             exit,
@@ -476,7 +479,7 @@ fn nested_object_errors_do_not_echo_submitted_values() {
 }
 
 #[test]
-fn nested_object_schemas_match_the_original_bytes() {
+fn nested_object_schemas_include_the_dependent_limit() {
     let fixture = Fixture::new();
     let mut client = Client::start(&fixture);
     let reply = client.request("tools/list", json!({}));
@@ -493,7 +496,7 @@ fn nested_object_schemas_match_the_original_bytes() {
         .find(|action| action["properties"]["action"]["const"] == "edit")
         .unwrap();
 
-    // Snapshots from tools/list before adding the object-only deserializer.
+    // Preserve nested object types and publish the same limit enforced by edits.
     let claim =
         json!({"$ref": "#/$defs/ReleaseClaimInput", "description": "Release a permanent claim."});
     let release_defs = json!({
@@ -536,7 +539,7 @@ fn nested_object_schemas_match_the_original_bytes() {
             "no_web": {"default": false, "type": "boolean"},
             "role": {"anyOf": [{"$ref": "#/$defs/PortRole"}, {"type": "null"}]},
             "service": {"type": ["string", "null"]},
-            "used_by": {"items": {"type": "string"}, "type": ["array", "null"]},
+            "used_by": {"default": null, "items": {"type": "string"}, "type": ["array", "null"], "maxItems": 256},
             "web": {"description": "Local web path, such as /admin.", "type": ["string", "null"]},
             "web_scheme": {"anyOf": [{"$ref": "#/$defs/WebScheme"}, {"type": "null"}]}
         },
@@ -697,6 +700,10 @@ fn inline_discovery_and_lease_flow_without_initialize() {
     assert_eq!(reply["result"]["resultType"], "complete", "{reply}");
     assert_eq!(reply["result"]["ttlMs"], 0, "{reply}");
     assert_eq!(reply["result"]["cacheScope"], "public", "{reply}");
+    assert_eq!(
+        &reply["result"]["_meta"]["io.modelcontextprotocol/serverInfo"],
+        server
+    );
     let names: Vec<_> = reply["result"]["tools"]
         .as_array()
         .unwrap()
@@ -726,6 +733,10 @@ fn inline_discovery_and_lease_flow_without_initialize() {
     );
     assert_eq!(reply["result"]["resultType"], "complete", "{reply}");
     tool_result(&reply, false);
+    assert_eq!(
+        &reply["result"]["_meta"]["io.modelcontextprotocol/serverInfo"],
+        server
+    );
     let reply = client.request_inline(
         INLINE_VERSION,
         "tools/call",
@@ -807,10 +818,14 @@ fn initialize_counters_the_oldest_version_with_2025_11_25() {
 }
 
 #[test]
-fn ping_before_lifecycle_selection_bypasses_version_validation() {
+fn ping_before_lifecycle_selection_checks_version_without_selecting_a_lifecycle() {
     let fixture = Fixture::new();
     let mut client = Client::open(&fixture);
     let reply = client.request_inline("2025-06-18", "ping", json!({}));
+    assert_eq!(reply["error"]["code"], -32022, "{reply}");
+    let reply = client.request_inline(INLINE_VERSION, "ping", json!({}));
+    assert_eq!(reply["error"]["code"], -32601, "{reply}");
+    let reply = client.request("ping", json!({}));
     assert_eq!(reply["result"], json!({}), "{reply}");
     let reply = client.request_inline(INLINE_VERSION, "tools/list", json!({}));
     assert!(reply["result"]["tools"].is_array(), "{reply}");
@@ -1925,5 +1940,115 @@ fn retry_cli_allocation_from_mcp_after_reply_loss() {
     request["purpose"] = json!("other");
     client.call("troll_lease", request, true);
     assert_eq!(fixture.registry(), before);
+    client.finish();
+}
+
+#[test]
+fn discovery_cancellation_does_not_abort_negotiation() {
+    let fixture = Fixture::new();
+    let mut client = Client::open(&fixture);
+    client.request_inline(INLINE_VERSION, "server/discover", json!({}));
+    client
+        .send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}));
+    let reply = client.request_inline(INLINE_VERSION, "tools/list", json!({}));
+    assert!(reply["result"]["tools"].is_array(), "{reply}");
+    client.finish();
+
+    // Handshake clients must receive a version with an initialize lifecycle.
+    Client::start_with_version(&fixture, INLINE_VERSION).finish();
+}
+
+#[test]
+fn rejects_ambiguous_envelopes_before_dispatch_and_keeps_reading() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    for field in ["arguments", "requestState", "inputResponses"] {
+        let reply = client.request("tools/call", json!({"name":"troll_list", (field):null}));
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    }
+    let duplicate = r#"{"jsonrpc":"2.0","id":123,"method":"tools/call","params":{"name":"troll_claim","arguments":{"project":"demo","service":"web","port":8122,"p\u006frt":8123}}}"#;
+    writeln!(client.stdin, "{duplicate}").unwrap();
+    let line = client.stdout.recv_timeout(WAIT).unwrap().unwrap();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["id"], 123);
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+
+    let dependents: Vec<_> = (0..257).map(|n| format!("project-{n}")).collect();
+    let result = client.call(
+        "troll_claim",
+        json!({
+            "project":"demo","service":"web","role":"service","port":8123,"used_by":dependents
+        }),
+        true,
+    );
+    assert_error(&result, "InvalidRequest", 2);
+    assert!(fixture.registry().is_none());
+    client.finish();
+}
+
+#[test]
+fn cancellation_while_waiting_for_registry_lock_prevents_claim() {
+    for inline in [false, true] {
+        let fixture = Fixture::new();
+        let mut client = if inline {
+            Client::open(&fixture)
+        } else {
+            Client::start(&fixture)
+        };
+        let home = fixture.0.path().join("config/troll");
+        fs::create_dir_all(&home).unwrap();
+        let path = home.join("registry.lock");
+        let lock = fs::File::create(&path).unwrap();
+        lock.lock().unwrap();
+        let mut params = json!({"name":"troll_claim","arguments":{"project":"demo","service":"web","port":CLAIM_PORT}});
+        if inline {
+            params["_meta"] = json!({
+                (PROTOCOL_VERSION_KEY): INLINE_VERSION,
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": {"name":"test","version":"1"}
+            });
+        }
+        client.send(json!({"jsonrpc":"2.0","id":100,"method":"tools/call","params":params}));
+        // Observe the child's lock descriptor instead of guessing at scheduling.
+        let descriptors = format!("/proc/{}/fd", client.pid);
+        let deadline = std::time::Instant::now() + WAIT;
+        while !fs::read_dir(&descriptors)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| fs::read_link(entry.path()).ok())
+            .any(|p| p == path)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "child never attempted the registry lock"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        client.send(
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":100}}),
+        );
+        // Wait for a later request to round-trip before releasing the lock.
+        let reply = if inline {
+            client.request_inline(INLINE_VERSION, "tools/list", json!({}))
+        } else {
+            client.request("tools/list", json!({}))
+        };
+        assert!(reply["result"]["tools"].is_array(), "{reply}");
+        drop(lock);
+        client.finish();
+        assert!(fixture.registry().is_none());
+    }
+}
+
+#[test]
+fn oversized_frame_does_not_poison_next_request() {
+    let fixture = Fixture::new();
+    let mut client = Client::start(&fixture);
+    writeln!(client.stdin, "{}", " ".repeat(1024 * 1024 + 100)).unwrap();
+    let line = client.stdout.recv_timeout(WAIT).unwrap().unwrap();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["error"]["code"], -32600);
+    let reply = client.request("tools/list", json!({}));
+    assert!(reply["result"]["tools"].is_array(), "{reply}");
     client.finish();
 }

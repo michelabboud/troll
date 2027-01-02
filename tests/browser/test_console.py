@@ -767,6 +767,25 @@ class LiveInstallationTests(ConsoleTestCase):
         self.troll.cli("claim", str(BIDI_PORT), "--project", "bidi-text", "--service", BIDI_TEXT,
                        "--bind", LOOPBACK)
 
+    async def test_console_requires_trusted_types_for_html_sinks(self):
+        async with self.console_page() as page:
+            await self.load_console(page)
+            # Exercise the browser boundary independently of source spelling.
+            refused = await page.evaluate("""() => {
+                const node = document.createElement("div");
+                const checks = [
+                    () => { node["inner" + "HTML"] = "plain text"; },
+                    () => node.insertAdjacentHTML("beforeend", "plain text"),
+                    () => new DOMParser().parseFromString("plain text", "text/html"),
+                    () => trustedTypes.createPolicy("test", {createHTML: text => text}),
+                ];
+                return checks.map(check => {
+                    try { check(); return false; }
+                    catch (error) { return error instanceof TypeError; }
+                });
+            }""")
+            self.assertEqual(refused, [True, True, True, True])
+
     async def test_both_screens_load_once_with_production_headers_and_no_violations(self):
         for path, title in (("/?screen=console", "Port registry"), (APPS_SCREEN, "Apps and local ports")):
             with self.subTest(screen=path):
@@ -943,7 +962,7 @@ class LivePollingTests(ConsoleTestCase):
             await expect(current).to_contain_text("Changes since last review")
             await expect(current).to_contain_text("concurrent-box")
             await expect(page.locator("#dialog-status")).to_have_text(
-                "Compare these values with your draft, then review the draft on the current version to resume.")
+                "This could be a replacement claim. Check the current details before applying your draft.")
             await expect(save).to_be_disabled()
             await expect(service).to_have_value(draft)
             self.assertEqual(self.seeded()["service"], CLAIM_SERVICE)
@@ -985,6 +1004,7 @@ class LivePollingTests(ConsoleTestCase):
             self.assertEqual(refused.status, 412)
             self.assertEqual(await refused.request.header_value("if-match"), component["tag"])
             await expect(dialog.locator("#dialog-current")).to_contain_text("Replacement frontend")
+            await expect(dialog.locator("#dialog-status")).to_contain_text("replacement claim")
             await expect(save).to_be_disabled()
             await dialog.get_by_role("button", name="Cancel", exact=True).click()
             self.assertEqual(self.troll.registry_bytes(), replaced)

@@ -16,18 +16,27 @@ const LOG_WRITE_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 const LOG_FLUSH_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
-pub(super) struct Logger {
+pub(crate) struct Logger {
     lines: SyncSender<String>,
     dropped: Arc<AtomicUsize>,
 }
 
-pub(super) struct LogDrain {
+pub(crate) struct LogDrain {
     closing: Arc<OnceLock<String>>,
     finished: Receiver<()>,
 }
 
 impl Logger {
-    pub(super) fn start(mut writer: impl Write + Send + 'static) -> io::Result<(Self, LogDrain)> {
+    pub(crate) fn start(writer: impl Write + Send + 'static) -> io::Result<(Self, LogDrain)> {
+        Self::start_with(writer, |count| {
+            format!("troll serve dropped {count} log lines\n")
+        })
+    }
+
+    pub(crate) fn start_with(
+        mut writer: impl Write + Send + 'static,
+        notice: impl Fn(usize) -> String + Send + 'static,
+    ) -> io::Result<(Self, LogDrain)> {
         let (lines, pending) = mpsc::sync_channel::<String>(LOG_QUEUE_CAPACITY);
         let (done, finished) = mpsc::channel();
         let dropped = Arc::new(AtomicUsize::new(0));
@@ -35,17 +44,22 @@ impl Logger {
         let worker_dropped = dropped.clone();
         let worker_closing = closing.clone();
         thread::Builder::new()
-            .name("troll-serve-log".into())
+            .name("troll-log".into())
             .spawn(move || -> io::Result<()> {
                 loop {
                     match pending.recv_timeout(LOG_RECEIVE_TIMEOUT) {
-                        Ok(line) => write_log(&mut writer, line.as_bytes())?,
+                        Ok(line) => {
+                            if write_log(&mut writer, line.as_bytes()).is_err() {
+                                worker_dropped.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
+                        }
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
-                    report_dropped(&mut writer, &worker_dropped)?;
+                    let _ = report_dropped(&mut writer, &worker_dropped, &notice);
                 }
-                report_dropped(&mut writer, &worker_dropped)?;
+                report_dropped(&mut writer, &worker_dropped, &notice)?;
                 if let Some(line) = worker_closing.get() {
                     write_log(&mut writer, line.as_bytes())?;
                 }
@@ -56,20 +70,24 @@ impl Logger {
         Ok((Self { lines, dropped }, LogDrain { closing, finished }))
     }
 
-    pub(super) fn line(&self, args: fmt::Arguments<'_>) {
+    pub(crate) fn line(&self, args: fmt::Arguments<'_>) {
         if let Err(TrySendError::Full(_)) = self.lines.try_send(format!("{args}\n")) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
 
-fn report_dropped(writer: &mut impl Write, dropped: &AtomicUsize) -> io::Result<()> {
+fn report_dropped(
+    writer: &mut impl Write,
+    dropped: &AtomicUsize,
+    notice: &impl Fn(usize) -> String,
+) -> io::Result<()> {
     let count = dropped.swap(0, Ordering::Relaxed);
-    if count != 0 {
-        write_log(
-            writer,
-            format!("troll serve dropped {count} log lines\n").as_bytes(),
-        )?;
+    if count != 0
+        && let Err(error) = write_log(writer, notice(count).as_bytes())
+    {
+        dropped.fetch_add(count, Ordering::Relaxed);
+        return Err(error);
     }
     Ok(())
 }
@@ -95,11 +113,11 @@ fn write_log(writer: &mut impl Write, mut bytes: &[u8]) -> io::Result<()> {
 
 impl LogDrain {
     // Closing diagnostics have a separate slot so queue pressure cannot discard them.
-    pub(super) fn set_closing(&self, args: fmt::Arguments<'_>) {
+    pub(crate) fn set_closing(&self, args: fmt::Arguments<'_>) {
         let _ = self.closing.set(format!("{args}\n"));
     }
 
-    pub(super) fn wait(self) {
+    pub(crate) fn wait(self) {
         // A blocked stderr must not keep the process alive after HTTP has stopped.
         let _ = self.finished.recv_timeout(LOG_FLUSH_TIMEOUT);
     }
@@ -216,6 +234,25 @@ mod tests {
         assert_eq!(
             writes.recv_timeout(WAIT).unwrap(),
             "troll serve dropped 2 log lines\n"
+        );
+        drop(log);
+        drain.finished.recv_timeout(WAIT).unwrap();
+    }
+
+    #[test]
+    fn logger_survives_a_failed_write_and_reports_loss() {
+        let (written, writes) = mpsc::channel();
+        let (log, drain) = Logger::start(RecordingWriter {
+            written,
+            first_error: Some(io::ErrorKind::BrokenPipe),
+        })
+        .unwrap();
+        log.line(format_args!("lost"));
+        log.line(format_args!("recovered"));
+        assert_eq!(writes.recv_timeout(WAIT).unwrap(), "recovered\n");
+        assert_eq!(
+            writes.recv_timeout(WAIT).unwrap(),
+            "troll serve dropped 1 log lines\n"
         );
         drop(log);
         drain.finished.recv_timeout(WAIT).unwrap();

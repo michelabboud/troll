@@ -274,6 +274,48 @@ pub fn lease_with_request_id(
     request_id: Option<&str>,
     pool: Option<&str>,
 ) -> Result<Lease, UpdateError<OperationError>> {
+    lease_inner(
+        store,
+        policy,
+        listeners,
+        clock,
+        request,
+        (request_id, pool),
+        |_| {},
+    )
+}
+
+/// Observe the proposed allocation for cleanup on CommittedNotDurable.
+/// The observer runs under lock before publication. It must not reenter
+/// the store or assume that the proposed allocation has been committed.
+pub fn lease_supervised(
+    store: &Store,
+    policy: &Policy,
+    listeners: &dyn ListenerCheck,
+    clock: &dyn Clock,
+    request: LeaseRequest,
+    observe: impl FnOnce(&Lease),
+) -> Result<Lease, UpdateError<OperationError>> {
+    lease_inner(
+        store,
+        policy,
+        listeners,
+        clock,
+        request,
+        (None, None),
+        observe,
+    )
+}
+
+fn lease_inner(
+    store: &Store,
+    policy: &Policy,
+    listeners: &dyn ListenerCheck,
+    clock: &dyn Clock,
+    request: LeaseRequest,
+    (request_id, pool): (Option<&str>, Option<&str>),
+    observe: impl FnOnce(&Lease),
+) -> Result<Lease, UpdateError<OperationError>> {
     let duration = requested_duration(policy, request.duration).map_err(UpdateError::Operation)?;
     request.validate_fields(policy)?;
 
@@ -322,6 +364,7 @@ pub fn lease_with_request_id(
         let (leased_at, expires_at) = lease_times(clock, duration)?;
         let lease = request.into_lease(port, leased_at, expires_at);
         registry.lease.push(lease.clone());
+        observe(&lease);
         Ok(lease)
     })
 }
@@ -362,6 +405,48 @@ pub fn lease_group_with_request_id(
     request: LeaseGroupRequest,
     request_id: Option<&str>,
     pool: Option<&str>,
+) -> Result<LeaseGroup, UpdateError<OperationError>> {
+    lease_group_inner(
+        store,
+        policy,
+        scan_listeners,
+        clock,
+        request,
+        (request_id, pool),
+        |_| {},
+    )
+}
+
+/// Observe the proposed allocation for cleanup on CommittedNotDurable.
+/// The observer runs under lock before publication. It must not reenter
+/// the store or assume that the proposed allocation has been committed.
+pub fn lease_group_supervised(
+    store: &Store,
+    policy: &Policy,
+    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
+    clock: &dyn Clock,
+    request: LeaseGroupRequest,
+    observe: impl FnOnce(&LeaseGroup),
+) -> Result<LeaseGroup, UpdateError<OperationError>> {
+    lease_group_inner(
+        store,
+        policy,
+        scan_listeners,
+        clock,
+        request,
+        (None, None),
+        observe,
+    )
+}
+
+fn lease_group_inner(
+    store: &Store,
+    policy: &Policy,
+    scan_listeners: &dyn Fn() -> Result<HashSet<u16>, ProbeError>,
+    clock: &dyn Clock,
+    request: LeaseGroupRequest,
+    (request_id, pool): (Option<&str>, Option<&str>),
+    observe: impl FnOnce(&LeaseGroup),
 ) -> Result<LeaseGroup, UpdateError<OperationError>> {
     let duration =
         requested_duration(policy, request.lease.duration).map_err(UpdateError::Operation)?;
@@ -410,11 +495,13 @@ pub fn lease_group_with_request_id(
             })
             .collect();
         registry.lease.extend(leases.iter().cloned());
-        Ok(LeaseGroup {
+        let proposal = LeaseGroup {
             group,
             leases,
             contiguous,
-        })
+        };
+        observe(&proposal);
+        Ok(proposal)
     })
 }
 

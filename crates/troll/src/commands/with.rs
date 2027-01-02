@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+mod preflight;
+
 use std::{
     env,
     ffi::OsStr,
@@ -18,8 +21,9 @@ use troll_core::{
 use crate::{
     cli::WithCommand,
     error::CliError,
-    output::{SCHEMA, stderr_json, timestamp},
+    output::{SCHEMA, timestamp},
     platform::{self, StopSignal},
+    serve::log::{LogDrain, Logger},
 };
 
 use super::{Context, inspect::allocation_snapshot_proto, registry::holder};
@@ -55,6 +59,8 @@ pub(super) fn run(
         }
     };
     let purpose = purpose.unwrap_or_else(|| default_purpose(Path::new(program)));
+    #[cfg(target_os = "linux")]
+    preflight::check().map_err(|e| CliError::WithSetup("check inherited signal mask", e))?;
     let probe = platform::probe()?;
     context.ensure_registry_home()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -62,7 +68,19 @@ pub(super) fn run(
         .build()
         .map_err(|error| CliError::WithSetup("start the child supervisor", error))?;
 
-    runtime.block_on(async {
+    let notice = move |count: usize| {
+        if json {
+            let event =
+                serde_json::json!({"schema":SCHEMA,"event":"diagnostics_dropped","count":count});
+            format!("{event}\n")
+        } else {
+            format!("troll with dropped {count} diagnostics\n")
+        }
+    };
+    let (log, drain) = platform::service_log_writer()
+        .and_then(|writer| Logger::start_with(writer, notice))
+        .map_err(|e| CliError::WithSetup("start diagnostics", e))?;
+    let outcome = runtime.block_on(async {
         // Catch startup cancellation while acquiring the lease.
         let mut signals = Signals::install()
             .map_err(|error| CliError::WithSetup("install child supervision handlers", error))?;
@@ -77,8 +95,9 @@ pub(super) fn run(
             bind: None,
         };
         let policy = context.config.policy_for_pool(command.pool.as_deref())?;
+        let mut staged = None;
         let allocation = match &command.group {
-            Some(components) => troll_core::lease_group(
+            Some(components) => troll_core::lease_group_supervised(
                 &context.store,
                 &policy,
                 &|| allocation_snapshot_proto(&probe, protocol),
@@ -87,15 +106,24 @@ pub(super) fn run(
                     lease: request,
                     components: components.clone(),
                 },
+                |g| staged = Some(Allocation::Group(g.clone())),
             )
             .map(Allocation::Group),
-            None => troll_core::lease(&context.store, &policy, &probe, &SystemClock, request)
-                .map(Allocation::Single),
+            None => troll_core::lease_supervised(
+                &context.store,
+                &policy,
+                &probe,
+                &SystemClock,
+                request,
+                |l| staged = Some(Allocation::Single(l.clone())),
+            )
+            .map(Allocation::Single),
         };
         let cancelled = signals.pending_stop().await;
         let allocation = match allocation {
             Ok(allocation) => allocation,
-            Err(error) => {
+            Err(mut error) => {
+                cleanup_committed_warning(&context.store, staged, &mut error);
                 let Some(received) = cancelled else {
                     return Err(error.into());
                 };
@@ -103,6 +131,7 @@ pub(super) fn run(
                 let exit_code = SIGNAL_EXIT_OFFSET + received.number();
                 let error = CliError::from(error).to_string();
                 report(
+                    &log,
                     json,
                     Event::StartupCancelled {
                         signal,
@@ -143,10 +172,11 @@ pub(super) fn run(
         } else {
             match child_command.spawn() {
                 Ok(mut child) => {
-                    allocation.report_started(json, group.as_ref());
+                    allocation.report_started(&log, json, group.as_ref());
                     match wait_for_child(
                         &mut child,
                         async || signals.next().await,
+                        &log,
                         json,
                         group.as_ref(),
                         heartbeat,
@@ -187,6 +217,7 @@ pub(super) fn run(
             }
         };
         report_finished(
+            &drain,
             json,
             &allocation,
             group.as_ref(),
@@ -196,7 +227,10 @@ pub(super) fn run(
             release,
         );
         Ok(exit_code)
-    })
+    });
+    drop(log);
+    drain.wait();
+    outcome
 }
 
 fn default_project(cwd: &Path, ceiling_directories: Option<&OsStr>) -> String {
@@ -335,18 +369,20 @@ impl Allocation {
         }
     }
 
-    fn report_started(&self, json: bool, group: Option<&GroupReport<'_>>) {
+    fn report_started(&self, log: &Logger, json: bool, group: Option<&GroupReport<'_>>) {
         let event = Event::Started {
             lease: self.single(),
             group,
         };
         match self {
             Self::Single(lease) => report(
+                log,
                 json,
                 event,
                 format_args!("Leased port {} for {}.", lease.port, lease.project),
             ),
             Self::Group(group) => report(
+                log,
                 json,
                 event,
                 format_args!(
@@ -431,6 +467,28 @@ impl Allocation {
                 }
             }
         }
+    }
+}
+
+// The observer sees a proposal before publication. Only a committed warning
+// establishes that cleanup is warranted, and release rechecks its identity.
+fn cleanup_committed_warning(
+    store: &Store,
+    staged: Option<Allocation>,
+    error: &mut UpdateError<OperationError>,
+) {
+    if let UpdateError::Store(troll_core::StoreError::CommittedNotDurable { source, .. }) = error
+        && let Some(allocation) = staged
+    {
+        let cleanup = match allocation.release(store) {
+            Ok(true) => "released the supervised allocation".to_owned(),
+            Ok(false) => "the supervised allocation was already absent".to_owned(),
+            Err(e) => format!("cleanup failed, inspect the registry before retrying: {e}"),
+        };
+        *source = io::Error::new(
+            source.kind(),
+            format!("{source}. Child not started, {cleanup}"),
+        );
     }
 }
 
@@ -529,6 +587,7 @@ async fn sleep_until_heartbeat(heartbeat: Option<&Heartbeat<'_>>) {
 async fn wait_for_child(
     child: &mut Child,
     mut next_signal: impl AsyncFnMut() -> Option<StopSignal>,
+    log: &Logger,
     json: bool,
     group: Option<&GroupReport<'_>>,
     mut heartbeat: Option<Heartbeat<'_>>,
@@ -561,6 +620,7 @@ async fn wait_for_child(
                     let signal = received.name();
                     let message = error.to_string();
                     report(
+                        log,
                         json,
                         Event::SignalForwardFailed {
                             group,
@@ -770,18 +830,23 @@ enum Event<'a> {
     },
 }
 
-fn report(json: bool, event: Event<'_>, human: std::fmt::Arguments<'_>) {
+fn report(log: &Logger, json: bool, event: Event<'_>, human: std::fmt::Arguments<'_>) {
     if json {
-        stderr_json(&Diagnostic {
-            schema: SCHEMA,
-            event,
-        });
+        log_json(
+            log,
+            &Diagnostic {
+                schema: SCHEMA,
+                event,
+            },
+        );
     } else {
-        let _ = writeln!(io::stderr().lock(), "{human}");
+        log.line(human);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report_finished(
+    drain: &LogDrain,
     json: bool,
     allocation: &Allocation,
     group: Option<&GroupReport<'_>>,
@@ -791,7 +856,7 @@ fn report_finished(
     release: Release<'_>,
 ) {
     if json {
-        stderr_json(&Diagnostic {
+        let diagnostic = Diagnostic {
             schema: SCHEMA,
             event: Event::Finished {
                 port: allocation.single().map(|lease| lease.port),
@@ -801,11 +866,17 @@ fn report_finished(
                 release,
                 error,
             },
-        });
+        };
+        match serde_json::to_string(&diagnostic) {
+            Ok(line) => drain.set_closing(format_args!("{line}")),
+            Err(error) => {
+                drain.set_closing(format_args!("Could not serialize diagnostic: {error}"))
+            }
+        }
         return;
     }
 
-    let mut out = io::stderr().lock();
+    let mut out = Vec::new();
     if let Some(error) = error {
         let _ = writeln!(out, "{error}");
     }
@@ -831,6 +902,14 @@ fn report_finished(
                 }
             }
         },
+    }
+    drain.set_closing(format_args!("{}", String::from_utf8_lossy(&out).trim_end()));
+}
+
+fn log_json(log: &Logger, value: &impl Serialize) {
+    match serde_json::to_string(value) {
+        Ok(line) => log.line(format_args!("{line}")),
+        Err(error) => log.line(format_args!("Could not serialize diagnostic: {error}")),
     }
 }
 
@@ -858,6 +937,77 @@ mod tests {
     use crate::test_support::TempDir;
 
     use super::*;
+
+    #[test]
+    fn committed_warning_cleans_up_supervised_singles_and_groups_only() {
+        struct NoListeners;
+        impl troll_core::ListenerCheck for NoListeners {
+            fn is_listening(&self, _: u16) -> Result<bool, troll_core::ProbeError> {
+                Ok(false)
+            }
+        }
+        for group in [false, true] {
+            let dir = TempDir::new();
+            let store = platform::open_store(dir.path());
+            let policy = Policy::default();
+            let request = LeaseRequest {
+                protocol: Protocol::Tcp,
+                project: "demo".into(),
+                purpose: "preview".into(),
+                holder: "with-test".into(),
+                holder_pid: Some(process::id()),
+                duration: None,
+                bind: None,
+            };
+            let unrelated =
+                troll_core::lease(&store, &policy, &NoListeners, &SystemClock, request.clone())
+                    .unwrap();
+            let mut staged = None;
+            if group {
+                troll_core::lease_group_supervised(
+                    &store,
+                    &policy,
+                    &|| Ok(Default::default()),
+                    &SystemClock,
+                    LeaseGroupRequest {
+                        lease: request,
+                        components: vec!["web".into(), "db".into()],
+                    },
+                    |g| staged = Some(Allocation::Group(g.clone())),
+                )
+                .unwrap();
+            } else {
+                troll_core::lease_supervised(
+                    &store,
+                    &policy,
+                    &NoListeners,
+                    &SystemClock,
+                    request,
+                    |l| staged = Some(Allocation::Single(l.clone())),
+                )
+                .unwrap();
+            }
+            assert_eq!(store.load().unwrap().lease.len(), if group { 3 } else { 2 });
+            // The actual sync failure is injected in troll-core's store tests.
+            // Here the real registry has committed. Exercise the CLI response.
+            let mut warning = UpdateError::Store(troll_core::StoreError::CommittedNotDurable {
+                path: dir.path().join("registry.toml"),
+                source: io::Error::other("directory sync failed"),
+            });
+            cleanup_committed_warning(&store, staged, &mut warning);
+            assert_eq!(store.load().unwrap().lease, vec![unrelated]);
+            let UpdateError::Store(troll_core::StoreError::CommittedNotDurable { source, .. }) =
+                warning
+            else {
+                panic!("lost the durability warning");
+            };
+            assert!(
+                source
+                    .to_string()
+                    .contains("released the supervised allocation")
+            );
+        }
+    }
 
     #[test]
     fn parses_group_options_and_serializes_the_group_diagnostic() {
@@ -942,6 +1092,7 @@ mod tests {
                         }
                         std::future::pending().await
                     },
+                    &Logger::start(io::sink()).unwrap().0,
                     false,
                     None,
                     None,
@@ -957,7 +1108,8 @@ mod tests {
     }
 
     fn mark_git_top_level(path: &Path) {
-        fs::create_dir(path.join(".git")).unwrap();
+        fs::create_dir_all(path.join(".git/objects")).unwrap();
+        fs::create_dir_all(path.join(".git/refs")).unwrap();
         fs::write(path.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
     }
 

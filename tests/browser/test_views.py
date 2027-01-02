@@ -306,6 +306,34 @@ def calm(responses):
 
 
 class SyntheticViewTests(SyntheticPage):
+    async def test_identical_listener_endpoints_have_distinct_actions(self):
+        self.responses[PORTS]["unregistered"].append(socket(43010, "503", owners=[(48214, "node")]))
+        async with self.console_page() as page:
+            await self.load(page)
+            for identity in ("501", "503"):
+                target = f"43010 on {LOOPBACK} · socket {identity}"
+                listener = entry(page, f"unregistered-socket-{identity}")
+                await expect(listener).to_have_accessible_name(f"Unregistered listener on port {target}")
+                await expect(listener.get_by_role(
+                    "button", name=f"Inspect details for unregistered listener on port {target}", exact=True,
+                )).to_be_visible()
+                await listener.get_by_role("button", name=f"Claim unregistered port {target}", exact=True).click()
+                description = page.locator("#dialog-description")
+                await expect(description).to_contain_text(f"socket {identity}")
+                await expect(description).to_contain_text("all sockets")
+                await page.get_by_role("dialog").get_by_role("button", name="Cancel", exact=True).click()
+
+    async def test_display_marks_invisible_text_but_preserves_the_edit_value(self):
+        row = next(row for row in self.responses[PORTS]["apps"] if row["port"] == 41020)
+        row.update(service="before\u2028after\u2029", claimed_by=" \u00a0")
+        async with self.console_page() as page:
+            await self.load(page)
+            single = entry(page, "permanent-port-41020-127-0-0-1")
+            await expect(single).to_contain_text("beforeU+2028afterU+2029")
+            await expect(single).to_contain_text("U+0020U+00A0")
+            await single.get_by_role("button", name="Edit beacon on port 41020", exact=True).click()
+            await expect(page.get_by_role("dialog").locator('[name="service"]')).to_have_value(row["service"])
+
     async def test_density_toggle_keeps_nodes_and_makes_no_requests(self):
         async with self.console_page() as page:
             await self.load(page)
@@ -1800,6 +1828,13 @@ class SummaryTests(SyntheticPage):
             for width in (1280, 600):
                 with self.subTest(width=width):
                     await page.set_viewport_size({"width": width, "height": 900})
+                    if width == 1280:
+                        lines = await page.locator("#expiring-label").evaluate("""label => {
+                            const range = document.createRange();
+                            range.selectNodeContents(label.lastChild);
+                            return range.getClientRects().length;
+                        }""")
+                        self.assertEqual(lines, 1)
                     boxes = await page.evaluate("""() => [...document.querySelectorAll('#drift-filters > .stat')]
                         .map(tile => { const box = (tile.matches('.stat-drift') ? tile.querySelector('.metric') : tile)
                             .getBoundingClientRect(); return [box.top, box.bottom].map(Math.round); })""")

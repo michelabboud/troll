@@ -28,7 +28,7 @@ pub use container::{
     is_container_proxy_name, parse_container_ps_output,
 };
 #[cfg(target_os = "linux")]
-pub use linux::{LinuxProbe, LinuxProbe as SystemProbe};
+pub use linux::{LinuxProbe, LinuxProbe as SystemProbe, NamespaceListeners, NamespaceReport};
 #[cfg(target_os = "macos")]
 pub use macos::{MacosProbe as LinuxProbe, MacosProbe as SystemProbe};
 pub use service::{

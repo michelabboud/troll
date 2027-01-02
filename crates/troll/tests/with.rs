@@ -276,8 +276,11 @@ fn json_reports_started_and_finished_with_worktree_defaults() {
     let project = fixture.cwd.join("demo-worktree");
     let inner = project.join("nested");
     fs::create_dir_all(&inner).unwrap();
-    fs::create_dir(fixture.cwd.join(".git")).unwrap();
-    fs::create_dir(project.join("elsewhere")).unwrap();
+    fs::create_dir_all(fixture.cwd.join(".git/objects")).unwrap();
+    fs::create_dir_all(fixture.cwd.join(".git/refs")).unwrap();
+    fs::create_dir_all(project.join("elsewhere/objects")).unwrap();
+    fs::create_dir_all(project.join("elsewhere/refs")).unwrap();
+    fs::write(project.join("elsewhere/HEAD"), "ref: refs/heads/main\n").unwrap();
     fs::write(project.join(".git"), "gitdir: elsewhere\n").unwrap();
     let mut command =
         fixture.with_shell(&["--json"], &format!("{MARK_READY}\n{WAIT_FOR_STOP}"), &[]);
@@ -322,7 +325,8 @@ fn project_and_holder_defaults_handle_plain_directories_and_git_folders() {
         let cwd = fixture.cwd.join("Child Folder");
         fs::create_dir(&cwd).unwrap();
         if git_folder {
-            fs::create_dir(fixture.cwd.join(".git")).unwrap();
+            fs::create_dir_all(fixture.cwd.join(".git/objects")).unwrap();
+            fs::create_dir_all(fixture.cwd.join(".git/refs")).unwrap();
             fs::write(fixture.cwd.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         }
         let mut command = fixture.with_shell(&["--json"], ":", &[]);
@@ -343,7 +347,8 @@ fn project_and_holder_defaults_handle_plain_directories_and_git_folders() {
 #[test]
 fn project_default_stops_before_git_ceiling() {
     let fixture = Fixture::new();
-    fs::create_dir(fixture.root().join(".git")).unwrap();
+    fs::create_dir_all(fixture.root().join(".git/objects")).unwrap();
+    fs::create_dir_all(fixture.root().join(".git/refs")).unwrap();
     fs::write(fixture.root().join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
     let cwd = fixture.cwd.join("child");
     fs::create_dir(&cwd).unwrap();

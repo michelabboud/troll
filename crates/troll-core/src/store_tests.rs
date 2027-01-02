@@ -434,6 +434,72 @@ fn final_sync_failure_reports_a_committed_registry_with_uncertain_durability() {
 }
 
 #[test]
+fn supervisor_observes_exact_single_and_group_allocations_on_sync_failure() {
+    use crate::{
+        LeaseGroupRequest, LeaseRequest, ListenerCheck, Policy, ProbeError, Protocol,
+        lease_group_supervised, lease_supervised,
+    };
+
+    struct Silent;
+    impl ListenerCheck for Silent {
+        fn is_listening(&self, _: u16) -> Result<bool, ProbeError> {
+            Ok(false)
+        }
+    }
+
+    let request = LeaseRequest {
+        protocol: Protocol::Tcp,
+        project: "demo".into(),
+        purpose: "test".into(),
+        holder: "agent".into(),
+        holder_pid: Some(999),
+        duration: None,
+        bind: None,
+    };
+    let policy = Policy::default();
+    let single = TestHome::new();
+    let mut store = single.store();
+    store.write_fault = Some(WriteFault::FinalDirectorySync);
+    let mut observed = None;
+    let result = lease_supervised(
+        &store,
+        &policy,
+        &Silent,
+        &SystemClock,
+        request.clone(),
+        |lease| observed = Some(lease.clone()),
+    );
+    assert!(matches!(
+        result,
+        Err(UpdateError::Store(StoreError::CommittedNotDurable { .. }))
+    ));
+    assert_eq!(single.store().load().unwrap().lease, [observed.unwrap()]);
+
+    let group = TestHome::new();
+    let mut store = group.store();
+    store.write_fault = Some(WriteFault::FinalDirectorySync);
+    let mut observed = None;
+    let result = lease_group_supervised(
+        &store,
+        &policy,
+        &|| Ok(std::collections::HashSet::new()),
+        &SystemClock,
+        LeaseGroupRequest {
+            lease: request,
+            components: vec!["web".into(), "api".into()],
+        },
+        |group| observed = Some(group.leases.clone()),
+    );
+    assert!(matches!(
+        result,
+        Err(UpdateError::Store(StoreError::CommittedNotDurable { .. }))
+    ));
+    let leases = group.store().load().unwrap().lease;
+    assert_eq!(leases.len(), 2);
+    assert_eq!(leases, observed.unwrap());
+}
+
+#[test]
 fn writes_keep_the_previous_bytes_and_identical_updates_skip_rotation() {
     let home = TestHome::new();
     let store = home.store();
@@ -838,6 +904,140 @@ fn update_holds_the_lock_through_publication_until_the_final_directory_sync() {
 }
 
 #[test]
+fn competing_edit_before_lock_acquisition_invalidates_the_callers_tag() {
+    let home = TestHome::new();
+    home.seed(INITIAL_REGISTRY.as_bytes());
+    let first = home.store().load().unwrap().permanent.remove(0);
+    let tag = first.entry_tag();
+    let mut stale = home.store();
+    let (entered, resume) = pause_at(&mut stale, TestPoint::BeforeUpdateLock);
+    let changes = |service: &str| PermanentChanges {
+        service: Some(service.to_owned()),
+        ..PermanentChanges::default()
+    };
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| edit_permanent(&stale, first.port, &tag, changes("stale")));
+        entered.recv_timeout(LOCK_TEST_LIMIT).unwrap();
+        let winner = edit_permanent(&home.store(), first.port, &tag, changes("winner")).unwrap();
+        let published = fs::read(home.registry()).unwrap();
+        resume.send(()).unwrap();
+        assert!(matches!(
+            waiting.join().unwrap(),
+            Err(UpdateError::Operation(OperationError::Refused(Refused::Stale {port}))) if port == first.port
+        ));
+        assert_eq!(fs::read(home.registry()).unwrap(), published);
+        assert_eq!(
+            fs::read(home.backup()).unwrap(),
+            INITIAL_REGISTRY.as_bytes()
+        );
+        assert_eq!(home.store().load().unwrap().permanent, [winner]);
+    });
+}
+
+#[test]
+fn update_then_runs_only_after_success_and_before_unlock() {
+    let home = TestHome::new();
+    home.seed(INITIAL_REGISTRY.as_bytes());
+    let mut store = home.store();
+    let contender = home.store().with_lock_timeout(Duration::ZERO);
+    let after = store
+        .update_then(
+            |registry| {
+                registry.permanent[0].service = "committed".into();
+                Ok::<_, Infallible>(registry.permanent[0].clone())
+            },
+            |entry| {
+                assert!(matches!(contender.load(), Err(StoreError::Locked { .. })));
+                let current = parse(
+                    &home.registry(),
+                    &fs::read_to_string(home.registry()).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(current.permanent, [entry]);
+                Err::<(), _>("config publication failed")
+            },
+        )
+        .unwrap();
+    assert_eq!(after, Err("config publication failed"));
+    assert_eq!(contender.load().unwrap().permanent[0].service, "committed");
+    store.write_fault = Some(WriteFault::FinalDirectorySync);
+    let result = store.update_then(
+        |registry| {
+            registry.permanent[0].service = "uncertain".into();
+            Ok::<_, Infallible>(())
+        },
+        |()| panic!("callback after failed sync"),
+    );
+    assert!(matches!(
+        result,
+        Err(UpdateError::Store(StoreError::CommittedNotDurable { .. }))
+    ));
+}
+
+#[test]
+fn cancelled_lock_wait_and_cancelled_change_never_publish() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let home = TestHome::new();
+    home.seed(INITIAL_REGISTRY.as_bytes());
+    let held = home.store().acquire_lock(&home.0).unwrap();
+    let attempts = AtomicUsize::new(0);
+    let waiting = home
+        .store()
+        .with_cancellation(move || attempts.fetch_add(1, Ordering::Relaxed) > 0);
+    let result = waiting.update::<(), Infallible>(|_| panic!("cancelled closure ran"));
+    assert!(
+        matches!(result, Err(UpdateError::Store(StoreError::Io { source, .. })) if source.kind() == io::ErrorKind::Interrupted)
+    );
+    drop(held);
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    let store = home
+        .store()
+        .with_cancellation(move || flag.load(Ordering::Acquire));
+    let result = store.update(|registry| {
+        registry.permanent.clear();
+        cancelled.store(true, Ordering::Release);
+        Ok::<_, Infallible>(())
+    });
+    assert!(
+        matches!(result, Err(UpdateError::Store(StoreError::Io { source, .. })) if source.kind() == io::ErrorKind::Interrupted)
+    );
+    home.assert_seed_intact(INITIAL_REGISTRY.as_bytes());
+    home.assert_no_staging_files();
+}
+
+#[test]
+fn uncoordinated_changes_during_staging_preserve_both_files() {
+    for name in [REGISTRY_FILE, BACKUP_FILE] {
+        let home = TestHome::new();
+        home.seed(INITIAL_REGISTRY.as_bytes());
+        let path = home.0.join(name);
+        let target = path.clone();
+        let mut store = home.store();
+        store.test_hook = Some(TestHook(Box::new(move |point| {
+            if point == TestPoint::AfterRegistryStaged {
+                fs::write(&target, "external change").unwrap();
+            }
+        })));
+        let result = store.update(no_change);
+        assert!(
+            matches!(result, Err(UpdateError::Store(StoreError::ChangedDuringUpdate { path: found })) if path == found)
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"external change");
+        if name == REGISTRY_FILE {
+            assert_eq!(fs::read(home.backup()).unwrap(), EXISTING_BACKUP);
+        } else {
+            assert_eq!(
+                fs::read(home.registry()).unwrap(),
+                INITIAL_REGISTRY.as_bytes()
+            );
+        }
+        home.assert_no_staging_files();
+    }
+}
+
+#[test]
 fn editing_in_place_keeps_the_port_claimed_against_sixteen_concurrent_claimers() {
     const CLAIMERS: usize = 16;
     let home = TestHome::new();
@@ -846,7 +1046,7 @@ fn editing_in_place_keeps_the_port_claimed_against_sixteen_concurrent_claimers()
     let tag = original.entry_tag();
     let port = original.port;
     let mut editor = home.store();
-    let (entered, release) = pause_at(&mut editor, TestPoint::AfterChange);
+    let (entered, release) = pause_at(&mut editor, TestPoint::BeforeRegistryRename);
     let start = Barrier::new(CLAIMERS + 1);
 
     let updated = thread::scope(|scope| {
@@ -1168,16 +1368,15 @@ mod unix {
             "{point:?} changed the second home's bytes (registry unchanged: {registry_unchanged}, \
              backup unchanged: {backup_unchanged}). Update result: {result:?}"
         );
-        if result.is_ok() {
-            assert_eq!(
-                original.store().load().unwrap().permanent[0].service,
-                "updated service"
-            );
-            assert_eq!(
-                fs::read(original.backup()).unwrap(),
-                INITIAL_REGISTRY.as_bytes()
-            );
-        }
+        result.unwrap();
+        assert_eq!(
+            original.store().load().unwrap().permanent[0].service,
+            "updated service"
+        );
+        assert_eq!(
+            fs::read(original.backup()).unwrap(),
+            INITIAL_REGISTRY.as_bytes()
+        );
     }
 
     #[test]
@@ -1294,4 +1493,53 @@ mod unix {
             );
         }
     }
+}
+
+#[test]
+fn shutdown_rejects_an_update_still_preparing_and_waits_for_publication() {
+    let home = TestHome::new();
+    home.seed(INITIAL_REGISTRY.as_bytes());
+    let gate = PublicationGate::default();
+    let store = home.store().with_publication_gate(gate.clone());
+    let result = store.update(|registry| {
+        registry.permanent.clear();
+        gate.close();
+        Ok::<_, Infallible>(())
+    });
+    assert!(
+        matches!(result,Err(UpdateError::Store(StoreError::Io{source,..})) if source.kind()==io::ErrorKind::Interrupted)
+    );
+    home.assert_seed_intact(INITIAL_REGISTRY.as_bytes());
+
+    let gate = PublicationGate::default();
+    let mut writer = home.store().with_publication_gate(gate.clone());
+    let (entered, ready) = mpsc::channel();
+    let (resume, paused) = mpsc::channel();
+    let paused = Mutex::new(paused);
+    writer.test_hook = Some(TestHook(Box::new(move |point| {
+        if matches!(point, TestPoint::AfterRegistryStaged) {
+            entered.send(()).unwrap();
+            paused
+                .lock()
+                .unwrap()
+                .recv_timeout(LOCK_TEST_LIMIT)
+                .unwrap();
+        }
+    })));
+    thread::scope(|scope| {
+        let updating = scope.spawn(|| {
+            writer.update(|registry| {
+                registry.permanent.clear();
+                Ok::<_, Infallible>(())
+            })
+        });
+        ready.recv_timeout(LOCK_TEST_LIMIT).unwrap();
+        assert!(gate.0.try_write().is_err());
+        let closing = scope.spawn(|| gate.close());
+        resume.send(()).unwrap();
+        updating.join().unwrap().unwrap();
+        closing.join().unwrap();
+    });
+    assert!(home.store().load().unwrap().permanent.is_empty());
+    home.assert_no_staging_files();
 }

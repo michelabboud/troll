@@ -64,9 +64,59 @@ struct ResultOutput {
     next_commands: Vec<String>,
 }
 
+// Inspect each existing package component before creating directories or
+// opening a file. Force grants replacement of ordinary files only.
+fn check_destination(root: &Path, path: &Path, file: bool) -> Result<(), CliError> {
+    for part in path
+        .ancestors()
+        .take_while(|p| *p != root)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let meta = match fs::symlink_metadata(part) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => {
+                return Err(CliError::SetupIo(
+                    "inspect plugin destination",
+                    part.to_owned(),
+                    e,
+                ));
+            }
+        };
+        #[cfg(windows)]
+        let reparse = {
+            use std::os::windows::fs::MetadataExt;
+            meta.file_attributes() & 0x400 != 0
+        };
+        #[cfg(not(windows))]
+        let reparse = false;
+        if reparse
+            || (if file && part == path {
+                !meta.is_file()
+            } else {
+                !meta.is_dir()
+            })
+        {
+            return Err(CliError::SetupIo(
+                "validate plugin destination",
+                part.to_owned(),
+                io::Error::other("expected ordinary plugin directories and files without links"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run(host: &'static str, force: bool, json: bool) -> Result<(), CliError> {
     let files = if host == "claude" { CLAUDE } else { CODEX };
-    let dir = platform::data_home()?.join("plugins").join(host);
+    let data = platform::data_home()?;
+    let dir = data.join("plugins").join(host);
+    let root = data.parent().unwrap_or(&data);
+    check_destination(root, &dir, false)?;
+    #[cfg(windows)]
+    check_destination(root, &dir.join(".troll-setup.lock"), true)?;
     let quoted = shell_quote(&dir)?;
     let _lock = platform::lock_setup_dir(&dir)
         .map_err(|e| CliError::SetupIo("lock the marketplace", dir.clone(), e))?;
@@ -74,6 +124,7 @@ pub(crate) fn run(host: &'static str, force: bool, json: bool) -> Result<(), Cli
     let mut changes = Vec::new();
     for &(relative, contents) in files {
         let path = dir.join(relative);
+        check_destination(root, &path, true)?;
         let unchanged = match fs::read(&path) {
             Ok(existing) => existing == contents.as_bytes(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => false,
@@ -96,6 +147,7 @@ pub(crate) fn run(host: &'static str, force: bool, json: bool) -> Result<(), Cli
             fs::create_dir_all(parent).map_err(|e| {
                 CliError::SetupIo("create the plugin directory", parent.to_owned(), e)
             })?;
+            check_destination(root, &path, true)?;
             let name = path
                 .file_name()
                 .expect("plugin file has a name")
@@ -157,6 +209,26 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::path::PathBuf;
+
+    #[test]
+    fn rejects_a_directory_as_plugin_file() {
+        let temp = crate::test_support::TempDir::new();
+        let file = temp.path().join("manifest");
+        fs::create_dir(&file).unwrap();
+        assert!(check_destination(temp.path(), &file, true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_redirected_ancestors_and_special_files_before_reading() {
+        let temp = crate::test_support::TempDir::new();
+        let dir = temp.path().join("redirect");
+        std::os::unix::fs::symlink(temp.path(), &dir).unwrap();
+        assert!(check_destination(temp.path(), &dir.join("file"), true).is_err());
+        let path = temp.path().join("socket");
+        let _socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        assert!(check_destination(temp.path(), &path, true).is_err());
+    }
 
     #[test]
     fn marketplace_command_quotes_shell_metacharacters() {

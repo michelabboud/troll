@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, Metadata, OpenOptions, Permissions, TryLockError},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process,
     sync::atomic::{AtomicUsize, Ordering},
@@ -28,12 +28,41 @@ const HEADER: &str = "# registry.toml — managed by troll. Use `troll` to make 
 # Agents report the duplicate and stop. See `troll doctor`.\n\n";
 static TEMP_FILE_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
+/// Shutdown barrier for a group of registry writers. Closing it waits for
+/// admitted publications (including receipts, history and directory sync)
+/// but does not wait for clients still parsing input or waiting for locks.
+#[derive(Debug, Default, Clone)]
+pub struct PublicationGate(std::sync::Arc<std::sync::RwLock<bool>>);
+
+impl PublicationGate {
+    /// Stop future publications and wait for current ones. Never call this
+    /// from a post-publication callback on the same gate.
+    pub fn close(&self) {
+        *self.0.write().unwrap_or_else(|poison| poison.into_inner()) = true;
+    }
+
+    fn enter(&self, path: &Path) -> Result<std::sync::RwLockReadGuard<'_, bool>, StoreError> {
+        let closed = self.0.read().unwrap_or_else(|poison| poison.into_inner());
+        if *closed {
+            return Err(io_error(
+                path,
+                "publish registry",
+                io::Error::new(io::ErrorKind::Interrupted, "server shutting down"),
+            ));
+        }
+        Ok(closed)
+    }
+}
+
 /// Reads and updates the registry at a caller-supplied directory.
 #[derive(Debug)]
 pub struct Store {
     home: PathBuf,
     lock_timeout: Duration,
     sync_directories: bool,
+    files: FilePolicy,
+    cancellation: Option<Cancellation>,
+    publication_gate: Option<PublicationGate>,
     #[cfg(test)]
     write_fault: Option<WriteFault>,
     #[cfg(test)]
@@ -46,9 +75,31 @@ pub(crate) trait Receipt<T, E> {
     fn describe(&self, result: &T) -> String;
 }
 
+struct Cancellation(
+    Box<dyn Fn() -> bool + Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>,
+);
+
+impl std::fmt::Debug for Cancellation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cancellation").finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FilePolicy {
+    configure: fn(&mut OpenOptions),
+    same_file: fn(&Metadata, &Metadata) -> bool,
+}
+
 struct RegistryFile {
     text: String,
-    permissions: Permissions,
+    metadata: Metadata,
+    backup: Option<Snapshot>,
+}
+
+struct Snapshot {
+    bytes: Vec<u8>,
+    metadata: Metadata,
 }
 
 #[cfg(test)]
@@ -63,7 +114,9 @@ enum WriteFault {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TestPoint {
     MissingRegistryRead,
+    BeforeUpdateLock,
     AfterChange,
+    BeforeRegistryRename,
     AfterRegistryStaged,
     BeforeFirstInstall,
     BeforeDirectorySync,
@@ -85,11 +138,65 @@ impl Store {
             home: home.into(),
             lock_timeout: DEFAULT_LOCK_TIMEOUT,
             sync_directories: true,
+            cancellation: None,
+            publication_gate: None,
+            files: FilePolicy {
+                configure: |_| {},
+                same_file: |a, b| a.created().ok() == b.created().ok(),
+            },
             #[cfg(test)]
             write_fault: None,
             #[cfg(test)]
             test_hook: None,
         }
+    }
+
+    /// Inject platform file-open safeguards and a file identity comparison.
+    /// The callback may restrict creation mode and set flags, but must preserve
+    /// the requested access and exclusive creation. Without this hook, metadata
+    /// comparisons are best effort and creation uses the system defaults.
+    pub fn with_file_policy(
+        mut self,
+        configure: fn(&mut OpenOptions),
+        same_file: fn(&Metadata, &Metadata) -> bool,
+    ) -> Self {
+        self.files = FilePolicy {
+            configure,
+            same_file,
+        };
+        self
+    }
+
+    /// Coordinate publication with shutdown of the embedding service.
+    pub fn with_publication_gate(mut self, gate: PublicationGate) -> Self {
+        self.publication_gate = Some(gate);
+        self
+    }
+
+    /// Abort while waiting for the lock or before committing a change. Once
+    /// publication begins, cancellation cannot roll back any part of a write.
+    pub fn with_cancellation(
+        mut self,
+        cancelled: impl Fn() -> bool
+        + Send
+        + Sync
+        + std::panic::UnwindSafe
+        + std::panic::RefUnwindSafe
+        + 'static,
+    ) -> Self {
+        self.cancellation = Some(Cancellation(Box::new(cancelled)));
+        self
+    }
+
+    fn check_cancelled(&self, path: &Path) -> Result<(), StoreError> {
+        if self.cancellation.as_ref().is_some_and(|check| (check.0)()) {
+            return Err(io_error(
+                path,
+                "access registry",
+                io::Error::new(io::ErrorKind::Interrupted, "request cancelled"),
+            ));
+        }
+        Ok(())
     }
 
     /// Disable directory-handle fsync for filesystems where opening or flushing
@@ -128,7 +235,7 @@ impl Store {
         };
         let _lock = self.acquire_lock(&home)?;
         let (registry, _) =
-            self.read_current(&home.join(REGISTRY_FILE), &home.join(BACKUP_FILE))?;
+            self.read_current(&home.join(REGISTRY_FILE), &home.join(BACKUP_FILE), false)?;
         Ok(registry)
     }
 
@@ -149,6 +256,17 @@ impl Store {
         self.update_with_receipt(None, change)
     }
 
+    /// Run `after` under the same lock after a successful update (including
+    /// no-op updates). It must not re-enter this store. A failure in `after`
+    /// cannot roll back an already committed registry change.
+    pub fn update_then<T, E, U>(
+        &self,
+        change: impl FnOnce(&mut Registry) -> Result<T, E>,
+        after: impl FnOnce(T) -> U,
+    ) -> Result<U, UpdateError<E>> {
+        self.transact(None, change, after)
+    }
+
     /// The caller constructs a single safe filename from a validated request ID.
     /// A receipt hit returns directly, without normalizing or rewriting either file.
     pub(crate) fn update_with_receipt<T, E>(
@@ -156,30 +274,34 @@ impl Store {
         receipt: Option<&dyn Receipt<T, E>>,
         change: impl FnOnce(&mut Registry) -> Result<T, E>,
     ) -> Result<T, UpdateError<E>> {
+        self.transact(receipt, change, std::convert::identity)
+    }
+
+    fn transact<T, E, U>(
+        &self,
+        receipt: Option<&dyn Receipt<T, E>>,
+        change: impl FnOnce(&mut Registry) -> Result<T, E>,
+        after: impl FnOnce(T) -> U,
+    ) -> Result<U, UpdateError<E>> {
+        #[cfg(test)]
+        self.at_test_point(TestPoint::BeforeUpdateLock);
         let home = fs::canonicalize(&self.home)
             .map_err(|source| io_error(&self.home, "inspect registry home", source))?;
-        let _lock = self.acquire_lock(&home)?;
+        let lock = self.acquire_lock(&home)?;
         let path = home.join(REGISTRY_FILE);
         let backup = home.join(BACKUP_FILE);
-        let (mut registry, previous) = self.read_current(&path, &backup)?;
+        let (mut registry, previous) = self.read_current(&path, &backup, true)?;
+        // Only two fixed-width tags and a format marker are expected.
+        const MAX_RECEIPT_BYTES: u64 = 64;
         let receipt = receipt.map(|key| (home.join(key.filename()), key));
         if let Some((path, key)) = &receipt
-            && let Some(metadata) = regular_file_metadata(path)?
+            && let Some(snapshot) =
+                self.files
+                    .read(path, "read lease receipt", Some(MAX_RECEIPT_BYTES))?
         {
-            // Only two fixed-width tags and a format marker are expected.
-            const MAX_RECEIPT_BYTES: u64 = 64;
-            if metadata.len() > MAX_RECEIPT_BYTES {
-                return Err(io_error(
-                    path,
-                    "read lease receipt",
-                    io::Error::new(io::ErrorKind::InvalidData, "oversized lease receipt"),
-                )
-                .into());
-            }
-            let bytes =
-                fs::read(path).map_err(|source| io_error(path, "read lease receipt", source))?;
             return key
-                .recover(&registry, &bytes)
+                .recover(&registry, &snapshot.bytes)
+                .map(after)
                 .map_err(UpdateError::Operation);
         }
         let result = change(&mut registry).map_err(UpdateError::Operation)?;
@@ -192,10 +314,18 @@ impl Store {
             registry.schema = registry.schema.max(SAVED_SCHEMA_VERSION);
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
+        self.check_cancelled(&path)?;
+        let _publication = self
+            .publication_gate
+            .as_ref()
+            .map(|gate| gate.enter(&path))
+            .transpose()?;
+        self.files.verify_lock(&home, &lock)?;
         if let Some((path, key)) = receipt {
             // Publish before the registry. Failure after this point may leave a
             // receipt without an allocation, so every replay must verify both.
-            write_temp(&home, key.describe(&result).as_bytes(), None)?.install(&path)?;
+            write_temp(self.files, &home, key.describe(&result).as_bytes(), None)?
+                .install(&path)?;
             if self.sync_directories {
                 File::open(&home)
                     .and_then(|dir| dir.sync_all())
@@ -204,8 +334,8 @@ impl Store {
                     })?;
             }
         }
-        self.write(&home, &path, &backup, &registry, previous.as_ref())?;
-        Ok(result)
+        self.write(&home, &lock, &registry, previous.as_ref())?;
+        Ok(after(result))
     }
 
     pub(crate) fn load_history(&self) -> Result<HistoryFile, StoreError> {
@@ -225,7 +355,7 @@ impl Store {
             }
         };
         let _lock = self.acquire_lock(&home)?;
-        read_history_file(&home.join(HISTORY_FILE))
+        read_history_file(self.files, &home.join(HISTORY_FILE))
     }
 
     pub(crate) fn update_and_record_history<T, E>(
@@ -235,10 +365,10 @@ impl Store {
     ) -> Result<T, UpdateError<E>> {
         let home = fs::canonicalize(&self.home)
             .map_err(|source| io_error(&self.home, "inspect registry home", source))?;
-        let _lock = self.acquire_lock(&home)?;
+        let lock = self.acquire_lock(&home)?;
         let path = home.join(REGISTRY_FILE);
         let backup = home.join(BACKUP_FILE);
-        let (mut registry, previous) = self.read_current(&path, &backup)?;
+        let (mut registry, previous) = self.read_current(&path, &backup, true)?;
         let (result, pending) = change(&mut registry).map_err(UpdateError::Operation)?;
         if registry.schema < SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
@@ -247,11 +377,18 @@ impl Store {
             registry.schema = registry.schema.max(SAVED_SCHEMA_VERSION);
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
+        self.check_cancelled(&path)?;
+        let _publication = self
+            .publication_gate
+            .as_ref()
+            .map(|gate| gate.enter(&path))
+            .transpose()?;
+        self.files.verify_lock(&home, &lock)?;
         // Persist recovery records first. If the registry replacement fails,
         // history can have an extra entry, but a removal never loses its backup.
         if !pending.is_empty() {
             let history_path = home.join(HISTORY_FILE);
-            let mut history = read_history_file(&history_path)?;
+            let mut history = read_history_file(self.files, &history_path)?;
             prune_expired(&mut history, now);
             for item in pending {
                 let entry = item.into_entry(&history.entry, now).ok_or_else(|| {
@@ -266,9 +403,15 @@ impl Store {
                 })?;
                 history.entry.push(entry);
             }
-            write_history_file(&home, &history_path, &history, self.sync_directories)?;
+            write_history_file(
+                self.files,
+                &home,
+                &history_path,
+                &history,
+                self.sync_directories,
+            )?;
         }
-        self.write(&home, &path, &backup, &registry, previous.as_ref())?;
+        self.write(&home, &lock, &registry, previous.as_ref())?;
         Ok(result)
     }
 
@@ -279,12 +422,12 @@ impl Store {
     ) -> Result<T, UpdateError<E>> {
         let home = fs::canonicalize(&self.home)
             .map_err(|source| io_error(&self.home, "inspect registry home", source))?;
-        let _lock = self.acquire_lock(&home)?;
+        let lock = self.acquire_lock(&home)?;
         let path = home.join(REGISTRY_FILE);
         let backup = home.join(BACKUP_FILE);
         let history_path = home.join(HISTORY_FILE);
-        let (mut registry, previous) = self.read_current(&path, &backup)?;
-        let mut history = read_history_file(&history_path)?;
+        let (mut registry, previous) = self.read_current(&path, &backup, true)?;
+        let mut history = read_history_file(self.files, &history_path)?;
         let result = change(&mut registry, &mut history).map_err(UpdateError::Operation)?;
         if registry.schema < SCHEMA_VERSION {
             registry.schema = SCHEMA_VERSION;
@@ -293,9 +436,21 @@ impl Store {
             registry.schema = registry.schema.max(SAVED_SCHEMA_VERSION);
         }
         validate(&registry).map_err(|source| StoreError::InvalidChange { source })?;
-        self.write(&home, &path, &backup, &registry, previous.as_ref())?;
+        self.check_cancelled(&path)?;
+        let _publication = self
+            .publication_gate
+            .as_ref()
+            .map(|gate| gate.enter(&path))
+            .transpose()?;
+        self.write(&home, &lock, &registry, previous.as_ref())?;
         prune_expired(&mut history, now);
-        write_history_file(&home, &history_path, &history, self.sync_directories)?;
+        write_history_file(
+            self.files,
+            &home,
+            &history_path,
+            &history,
+            self.sync_directories,
+        )?;
         Ok(result)
     }
 
@@ -313,7 +468,9 @@ impl Store {
         // Keep this inode across updates. File releases the lock on drop.
         let path = home.join(LOCK_FILE);
         regular_file_metadata(&path)?;
-        let lock = OpenOptions::new()
+        let lock = self
+            .files
+            .options()
             .read(true)
             .write(true)
             .create(true)
@@ -322,8 +479,13 @@ impl Store {
             .map_err(|source| io_error(&path, "open registry lock", source))?;
         let start = Instant::now();
         loop {
+            self.check_cancelled(&path)?;
             match lock.try_lock() {
-                Ok(()) => return Ok(lock),
+                Ok(()) => {
+                    self.check_cancelled(&path)?;
+                    self.files.verify_lock(home, &lock)?;
+                    return Ok(lock);
+                }
                 Err(TryLockError::Error(source)) => {
                     return Err(io_error(&path, "acquire registry lock", source));
                 }
@@ -348,61 +510,69 @@ impl Store {
         &self,
         path: &Path,
         backup: &Path,
+        updating: bool,
     ) -> Result<(Registry, Option<RegistryFile>), StoreError> {
-        let Some(metadata) = self.registry_metadata(path, backup)? else {
+        let Some(snapshot) = self.files.read(path, "read registry", None)? else {
+            self.ensure_no_backup(path, backup)?;
             return Ok((Registry::default(), None));
         };
-        regular_file_metadata(backup)?;
-        let text =
-            fs::read_to_string(path).map_err(|source| io_error(path, "read registry", source))?;
+        let backup = if updating {
+            self.files.read(backup, "read registry backup", None)?
+        } else {
+            regular_file_metadata(backup)?;
+            None
+        };
+        let text = String::from_utf8(snapshot.bytes).map_err(|source| {
+            io_error(
+                path,
+                "read registry",
+                io::Error::new(io::ErrorKind::InvalidData, source),
+            )
+        })?;
         let registry = parse(path, &text)?;
         validate(&registry).map_err(|source| validation_error(path, source))?;
         Ok((
             registry,
             Some(RegistryFile {
                 text,
-                permissions: metadata.permissions(),
+                metadata: snapshot.metadata,
+                backup,
             }),
         ))
     }
 
-    fn registry_metadata(
-        &self,
-        path: &Path,
-        backup: &Path,
-    ) -> Result<Option<Metadata>, StoreError> {
-        let metadata = regular_file_metadata(path)?;
-        if metadata.is_none() {
-            #[cfg(test)]
-            self.at_test_point(TestPoint::MissingRegistryRead);
-            if entry_metadata(backup)?.is_some() {
-                return Err(StoreError::RegistryMissingBackupPresent {
-                    registry: path.to_owned(),
-                    backup: backup.to_owned(),
-                });
-            }
+    fn ensure_no_backup(&self, path: &Path, backup: &Path) -> Result<(), StoreError> {
+        #[cfg(test)]
+        self.at_test_point(TestPoint::MissingRegistryRead);
+        if entry_metadata(backup)?.is_some() {
+            return Err(StoreError::RegistryMissingBackupPresent {
+                registry: path.to_owned(),
+                backup: backup.to_owned(),
+            });
         }
-        Ok(metadata)
+        Ok(())
     }
 
     fn write(
         &self,
         home: &Path,
-        path: &Path,
-        backup: &Path,
+        lock: &File,
         registry: &Registry,
         previous: Option<&RegistryFile>,
     ) -> Result<(), StoreError> {
+        let path = &home.join(REGISTRY_FILE);
+        let backup = &home.join(BACKUP_FILE);
+        self.files.verify_lock(home, lock)?;
         let body = toml::to_string(registry).map_err(|source| StoreError::Serialize {
             path: path.to_owned(),
             source: Box::new(source),
         })?;
+        self.files.check_update_state(path, backup, previous)?;
         if previous.is_some_and(|previous| registry_body(&previous.text) == body) {
             return Ok(());
         }
 
         let text = format!("{HEADER}{body}");
-        check_update_state(path, backup, previous.is_some())?;
         let directory = if self.sync_directories {
             Some(
                 File::open(home)
@@ -411,8 +581,8 @@ impl Store {
         } else {
             None
         };
-        let permissions = previous.map(|previous| &previous.permissions);
-        let next = write_temp(home, text.as_bytes(), permissions)?;
+        let permissions = previous.map(|previous| previous.metadata.permissions());
+        let next = write_temp(self.files, home, text.as_bytes(), permissions.as_ref())?;
 
         #[cfg(test)]
         self.at_test_point(TestPoint::AfterRegistryStaged);
@@ -420,13 +590,21 @@ impl Store {
         self.check_interruption(WriteFault::BeforeBackup, &next.path)?;
 
         let staged_backup = previous
-            .map(|previous| write_temp(home, previous.text.as_bytes(), permissions))
+            .map(|previous| {
+                write_temp(
+                    self.files,
+                    home,
+                    previous.text.as_bytes(),
+                    permissions.as_ref(),
+                )
+            })
             .transpose()?;
         // Recheck before publishing either file. Recovery uses this same lock.
-        check_update_state(path, backup, previous.is_some())?;
+        self.files.verify_lock(home, lock)?;
+        self.files.check_update_state(path, backup, previous)?;
 
         if let Some(staged_backup) = staged_backup {
-            staged_backup.replace(backup, "replace registry backup")?;
+            staged_backup.replace(backup, "replace registry backup", || {})?;
             // Persist the backup's directory entry before replacing the primary.
             if let Some(directory) = &directory {
                 directory.sync_all().map_err(|source| {
@@ -438,8 +616,14 @@ impl Store {
         #[cfg(test)]
         self.check_interruption(WriteFault::BeforeRegistryRename, &next.path)?;
 
-        if previous.is_some() {
-            next.replace(path, "replace registry")?;
+        if let Some(previous) = previous {
+            self.files.verify_lock(home, lock)?;
+            self.files
+                .check_file(path, Some((&previous.metadata, previous.text.as_bytes())))?;
+            next.replace(path, "replace registry", || {
+                #[cfg(test)]
+                self.at_test_point(TestPoint::BeforeRegistryRename);
+            })?;
         } else {
             #[cfg(test)]
             self.at_test_point(TestPoint::BeforeFirstInstall);
@@ -498,21 +682,119 @@ fn registry_body(text: &str) -> &str {
     &text[offset..]
 }
 
-fn check_update_state(path: &Path, backup: &Path, had_registry: bool) -> Result<(), StoreError> {
-    let matches_read = if had_registry {
-        regular_file_metadata(path)?.is_some()
-    } else {
-        entry_metadata(path)?.is_none() && entry_metadata(backup)?.is_none()
-    };
-    if !matches_read {
-        return Err(StoreError::ChangedDuringUpdate {
-            path: path.to_owned(),
-        });
+impl FilePolicy {
+    fn options(self) -> OpenOptions {
+        let mut options = OpenOptions::new();
+        (self.configure)(&mut options);
+        options
     }
-    if had_registry {
-        regular_file_metadata(backup)?;
+
+    // Check both the handle and the directory entry. On Unix the binary
+    // additionally requests O_NOFOLLOW and O_NONBLOCK at open time.
+    fn verify_lock(self, home: &Path, lock: &File) -> Result<(), StoreError> {
+        let path = home.join(LOCK_FILE);
+        let held = lock
+            .metadata()
+            .map_err(|source| io_error(&path, "inspect held registry lock", source))?;
+        if !held.is_file()
+            || !regular_file_metadata(&path)?.is_some_and(|named| (self.same_file)(&held, &named))
+        {
+            return Err(StoreError::ChangedDuringUpdate { path });
+        }
+        Ok(())
     }
-    Ok(())
+
+    fn unchanged(self, before: &Metadata, after: &Metadata) -> bool {
+        after.is_file()
+            && (self.same_file)(before, after)
+            && before.len() == after.len()
+            && before.permissions() == after.permissions()
+            && before.modified().ok() == after.modified().ok()
+    }
+
+    fn read(
+        self,
+        path: &Path,
+        operation: &'static str,
+        limit: Option<u64>,
+    ) -> Result<Option<Snapshot>, StoreError> {
+        let Some(named) = regular_file_metadata(path)? else {
+            return Ok(None);
+        };
+        let file = self
+            .options()
+            .read(true)
+            .open(path)
+            .map_err(|source| io_error(path, operation, source))?;
+        let metadata = file
+            .metadata()
+            .map_err(|source| io_error(path, operation, source))?;
+        if !self.unchanged(&named, &metadata) {
+            return Err(StoreError::ChangedDuringUpdate {
+                path: path.to_owned(),
+            });
+        }
+        if limit.is_some_and(|size| metadata.len() > size) {
+            return Err(io_error(
+                path,
+                operation,
+                io::Error::new(io::ErrorKind::InvalidData, "oversized lease receipt"),
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(metadata.len().saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|source| io_error(path, operation, source))?;
+        if bytes.len() as u64 != metadata.len()
+            || !regular_file_metadata(path)?.is_some_and(|after| self.unchanged(&metadata, &after))
+        {
+            return Err(StoreError::ChangedDuringUpdate {
+                path: path.to_owned(),
+            });
+        }
+        Ok(Some(Snapshot { bytes, metadata }))
+    }
+
+    fn check_file(
+        self,
+        path: &Path,
+        expected: Option<(&Metadata, &[u8])>,
+    ) -> Result<(), StoreError> {
+        match (expected, self.read(path, "recheck registry file", None)?) {
+            (None, None) => Ok(()),
+            (Some((metadata, bytes)), Some(current))
+                if self.unchanged(metadata, &current.metadata) && bytes == current.bytes =>
+            {
+                Ok(())
+            }
+            _ => Err(StoreError::ChangedDuringUpdate {
+                path: path.to_owned(),
+            }),
+        }
+    }
+
+    fn check_update_state(
+        self,
+        path: &Path,
+        backup: &Path,
+        previous: Option<&RegistryFile>,
+    ) -> Result<(), StoreError> {
+        if let Some(previous) = previous {
+            self.check_file(path, Some((&previous.metadata, previous.text.as_bytes())))?;
+            self.check_file(
+                backup,
+                previous
+                    .backup
+                    .as_ref()
+                    .map(|b| (&b.metadata, b.bytes.as_slice())),
+            )?;
+        } else if entry_metadata(path)?.is_some() || entry_metadata(backup)?.is_some() {
+            return Err(StoreError::ChangedDuringUpdate {
+                path: path.to_owned(),
+            });
+        }
+        Ok(())
+    }
 }
 
 fn regular_file_metadata(path: &Path) -> Result<Option<Metadata>, StoreError> {
@@ -576,7 +858,13 @@ struct StagedFile {
 }
 
 impl StagedFile {
-    fn replace(mut self, destination: &Path, operation: &'static str) -> Result<(), StoreError> {
+    fn replace(
+        mut self,
+        destination: &Path,
+        operation: &'static str,
+        before_rename: impl FnOnce(),
+    ) -> Result<(), StoreError> {
+        before_rename();
         fs::rename(&self.path, destination)
             .map_err(|source| io_error(destination, operation, source))?;
         self.renamed = true;
@@ -606,6 +894,7 @@ impl Drop for StagedFile {
 }
 
 fn write_temp(
+    files: FilePolicy,
     home: &Path,
     contents: &[u8],
     permissions: Option<&Permissions>,
@@ -614,7 +903,7 @@ fn write_temp(
     let (staged, mut file) = loop {
         let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let path = home.join(format!(".troll-registry-{}-{sequence}.tmp", process::id()));
-        match File::create_new(&path) {
+        match files.options().write(true).create_new(true).open(&path) {
             Ok(file) => {
                 break (
                     StagedFile {
@@ -651,11 +940,17 @@ fn io_error(path: &Path, operation: &'static str, source: io::Error) -> StoreErr
     }
 }
 
-fn read_history_file(path: &Path) -> Result<HistoryFile, StoreError> {
-    if regular_file_metadata(path)?.is_none() {
+fn read_history_file(files: FilePolicy, path: &Path) -> Result<HistoryFile, StoreError> {
+    let Some(snapshot) = files.read(path, "read history", None)? else {
         return Ok(HistoryFile::default());
-    }
-    let text = fs::read_to_string(path).map_err(|source| io_error(path, "read history", source))?;
+    };
+    let text = String::from_utf8(snapshot.bytes).map_err(|source| {
+        io_error(
+            path,
+            "read history",
+            io::Error::new(io::ErrorKind::InvalidData, source),
+        )
+    })?;
     let history: HistoryFile = toml::from_str(&text).map_err(|source| StoreError::Parse {
         path: path.to_owned(),
         source: Box::new(source),
@@ -670,6 +965,7 @@ fn read_history_file(path: &Path) -> Result<HistoryFile, StoreError> {
 }
 
 fn write_history_file(
+    files: FilePolicy,
     home: &Path,
     path: &Path,
     history: &HistoryFile,
@@ -681,8 +977,8 @@ fn write_history_file(
     })?;
     let text = format!("{HISTORY_HEADER}{body}");
     let permissions = regular_file_metadata(path)?.map(|meta| meta.permissions());
-    let staged = write_temp(home, text.as_bytes(), permissions.as_ref())?;
-    staged.replace(path, "replace history")?;
+    let staged = write_temp(files, home, text.as_bytes(), permissions.as_ref())?;
+    staged.replace(path, "replace history", || {})?;
     if sync_directories {
         let directory = File::open(home)
             .map_err(|source| io_error(home, "open registry home for history sync", source))?;

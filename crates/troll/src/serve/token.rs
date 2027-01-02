@@ -23,16 +23,7 @@ impl SessionToken {
     }
 
     pub(super) fn matches(&self, candidate: &[u8]) -> bool {
-        // The required length is public. For that length, visit every byte
-        // and prevent the optimizer from replacing the loop with an early exit.
-        if candidate.len() != self.0.len() {
-            return false;
-        }
-        let mut difference = 0;
-        for (&expected, &actual) in self.0.as_bytes().iter().zip(candidate) {
-            difference |= std::hint::black_box(expected ^ actual);
-        }
-        difference == 0
+        constant_time_eq::constant_time_eq(self.0.as_bytes(), candidate)
     }
 
     pub(super) fn as_str(&self) -> &str {

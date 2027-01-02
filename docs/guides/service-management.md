@@ -14,7 +14,10 @@ its own dashboard/API connection. Start it again from the operating system and
 reopen the same console address. Automatic startup controls future starts;
 changing it does not stop the current service.
 
-Linux uses `systemctl --user` and the Troll unit journal. A user unit normally
+Linux uses `systemctl --user` and the Troll unit journal. Review the
+[user manager reload scope](../../RUNBOOK.md#activate-a-systemd-user-service)
+before applying a plan that reloads, enables or disables a unit.
+A user unit normally
 starts with login; enabling lingering for boot without login is a separate
 administrator choice. A custom XDG config home must be present in the user
 manager's search path. macOS uses the logged-in user's LaunchAgent domain and

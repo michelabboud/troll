@@ -99,68 +99,83 @@ pub fn is_git_top_level(path: &Path) -> bool {
     git_repo_dir(path).is_some()
 }
 
-/// Resolve a `.git` directory or worktree `.git` file to its gitdir path.
-fn git_repo_dir(path: &Path) -> Option<PathBuf> {
-    let marker = path.join(".git");
-    let metadata = fs::metadata(&marker).ok()?;
-    if metadata.is_dir() {
-        return fs::symlink_metadata(marker.join("HEAD"))
-            .is_ok_and(|head| head.is_file() || head.is_symlink())
-            .then_some(marker);
-    }
+// Read only small, regular control files. Never invoke git or load repository config.
+fn control_file(path: &Path) -> Option<Vec<u8>> {
+    let metadata = fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_GITFILE_BYTES {
         return None;
     }
-    let mut gitfile = Vec::new();
-    if fs::File::open(marker)
-        .and_then(|file| file.take(MAX_GITFILE_BYTES + 1).read_to_end(&mut gitfile))
-        .is_err()
-        || gitfile.len() as u64 > MAX_GITFILE_BYTES
-    {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_GITFILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_GITFILE_BYTES {
         return None;
     }
-    let target = gitfile.strip_prefix(b"gitdir:").map(<[u8]>::trim_ascii)?;
-    if target.is_empty() {
+    while matches!(bytes.last(), Some(b'\r' | b'\n')) {
+        bytes.pop();
+    }
+    Some(bytes)
+}
+
+fn resolve_control_path(base: &Path, value: &[u8]) -> Option<PathBuf> {
+    if value.is_empty() || value.contains(&0) {
         return None;
     }
     #[cfg(unix)]
     let target = {
         use std::os::unix::ffi::OsStrExt;
-
-        OsStr::from_bytes(target)
+        OsStr::from_bytes(value)
     };
     #[cfg(not(unix))]
-    let target = std::str::from_utf8(target).ok()?;
-    let resolved = path.join(target);
-    resolved.is_dir().then_some(resolved)
+    let target = std::str::from_utf8(value).ok()?;
+    Some(base.join(target))
 }
 
-/// If `candidate` is a linked Git worktree (`.git` file pointing at
-/// `<main-repo>/.git/worktrees/<lane>`), return `<main-repo>`'s folder name.
-fn worktree_main_repo_name(candidate: &Path) -> Option<std::ffi::OsString> {
-    let marker = candidate.join(".git");
-    if !fs::metadata(&marker).ok()?.is_file() {
+// Keep the common directory for a linked worktree. A separate gitdir
+// without a commondir still takes its project name from the working tree.
+fn git_repo_dir(path: &Path) -> Option<PathBuf> {
+    let marker = path.join(".git");
+    let gitdir = if marker.is_dir() {
+        marker
+    } else {
+        resolve_control_path(path, control_file(&marker)?.strip_prefix(b"gitdir: ")?)?
+    };
+    let head = gitdir.join("HEAD");
+    if fs::symlink_metadata(&head).ok()?.is_symlink() {
+        if !fs::read_link(head).ok()?.starts_with("refs") {
+            return None;
+        }
+    } else {
+        let text = control_file(&head)?;
+        let symbolic = text
+            .strip_prefix(b"ref:")
+            .is_some_and(|name| name.trim_ascii_start().starts_with(b"refs/"));
+        let detached = matches!(text.len(), 40 | 64) && text.iter().all(u8::is_ascii_hexdigit);
+        if !symbolic && !detached {
+            return None;
+        }
+    }
+    let reference = gitdir.join("commondir");
+    let common = match fs::symlink_metadata(&reference) {
+        Ok(_) => resolve_control_path(&gitdir, &control_file(&reference)?)?
+            .canonicalize()
+            .ok()?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return (gitdir.join("objects").is_dir() && gitdir.join("refs").is_dir())
+                .then(|| path.to_owned());
+        }
+        Err(_) => return None,
+    };
+    if !common.join("objects").is_dir() || !common.join("refs").is_dir() {
         return None;
     }
-    let gitdir = git_repo_dir(candidate)?;
-    let commondir_file = gitdir.join("commondir");
-    if let Ok(text) = fs::read_to_string(&commondir_file) {
-        let rel = text.trim();
-        if !rel.is_empty() {
-            let common = gitdir.join(rel).canonicalize().ok()?;
-            if common.file_name() == Some(OsStr::new(".git")) {
-                return common.parent()?.file_name().map(OsStr::to_os_string);
-            }
-        }
+    if common.file_name() == Some(OsStr::new(".git")) {
+        return Some(common.parent()?.to_owned());
     }
-    let parent = gitdir.parent()?;
-    if parent.file_name() == Some(OsStr::new("worktrees")) {
-        let common_git = parent.parent()?;
-        if common_git.file_name() == Some(OsStr::new(".git")) {
-            return common_git.parent()?.file_name().map(OsStr::to_os_string);
-        }
-    }
-    None
+    Some(path.to_owned())
 }
 
 fn project_under(path: &Path, root: &Path) -> Option<std::ffi::OsString> {
@@ -169,11 +184,8 @@ fn project_under(path: &Path, root: &Path) -> Option<std::ffi::OsString> {
     // The configured root groups projects, so the Git search ends below it.
     path.ancestors()
         .take_while(|candidate| *candidate != root)
-        .find(|candidate| is_git_top_level(candidate))
-        .and_then(|candidate| {
-            worktree_main_repo_name(candidate)
-                .or_else(|| candidate.file_name().map(OsStr::to_os_string))
-        })
+        .find_map(git_repo_dir)
+        .and_then(|project| project.file_name().map(OsStr::to_os_string))
         .or_else(|| Some(first_component.to_os_string()))
 }
 

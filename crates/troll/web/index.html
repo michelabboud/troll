@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'; trusted-types 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="troll-token" content="{{TROLL_TOKEN}}">
@@ -89,7 +90,7 @@
         <p class="stat-value"><strong id="leases-held" class="count">—</strong></p>
         <p id="leases-urgent" class="stat-note"></p>
         <button class="metric" type="button" data-drift="leases_expiring" aria-pressed="false" disabled>
-          <span class="metric-label" id="expiring-label">Leases expiring within 2 h</span>
+          <span class="metric-label" id="expiring-label"><span class="visually-hidden">Leases </span>expiring within 2 h</span>
           <strong class="count" data-count>—</strong>
         </button>
       </div>

@@ -187,7 +187,10 @@ impl ServiceResult {
             writeln!(out, "{}: {}.", command.command, command.status)?;
         }
         if !self.next_commands.is_empty() {
-            writeln!(out, "To start the service, run:")?;
+            writeln!(
+                out,
+                "Review the service definition and activation scope before using these commands:"
+            )?;
             for command in &self.next_commands {
                 writeln!(out, "  {command}")?;
             }

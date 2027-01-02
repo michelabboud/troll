@@ -10,3 +10,6 @@ docs/security/backlog.local.md
 /CLAUDE.local.md
 .playwright-mcp/
 docs/handoffs/*.local.md
+
+# Local verification may include isolated client state.
+/logs/

@@ -280,12 +280,9 @@ impl LinuxProbe {
 
     fn socket_owners(
         &self,
-        listeners: &[Listener],
+        inodes: impl Iterator<Item = u64>,
     ) -> Result<HashMap<u64, Vec<Owner>>, ProbeError> {
-        let mut owners: HashMap<_, Vec<Owner>> = listeners
-            .iter()
-            .map(|listener| (listener.inode, Vec::new()))
-            .collect();
+        let mut owners: HashMap<_, Vec<Owner>> = inodes.map(|inode| (inode, Vec::new())).collect();
         let processes =
             fs::read_dir(&self.proc_root).map_err(|err| read_error(&self.proc_root, err))?;
         for process in processes {
@@ -411,6 +408,103 @@ fn is_socket_header(line: &[u8], family: Family, protocol: Protocol) -> bool {
 
 impl ListenerProbe for LinuxProbe {
     fn report(&self) -> Result<ProbeReport, ProbeError> {
+        let mut report = self.read_tables()?;
+        self.attach_owners(std::iter::once(&mut report))?;
+        Ok(report)
+    }
+}
+
+/// A best-effort snapshot of visible Linux network namespaces other than ours.
+#[derive(Debug, Default)]
+pub struct NamespaceReport {
+    pub namespaces: Vec<NamespaceListeners>,
+    /// PIDs whose namespace identity was inaccessible or disappeared.
+    pub unreadable_processes: usize,
+    /// Identified namespaces without a successful socket table read.
+    pub unreadable_namespaces: usize,
+}
+
+#[derive(Debug)]
+pub struct NamespaceListeners {
+    /// Namespace inode at observation time. This is not a durable identity.
+    pub id: u64,
+    pub report: ProbeReport,
+}
+
+impl LinuxProbe {
+    /// Inspect other visible network namespaces via per-process procfs tables.
+    /// Never enter them or include their listeners in host allocation checks.
+    pub fn network_namespaces(&self) -> Result<NamespaceReport, ProbeError> {
+        let self_ns = self.proc_root.join("self/ns/net");
+        let local = fs::metadata(&self_ns)
+            .map_err(|err| read_error(&self_ns, err))?
+            .ino();
+        let mut result = NamespaceReport::default();
+        let mut scanned = HashSet::new();
+        let mut failed = HashSet::new();
+        let processes =
+            fs::read_dir(&self.proc_root).map_err(|err| read_error(&self.proc_root, err))?;
+        for entry in processes {
+            let entry = entry.map_err(|err| read_error(&self.proc_root, err))?;
+            if entry
+                .file_name()
+                .to_str()
+                .and_then(parse_decimal::<u32>)
+                .is_none()
+            {
+                continue;
+            }
+            let root = entry.path();
+            let ns = root.join("ns/net");
+            let Ok(metadata) = fs::metadata(&ns) else {
+                result.unreadable_processes += 1;
+                continue;
+            };
+            let id = metadata.ino();
+            if id == local || scanned.contains(&id) {
+                continue;
+            }
+            // A different process can still provide a consistent snapshot if
+            // the first representative exits or changes namespaces mid-scan.
+            let before = read_start_time(&root);
+            let tables = Self::with_proc_root(&root).read_tables();
+            if let Ok(report) = tables
+                && same_process(before, read_start_time(&root))
+                && fs::metadata(&ns).is_ok_and(|after| after.ino() == id)
+            {
+                result.namespaces.push(NamespaceListeners { id, report });
+                scanned.insert(id);
+                failed.remove(&id);
+            } else {
+                failed.insert(id);
+            }
+        }
+        result.unreadable_namespaces = failed.len();
+        result.namespaces.sort_unstable_by_key(|ns| ns.id);
+        self.attach_owners(result.namespaces.iter_mut().map(|ns| &mut ns.report))?;
+        Ok(result)
+    }
+
+    // Socket inodes identify open descriptors even if the owner subsequently
+    // moved to a different namespace. Walk the PID tree once across all tables.
+    fn attach_owners<'a>(
+        &self,
+        reports: impl Iterator<Item = &'a mut ProbeReport>,
+    ) -> Result<(), ProbeError> {
+        let listeners: Vec<_> = reports.flat_map(|report| &mut report.listeners).collect();
+        if listeners.is_empty() {
+            return Ok(());
+        }
+        let owners = self.socket_owners(listeners.iter().map(|listener| listener.inode))?;
+        for listener in listeners {
+            if let Some(processes) = owners.get(&listener.inode) {
+                listener.owners.clone_from(processes);
+            }
+        }
+        Ok(())
+    }
+
+    fn read_tables(&self) -> Result<ProbeReport, ProbeError> {
         let mut listeners = Vec::new();
         let mut diagnostics =
             self.scan_protocol_tables(Protocol::Tcp, false, |listener| listeners.push(listener))?;
@@ -421,14 +515,6 @@ impl ListenerProbe for LinuxProbe {
         diagnostics
             .unparsed_udp_listening_ports
             .extend(udp_diagnostics.unparsed_udp_listening_ports);
-        if !listeners.is_empty() {
-            let owners = self.socket_owners(&listeners)?;
-            for listener in &mut listeners {
-                if let Some(processes) = owners.get(&listener.inode) {
-                    listener.owners.clone_from(processes);
-                }
-            }
-        }
         diagnostics.unparsed_listening_ports.sort_unstable();
         diagnostics.unparsed_listening_ports.dedup();
         diagnostics.unparsed_udp_listening_ports.sort_unstable();
@@ -510,10 +596,20 @@ fn group_is_alive(process: &Path) -> Result<bool, ProbeError> {
     let threads = read_thread_count(&process.join("status"));
     // The kernel counts unreleased tasks. A count above one is enough to
     // conservatively retain the group as alive.
-    if matches!(threads, Ok(count) if count > 1) || has_live_task(&process.join("task"))? {
+    if matches!(threads, Ok(count) if count > 1) || has_live_task(process)? {
         return Ok(true);
     }
-    threads.map(|_| false)
+    threads?;
+    // A dying leader can be replaced while the task directory is walked.
+    // A transient X is not positive evidence of a stable zombie.
+    match read_process_state(&process.join("stat"))? {
+        Some(b'Z') => Ok(read_thread_count(&process.join("status"))? > 1),
+        Some(b'X') | None => Err(ProbeError::new(format!(
+            "unstable process identity in {}",
+            process.display()
+        ))),
+        Some(_) => Ok(true),
+    }
 }
 
 fn read_thread_count(path: &Path) -> Result<usize, ProbeError> {
@@ -534,17 +630,25 @@ fn read_thread_count(path: &Path) -> Result<usize, ProbeError> {
         })
 }
 
-fn has_live_task(path: &Path) -> Result<bool, ProbeError> {
+fn has_live_task(process: &Path) -> Result<bool, ProbeError> {
+    let path = &process.join("task");
     let tasks = fs::read_dir(path).map_err(|err| read_error(path, err))?;
     let mut first_error = None;
     let mut saw_dead_task = false;
+    let mut ambiguous = false;
     for task in tasks {
         let state = match task {
-            Ok(task) => read_task_state(&task.path()),
+            Ok(task) => {
+                if Some(task.file_name().as_os_str()) != process.file_name() {
+                    ambiguous = true;
+                }
+                read_task_state(&task.path())
+            }
             Err(err) => Err(read_error(path, err)),
         };
         match state {
-            Ok(b'Z' | b'X') => saw_dead_task = true,
+            Ok(b'Z') => saw_dead_task = true,
+            Ok(b'X') => ambiguous = true,
             Ok(_) => return Ok(true),
             Err(err) => {
                 first_error.get_or_insert(err);
@@ -553,6 +657,12 @@ fn has_live_task(path: &Path) -> Result<bool, ProbeError> {
     }
     if let Some(err) = first_error {
         return Err(err);
+    }
+    if ambiguous {
+        return Err(ProbeError::new(format!(
+            "unstable task membership in {}",
+            path.display()
+        )));
     }
     if !saw_dead_task {
         return Err(ProbeError::new(format!(

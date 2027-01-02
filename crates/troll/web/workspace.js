@@ -1628,10 +1628,10 @@
       );
     const items = rows.map((row) => {
       const meta = [
-        row.component && row.purpose,
+        row.component && displayText(row.purpose),
         row.pool,
         row.bind,
-        row.holder,
+        displayText(row.holder),
         row.holder_pid && "PID " + row.holder_pid,
         row.status,
       ].filter(Boolean);
@@ -1740,7 +1740,8 @@
       ...new Set(row.owners.map((owner) => owner.name || "Unknown process")),
     ];
     const label =
-      owners.join(", ") || row.service_info?.name || "Unknown process";
+      owners.map(displayText).join(", ") || row.service_info?.name || "Unknown process";
+    const socket = socketNote(row);
     const panel = box(
       [
         box(
@@ -1754,7 +1755,7 @@
                 row.service_info?.name,
               ]
                 .filter(Boolean)
-                .join(" · "),
+                .join(" · ") + socket,
             ),
           ],
           "grow",
@@ -1772,6 +1773,11 @@
       const url = detectedWebLink("unregistered", row);
       if (url) panel.append(link(["Open Likely UI", ico(8)], url));
       panel.append(action("Claim", openClaimCreate, row, "primary"));
+    }
+    if (socket) {
+      for (const control of panel.querySelectorAll("button, a")) {
+        control.ariaLabel = control.textContent + " " + onPort(row) + socket;
+      }
     }
     return panel;
   }

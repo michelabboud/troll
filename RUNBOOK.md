@@ -4,6 +4,9 @@ Troll's command line and MCP server use the registry directly. The optional
 local service provides the HTTP API, browser console and automatic sweep.
 See the [command-line guide](docs/guides/command-line.md), [console guide](docs/guides/console.md)
 and [HTTP and MCP reference](docs/guides/json-output.md#service).
+When revising a procedure, include the
+[prior review checks](docs/guides/historical-corrections.md#reviewing-installation-changes)
+in the review brief and verify each one against the revised instructions.
 
 ## Start and stop
 
@@ -94,8 +97,17 @@ it prints. If a unit is already installed, identify the intended file from your
 installation records. For a running unit, use the [startup identity check](#verify-the-running-service)
 before opening its console.
 
-Before enabling or starting the unit, reload the user manager and inspect
-the fragment, drop-ins and effective launch settings it reports:
+**Review the whole user manager before a reload.** A daemon reload reruns
+generators and rereads all user unit definitions, drop-ins and dependencies.
+It can pick up unrelated pending edits. Check the manager's unit search paths,
+pending changes and generator inputs with the account owner, including changes
+outside the Troll directory. This also applies to wizard activation and to
+automatic reloads during enablement or disablement. If the wider effects are
+unknown, keep the definition on disk and leave activation pending.
+
+Once the reload is in scope, inspect the loaded definition before enabling or
+starting Troll. Read the following output privately because it can include
+environment values.
 
 ```sh
 systemctl --user daemon-reload
@@ -262,6 +274,25 @@ A unit you did not generate, or one with drop-ins,
 stop hooks such as `ExecStop`, an `[Install] Also=` entry or other processes
 in its control group, requires the operator to establish its actual stop and
 disable scope separately before acting.
+
+### Rehearse the user service in isolation
+
+Use a disposable Linux account with its own user manager, a private home,
+a test registry and no existing Troll units or clients. A temporary
+`XDG_CONFIG_HOME` alone still leaves the live user manager in scope.
+Use an isolated machine or virtual machine when a separate manager is unavailable.
+
+1. Confirm the active account, manager, home, installed executable and empty
+   registry. Record the prior unit status and the chosen port. Follow the
+   startup preflight and decline wizard activation.
+2. Follow the activation procedure above. Verify the loaded fragment, enabled
+   state, running PID, private registry and service health against that account.
+3. Follow the stop procedure above. Verify the unit is inactive, its PID is
+   gone and its listener has closed. An inactive unit can make `status` exit
+   nonzero. Check the reported state.
+4. Follow [teardown](#teardown) to disable the test unit. Confirm it reports
+   disabled before any removal. Retain the command outcomes and paths privately.
+   A restart during an upgrade covers only one part of this rehearsal.
 
 ## Ports and state
 
@@ -448,7 +479,8 @@ the original launch records as described in step 1 of
 the user manager's enablement links to the verified fragment, including any
 links added manually. Confirm the links belong to this installation and that
 disabling them is in scope.
-Then stop that unit and turn off its automatic startup.
+Check the [user manager reload scope](#activate-a-systemd-user-service)
+before disabling the unit. Then stop that unit and turn off automatic startup.
 
 ```sh
 systemctl --user disable --now troll.service
@@ -460,8 +492,10 @@ For a foreground instance, follow the
 [dedicated-terminal stop procedure](#start-or-stop-in-a-dedicated-terminal).
 To uninstall the unit file, first confirm the unit is inactive and disabled.
 Verify that the exact path reported by setup is your regular generated unit
-file and matches the reviewed `FragmentPath` and contents. Remove that file,
-then run `systemctl --user daemon-reload`.
+file and matches the reviewed `FragmentPath` and contents. Before removing it,
+repeat the [user manager scope review](#activate-a-systemd-user-service).
+Only after accounting for other pending changes, remove the verified file
+and run `systemctl --user daemon-reload`.
 
 If you also intend to retire the service claim, confirm the CLI resolves the
 registry in your installation record. Read the saved `service_port` from

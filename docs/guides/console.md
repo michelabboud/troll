@@ -148,6 +148,14 @@ detected loopback web interface is listening. Red zones are listed on the
 Console only; a zone link takes you to the Console, and **Show in Apps** takes
 you from a Console panel to the same project or stack on the other screen.
 
+When several unclaimed sockets share the same port, protocol and bind, the
+console adds a socket identifier to the row and its actions. Use it to
+distinguish the current observations. A claim covers the endpoint across
+those sockets. It does not select or control one process.
+
+Whitespace-only labels and line or paragraph separators appear as visible
+Unicode codes such as `U+0020` and `U+2028`. The editor keeps the original text.
+
 ### Summary tiles
 
 | Tile | What it counts |
@@ -326,7 +334,7 @@ change. They share the same registry.
 |---|---|---|
 | 1. Register the port. | In **Listening with no claim**, find 8123 (typing `8123` in **Search** narrows the list) and click **Claim**, which fills in the observed port and bind. You can also start from **Services and single claims → Claim port** and enter them yourself. Set **Project** to `console-demo-web`, **Service description** to `Demo web`, **Role** to **App**, **Bind address** to `127.0.0.1`, **Web scheme** to **HTTP** and **Web path** to `/index.html`. Submit with **Claim port**. The dialog closes and the status reads `Claim registered.` followed by the saved claim's details. | `troll claim 8123 --project console-demo-web --service 'Demo web' --role app --bind 127.0.0.1 --web /index.html --web-scheme http` |
 | 2. Open the page. | The claim is under **Services and single claims**, because its project has one permanent claim and no component label. In its card, follow the **Open** link (named `Open console-demo-web on port 8123 (opens in a new tab)`). The page opens in a new tab. | Run `troll check 8123` and open the printed link in your browser. |
-| 3. Change the description. | In the claim's card, click **Edit**, change **Service description** to `Demo web preview`, and click **Save claim**. | `troll edit 8123 --service 'Demo web preview'` |
+| 3. Change the description. | Match the project, bind and description to the claim you just created. Click **Edit**, change **Service description** to `Demo web preview`, and click **Save claim**. | Match the same fields in your step 2 check and set `TAG` to that entry's tag. Run `troll edit 8123 --tag "$TAG" --service 'Demo web preview'`. |
 
 `troll list --json` lists a claim with the App role under `apps` and one with
 the Service role under `services`; see [`list`](json-output.md#list).
@@ -385,7 +393,7 @@ zones, the lease range and the operating system's ephemeral range. See the
 |---|---|---|
 | 1. Reserve the app. | In **Apps**, click **Reserve app** and enter `console-demo-app`. Add rows for `frontend` and `backend`, then submit **Reserve app**. A component such as `db:service` gets the service role. A **Pinned port** requests a specific port for that component. | `troll app reserve console-demo-app --components frontend,backend`. To pin a component, add `--port COMPONENT=PORT`. |
 | 2. Add a port. | On the app header, click **Add components**, enter `db:service`, and submit **Add components**. | `troll app add console-demo-app --components db:service` |
-| 3. Use the assigned ports. | Read the component names and ports on the app's entries. Use a component's **Edit** action to add its web scheme and path if it serves a page. | `troll env console-demo-app` prints assignments such as `PORT_FRONTEND=10000` for your shell or `.env` file. Set a link with `troll app edit console-demo-app frontend --web /`. |
+| 3. Use the assigned ports. | Read the component names and ports on the app's entries. Match the frontend port and bind to your reservation. Use its **Edit** action to add its web scheme and path if it serves a page. | `troll env console-demo-app` prints assignments such as `PORT_FRONTEND=10000` for your shell or `.env` file. Match the frontend entry in `troll app show console-demo-app` to your reservation and set `FRONTEND_TAG` to its component tag. Use `troll app edit console-demo-app frontend --tag "$FRONTEND_TAG" --web /`. |
 | 4. Remove the `db` component, then release the app. | Choose **Remove** on the `db` entry (its name is `Remove component console-demo-app component db on port N`), review its port, project and description in the dialog, then choose **Confirm removal**. Use **Release app**, review the remaining members and type `console-demo-app` to confirm. | `troll app remove console-demo-app db --if-tag "$COMPONENT_TAG"` removes that component. `troll app release console-demo-app --confirm console-demo-app --if-tag "$APP_TAG"` releases the remaining members. |
 
 On the command line, a single release of a shared service with dependents
@@ -406,10 +414,16 @@ returned group ID for your stack. Before acting on the group, compare the
 group ID and current members in the console or `troll list --json` with your
 own lease reply. Both single and group releases leave processes running.
 
+Before step 2, match the current lease to your own reply by port, protocol,
+bind, project, holder and `leased_at`. Check the row in the console or run
+`troll check "$LEASE_PORT" --json` and set `LEASE_TAG` to the reviewed lease
+tag. If you lack the reply or the lease differs, leave it alone. A stale tag
+requires another comparison.
+
 | Step | In the console | On the command line |
 |---|---|---|
 | 1. Take one lease. | In **Leases**, click **Take lease**, enter project `console-demo` and purpose `Preview`, then submit. You can set a duration such as `30m`, a holder process ID, and a bind address. Read the allocated port and expiry in the result. | `troll lease --project console-demo --purpose Preview --for 30m --json` |
-| 2. Edit or renew it. | On the lease's entry, choose **Edit** to open **Edit lease on port N**, change the purpose or set **Expires in**, and click **Save lease**. Leave **Expires in** blank to keep the expiry. Choose **Renew** to open **Renew lease on port N**, optionally enter a **Duration**, and click **Renew lease** to reset expiry from now. Review the returned expiry. | `troll lease-edit "$LEASE_PORT" --purpose 'Preview for review'` changes the purpose. `troll renew "$LEASE_PORT" --leased-at "$LEASED_AT" --for 1h` renews from now. |
+| 2. Edit or renew it. | On the lease's entry, choose **Edit** to open **Edit lease on port N**, change the purpose or set **Expires in**, and click **Save lease**. Leave **Expires in** blank to keep the expiry. Choose **Renew** to open **Renew lease on port N**, optionally enter a **Duration**, and click **Renew lease** to reset expiry from now. Review the returned expiry. | `troll lease-edit "$LEASE_PORT" --tag "$LEASE_TAG" --purpose 'Preview for review'` changes the purpose. `troll renew "$LEASE_PORT" --leased-at "$LEASED_AT" --for 1h` renews from now. |
 | 3. Release it. | Choose **Release** on the entry for the lease you just took. Review its port, project and purpose, then click **Release lease**. | `troll release "$LEASE_PORT" --leased-at "$LEASED_AT"` |
 | 4. Take a stack. | Click **Take stack**, enter project `console-demo`, purpose `Stack preview`, and `frontend,backend` in **Stack components**. Submit and note the group ID and both ports. | `troll lease --project console-demo --purpose 'Stack preview' --group frontend,backend --json` |
 | 5. Renew, then release the stack. | On the stack's panel, use **Renew stack**, review the members and submit. Then use **Release stack** and review the group again before confirming. A stack renewal in the console uses the configured default duration. | `troll renew --group "$GROUP"`, then `troll release --group "$GROUP"` after checking the group again. Use the holder identity that took the stack. |
@@ -515,9 +529,11 @@ with the entry's current tag when you click **Save claim**, **Save lease** or
 `entry tag for port 8123 is stale`. The console then reads the entry again.
 If the entry is still there, the console updates the dialog title from it and
 shows the changed fields of a claim under **Changes since last review**, or
-the entry's **Current values** otherwise. The status reads `Compare these
-values with your draft, then review the draft on the current version to
-resume.` The save button stays disabled until you choose one of two buttons:
+the entry's **Current values** otherwise. A claim can be released and
+registered again by the same person on the same day. The console warns that
+the claim could be a replacement. Confirm the current allocation is still
+yours before applying a draft. If unsure, cancel. The save button stays
+disabled until you choose one of two buttons.
 
 - **Review draft on current version** keeps your draft and takes the entry
   just read, with its tag, as the version the save edits.
@@ -565,6 +581,11 @@ its request. A failed read prevents submission; changed membership requires
 **Review updated details** before confirmation.
 
 ## Safety
+
+In browsers supporting Trusted Types, the console policy blocks plain strings
+in HTML injection APIs and disallows creating conversion policies. The console
+renders registry data as text. The separate API documentation page uses
+its own renderer.
 
 The console itself listens only on `127.0.0.1`. The server embeds a separate dashboard session
 token in the page for every dashboard read and change. External HTTP access

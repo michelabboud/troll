@@ -206,8 +206,14 @@ fn app_entries(
 
 pub(super) fn run(context: &Context, action: AppCommand, json: bool) -> Result<(), CliError> {
     match action {
-        AppCommand::Reserve(args) => print_allocation(build_app_reserve(context, args)?, json),
-        AppCommand::Add(args) => print_allocation(build_app_add(context, args)?, json),
+        AppCommand::Reserve(args) => {
+            let automatic = args.pins.len() < args.components.len();
+            print_allocation(build_app_reserve(context, args)?, json, automatic)
+        }
+        AppCommand::Add(args) => {
+            let automatic = args.pins.len() < args.components.len();
+            print_allocation(build_app_add(context, args)?, json, automatic)
+        }
         AppCommand::List => {
             let result = build_app_list(context)?;
             output::write(json, &result, |out| {
@@ -529,9 +535,16 @@ fn env_line_bounds(text: &str, start: usize) -> (usize, usize) {
     }
 }
 
-fn print_allocation(result: AppAllocationOutput, json: bool) -> Result<(), CliError> {
+fn print_allocation(
+    result: AppAllocationOutput,
+    json: bool,
+    automatic: bool,
+) -> Result<(), CliError> {
     output::write(json, &result, |out| {
         print_app(out, &result.app)?;
+        if !automatic {
+            return Ok(());
+        }
         let layout = if result.contiguous {
             "contiguous"
         } else {
@@ -567,7 +580,7 @@ fn print_app(out: &mut dyn Write, app: &AppEntries) -> Result<(), CliError> {
             "  {}  {component}  {role}  {}  {}  tag {}",
             format_port(entry.port, entry.protocol),
             entry.bind,
-            entry.service,
+            crate::style::display(&entry.service),
             claim.tag
         )?;
         if let Some(link) = &claim.link {

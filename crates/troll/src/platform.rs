@@ -354,3 +354,17 @@ mod state_home_tests {
         assert_eq!(find(Some("relative"), Some("also-relative")), None);
     }
 }
+
+/// Only the automatic compatibility range uses this hint. Unavailable
+/// kernel settings retain the historical portable default.
+pub(crate) fn app_port_floor() -> u16 {
+    const DEFAULT: u16 = 1024;
+    #[cfg(target_os = "linux")]
+    if let Some(port) = fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+    {
+        return port.max(DEFAULT);
+    }
+    DEFAULT
+}
