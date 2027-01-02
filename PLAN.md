@@ -2,7 +2,7 @@
 
 ## Reliability backlog · 2027-01-01
 
-In progress on main. MVP, tasks run back to back. Scope is the 49 remaining
+Source checkpoint on main. See [verification and limits](docs/reviews/2027-01-02-backlog.md). Scope is the 49 remaining
 rows from the December reassessment and 12 open security entries. Preserve
 historical artifacts and distinguish shipped fixes from conditional checks.
 See [ADR 0033](docs/adr/0033-write-and-transport-boundaries.md).
