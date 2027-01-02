@@ -1,17 +1,21 @@
 # HANDOFF.md
 
-0.10.1 is a source candidate. See the [integration table](BACKLOG.md#january-2-integration--0100)
+0.10.1 released on 2027-01-02. See [release evidence](PROGRESS.md), the
+[integration table](BACKLOG.md#january-2-integration--0100), [review follow-ups](BACKLOG.md#january-2-release-review--0101)
 and [security dispositions](docs/security/backlog.md#january-2-defensive-work).
 The affected Mac still needs a discovery, naming and claim check.
-
-0.9.3 released on 2026-12-31. See [release evidence](PROGRESS.md).
 
 Previous handoff: [paused at 0.5.0](docs/handoffs/2026-12-24-paused-at-0.5.0.md) (2026-12-24).
 
 Earlier tapes: `docs/handoffs/2026-12-20-application-console.md` (2026-12-20),
 `docs/handoffs/2026-12-05-registry-fix-paused-handoff.md` (2026-12-05).
 
-- **Current release.** [0.9.3](https://github.com/michelabboud/troll/releases/tag/v0.9.3) shipped from `b61fd12`. See the [release review](docs/reviews/2026-12-31-release-0.9.3.md)
+- **Current release.** [0.10.1](https://github.com/michelabboud/troll/releases/tag/v0.10.1) shipped from `6efd7c6`. See the [release review](docs/reviews/2027-01-02-release-0.10.1.md)
+  and [changelog](CHANGELOG.md). The automated registry job skipped publication.
+  The maintainer route published all three crates with `--no-verify` after the
+  packaged sources matched the tag. Registry checksums matched. All five
+  archives passed verification. The registry stays on schema 3.
+- **Previous release.** [0.9.3](https://github.com/michelabboud/troll/releases/tag/v0.9.3) shipped from `b61fd12`. See the [release review](docs/reviews/2026-12-31-release-0.9.3.md)
   and [skills guide](docs/guides/skills.md). Use `--all` for the full report.
   The maintainer published all three packages via `cargo publish --locked`.
   Registry hashes and packaged revisions matched. All five archives passed

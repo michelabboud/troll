@@ -2,7 +2,7 @@
 
 ## Reliability backlog · 2027-01-01
 
-Source checkpoint on main. See [verification and limits](docs/reviews/2027-01-02-backlog.md). Scope is the 49 remaining
+Released 2027-01-02 as [0.10.1](https://github.com/michelabboud/troll/releases/tag/v0.10.1). See [verification and limits](docs/reviews/2027-01-02-backlog.md) and the [release review](docs/reviews/2027-01-02-release-0.10.1.md). Scope is the 49 remaining
 rows from the December reassessment and 12 open security entries. Preserve
 historical artifacts and distinguish shipped fixes from conditional checks.
 See [ADR 0033](docs/adr/0033-write-and-transport-boundaries.md).
